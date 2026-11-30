@@ -1,0 +1,46 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "leonardo",
+  "name": "Leonardo.ai",
+  "homepage": "https://leonardo.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "label": "API key" }],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["cloud.leonardo.ai"],
+    "denyParams": ["public", "webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
+    "check": { "method": "GET", "url": "https://cloud.leonardo.ai/api/rest/v1/me", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://docs.leonardo.ai/llms.txt",
+    "pricingFaq": "https://docs.leonardo.ai/docs/pricing-and-plans-faq.md",
+    "mcp": "https://docs.leonardo.ai/docs/connect-to-leonardoai-mcp"
+  },
+  "capabilities": [
+    {
+      "id": "leonardo.image-gen",
+      "kind": "image-gen",
+      "provides": ["concept-art", "sprite"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "http",
+      "docs": "https://docs.leonardo.ai/llms.txt",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "Not verified: Leonardo's terms could not be read on 2026-10-13. Check them before you ship anything made with it", "source": "https://leonardo.ai/terms-of-service/" } },
+        "source": "https://leonardo.ai/terms-of-service/"
+      },
+      "cost": { "tier": "paid", "note": "the API is paid with pay-as-you-go top-ups", "source": "https://docs.leonardo.ai/docs/pricing-and-plans-faq.md", "checked": "2026-10-13" },
+      "notes": "Images (Lucid models) and 3D through partners. General concept art.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://docs.leonardo.ai/llms.txt",
+    "https://docs.leonardo.ai/docs/pricing-and-plans-faq.md",
+    "https://docs.leonardo.ai/docs/connect-to-leonardoai-mcp",
+    "https://docs.leonardo.ai/reference/getmodels.md"
+  ],
+  "notes": "No downloadHosts: the official docs name no host for generated images, so a result URL is refused (host-not-allowed) until a user card adds its exact host, checked against a live answer and approved by the user. Bearer key; no official env var. The key check GET /api/rest/v1/me answered 401 without a key (probe 2026-10-13), but only third-party specs list it; GET /api/rest/v2/models is in the official reference. The official MCP (mcp.leonardo.ai/v1/mcp) takes the API key in an API-Key header and needs an API plan, so PixelRiver does not register it: use pixelriver http. The broker refuses webhook and callback parameters and a public flag, so nothing is published or sent to another address."
+}

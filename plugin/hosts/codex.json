@@ -1,0 +1,47 @@
+{
+  "schema": "pixelriver.host/1",
+  "id": "codex",
+  "name": "OpenAI Codex (CLI, IDE extension or app)",
+  "family": "codex",
+  "familyDefault": true,
+  "priority": 90,
+  "detect": [
+    { "env": "CODEX_CI" },
+    { "env": "CODEX_SANDBOX" },
+    { "env": "CODEX_SANDBOX_NETWORK_DISABLED" },
+    { "env": "CODEX_MANAGED_BY_NPM" },
+    { "env": "CODEX_MANAGED_BY_BUN" },
+    { "env": "CODEX_MANAGED_BY_PNPM" },
+    { "env": "CODEX_MANAGED_BY_VITE_PLUS" },
+    { "env": "CODEX_MANAGED_PACKAGE_ROOT" }
+  ],
+  "version": [{ "reader": "codex-package" }],
+  "checked": "0.153.1",
+  "checkedAt": "2026-10-24",
+  "effort": {
+    "config": "codex-config",
+    "measured": "xhigh",
+    "measuredNote": "PixelRiver was measured on Codex at xhigh only, never at Ultra",
+    "change": "model_reasoning_effort in config.toml, or /model"
+  },
+  "settings": "codex-config",
+  "workflows": "unavailable",
+  "taskList": { "tool": "update_plan", "config": "tools.update_plan.enabled", "optInSince": "0.152.0" },
+  "hooks": { "config": "features.hooks", "default": true },
+  "rungs": [
+    { "id": "subagents", "tools": ["spawn_agent"] },
+    { "id": "sequential" }
+  ],
+  "maxParallelAgents": 4,
+  "optIn": "Subagents are on by default and Codex delegates when skill or AGENTS.md text asks, so PixelRiver's skill text is the opt-in: no consent question, a one-line cost notice instead.",
+  "notes": [
+    "maxParallelAgents is Codex's limit, 4 agents open at once (a lower agents thread limit in config.toml wins); PixelRiver keeps the lower of it and pixelriver budget's maxParallelAgents. Children never spawn their own. wait_agent waits with a timeout.",
+    "Codex has no Skill tool: reload a skill by opening its SKILL.md (listed as pixelriver:<name>).",
+    "Plugin hooks run only after the user trusts them in /hooks. After a PixelRiver update, trust any PixelRiver hook /hooks shows as untrusted or modified (codex-cli 0.153.1 asks again only for changed definitions; newer Codex asks after any plugin change).",
+    "On Windows Codex runs each hook's commandWindows, in cmd.exe or PowerShell (codex-cli 0.153.1 uses PowerShell 7): PixelRiver's form (C:\\Windows\\System32\\cmd.exe /d /c call \"<plugin>/bin/pixelriver.cmd\" ...) parses in cmd.exe, PowerShell 7 and Windows PowerShell 5.1.",
+    "update_plan is opt-in from 0.152.0: [tools.update_plan] enabled = true in config.toml.",
+    "No variable exposes the session's effort: the configured default is read from config.toml; the hooks show the model each hook payload names.",
+    "The manifest names pixelriver-services as onboardingSkill (extensions.com.openai.onboardingSkill); the codex-cli 0.153.1 binary has no such key and ignores it, so there setup starts from the pixelriver skill."
+  ],
+  "sources": ["https://developers.openai.com/codex/plugins/build"]
+}

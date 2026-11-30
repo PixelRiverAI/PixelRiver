@@ -1,0 +1,71 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "comfyui",
+  "name": "ComfyUI (local)",
+  "homepage": "https://www.comfy.org",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:8188", "localhost:8188"],
+    "pathAllow": [
+      "GET /system_stats",
+      "GET /features",
+      "GET /embeddings",
+      "GET /models/**",
+      "GET /object_info/**",
+      "GET /prompt",
+      "POST /prompt",
+      "GET /history/**",
+      "GET /queue",
+      "GET /view",
+      "POST /upload/image"
+    ]
+  },
+  "docs": {
+    "routes": "https://docs.comfy.org/development/comfyui-server/comms_routes",
+    "cliArgs": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI/master/comfy/cli_args.py",
+    "desktop": "https://docs.comfy.org/installation/desktop/windows",
+    "models": { "method": "GET", "path": "/models" }
+  },
+  "capabilities": [
+    {
+      "id": "comfyui.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "texture", "portrait", "item", "concept-art"],
+      "traits": ["2d", "2d-painted", "style-locked"],
+      "surface": "local-server",
+      "docs": "https://docs.comfy.org/development/comfyui-server/comms_routes",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the checkpoint you load: every model has its own license (Stability AI's community license, for one, is free only under $1M annual revenue). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "Workflow API: POST /prompt with a workflow returns a prompt_id; poll GET /history/<prompt_id>; fetch outputs with GET /view. GET /object_info lists every node type (large); GET /models and /models/<folder> list models; POST /upload/image gives a workflow an input image. Video, 3D and audio work through workflows too (node-dependent). Warning: a workflow runs whatever nodes are installed, and custom nodes can run any code and fetch URLs; send only workflows you have read. PixelRiver allows only the routes above (no ComfyUI-Manager or other extension routes, no queue or history deletion, no /userdata).",
+      "cost": { "tier": "free", "note": "GPL-3.0; runs fully offline on your machine", "source": "https://github.com/comfyanonymous/ComfyUI", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "probe": {
+      "url": "http://127.0.0.1:8188/system_stats",
+      "expect": { "json": { "system.comfyui_version": true, "devices": true } }
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://docs.comfy.org/development/comfyui-server/comms_routes",
+    "https://raw.githubusercontent.com/comfyanonymous/ComfyUI/master/comfy/cli_args.py",
+    "https://raw.githubusercontent.com/comfyanonymous/ComfyUI/master/server.py",
+    "https://docs.comfy.org/installation/desktop/windows",
+    "https://comfyui-wiki.com/en/faq/how-to-access-comfyui-on-lan",
+    "https://stability.ai/news/license-update",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "The portable and manual installs listen on 127.0.0.1:8188, which this card covers. ComfyUI Desktop uses port 8000 (per a third-party wiki), shared with vLLM; it is not on this card. No auth is built in; CORS is off unless --enable-cors-header. Never POST /prompt just to check the server (it queues work): the probe reads GET /system_stats."
+}

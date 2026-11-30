@@ -1,0 +1,53 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "anthropic",
+  "name": "Anthropic (Claude API)",
+  "commonAccount": 2,
+  "homepage": "https://platform.claude.com",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "ANTHROPIC_API_KEY", "label": "API key" }],
+    "headers": { "x-api-key": "{key}" },
+    "apiHosts": ["api.anthropic.com"],
+    "check": { "method": "GET", "url": "https://api.anthropic.com/v1/models?limit=1", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://platform.claude.com/llms.txt",
+    "auth": "https://platform.claude.com/docs/en/manage-claude/authentication",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "anthropic.text",
+      "kind": "text",
+      "provides": ["text", "dialogue"],
+      "traits": ["any", "narrative"],
+      "surface": "http",
+      "runtime": "build-or-server",
+      "notes": "Messages API for dialogue and procedural text. There is no browser token for web games (App Attest tokens are for iOS and macOS apps only), so in-game text goes through the game's own server proxy. List models with GET /v1/models; never use a model name from memory.",
+      "cost": { "tier": "paid", "note": "billed per token (see the pricing page)", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-10-15" },
+      "status": "active"
+    },
+    {
+      "id": "anthropic.vision",
+      "kind": "vision",
+      "provides": ["vision-check", "describe"],
+      "traits": ["any"],
+      "surface": "http",
+      "runtime": "build-or-server",
+      "notes": "Image understanding through the Messages API. Read the current docs (llms.txt) for the request shape; this card ships no bake-off judge template.",
+      "cost": { "tier": "paid", "note": "billed per token (see the pricing page)", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://platform.claude.com/docs/en/manage-claude/authentication",
+    "https://platform.claude.com/docs/en/api/models/list",
+    "https://platform.claude.com/docs/en/api/errors",
+    "https://platform.claude.com/llms.txt",
+    "https://github.com/anthropics/anthropic-sdk-typescript"
+  ],
+  "notes": "The key is sent as x-api-key (Bearer also works); the anthropic-version header is optional for the models list. A 200 from the key check does not mean the key has credit (billing errors show only on billable calls). Output license terms are not in PixelRiver's research: read Anthropic's terms before shipping generated text."
+}

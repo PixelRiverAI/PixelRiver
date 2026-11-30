@@ -1,0 +1,51 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "pixellab",
+  "name": "PixelLab",
+  "homepage": "https://www.pixellab.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "token", "label": "API token" }],
+    "headers": { "Authorization": "Bearer {token}" },
+    "apiHosts": ["api.pixellab.ai"],
+    "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
+    "check": { "method": "GET", "url": "https://api.pixellab.ai/v2/balance", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://www.pixellab.ai/llms.txt",
+    "apiLlmsTxt": "https://api.pixellab.ai/v2/llms.txt",
+    "openapi": "https://api.pixellab.ai/v2/openapi.json",
+    "mcpGuide": "https://www.pixellab.ai/mcp"
+  },
+  "capabilities": [
+    {
+      "id": "pixellab.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "pixel-art", "tileset", "animation", "character"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "http",
+      "docs": "https://api.pixellab.ai/v2/llms.txt",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own outputs; commercial use on all tiers; no training models on outputs", "source": "https://www.pixellab.ai/termsofservice" } },
+        "source": "https://www.pixellab.ai/termsofservice",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free-tier", "note": "free trial without a card; the free canvas is limited to a 200x200 area; tier prices not verified", "source": "https://www.pixellab.ai/llms-full.txt", "checked": "2026-10-13" },
+      "notes": "Characters with 4 or 8 directions and animations; Wang, sidescroller and isometric tilesets; transparent map objects. REST API v2 at https://api.pixellab.ai/v2 (OpenAPI spec in docs). The best pixel-art pipeline for top-down RPGs, platformers and isometric games.",
+      "status": "active"
+    }
+  ],
+  "mcp": { "url": "https://api.pixellab.ai/mcp", "transport": "http", "auth": "key" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://www.pixellab.ai/mcp",
+    "https://www.pixellab.ai/llms.txt",
+    "https://www.pixellab.ai/llms-full.txt",
+    "https://api.pixellab.ai/v2/llms.txt",
+    "https://api.pixellab.ai/v2/openapi.json",
+    "https://www.pixellab.ai/termsofservice"
+  ],
+  "notes": "Bearer token; no env var is documented. The official MCP server (https://api.pixellab.ai/mcp) takes the same Bearer token, so PixelRiver does not register it with Claude Code or Codex: use pixelriver http. An Aseprite plugin exists too."
+}

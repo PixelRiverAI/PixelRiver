@@ -1,0 +1,44 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "sentry",
+  "name": "Sentry",
+  "homepage": "https://sentry.io",
+  "auth": { "kind": "oauth-mcp" },
+  "docs": {
+    "mcp": "https://mcp.sentry.dev/",
+    "dsn": "https://docs.sentry.io/concepts/key-terms/dsn-explainer/",
+    "auth": "https://docs.sentry.io/api/auth/",
+    "llmsTxt": "https://docs.sentry.io/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "sentry.errors",
+      "kind": "analytics",
+      "provides": ["crash-reporting", "errors", "tracing", "session-replay"],
+      "traits": ["any"],
+      "surface": "mcp-remote",
+      "docs": "https://mcp.sentry.dev/",
+      "runtime": "build-or-server",
+      "cost": {
+        "tier": "free-tier",
+        "note": "Developer (free): 1 user, 5k errors a month",
+        "source": "https://sentry.io/pricing/",
+        "checked": "2026-10-13"
+      },
+      "notes": "The hosted MCP (https://mcp.sentry.dev/mcp, optionally /<org>/<project>; OAuth) reads errors back; a stdio alternative is npx @sentry/mcp-server with SENTRY_ACCESS_TOKEN (not wired by this card). In the game: @sentry/browser with the DSN (safe to ship); auth tokens stay secret. Sample errors so a game-loop error does not use up the 5k quota.",
+      "status": "active"
+    }
+  ],
+  "mcp": { "url": "https://mcp.sentry.dev/mcp", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://mcp.sentry.dev/",
+    "https://github.com/getsentry/sentry-mcp",
+    "https://docs.sentry.io/concepts/key-terms/dsn-explainer/",
+    "https://docs.sentry.io/api/auth/",
+    "https://sentry.io/pricing/",
+    "https://docs.sentry.io/llms.txt"
+  ],
+  "notes": "Hosted MCP only through PixelRiver (no API hosts on this card)."
+}

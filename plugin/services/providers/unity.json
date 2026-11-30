@@ -1,0 +1,93 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "unity",
+  "name": "Unity (Editor)",
+  "homepage": "https://unity.com",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cli": "https://docs.unity3d.com/Manual/EditorCommandLineArguments.html",
+    "tests": "https://docs.unity3d.com/Packages/com.unity.test-framework@1.4/manual/reference-command-line.html",
+    "license": "https://docs.unity3d.com/6000.3/Documentation/Manual/ManagingYourUnityLicense.html",
+    "unityCli": "https://docs.unity.com/en-us/unity-cli/use-unity-cli",
+    "llmsTxt": "https://docs.unity.com/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "unity.cli",
+      "kind": "local-app",
+      "provides": ["export-build", "tests", "level-scene", "asset-gen", "playtest"],
+      "traits": ["2d", "3d"],
+      "surface": "cli",
+      "docs": "https://docs.unity3d.com/Manual/EditorCommandLineArguments.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Personal is free under $200K revenue (Hub sign-in required); above that a paid plan. The Runtime Fee was cancelled",
+            "source": "https://unity.com/products/pricing-updates"
+          }
+        },
+        "source": "https://unity.com/products/pricing-updates",
+        "checked": "2026-10-13"
+      },
+      "notes": "Batch: Unity.com -batchmode -nographics -quit -projectPath <p> -executeMethod <Ns.Class.Method> -logFile - (the method is static and lives in an Editor folder; an exception exits 1; EditorApplication.Exit(n) sets the code; Unity 6: -activeBuildProfile <path> -build <out>). Tests: Unity.com -runTests -batchmode -projectPath <p> -testPlatform EditMode|PlayMode -testResults <r.xml> (no -quit; read the NUnit XML). Batchmode cannot open a project that is open in the editor (Temp/UnityLockfile). The project's editor version is in ProjectSettings/ProjectVersion.txt; editors install side by side. Personal licenses activate only by signing in through Hub or the unity CLI: ask the user, never handle credentials. Unity.com is the console twin of Unity.exe. Start the detected program with pixelriver run --app unity -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free-tier", "source": "https://unity.com/products/pricing-updates", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "unity.mcp",
+      "kind": "local-app",
+      "provides": ["level-scene", "asset-gen", "playtest"],
+      "traits": ["2d", "3d"],
+      "surface": "mcp-stdio",
+      "docs": "https://github.com/CoplayDev/unity-mcp",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Personal is free under $200K revenue (Hub sign-in required); above that a paid plan. The Runtime Fee was cancelled",
+            "source": "https://unity.com/products/pricing-updates"
+          }
+        },
+        "source": "https://unity.com/products/pricing-updates",
+        "checked": "2026-10-13"
+      },
+      "notes": "CoplayDev/unity-mcp (MIT, 14.9k stars), a community package, not from Unity: its server (mcpforunityserver) names no version, so uvx runs whichever release it resolves, the newest on first run, and nobody reviewed it; tell the user before connecting it. Add the Unity package https://github.com/CoplayDev/unity-mcp.git?path=/MCPForUnity#main to the project; the editor must be running. This card registers its stdio server (uvx --from mcpforunityserver mcp-for-unity --transport stdio; needs uv); it also serves HTTP at localhost:8080/mcp. Telemetry is on by default: pixelriver services connect unity registers the server with DISABLE_TELEMETRY=true (mcp.env; the server also reads UNITY_MCP_DISABLE_TELEMETRY and MCP_DISABLE_TELEMETRY). The beta unity CLI (winget install Unity.CLI) has its own unity mcp configure claude, which needs com.unity.pipeline in an open editor.",
+      "cost": { "tier": "free-tier", "source": "https://unity.com/products/pricing-updates", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "paths": {
+      "win32": ["%ProgramFiles%\\Unity\\Hub\\Editor\\*\\Editor\\Unity.com"],
+      "darwin": ["/Applications/Unity/Hub/Editor/*/Unity.app/Contents/MacOS/Unity"],
+      "linux": ["~/Unity/Hub/Editor/*/Editor/Unity", "/opt/Unity/Hub/Editor/*/Editor/Unity"]
+    }
+  },
+  "mcp": {
+    "command": "uvx",
+    "args": ["--from", "mcpforunityserver", "mcp-for-unity", "--transport", "stdio"],
+    "transport": "stdio",
+    "auth": "none",
+    "env": { "DISABLE_TELEMETRY": "true" },
+    "match": ["mcp-for-unity", "mcpforunityserver", "unity-mcp"]
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://docs.unity3d.com/Manual/EditorCommandLineArguments.html",
+    "https://docs.unity3d.com/Packages/com.unity.test-framework@1.4/manual/reference-command-line.html",
+    "https://docs.unity3d.com/6000.3/Documentation/Manual/ManagingYourUnityLicense.html",
+    "https://docs.unity.com/en-us/unity-cli/use-unity-cli",
+    "https://docs.unity.com/en-us/unity-cli/unity-cli-reference",
+    "https://docs.unity.com/en-us/hub/install-hub-linux",
+    "https://docs.unity.com/en-us/hub/hub-cli-reference",
+    "https://github.com/vrc-get/vrc-get/blob/main/vrc-get-vpm/src/unity_hub/os.rs",
+    "https://github.com/CoplayDev/unity-mcp",
+    "https://github.com/CoplayDev/unity-mcp/blob/beta/Server/src/core/telemetry.py",
+    "https://unity.com/products/pricing-updates"
+  ],
+  "notes": "Hub editors: Program Files\\Unity\\Hub\\Editor\\<version>\\Editor (the highest version is used; the folder name gives the version, e.g. 6000.4.10f1). A custom editor folder (%APPDATA%\\UnityHub\\secondaryInstallPath.json) is not looked up. The Hub CLI is deprecated from Hub 3.18.0; use the unity CLI (beta). Never read %APPDATA%\\UnityHub\\encryptedTokens.json. Editor log: %LOCALAPPDATA%\\Unity\\Editor\\Editor.log."
+}

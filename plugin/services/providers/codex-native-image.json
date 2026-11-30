@@ -1,0 +1,78 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "codex-native-image",
+  "name": "Codex built-in image generation",
+  "homepage": "https://developers.openai.com/codex",
+  "auth": { "kind": "cli-login" },
+  "docs": {
+    "imageGeneration": "https://learn.chatgpt.com/docs/image-generation",
+    "terms": "https://openai.com/policies/terms-of-use/"
+  },
+  "capabilities": [
+    {
+      "id": "codex-native-image.host",
+      "kind": "image-gen",
+      "provides": ["sprite", "icon", "ui", "portrait", "item", "concept-art"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "host-native",
+      "docs": "https://learn.chatgpt.com/docs/image-generation",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "You own Output; OpenAI assigns you its rights in Output, if any",
+            "source": "https://openai.com/policies/terms-of-use/"
+          }
+        },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "subscription",
+        "note": "counts toward the general Codex usage limits, much faster than ordinary turns; for larger batches set OPENAI_API_KEY so API pricing applies",
+        "source": "https://learn.chatgpt.com/docs/image-generation",
+        "checked": "2026-10-13"
+      },
+      "notes": "When you are Codex: you can make images with no API key, on the Codex sign-in: your built-in image tool (image_gen, through the imagegen skill; or $imagegen in a prompt). It takes the prompt, transparent_background and reference image paths (to edit or match an image) and saves a PNG under ~/.codex/generated_images/<thread>/ (about 1254x1254; no size, model, GIF or SVG choice). Copy the PNG into the game, resize or trim it in code, then record it: pixelriver provenance add <file> --source codex-native-image.host --how \"<the prompt>\". For GIF, SVG, an exact size or many images, use pixelriver image with an OpenAI key.",
+      "status": "active"
+    },
+    {
+      "id": "codex-native-image.cli",
+      "kind": "image-gen",
+      "provides": ["sprite", "icon", "ui", "portrait", "item", "concept-art"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "cli",
+      "docs": "https://learn.chatgpt.com/docs/image-generation",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "You own Output; OpenAI assigns you its rights in Output, if any",
+            "source": "https://openai.com/policies/terms-of-use/"
+          }
+        },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "subscription",
+        "note": "counts toward the general Codex usage limits, much faster than ordinary turns; for larger batches set OPENAI_API_KEY so API pricing applies",
+        "source": "https://learn.chatgpt.com/docs/image-generation",
+        "checked": "2026-10-13"
+      },
+      "notes": "From any host, when the Codex CLI is installed and logged in: pixelriver image \"<prompt>\" --provider codex --out <file.png> runs codex exec to make the image with the built-in tool and writes provenance for it.",
+      "status": "active"
+    }
+  ],
+  "detect": { "bins": ["codex"], "env": ["CODEX_CI", "CODEX_MANAGED_BY_NPM"], "hosts": ["codex"] },
+  "status": "active",
+  "checked": "2026-11-08",
+  "sources": [
+    "https://learn.chatgpt.com/docs/image-generation",
+    "https://learn.chatgpt.com/docs/codex/cli",
+    "https://openai.com/policies/terms-of-use/"
+  ],
+  "notes": "The host row is ready when this session runs inside Codex: CODEX_CI is set in Codex's shell commands, by the Codex CLI and by the Codex desktop app (codex 0.167, checked 2026-11-08; the app does not set CODEX_MANAGED_BY_NPM). Image availability and limits depend on the ChatGPT plan and workspace settings."
+}

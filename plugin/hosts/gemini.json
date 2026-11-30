@@ -1,0 +1,23 @@
+{
+  "schema": "pixelriver.host/1",
+  "id": "gemini",
+  "name": "Gemini CLI",
+  "family": "gemini",
+  "familyDefault": true,
+  "priority": 75,
+  "detect": [{ "env": "GEMINI_CLI" }],
+  "version": [],
+  "checked": null,
+  "supported": false,
+  "effort": {},
+  "workflows": "unavailable",
+  "taskList": "write_todos",
+  "rungs": [{ "id": "sequential" }],
+  "maxParallelAgents": 4,
+  "notes": [
+    "PixelRiver does not support Gemini CLI: no Gemini CLI extension ships, and PixelRiver has not been run there. This card only names the host when a session runs in it.",
+    "Subagents (@name) are in preview: PixelRiver fans out only when the agent's own tool list shows a subagent tool (pixelriver capabilities --host --tools <names>)."
+  ],
+  "unverified": ["taskList"],
+  "sources": ["https://github.com/google-gemini/gemini-cli"]
+}

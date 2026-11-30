@@ -1,0 +1,400 @@
+# Interview guide: worked examples
+
+Examples for one invented pitch (sections 1-7), then the provenance rule for the pages you write (section 8).
+Borrow the shape, never the furniture: every game deserves its own questions, palette and plan.
+
+> Pitch: "I want a game about a frog mail carrier hopping across lily pads in a storm."
+
+## Contents
+
+1. First reply (effort line + read-back + batch 1, capability-aware image offer)
+1b. The services exchange (after batch 1)
+2. Design round: the frames as soon as they render, the read-back, the rounds and the lock
+3. A concrete art direction
+4. A plan excerpt
+5. Content roster, goals and gameplay checklist
+6. Handling common answers (and the shapes of work)
+7. Naming the game and its cast
+8. Provenance on the pages you write
+
+## 1. First reply
+
+`pixelriver capabilities --json` reported an image provider, so the offer includes generation.
+`pixelriver capabilities --host --tools …` read no effort and `workflows: needs-opt-in` (the user did not
+type a PixelRiver command and no "Ultracode is on" reminder showed), so the effort line opens the reply
+and question 2 carries the workflows clause ([starter.md](starter.md)).
+
+> Effort: unreadable here. PixelRiver builds were measured at xhigh with Ultracode (about 3.5-4.5% of a
+> week per game on the Claude Max plan, more on smaller plans; high costs less and was
+> tried once). To change it: <the host card's `effort.change`>.
+>
+> A storm-chase delivery game: you're a frog carrier hopping pad to pad, racing to drop letters
+> before the pads sink or lightning strikes. The fun lives in reading the water and timing each
+> hop. Three things to pin down:
+>
+> 1. **What the frog does.** I'm picturing *hop* (tap a direction), *charged leap* (hold to jump
+>    two pads) and *deliver* (land on a lit mailbox pad). Anything else, like a tongue-grab for
+>    letters floating by? Or I'll go with those three.
+> 2. **How much game, in how much time.** I'd build it in about 4 hours for a 5-minute first
+>    playthrough, small and complete and polished: 3 storm routes and a finale delivery; 3 hazard
+>    kinds (sinking pads, lightning strikes, gusts that push your leap); 1 pickup (a leaf umbrella
+>    saves one fall); the heron on the finale; 1-3 stamp medals per route for replay. Or 8 hours
+>    for about 15 minutes (3 districts × 4 routes, whirlpools, a stamp pickup), or no time limit. Or
+>    I'll go with 4 hours / 5 minutes. Reviews, critic rounds and asset batches can also run as
+>    multi-agent workflows, which uses more of your usage: say "use workflows" to allow them, or
+>    I'll run them as background helpers.
+> 3. **The look.** Do you have any images of the look you want (a game, a sketch, a photo)? If not,
+>    I can generate a few target frames, mock screenshots of the game, and you mark what you like and
+>    dislike on them until the look is right. I strongly recommend it, even for a simple game. Or
+>    I'll just generate them.
+
+Why it works: the read-back is an interpretation they can correct; every question carries a
+default; "how much game" is one question that sets the time budget, the playtime and a content menu
+with counts at the budget's tier (`pixelriver budget suggest --genre generic` gave 4 h / 5 min; the small
+complete set from genre-content.md: hazard kinds that each change your hop, a pickup, authored
+routes, a finale, medals), so "sounds good" or "you decide" builds a complete game, not a demo,
+inside a known time; the workflows question rides on it instead of being a fourth; the image offer
+is in the first batch; services wait for their own short exchange (next section); nothing about
+stack or controls (the design does not force the stack, and every web game gets keyboard and
+mouse, gamepad and touch).
+
+On "1 yes, 2 yes, use workflows, 3 generate them" the agent recorded the budget and
+`pixelriver project set orchestration.mode=workflow orchestration.consent="use workflows" orchestration.by=user orchestration.at=now`.
+
+With no capability, question 3 becomes: "Do you have any images of the look you want? I can't
+generate images here, so I strongly recommend sharing one: a screenshot of a game you like is the
+best shortcut. If not, I'll make a quick code-drawn mockup of the main screen for you to react to,
+or we work from a written art direction."
+
+## 1b. The services exchange (after batch 1)
+
+They answered "all three, 4 hours and 5 minutes is right, generate frames". The agent recorded
+`pixelriver project set budget.hours=4 budget.playtimeMinutes=5 budget.by=user` and the traits (`2d`,
+`retro-audio`), ran `pixelriver services setup` and sent one message:
+
+> I can already use ZzFX for sound effects and Tone.js for music (free, nothing to set up), and I
+> draw the frog, pads and storm in code. Two quick ones:
+>
+> 1. **Do you have any of these?** An OpenAI or PixelLab account, an ElevenLabs account, or
+>    Aseprite installed somewhere I didn't look. Or I'll go with: none for now, free sources and
+>    code.
+> 2. **Sources.** Target frames need an image service: with OpenAI they cost about <the price
+>    `setup` shows> each; you own them. For each big asset family: ask you, I decide, or a bake-off
+>    (two or three options in the game, picked blind by an agent judge, you, or both)? Or I'll go
+>    with: ask before any paid call, and I decide the rest.
+
+On "1: I have OpenAI. 2: fine": the agent ran `pixelriver keys add openai` (the user pasted the key on the
+page that opened), then `pixelriver keys wait openai`, said "OpenAI is connected (key valid)", recorded
+`services.openai.why=target frames` `services.openai.allowance.mode=ask` `sourcing.default=decide`
+`sourcing.reviewer=both` and went on to the design round.
+
+Why it works: it looked before asking, so nothing usable is asked about; the checklist is one
+question with a default; the suggestion says cost and ownership and is easy to decline; the key
+never passes through the chat. Had `found` already listed ready image and audio providers (and
+the user named no other account), question 1 would be skipped: "I'll use your OpenAI key for
+sprites and ElevenLabs for sound."
+
+## 2. Design round (they said "sounds good, no images, yes make some")
+
+The pitch and batch 1 settled a look (a storm-lit pond, flat fills in 2 px outlines), so there was no style round.
+Had they said only "2D" or "pixel art", the style round would come first, before these frames
+([style-round.md](style-round.md)): the user picks 2-4 styles in the Style Browser and each pick is one frame of the
+same moment, camera and HUD.
+
+The agent wrote `art/direction.md` first, started the first round's image commands in the background (a small arcade
+game, so four: two takes of gameplay, the title, the finale) and wrote the other pages inline while they rendered.
+The frames landed after about ten minutes; it looked at each, opened the look review (`pixelriver targets review` with
+`--scope "The whole game's look"` and a `--title` per state, then `pixelriver targets wait` in the background), attached
+the frames with the host's file tool and sent the message at once, then kept writing. The review's link line ends it:
+
+> The target frames are ready (the rest of the design follows in a few minutes): mid-route gameplay (two takes), the
+> title screen and the finale. Give each a check if it's nearly right or an X if nothing in it works (an X can still
+> keep its palette or layout), and mark what you like or dislike right on the image, as many notes as you want; then
+> press "Send round". Mixes are fine ("palette of the gameplay frame, layout of the finale").
+>
+> **[Your turn: mark 4 target images](http://127.0.0.1:51234/k/…)**
+
+Then every page and the plan (`art/direction.md` says "Target frames: pending lock (round 1)" with the draft paths),
+index → lint → log → commit, and the read-back ends the turn. The round is still unsent, so the read-back asks no
+frame question in chat, and its last line is the same link line again:
+
+> I've written the design into the wiki. Here's the game as it stands:
+> - **Pond Post** (working title): hop, charge-leap and deliver across sinking lily pads before the
+>   storm peaks.
+> - **Loop**: a route of 6-8 deliveries; falling in 3 times ends the route; 3 routes and the finale
+>   end the storm.
+> - **Feel** (numbers to change now, before any art): a delivery every 20-40 s, back in play within 1 s of a fall, a medal every 1-2 min; `design/feel.md` from `pixelriver feel init --preset platformer`, measured on every test run.
+> - **Scope**: small complete game, ~5 min to beat, polished, built in about 4 hours; you're
+>   hands-off.
+> - **Content**: 3 hazards (sinking pads, lightning, gusts), 1 pickup (leaf umbrella), the heron on
+>   the finale, 1-3 stamp medals per route for replay.
+> - **Look**: top-down with a slight tilt; palette #0E2A2F water, #1F5C4A pads, #FF8A1F frog
+>   (always the warmest thing on screen), #F6E7B0 letters, #7FE3FF lightning, #E8F1F2 UI text; frog 48 px.
+> - **How the art is made**: the frog, pads, storm and HUD are drawn in code; the target frames are a
+>   reference only (nothing from them ships). A target image does not decide the method.
+> - **Audio**: light jazz-hop loop that speeds up as the storm builds; croak, splash and paper-rustle
+>   for every action; mute in settings.
+> - **Stack**: web, Phaser + Vite + TypeScript (fast 2D sprites and tweening), portrait on phones
+>   (the pond is a tall view); keyboard and mouse, gamepad and touch all play it.
+> - **Milestones** (times from the start): core loop by 1:00 → art trial → routes and finale →
+>   screens & audio by 2:30 → polish by 3:00 → Finishing (target checks, critic rounds, review, done audit) by 4:00.
+>
+> Does this match? Yes, or tell me what to change. Mark the frames in Home (or tell me here).
+>
+> **[Your turn: mark 4 target images](http://127.0.0.1:51234/k/…)**
+
+Under a `bakeoff` sourcing default or a `human` or `both` reviewer, the read-back adds one line on
+what gets no bake-off: "No bake-off for the HUD and the frog: code-drawn is the clear fit for flat
+shapes; the pads and the storm sky get one."
+
+**The round comes back** (the background `wait`, grouped by image; abridged):
+
+```
+Look review (The whole game's look), round 1: the player sent it.
+Overall: "cozier, less scary"
+Image 1 (round 1, Gameplay: dusk storm): ✓ almost perfect  [.pixelriver/drafts/images/gameplay-1.png]
+  note 1.1 (like) [keep box at centre, 2% of the frame]: the frog's size is perfect
+  note 2.1 [change box at top-left, 4% of the frame]: HUD too small to read on my phone
+Image 2 (round 1, Gameplay: harbor dusk): ✗ nothing wanted; keep: palette  [.pixelriver/drafts/images/gameplay-2.png]
+Image 3 (round 1, Title): — between  [.pixelriver/drafts/images/title-1.png]
+  note 3.1 [change box at centre, 12% of the frame]: logo too clean, more hand-drawn
+Image 4 (round 1, Finale): ✓ almost perfect  [.pixelriver/drafts/images/finale-1.png]
+```
+
+The agent answered the HUD note in its thread
+(`pixelriver play reply 2 --session <its id> --status working --say "Bigger HUD in round 2"`) and recorded the round
+summary (`pixelriver targets summary`):
+
+> **Heard.** Gameplay 1 and the finale are close; keep the frog's size and image 2's night palette; HUD too small;
+> the title logo should look hand-drawn; cozier overall. **Settled.** Camera, frog size, pad shapes. **Open.** The
+> palette (dusk or night), the HUD size, the logo. **Decision.** Round 2: three images (gameplay 1 in image 2's
+> palette with a bigger HUD, the title with a hand-drawn logo, the finale in that palette), about $0.40.
+
+Round 2 came back with all three checked. The agent locked them
+(`pixelriver targets lock gameplay=… title=… finale=… --alternate gameplay=… --round 2`), wrote Game Targets (palette,
+camera, the frog, pads, storm, HUD, title, finale, effects…; every one a checkable line with its source and
+importance) and linked each accepted target to plan tasks. The finale image showed a stall nobody mentioned: a
+finding. The user is hands-off, so the agent accepted it, and the round 2 summary says so:
+
+> Added from the finale image, unmentioned: a stamp shop where medals buy umbrella upgrades (GT-features-01).
+
+Under normal control one message would have asked first ("Want a shop where medals buy umbrella upgrades? It would
+add about 20 minutes. Or I'll leave it out."); under close control, each finding gets its own yes or no.
+
+**Numbered fallback** (no window: it could not open): the frames message lists the frames, attached the same way,
+instead of the link line:
+
+> 1. `.pixelriver/drafts/images/gameplay-1.png`: mid-route, frog mid-leap over dark water, lightning
+>    flash lighting the pads, HUD with letters left and storm timer.
+> 2. `.pixelriver/drafts/images/title-1.png`: title screen, frog under a leaf umbrella, logo in hand-drawn
+>    type, "Press Space" pulsing.
+> 3. `.pixelriver/drafts/images/finale-1.png`: the finale, flooded town roofs as platforms, red storm
+>    sky, mailbox beacon.
+
+and the read-back, with the frame still open, ends with the two questions:
+
+> 1. Which frame sets the look? (frames 1-3 above) Default: 1.
+> 2. Does this match? Yes, or tell me what to change.
+
+A round that arrives before the read-back reply settles only the look (its summary, then a round or the lock with
+its Game Targets and Look breakdown); `verified` and the build still wait for the reply. A reply that comes first
+and leaves the look open (a plain "Yes" while the round is unsent): stamp what they approved, set the stage and start
+the build with the look still pending (the background `wait` keeps running); when the rounds settle, lock it and
+write its Game Targets and Look breakdown. Art and content milestones wait for the lock; M1's core loop does not.
+
+On their reply to the read-back, with the look locked (the leads at `pixelriver/wiki/art/targets/<state>.png` and on
+`art/direction.md`): read `pixelriver-target-art` references/matching-the-look.md,
+fill the `## Look breakdown` from the gameplay lead (excerpt below; any bake-offs it calls for become the
+art trial's first tasks), apply any changes, add
+`verified: { by: "human:project-owner", at: "<now, ISO 8601 with offset>" }` to the pages they
+approved, save, run `pixelriver project set stage=building`, and start building.
+
+## 3. A concrete art direction (excerpt of `art/direction.md`)
+
+```markdown
+## Palette
+
+### Key
+
+Cool mid-dark key: the frame below 50% luminance but the frog and letters; teal-green dominant, saturation high only
+on the frog; ambient hue #0E2A2F, key light a cool moon from the top-left.
+
+### Ramp families
+
+| Family | Ramp | Purpose | Anchors (dark to light) | Steps | Used on | Value range | Never |
+|---|---|---|---|---|---|---|---|
+| environment | water | deepest background | #0E2A2F | 1 | the pond | darkest | lighter than the pads |
+| environment | pads | safe ground | #1F5C4A, #3E8E6B | 2 | lily pads, rim | low-mid | warm |
+| characters | frog | the hero | #FF8A1F | 1 | the frog | brightest | shared with anything else |
+| pickups | letters | what to collect | #F6E7B0 | 1 | letters, pickups | bright | on the water as decoration |
+| UI | ui | text and panels | #10171A, #E8F1F2 | 2 | panels at 80% opacity, text | panels dark, text light | over the frog |
+
+### Ramp steps
+
+None: the anchors above are every colour (flat colours, no grown ramps).
+
+### Hierarchy rules
+
+Value: water < pads < letters < frog. Saturation and warmth: the frog and letters only; everything else cool.
+
+### Reserved signals
+
+- #7FE3FF lightning: lightning and danger telegraphs only.
+
+## Resolution and on-screen sizes
+
+1280x720 logical, scaled to fit with letterbox. Frog 48 px; pads 64-96 px; letters 24 px; HUD
+text 20 px (labels) and 32 px (counters), 24 px safe margin.
+
+## Avoid
+
+- Pure black (#000000) anywhere
+- Gradients on the frog (flat fill + 2 px dark outline only)
+- Default system font; text baked into images
+- Rain particles denser than 1 per 40x40 px (they bury the pads)
+
+## Look breakdown
+
+### frog-sprite
+- Look: flat #FF8A1F fill inside a 2 px dark outline, no gradient, squash on landing; the
+  warmest thing on screen.
+- Methods: code-drawn: flat fill, outline and squash exact, every frame the same frog, credible;
+  OpenAI asset: adds shading and soft edges the target lacks, frames drift, out.
+- Decision: code-drawn, the clear fit (no bake-off; `sourcing.default=decide`).
+- Winner: agent.code-2d (agent:decide, the clear fit above).
+- Still differs: pending (art trial).
+```
+
+## 4. A plan excerpt (`plan.md`)
+
+```markdown
+### M1: A route is playable start to finish (by 1:00)
+- [ ] Hop / charge-leap with the feel values in /design/controls.md — accept: tap moves one pad in 180 ms with squash on landing; holding 400 ms leaps two pads
+- [ ] Sinking pads and falling in — accept: a pad sinks 1.5 s after landing, flashing from 1.0 s; falling in costs a life and respawns on the last safe pad
+- [ ] Deliveries and route end — accept: landing on a lit mailbox pad delivers (counter decrements with a pop); route clears at 0 letters left
+
+### M2: Art trial (look unproven)
+- [ ] Frog (idle, hop, leap, splash), one pad family and the HUD drawn in code as the /art/direction.md Look breakdown decided — accept: a capture of each frog state and a gameplay screenshot match target frame 1 on palette, silhouette, contrast and UI legibility (flat fill, 2 px outline); what still differs is on the frog's Look breakdown entry
+
+### M3: Three routes and the heron finale (by 2:30)
+- [ ] Gusts (route 3) push the leap downwind — accept: a route-3 screenshot shows a gust bending a hop; the clumsy bot meets one by 2:30 of play
+- [ ] Stamp medals per route by time left — accept: the route-clear screen shows the medal earned (1-3 stamps) and "2 s faster for gold"
+```
+
+Under a budget each milestone heading carries its target time from `pixelriver budget` (M1 by 25% of the
+budget, content by 62.5%, the critic pass by 87.5%). Every task's text names only what its accept
+checks ("Sinking pads and falling in", not "Sinking pads with ripples and a sound" when the accept
+checks neither). The template's `## Finishing` section follows the last milestone unchanged; no
+milestone repeats its critic, review, audit or final-note tasks.
+
+## 5. Content roster, goals and gameplay checklist (excerpt of `design/progression.md`)
+
+```markdown
+## Content roster
+
+| Kind | Count | Members and how each changes play |
+|---|---|---|
+| Hazards | 3 | sinking pad: keep hopping · lightning (ground ring 0.6 s ahead): change route · gust: aim the leap upwind |
+| Pickups | 1 | leaf umbrella: one free fall, take a risky leap |
+| Routes | 3 + finale | Reed Shallows (sinking pads only) · Spark Flats (adds lightning) · Gale Docks (adds gusts) · Storm Roofs finale (all three, the heron) |
+| Elites | 1 | heron: dives at your pad after a 0.8 s shadow, keep moving |
+| Medals | 4 | 1-3 stamps per route by time left, the replay goal |
+
+## Goals
+
+Minute 1: first delivery and first stamp medal. About every minute: a route clear with a banner and
+a new hazard. 4:00: the heron finale. About 5:00: the final mailbox and the victory screen. Medals
+persist; the route select shows them.
+
+## Gameplay checklist
+
+- [ ] Each hazard asks for a different move (keep hopping, reroute, aim upwind)
+- [ ] A new hazard or the heron about every minute; all 3 hazards met by 3:00 (bot median)
+- [ ] A medal or route banner at least every 90 s; the first medal by 1:00
+- [ ] Each route opens with 10 s of calm pads
+- [ ] Lightning rings show 0.6 s before the strike; the heron's shadow 0.8 s before the dive
+- [ ] Storm timer and letters left read at 18 px in a 360x640 portrait viewport
+- n/a: multiplayer fairness (single player).
+```
+
+Ticked during the build with `pixelriver wiki tick design/progression.md "Lightning rings" --evidence scenario:storm-telegraph/ring`,
+which writes `- [x] Lightning rings show 0.6 s before the strike; the heron's shadow 0.8 s before the dive — evidence: scenario:storm-telegraph/ring (as of <sha>)`.
+
+## 6. Handling common answers
+
+| They say | You do |
+|---|---|
+| "idk, you decide" | Decide, state it in one line, record as an agent assumption; for how much game that is the content set at the budget's tier |
+| "You decide" about the time | `pixelriver budget suggest --genre <closest> --shape <shape>` (a style's genre from `pixelriver styles show`, such as Shooter, is read as its closest); set it with `budget.by=agent` and say it in one line |
+| "A polished demo" / "fully polished", no hours named | `pixelriver budget suggest --genre <closest> --shape demo --polish` (5 h, 4 critic rounds); offer it as the default. The Game Targets aim: `pixelriver targets aim --min 10 --importance 1 --why "<their words>"` |
+| "No time limit" / "take as long as it needs" | No budget (the open-ended rules); write "No time budget" under Target playtime on `design/scope.md` |
+| "Make it quick" / "an hour" | Their number is the budget (`budget.by=user`); the playtime follows from `pixelriver budget suggest --hours <h>` |
+| "Keep it small" / "just a prototype" | A hard cap: build what they asked, and write `minimal-by-request: <their words>` on `design/progression.md`; a prototype's aim: `pixelriver targets aim --min 7 --importance 3 --why "<their words>"` |
+| "Just one battle" / "only three levels" (words that limit how much content) | Quote them under `design/scope.md` `## Capped by the brief`, one line per dimension they cap (`- completeness: "One full battle you can win or lose"`: contentVariety, progressionGoals or completeness only), word for word from `pixelriver/sources/brief.md`; "None." when their words cap nothing. Lint `brief-cap-invalid` names a line that does not hold |
+| "Show me everything first" / "I want to OK each part" | `pixelriver project set control=close`: ask before each look round after the first, and they OK each finding (`pixelriver-target-art` references/game-targets.md §1) |
+| "Just build it, don't ask me" (after the interview) | `pixelriver project set handsOff=true` (control hands-off): findings are accepted and listed, diminishing returns are your call, reported in one line |
+| "No power-ups" (any explicit limit) | A hard cap: none. `## Out`: `- Power-ups — design reason: the user asked for none[^interview]` |
+| "like Celeste but cozy" | Ask what to take from it (the climb? the dash? the pixel art?) and what to leave. Each departure from the original (camera, scroll direction, where targets sit, a scoring or fail rule) is its own question with the original as the default; write `Keep: <camera, layout, rules kept>` under References and inspirations on `design/concept.md` |
+| "Like Paperboy, but houses on both sides" | Their own departure: record it with a `[^interview]` footnote. Never propose one inside a default ("houses on both sides, OK?"): ask "Keep Paperboy's one-sided street? Or I'll keep it." |
+| A huge vision (open world, 40 hours) | Respect it, then narrow: "Let's make the first 10 minutes amazing: the harbor district with the core loop. Sound right?" |
+| A 3D game, or a target frame that looks 3D | The read-back names each family's method class in plain words (reference only, drawn in code, imported model, rigged and animated model, textured production model, or other words): "the hero and the wolves: rigged and animated models from Meshy, one hero accepted in the game before the rest; trees and rocks: drawn in code; the frames: reference only". Say that a target image does not decide the method; ask only when two classes are credible and their cost differs, else state yours as the default |
+| "Just 2D" / "pixel art" / "show me some styles" | The style round before the target frames ([style-round.md](style-round.md)): `pixelriver styles browse --max <2-4> --note "<the game>"`, its link line, then one frame per pick, side by side in the look review |
+| "No images" / "skip the look" | Fine. Write a concrete written art direction, record "No target frame: declined" |
+| "Make it for my phone" | Touch is already in every web game, with keyboard and mouse and gamepad; the only open point is the orientation, chosen from the camera (ask only when the camera leaves it open) |
+| "No gamepad" / "touch only" | Their own words drop it: record it with a `[^interview]` footnote on `design/controls.md` and `design/scope.md`. Never drop an input yourself, for time or budget |
+| "Use Godot / Unity" | Honor it; note that `pixelriver playtest` is web-only and verification uses the engine's own run |
+| "Use workflows" / "ultracode" / typed `/pixelriver:pixelriver …` | Their opt-in: record it with their words ([starter.md](starter.md)) |
+| Answers only some questions | Use defaults for the rest and say so in one line |
+
+**Shapes of work:** *demo* (clear hook, playable, agree what to simplify), *vertical slice* (one
+representative piece at final gameplay AND presentation quality), *full game* (bounded content,
+beginning and end, honest definition of finished), *staged* (the next playable result plus the
+user's review points), *exploration* (an answerable creative question, small experiments).
+
+## 7. Naming the game and its cast
+
+A title the user gave is theirs: keep it as said. This section is for a title you coin ("you
+decide", a one-shot request, a working title that became the real one) and for the names of
+characters, bosses and places.
+
+1. **Coin two or three candidates from the game itself**: the pitch's own nouns and verbs (they become
+   the word sheet on `design/concept.md` `## Tone`), one to three words, sayable and spellable after hearing it once.
+   For the frog pitch: "Pond Post", "Storm Round", "Dead Letter Pond".
+2. **Drop the stock stems.** Titles drift to the same few words whatever the game is: Neon, Void,
+   Echo, Nova, Ember, Shard, Rift, Drift, Aether, Chrono, Astral, Shadow, Eternal, Legends,
+   Chronicles, Saga, Odyssey, Quest, "Rise of", "Tales of", and the endings -fall, -bound, -born
+   and -forge. Stock names for people do the same: Kai, Luna, Aria, Nova, Finn, Zara, Elara, Lyra,
+   Orion, Kael. A candidate built on one is dropped, unless the word is literal here (a game about
+   neon signs).
+3. **Check the title is free**, where a web search tool is listed: search each candidate in quotes
+   with the word "game", then with "itch.io" and with "Steam". A shipped game of that exact name on
+   the first page of results drops the candidate. Take the first that survives. With no search
+   tool, take the first candidate and say the check was not run.
+4. **Say it in one line of the read-back**: "Title: Pond Post (my pick; no game of that name turned
+   up in a search). Or tell me yours." A title the user answers with is theirs and replaces yours.
+5. **Record it after the read-back reply**, with the pages (SKILL.md "Write it down" step 3), for the
+   title that stood. One you coined gets its decision page: the candidates, each query, what it
+   returned, the pick, or "searched: no search tool".
+
+   ```bash
+   pixelriver wiki new decisions/title.md --type Decision --title "Title: Pond Post" --description "Coined from the pitch's words; no shipped game of that name in three searches."
+   pixelriver project set title="Pond Post"
+   ```
+6. **The cast.** Characters, bosses and places are named by a rule from the world ("herons are
+   named after weather: Squall, Mizzle"), written on their entity pages, and checked against the
+   stock names only; they are not searched.
+
+The tagline and every other line a player reads: `pixelriver-polish` references/words.md.
+
+## 8. Provenance on the pages you write
+
+Pages holding the user's answers get the interview as a source:
+`sources: [{ id: interview, resource: "pixelriver-interview <YYYY-MM-DD>", title: "Interview with the project owner", author: "human:project-owner" }]`,
+with a `[^interview]` footnote on each claim the user confirmed; your own choices are
+assumptions (no footnote). Pages you write get `generated: { by: "<host>/<model>", at: "<ISO 8601 with offset>" }`
+(`claude-code/<model>`, `codex/<model>`, …).
+
+`design/scope.md` `## Capped by the brief` is answered on every new game: the dimensions the user's own
+words cap, each with those words quoted (§6), or "None.". Its TODO(pixelriver) line left in is an unfilled page.
+
+Idea adapted from tasteskill (MIT) by Leonxlnx.

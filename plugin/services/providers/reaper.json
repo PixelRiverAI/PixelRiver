@@ -1,0 +1,50 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "reaper",
+  "name": "REAPER",
+  "homepage": "https://www.reaper.fm",
+  "auth": { "kind": "none" },
+  "docs": {
+    "changelog": "https://www.reaper.fm/whatsnew.txt",
+    "reascript": "https://www.reaper.fm/sdk/reascript/reascript.php"
+  },
+  "capabilities": [
+    {
+      "id": "reaper.cli",
+      "kind": "local-app",
+      "provides": ["music", "sfx", "audio-edit", "audio-render"],
+      "traits": ["music-heavy"],
+      "surface": "cli",
+      "docs": "https://www.reaper.fm/whatsnew.txt",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "The $60 discounted license is for personal use or a business with under $20,000 a year in gross revenue; above that the $225 commercial license is needed. Check the terms before you ship",
+            "source": "https://www.reaper.fm/purchase.php"
+          }
+        },
+        "source": "https://www.reaper.fm/purchase.php"
+      },
+      "cost": {
+        "tier": "paid",
+        "note": "$60 discounted or $225 commercial license; 60-day evaluation",
+        "source": "https://www.reaper.fm/purchase.php",
+        "checked": "2026-10-13"
+      },
+      "notes": "Render with the project's saved render settings: reaper -nosplash -renderproject <file.rpp>. Scripts: reaper <project.rpp> <script.lua>; reaper -nonewinst <script.lua> sends it to a running instance; -batchconvert <list.txt>; -cfgfile. ReaScript: Lua and EEL2 built in, Python optional; Scripts/__startup.lua runs at launch. It runs a GUI process (window hidden).",
+      "status": "active"
+    }
+  ],
+  "detect": { "bins": ["reaper"] },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://www.reaper.fm/whatsnew.txt",
+    "https://www.reaper.fm/sdk/reascript/reascript.php",
+    "https://www.reaper.fm/purchase.php",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/c/Cockos/REAPER"
+  ],
+  "notes": "winget Cockos.REAPER. Portable installs are common and the default install folders are not confirmed, so this card looks on PATH only: ask the user where reaper is."
+}

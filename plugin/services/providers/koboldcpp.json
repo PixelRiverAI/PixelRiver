@@ -1,0 +1,84 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "koboldcpp",
+  "name": "KoboldCpp (local)",
+  "homepage": "https://github.com/LostRuins/koboldcpp",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:5001", "localhost:5001"],
+    "pathAllow": [
+      "GET /api/extra/version",
+      "POST /v1/completions",
+      "POST /v1/chat/completions",
+      "POST /v1/embeddings",
+      "POST /v1/audio/transcriptions",
+      "POST /v1/audio/speech"
+    ]
+  },
+  "docs": {
+    "readme": "https://github.com/LostRuins/koboldcpp",
+    "wiki": "https://github.com/LostRuins/koboldcpp/wiki",
+    "api": "https://lite.koboldai.net/koboldcpp_api"
+  },
+  "capabilities": [
+    {
+      "id": "koboldcpp.text",
+      "kind": "text",
+      "provides": ["text", "dialogue", "embeddings", "transcription"],
+      "traits": ["any", "narrative"],
+      "surface": "local-server",
+      "docs": "https://github.com/LostRuins/koboldcpp",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "One-file binary. OpenAI-compatible POST /v1/completions, /v1/chat/completions, /v1/embeddings, /v1/audio/transcriptions. Live API docs at http://127.0.0.1:5001/api. Extra web UIs: /sdui (images), /musicui (music, AceStep 1.5), /lcpp. Its A1111- and ComfyUI-compatible image endpoints are not allowed through PixelRiver (their paths are not verified).",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://github.com/LostRuins/koboldcpp", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "koboldcpp.voice-tts",
+      "kind": "voice-tts",
+      "provides": ["voice", "narration"],
+      "traits": ["voice", "narrative"],
+      "surface": "local-server",
+      "docs": "https://github.com/LostRuins/koboldcpp",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the voice model you load: every model has its own license (Kokoro-82M, for one, is Apache-2.0). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "OpenAI-compatible speech (POST /v1/audio/speech) and XTTS, per the README.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://github.com/LostRuins/koboldcpp", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["koboldcpp", "koboldcpp-nocuda", "koboldcpp-oldpc", "koboldcpp-linux-x64", "koboldcpp-mac-arm64"],
+    "probe": { "url": "http://127.0.0.1:5001/api/extra/version", "expect": { "json": { "result": "KoboldCpp" } } }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/LostRuins/koboldcpp",
+    "https://github.com/LostRuins/koboldcpp/wiki",
+    "https://lite.koboldai.net/koboldcpp_api",
+    "https://huggingface.co/ggml-org/OpenJev-GGUF",
+    "https://github.com/remsky/Kokoro-FastAPI",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Port 5001; the probe recognizes it by result \"KoboldCpp\" in GET /api/extra/version. --password sets a key for generation, which this keyless card does not send. There is no installer: the binaries are koboldcpp.exe (also -nocuda, -oldpc), koboldcpp-linux-x64 and koboldcpp-mac-arm64, often outside PATH."
+}

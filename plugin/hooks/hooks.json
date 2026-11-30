@@ -1,0 +1,72 @@
+{
+  "description": "Every PixelRiver hook (Claude Code and Codex) runs one dispatcher, `pixelriver hook <Event>`, which records the run in .pixelriver/hooks/, adds short factual context (the services ready at session start, the budget clock) and, before a shell command, refuses a foreground sleep loop, a delete that goes through a link to outside the folder and a build command from a session the build lease moved away from. It prints nothing outside a PixelRiver project, makes no network calls and exits 0 on any error. Like every pixelriver command, it also writes the launcher in ~/.pixelriver/bin, only when it is missing, damaged or out of date.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|fork",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook SessionStart", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook SessionStart --host codex", "timeout": 10 }]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook SessionStart --source compact", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook SessionStart --source compact --host codex", "timeout": 10 }]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|AskUserQuestion|request_user_input",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PreToolUse", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PreToolUse --host codex", "timeout": 15 }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|Bash|PowerShell|apply_patch|AskUserQuestion|request_user_input|Agent|Task|spawn_agent|SendMessage",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PostToolUse", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PostToolUse --host codex", "timeout": 15 }]
+      },
+      {
+        "matcher": "^(?:NotebookEdit|WebFetch|WebSearch|mcp__.*)$",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PostToolUse", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PostToolUse --host codex", "timeout": 15 }]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook UserPromptSubmit", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook UserPromptSubmit --host codex", "timeout": 15 }]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook SubagentStart", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook SubagentStart --host codex", "timeout": 15 }]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook SubagentStop", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook SubagentStop --host codex", "timeout": 15 }]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook Stop", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook Stop --host codex", "timeout": 15 }]
+      }
+    ],
+    "TaskCompleted": [
+      {
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook TaskCompleted", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook TaskCompleted --host codex", "timeout": 15 }]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|elicitation_response|elicitation_complete",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook Notification", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook Notification --host codex", "timeout": 15 }]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Edit|Write|MultiEdit|Bash|PowerShell|apply_patch|AskUserQuestion|request_user_input|Agent|Task|spawn_agent|SendMessage",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PostToolUseFailure", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PostToolUseFailure --host codex", "timeout": 15 }]
+      },
+      {
+        "matcher": "^(?:NotebookEdit|WebFetch|WebSearch|mcp__.*)$",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PostToolUseFailure", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PostToolUseFailure --host codex", "timeout": 15 }]
+      }
+    ]
+  }
+}

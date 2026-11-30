@@ -1,0 +1,24 @@
+{
+  "name": "volume-slider",
+  "proves": "Template example (keep it while Settings has volume sliders): the pad changes a focused volume slider: on Settings, d-pad down moves the focus from Back to Master volume, then d-pad left and right each step the slider instead of moving the focus: master volume (game.settings, the saved settings the game's definePlaytest state exposes; 0.8 by default in core/save.ts) drops a step on left and is back at 0.8 on right, and each step plays the slider's preview blip (sfxPlayed). Keep the values in step with core/save.ts",
+  "seed": 1,
+  "steps": [
+    { "click": "[data-screen=\"title\"] [data-action=\"settings\"]", "frames": 2 },
+    { "wait": 100 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "settings" }, { "path": "game.settings.master", "op": "==", "value": 0.8, "tolerance": 0.001 }] } },
+    { "pad": { "press": ["down"] } },
+    { "pad": { "press": ["left"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "settings" }, { "path": "game.settings.master", "op": "<", "value": 0.8 }, { "path": "game.sfxPlayed.blip", "op": ">=", "value": 1 }] } },
+    { "wait": 150 },
+    { "pad": { "press": ["right"] } },
+    { "storage": true },
+    { "pad": "disconnect" }
+  ],
+  "expect": {
+    "state": [
+      { "path": "game.scene", "op": "==", "value": "settings" },
+      { "path": "game.settings.master", "op": "==", "value": 0.8, "tolerance": 0.001 },
+      { "path": "game.sfxPlayed.blip", "op": ">=", "value": 2 }
+    ]
+  }
+}

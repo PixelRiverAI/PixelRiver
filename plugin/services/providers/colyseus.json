@@ -1,0 +1,41 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "colyseus",
+  "name": "Colyseus",
+  "homepage": "https://colyseus.io",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cloud": "https://docs.colyseus.io/deployment/cloud",
+    "migration": "https://docs.colyseus.io/migrating/0.17",
+    "llmsTxt": "https://docs.colyseus.io/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "colyseus.multiplayer",
+      "kind": "multiplayer",
+      "provides": ["multiplayer", "rooms", "realtime"],
+      "traits": ["multiplayer"],
+      "surface": "library",
+      "docs": "https://docs.colyseus.io/llms.txt",
+      "runtime": "server",
+      "cost": {
+        "tier": "free",
+        "note": "self-hosting is free; Colyseus Cloud from $15 a month (no free Cloud tier)",
+        "source": "https://www.colyseus.io/pricing",
+        "checked": "2026-10-13"
+      },
+      "notes": "Node/TypeScript authoritative rooms with delta-synced @colyseus/schema; npm colyseus (server) and @colyseus/sdk (client, which replaces colyseus.js from 0.17). The client needs only the server URL. Cloud deploy: npx @colyseus/cloud deploy (.colyseus-cloud.json is a secret). Pair it with a database for leaderboards. No official MCP.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://docs.colyseus.io/deployment/cloud",
+    "https://docs.colyseus.io/migrating/0.17",
+    "https://github.com/colyseus/colyseus",
+    "https://www.colyseus.io/pricing",
+    "https://docs.colyseus.io/llms.txt"
+  ],
+  "notes": "MIT. Best real-time fit for Phaser and three.js web games."
+}

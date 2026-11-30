@@ -1,0 +1,40 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "openrouter",
+  "name": "OpenRouter",
+  "homepage": "https://openrouter.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "OPENROUTER_API_KEY", "label": "API key" }],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["openrouter.ai"],
+    "pathAllow": ["/api/v1/**"],
+    "check": { "method": "GET", "url": "https://openrouter.ai/api/v1/key", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "quickstart": "https://openrouter.ai/docs/quickstart",
+    "limits": "https://openrouter.ai/docs/api-reference/limits"
+  },
+  "capabilities": [
+    {
+      "id": "openrouter.text",
+      "kind": "text",
+      "provides": ["text", "dialogue"],
+      "traits": ["any", "narrative"],
+      "surface": "http",
+      "docs": "https://openrouter.ai/docs/quickstart",
+      "runtime": "build-or-server",
+      "notes": "One key reaches many models: chat completions at https://openrouter.ai/api/v1/chat/completions. GET /api/v1/key shows limit_remaining and usage for the key (/api/v1/credits needs a management key). Output terms depend on each model and are not on this card.",
+      "cost": { "tier": "free-tier", "note": "free model variants (ids ending in :free): 20 requests a minute and 50 a day (1,000 a day after buying 10 credits); other models use prepaid credits", "source": "https://openrouter.ai/docs/api-reference/limits", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://openrouter.ai/docs/quickstart",
+    "https://openrouter.ai/docs/api-reference/limits",
+    "https://openrouter.ai/docs/api-reference/get-credits"
+  ],
+  "notes": "Server-only key: never in a game bundle. Never hardcode model names: read the current model list from the docs. Through PixelRiver the card allows only the API (/api/v1/...), not the rest of the site."
+}

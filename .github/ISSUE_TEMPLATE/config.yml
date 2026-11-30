@@ -1,0 +1,7 @@
+# The issue chooser: a bug report or a feature request from the templates, never a blank issue, and security problems
+# through the private form.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem (private)
+    url: https://github.com/PixelRiverAI/PixelRiver/security/advisories/new
+    about: Not in a public issue. This opens the private form on the Security tab; SECURITY.md says what to include.

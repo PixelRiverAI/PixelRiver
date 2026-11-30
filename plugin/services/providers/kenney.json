@@ -1,0 +1,42 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "kenney",
+  "name": "Kenney",
+  "homepage": "https://kenney.nl",
+  "auth": { "kind": "none" },
+  "docs": {
+    "support": "https://kenney.nl/support",
+    "audio": "https://kenney.nl/assets/category:Audio",
+    "uiPack": "https://kenney.nl/assets/ui-pack",
+    "fonts": "https://kenney.nl/assets/kenney-fonts"
+  },
+  "capabilities": [
+    {
+      "id": "kenney.assets",
+      "kind": "asset-library",
+      "provides": ["sprite", "ui", "tileset", "pixel-art", "3d-model", "lowpoly", "sfx", "font"],
+      "traits": ["any", "2d", "pixel-art", "3d", "3d-lowpoly", "ui-heavy"],
+      "surface": "download",
+      "docs": "https://kenney.nl/support",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "CC0; do not use the Kenney logo", "source": "https://kenney.nl/support" } },
+        "source": "https://kenney.nl/support",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://kenney.nl/support", "checked": "2026-10-13" },
+      "notes": "2D, 3D, UI, font and audio packs as ZIPs, linked from each asset page on kenney.nl. No API and no llms.txt. Vendor the files into the build. The best default for a consistent prototype style; the audio packs are the safest free SFX.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://kenney.nl/support",
+    "https://kenney.nl/assets/category:Audio",
+    "https://kenney.nl/assets/rpg-audio",
+    "https://kenney.nl/assets/kenney-fonts",
+    "https://kenney.nl/assets/ui-pack"
+  ],
+  "notes": "Official Godot starter kits are MIT."
+}

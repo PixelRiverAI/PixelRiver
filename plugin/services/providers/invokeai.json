@@ -1,0 +1,61 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "invokeai",
+  "name": "InvokeAI Community Edition (local)",
+  "homepage": "https://invoke.ai",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:9090", "localhost:9090"],
+    "pathAllow": [
+      "GET /api/v1/app/version",
+      "POST /api/v1/queue/*/enqueue_batch",
+      "GET /api/v1/queue/*/status",
+      "GET /api/v1/queue/*/b/*/status",
+      "GET /api/v1/queue/*/i/*",
+      "GET /api/v1/images/**"
+    ]
+  },
+  "docs": {
+    "site": "https://invoke.ai/",
+    "appInfo": "https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/invokeai/app/api/routers/app_info.py",
+    "queue": "https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/invokeai/app/api/routers/session_queue.py"
+  },
+  "capabilities": [
+    {
+      "id": "invokeai.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "texture", "portrait", "item", "concept-art"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "local-server",
+      "docs": "https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/invokeai/app/api/routers/session_queue.py",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the checkpoint you load: every model has its own license (Stability AI's community license, for one, is free only under $1M annual revenue). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "Native REST (OpenAPI at http://127.0.0.1:9090/docs): POST /api/v1/queue/<queue_id>/enqueue_batch queues a graph; poll GET /api/v1/queue/<queue_id>/b/<batch_id>/status; read images under GET /api/v1/images/. Warning: a graph runs whatever nodes are installed, and community nodes can run any code and fetch URLs; send only graphs you have read. Model install, deletion and queue clearing are refused through PixelRiver.",
+      "cost": { "tier": "free", "note": "the Apache-2.0 Community Edition runs on your machine at no charge (the hosted service shut down)", "source": "https://invoke.ai/", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "probe": { "url": "http://127.0.0.1:9090/api/v1/app/version", "expect": { "json": { "version": true } } } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://invoke.ai/",
+    "https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/invokeai/app/services/config/config_default.py",
+    "https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/invokeai/app/api/routers/app_info.py",
+    "https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/invokeai/app/api/routers/session_queue.py",
+    "https://github.com/invoke-ai/InvokeAI/blob/main/invokeai/app/api/routers/images.py",
+    "https://github.com/invoke-ai/InvokeAI/blob/main/invokeai/app/api_app.py",
+    "https://stability.ai/news/license-update",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "invokeai.yaml defaults: host 127.0.0.1, port 9090 (shared with Prometheus; the probe reads the version JSON of GET /api/v1/app/version). The hosted Invoke service shut down; the Apache-2.0 Community Edition is community-maintained. Newer builds can have user accounts, whose sign-in this keyless card does not handle."
+}

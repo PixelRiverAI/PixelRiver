@@ -1,0 +1,42 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "posthog",
+  "name": "PostHog",
+  "homepage": "https://posthog.com",
+  "auth": { "kind": "oauth-mcp" },
+  "docs": {
+    "mcp": "https://posthog.com/docs/model-context-protocol",
+    "keys": "https://posthog.com/docs/api/personal-api-keys",
+    "openapi": "https://us.posthog.com/api/schema/",
+    "llmsTxt": "https://posthog.com/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "posthog.analytics",
+      "kind": "analytics",
+      "provides": ["analytics", "funnels", "session-replay", "feature-flags", "experiments", "error-tracking"],
+      "traits": ["any"],
+      "surface": "mcp-remote",
+      "docs": "https://posthog.com/docs/model-context-protocol",
+      "runtime": "build-or-server",
+      "cost": {
+        "tier": "free-tier",
+        "note": "free each month: 1M events, 5k recordings, 100k exceptions",
+        "source": "https://posthog.com/pricing",
+        "checked": "2026-10-13"
+      },
+      "notes": "The hosted MCP (https://mcp.posthog.com/mcp, OAuth) reads data back: level funnels, retention, A/B flags for balance; npx @posthog/wizard mcp add also sets it up for Claude Code and Codex (the old PostHog/mcp repo is archived). In the game: posthog-js with the phc_ project token (safe to ship); phx_ personal keys stay secret. EU hosting is available. Error tracking can replace Sentry.",
+      "status": "active"
+    }
+  ],
+  "mcp": { "url": "https://mcp.posthog.com/mcp", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://posthog.com/docs/model-context-protocol",
+    "https://posthog.com/docs/api/personal-api-keys",
+    "https://posthog.com/pricing",
+    "https://posthog.com/llms.txt"
+  ],
+  "notes": "Hosted MCP only through PixelRiver (no API hosts on this card)."
+}

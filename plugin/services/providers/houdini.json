@@ -1,0 +1,74 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "houdini",
+  "name": "SideFX Houdini",
+  "homepage": "https://www.sidefx.com",
+  "auth": { "kind": "none" },
+  "plans": [
+    { "id": "apprentice", "label": "Apprentice (free, non-commercial)" },
+    { "id": "indie", "label": "Indie" },
+    { "id": "core-fx", "label": "Core / FX" }
+  ],
+  "docs": {
+    "hython": "https://www.sidefx.com/docs/houdini/hom/commandline.html",
+    "pdg": "https://www.sidefx.com/docs/houdini/tops/cooking.html",
+    "husk": "https://www.sidefx.com/docs/houdini/ref/utils/husk.html",
+    "rpc": "https://www.sidefx.com/docs/houdini/hom/rpc.html"
+  },
+  "capabilities": [
+    {
+      "id": "houdini.cli",
+      "kind": "local-app",
+      "provides": ["procedural-asset", "3d-model", "terrain", "vfx", "texture", "lod", "rig", "animation", "render"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "cli",
+      "docs": "https://www.sidefx.com/docs/houdini/hom/commandline.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "apprentice": {
+            "commercial": false,
+            "summary": "Apprentice: free and non-commercial; FBX, Alembic and glTF are import-only (no game-asset export) and renders are watermarked",
+            "source": "https://www.sidefx.com/products/compare/"
+          },
+          "indie": {
+            "commercial": "conditional",
+            "summary": "Indie ($299 a year): for under $100K revenue",
+            "source": "https://sidefx.com/faq/question/indie-restrictions"
+          },
+          "core-fx": {
+            "commercial": true,
+            "summary": "Core and FX: commercial licenses",
+            "source": "https://www.sidefx.com/products/compare/"
+          }
+        },
+        "source": "https://www.sidefx.com/products/compare/",
+        "checked": "2026-10-13"
+      },
+      "notes": "hython <script.py> <args> imports hou automatically (takes a Batch license, falls back to FX). PDG: hython $HHP/pdgjob/topcook.py --hip <x.hip> --toppath /tasks/topnet1. USD render: husk <file.usd> -o out.$F4.exr -f 1 -n 10 --no-mplay. Live RPC: hrpyc.start_server() inside Houdini (port 18811, no auth). hou holds its license until the process exits (hou.releaseLicense() frees it); mixing license tiers downgrades the session; Houdini 22 uses Python 3.13. Start the detected program with pixelriver run --app houdini -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free-tier", "source": "https://www.sidefx.com/products/compare/", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["hython"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\Side Effects Software\\Houdini *\\bin\\hython.exe"],
+      "linux": ["/opt/hfs*/bin/hython"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://www.sidefx.com/docs/houdini/hom/commandline.html",
+    "https://www.sidefx.com/docs/houdini/tops/cooking.html",
+    "https://www.sidefx.com/docs/houdini/ref/utils/husk.html",
+    "https://www.sidefx.com/docs/houdini/hom/rpc.html",
+    "https://www.sidefx.com/products/compare/",
+    "https://sidefx.com/faq/question/indie-restrictions",
+    "https://www.sidefx.com/faq/question/silent-installuninstall/",
+    "https://www.sidefx.com/docs/houdini/ref/utils/installermigration.html",
+    "https://forums.thinkboxsoftware.com/t/houdini-22-0-python-3-13/34036"
+  ],
+  "notes": "Windows: Program Files\\Side Effects Software\\Houdini <major.minor.build>\\bin (the folder name gives the version; 22.x is current). macOS: /Applications/Houdini/Houdini<ver>/Frameworks/Houdini.framework/Versions/<ver>/Resources/bin/hython (two version folders: not looked up). Linux 22.0 symlinks need --symlink-hfs. Command-line access is on every tier."
+}

@@ -1,0 +1,59 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "jan",
+  "name": "Jan (local API server)",
+  "homepage": "https://www.jan.ai",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:1337", "localhost:1337"],
+    "denyParams": ["server_url"],
+    "pathAllow": [
+      "GET /v1/models",
+      "POST /v1/chat/completions",
+      "POST /v1/completions",
+      "POST /v1/embeddings",
+      "POST /v1/messages",
+      "POST /v1/messages/count_tokens"
+    ]
+  },
+  "docs": {
+    "apiServer": "https://www.jan.ai/docs/desktop/api-server",
+    "dataFolder": "https://www.jan.ai/docs/desktop/data-folder",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "jan.text",
+      "kind": "text",
+      "provides": ["text", "dialogue"],
+      "traits": ["any", "narrative"],
+      "surface": "local-server",
+      "docs": "https://www.jan.ai/docs/desktop/api-server",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "Start the server in Jan: Settings > Local API Server. OpenAI-style prefix /v1: POST /v1/chat/completions (documented), plus /v1/completions, /v1/embeddings, /v1/messages and GET /v1/models (in Jan's server source). Jan runs llama.cpp underneath. Images and audio may be base64 data URLs. The server also downloads http(s) URLs given there; through the PixelRiver gateway a URL to any host other than the card hosts is refused, so send base64. PixelRiver refuses server_url (a remote MCP server named in the request). Jan runs MCP tools only on /orchestrations, which PixelRiver does not allow.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://www.jan.ai", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "probe": { "url": "http://127.0.0.1:1337/v1/models", "expect": { "json": { "object": "list", "data": true } } } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://www.jan.ai/docs/desktop/api-server",
+    "https://www.jan.ai/docs/desktop/data-folder",
+    "https://github.com/janhq/jan/blob/main/src-tauri/src/core/server/proxy.rs",
+    "https://huggingface.co/ggml-org/OpenJev-GGUF",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Listens on 127.0.0.1:1337 with the /v1 prefix. An optional API key (bearer) can be set in Jan; this keyless card does not send one. CORS is on by default. The install path of the app is not documented, so detection relies on the probe."
+}

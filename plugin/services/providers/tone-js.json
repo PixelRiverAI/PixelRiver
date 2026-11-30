@@ -1,0 +1,30 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "tone-js",
+  "name": "Tone.js",
+  "homepage": "https://github.com/Tonejs/Tone.js",
+  "auth": { "kind": "none" },
+  "docs": { "repo": "https://github.com/Tonejs/Tone.js" },
+  "capabilities": [
+    {
+      "id": "tone-js.music",
+      "kind": "music-gen",
+      "provides": ["music", "adaptive-music"],
+      "traits": ["any", "music-heavy", "retro-audio"],
+      "surface": "library",
+      "docs": "https://github.com/Tonejs/Tone.js",
+      "runtime": "browser",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "MIT library", "source": "https://github.com/Tonejs/Tone.js" } },
+        "source": "https://github.com/Tonejs/Tone.js",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://github.com/Tonejs/Tone.js", "checked": "2026-10-13" },
+      "notes": "Procedural music framework, npm tone. Runs in the game at runtime with no key: zero-key music and adaptive layers. Avoid Strudel in closed-source games: it is AGPL-3.0.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": ["https://github.com/Tonejs/Tone.js", "https://strudel.cc/learn/faq/"]
+}

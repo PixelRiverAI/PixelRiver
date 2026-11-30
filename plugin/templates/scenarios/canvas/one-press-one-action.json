@@ -1,0 +1,29 @@
+{
+  "name": "one-press-one-action",
+  "proves": "Template example (keep it; point \"turn\" at the game's main-action event): one press does one action with focus on the page: Enter on the title only starts the run, Enter and Space on pause only resume, Space in play waits one turn",
+  "seed": 1,
+  "steps": [
+    "blur",
+    { "keys": { "down": ["Enter"], "frames": 2 } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }], "counters": { "run_start": 1 }, "countersAtMost": { "run_start": 1 } } },
+    { "keys": { "down": ["Escape"], "frames": 2 } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "pause" }] } },
+    "blur",
+    { "keys": { "down": ["Enter"], "frames": 2 } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }] } },
+    { "keys": { "down": ["Escape"], "frames": 2 } },
+    "blur",
+    { "keys": { "down": ["Space"], "frames": 10 } },
+    { "tick": 2 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }], "countersAtMost": { "turn": 0 } } },
+    { "keys": { "down": ["Space"], "frames": 10 } }
+  ],
+  "expect": {
+    "state": [
+      { "path": "game.scene", "op": "==", "value": "play" },
+      { "path": "game.paused", "op": "==", "value": false }
+    ],
+    "counters": { "run_start": 1, "turn": 1 },
+    "countersAtMost": { "run_start": 1, "turn": 1 }
+  }
+}

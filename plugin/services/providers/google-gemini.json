@@ -1,0 +1,142 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "google-gemini",
+  "name": "Google Gemini API",
+  "commonAccount": 3,
+  "homepage": "https://ai.google.dev/gemini-api/docs",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "GEMINI_API_KEY", "label": "Gemini API key" }],
+    "headers": { "x-goog-api-key": "{key}" },
+    "apiHosts": ["generativelanguage.googleapis.com"],
+    "check": { "method": "GET", "url": "https://generativelanguage.googleapis.com/v1beta/models", "valid": [200], "invalid": [400, 401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://ai.google.dev/gemini-api/docs/llms.txt",
+    "apiKey": "https://ai.google.dev/gemini-api/docs/api-key",
+    "pricing": "https://ai.google.dev/gemini-api/docs/pricing",
+    "terms": "https://ai.google.dev/gemini-api/terms",
+    "models": { "method": "GET", "path": "/v1beta/models" }
+  },
+  "capabilities": [
+    {
+      "id": "google-gemini.text",
+      "kind": "text",
+      "provides": ["text", "dialogue"],
+      "traits": ["any", "narrative"],
+      "surface": "http",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
+        "source": "https://ai.google.dev/gemini-api/terms",
+        "checked": "2026-10-13"
+      },
+      "notes": "A free tier exists for text. Never put the key in a game bundle. For client calls without your own backend, Firebase AI Logic keeps the key server-side (Google announced App Check as required from 2026-11-02); the Live API has ephemeral tokens for voice.",
+      "cost": { "tier": "free-tier", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "google-gemini.vision",
+      "kind": "vision",
+      "provides": ["vision-check", "describe"],
+      "traits": ["any"],
+      "surface": "http",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
+        "source": "https://ai.google.dev/gemini-api/terms",
+        "checked": "2026-10-13"
+      },
+      "notes": "Image understanding through generateContent. Read the current docs (llms.txt) for the request shape; this card ships no bake-off judge template.",
+      "cost": { "tier": "free-tier", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "google-gemini.audio-understanding",
+      "kind": "audio-understanding",
+      "provides": ["audio-check", "describe"],
+      "traits": ["any"],
+      "surface": "http",
+      "docs": "https://ai.google.dev/gemini-api/docs/audio",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
+        "source": "https://ai.google.dev/gemini-api/terms",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free-tier", "note": "gemini-3.8-flash: free tier (Google may use free-tier prompts to improve its products); paid $0.75 per 1M input tokens and $3.75 per 1M output tokens; audio counts 32 tokens per second; Google announced a rise to double these rates from 2027-01-01", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-17" },
+      "notes": "Audio understanding through the Interactions API (POST /v1beta/interactions; GA and recommended since June 2026, generateContent is legacy but still supported): input holds text items and audio items {type: audio, data: <base64>, mime_type} (WAV, MP3, OGG, FLAC, AAC, AIFF and more); a request is at most 20 MB in all (larger audio goes through the Files API). store: false keeps the interaction out of Google's stored logs (kept 55 days on paid, 1 day on free, by default). POST returns the output steps only: the answer is the text of the model_output step. The model comes from GET /v1beta/models (modelFrom: the highest-numbered gemini-<n>-flash, since models.list gives no dates). The request/response below are the bake-off judge template: the judge instructions, the target clip when there is one, then each candidate's clips after its label.",
+      "modelFrom": { "list": "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", "items": "models", "id": "name", "stripPrefix": "models/", "match": "^gemini-[0-9.]+-flash$" },
+      "accepts": ["audio/wav", "audio/mpeg", "audio/ogg"],
+      "maxRequestBytes": 20000000,
+      "request": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/interactions",
+        "body": {
+          "model": "{{model}}",
+          "store": false,
+          "input": [
+            { "type": "text", "text": "{{instructions}}" },
+            { "$each": "targets", "template": [{ "type": "text", "text": "Target clip (the sound to match):" }, { "type": "audio", "data": "{{data}}", "mime_type": "{{mimeType}}" }] },
+            { "$each": "candidates", "template": [{ "type": "text", "text": "Candidate {{label}}:" }, { "$each": "clips", "template": { "type": "audio", "data": "{{data}}", "mime_type": "{{mimeType}}" } }] }
+          ]
+        }
+      },
+      "response": { "textPath": "steps.[type=model_output].content.[type=text].text" },
+      "status": "active"
+    },
+    {
+      "id": "google-gemini.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "portrait", "character", "concept-art"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "http",
+      "docs": "https://ai.google.dev/gemini-api/docs/image-generation",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; every image carries a SynthID watermark; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
+        "source": "https://ai.google.dev/gemini-api/terms",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "no free API tier for image models; gemini-nano-banana-2.1 about $0.0336 per image at 1K; Pro $0.134 to $0.24", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-13" },
+      "notes": "Nano Banana models (gemini-nano-banana-2.1, gemini-3.1-flash-image, gemini-3.1-flash-lite-image, gemini-3-pro-image): up to 14 reference images, good character consistency. Transparent backgrounds are not documented, so plan a background-removal step for sprites. Imagen is shut down in the Gemini API. Resolve models with models.list.",
+      "status": "active"
+    },
+    {
+      "id": "google-gemini.music-gen",
+      "kind": "music-gen",
+      "provides": ["music"],
+      "traits": ["music-heavy"],
+      "surface": "http",
+      "docs": "https://ai.google.dev/gemini-api/docs/music-generation",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; SynthID watermark; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
+        "source": "https://ai.google.dev/gemini-api/terms",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "no free tier; $0.04 per clip, $0.08 per song", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-13" },
+      "notes": "Lyria: about 30 s clips (lyria-3-clip-preview) or full songs (lyria-3.5, lyria-3-pro-preview), 44.1 kHz, no loop control. Lyria RealTime (streaming adaptive music) is experimental and needs a server proxy.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-17",
+  "sources": [
+    "https://ai.google.dev/gemini-api/docs/interactions-overview",
+    "https://ai.google.dev/api/interactions-api",
+    "https://ai.google.dev/gemini-api/docs/audio",
+    "https://ai.google.dev/gemini-api/docs/image-generation",
+    "https://ai.google.dev/gemini-api/docs/imagen",
+    "https://ai.google.dev/gemini-api/docs/pricing",
+    "https://ai.google.dev/gemini-api/terms",
+    "https://ai.google.dev/gemini-api/docs/api-key",
+    "https://ai.google.dev/gemini-api/docs/music-generation",
+    "https://ai.google.dev/gemini-api/docs/realtime-music-generation",
+    "https://ai.google.dev/gemini-api/docs/ephemeral-tokens",
+    "https://ai.google.dev/api/models",
+    "https://ai.google.dev/gemini-api/docs/api-errors",
+    "https://firebase.google.com/docs/ai-logic"
+  ],
+  "notes": "SDKs read GEMINI_API_KEY or GOOGLE_API_KEY, and GOOGLE_API_KEY wins when both are set. Send the key in the x-goog-api-key header, never ?key= in a URL. Keys reported as leaked are blocked. Never hardcode model names: gemini-2.5-flash-image was scheduled to shut down on 2026-10-02."
+}

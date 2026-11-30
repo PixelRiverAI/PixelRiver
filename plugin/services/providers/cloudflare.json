@@ -1,0 +1,82 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "cloudflare",
+  "name": "Cloudflare (Workers static assets, wrangler)",
+  "commonAccount": true,
+  "homepage": "https://www.cloudflare.com",
+  "auth": { "kind": "cli-login" },
+  "docs": {
+    "llmsTxt": "https://developers.cloudflare.com/llms.txt",
+    "docsMcp": "https://docs.mcp.cloudflare.com/mcp",
+    "migrate": "https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/",
+    "wrangler": "https://developers.cloudflare.com/workers/wrangler/commands/general/",
+    "env": "https://developers.cloudflare.com/workers/wrangler/system-environment-variables/",
+    "mcp": "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+  },
+  "capabilities": [
+    {
+      "id": "cloudflare.deploy",
+      "kind": "deploy",
+      "provides": ["publish", "static-hosting", "html5", "game-server"],
+      "traits": ["any"],
+      "surface": "cli",
+      "docs": "https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/",
+      "runtime": "build",
+      "cost": {
+        "tier": "free-tier",
+        "note": "static asset requests free and unlimited; Free plan: 20,000 files per version, 25 MiB per file",
+        "source": "https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/",
+        "checked": "2026-10-13"
+      },
+      "notes": "npx wrangler deploy with [assets] directory = \"./dist\" and not_found_handling = \"single-page-application\" in the wrangler config; _headers and _redirects work (COOP/COEP headers for SharedArrayBuffer); add .assetsignore. Start new projects with Workers (Pages is legacy for new projects). Login: wrangler login (OAuth, --device), or CLOUDFLARE_API_TOKEN plus CLOUDFLARE_ACCOUNT_ID for CI; wrangler whoami --json shows the account. npx wrangler works without a global install. No commercial-use restriction was found (not explicitly confirmed).",
+      "status": "active"
+    },
+    {
+      "id": "cloudflare.rooms",
+      "kind": "multiplayer",
+      "provides": ["multiplayer", "rooms", "realtime", "leaderboard"],
+      "traits": ["multiplayer"],
+      "surface": "cli",
+      "docs": "https://developers.cloudflare.com/durable-objects/platform/pricing/",
+      "runtime": "server",
+      "cost": {
+        "tier": "free-tier",
+        "note": "Workers Free includes SQLite Durable Objects: 100k requests a day, 5 GB",
+        "source": "https://developers.cloudflare.com/durable-objects/platform/pricing/",
+        "checked": "2026-10-13"
+      },
+      "notes": "Durable Objects: single-instance stateful objects with WebSockets and SQLite, deployed with wrangler; the PartyServer library (npm partyserver, partysocket) builds rooms on them; the client gets only the Worker URL. Hosted PartyKit was scheduled to shut down on 2026-10-23 (deploys to stop on 2026-10-16): use PartyServer. The game's LLM proxy can live in the same account (Workers AI: see the cloudflare-workers-ai card).",
+      "status": "active"
+    },
+    {
+      "id": "cloudflare.mcp",
+      "kind": "deploy",
+      "provides": ["publish", "static-hosting", "game-server"],
+      "traits": ["any"],
+      "surface": "mcp-remote",
+      "docs": "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/",
+      "runtime": "build",
+      "notes": "The official Cloudflare MCP (Code Mode) at https://mcp.cloudflare.com/mcp: OAuth or a token; pixelriver services connect cloudflare registers it with OAuth. A public docs MCP is at https://docs.mcp.cloudflare.com/mcp.",
+      "cost": { "tier": "free-tier", "source": "https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "bins": ["wrangler"] },
+  "mcp": { "url": "https://mcp.cloudflare.com/mcp", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://developers.cloudflare.com/pages/",
+    "https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/",
+    "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/",
+    "https://developers.cloudflare.com/workers/wrangler/system-environment-variables/",
+    "https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/",
+    "https://developers.cloudflare.com/workers/platform/limits/",
+    "https://developers.cloudflare.com/workers/wrangler/commands/general/",
+    "https://developers.cloudflare.com/durable-objects/platform/pricing/",
+    "https://github.com/cloudflare/partykit",
+    "https://docs.partykit.io/",
+    "https://developers.cloudflare.com/llms.txt"
+  ],
+  "notes": "Deploy and rooms run through wrangler or the MCP, not through pixelriver http: this card has no API hosts. The cloudflare-workers-ai card holds a Workers-AI-only API token for pixelriver http; do not widen that token for deploys."
+}

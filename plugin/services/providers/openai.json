@@ -1,0 +1,321 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "openai",
+  "name": "OpenAI",
+  "commonAccount": 1,
+  "homepage": "https://platform.openai.com",
+  "auth": {
+    "kind": "api-key",
+    "fields": [
+      { "name": "key", "env": "OPENAI_API_KEY", "label": "API key" }
+    ],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["api.openai.com"],
+    "check": { "method": "GET", "url": "https://api.openai.com/v1/models", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://developers.openai.com/llms.txt",
+    "docsMcp": "https://developers.openai.com/mcp",
+    "openapi": "https://github.com/openai/openai-openapi",
+    "deprecations": "https://developers.openai.com/api/docs/deprecations",
+    "pricing": "https://developers.openai.com/api/docs/pricing",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "openai.text",
+      "kind": "text",
+      "provides": ["text", "dialogue"],
+      "traits": ["any", "narrative"],
+      "surface": "http",
+      "endpoints": ["POST /v1/responses", "POST /v1/chat/completions"],
+      "docs": "https://developers.openai.com/api/reference/overview",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "billed per token; gpt-5.4: input $2.50 per 1M tokens; output $15 per 1M tokens (under 272K context); gpt-5.4-mini: input $0.75 per 1M tokens; output $4.50 per 1M tokens; gpt-5.4-nano: input $0.20 per 1M tokens; output $1.25 per 1M tokens (other models: see the pricing page)", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
+      "notes": "The key is server-only: in-game text goes through the game's own server proxy, never a key in the bundle. List models with GET /v1/models; never use a model name from memory.",
+      "status": "active"
+    },
+    {
+      "id": "openai.decisions",
+      "kind": "decision",
+      "provides": ["classify", "choose", "score", "vision-check"],
+      "traits": ["any"],
+      "surface": "http",
+      "endpoints": ["POST /v1/decisions"],
+      "docs": "https://developers.openai.com/api/docs/guides/decisions",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "gpt-6-luna: input $0.10 per 1M tokens; output $0.50 per 1M tokens; the answers carry no usage, so PixelRiver estimates $0.002 per call (a bake-off judge call sends at most about 10k input tokens of images)", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
+      "notes": "POST /v1/decisions with {model, input, questions:[{type: predicate|choice|score, name, instructions, choices|levels}]}; answers come back in question order, and a refusal answers only its own question. gpt-6-luna is the only model (public beta). Images go in input as input_image items with base64 data URLs only (up to 128 per request). Schema reference: https://developers.openai.com/api/reference/cli/resources/decisions.md. The API has no free-text answer, so this judge gives no reasons: for images a vision judge (structured verdict with a reason per candidate) is tried first when one is ready. The request/response below are the bake-off judge template: the target image when there is one, each candidate's image after its label, then one choice over the labels plus one score per candidate per criterion (score-<label>-<criterion index>).",
+      "request": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/decisions",
+        "body": {
+          "model": "gpt-6-luna",
+          "input": [
+            {
+              "role": "user",
+              "content": [
+                { "type": "input_text", "text": "You are an independent judge for a blind bake-off of one part of a game: {{aspect}}. Brief: {{brief}}. Criteria: {{criteria}}. Candidates: {{labels}}; each candidate's image follows its label." },
+                { "type": "input_text", "text": "Art direction of the game: {{direction}}" },
+                { "$each": "targets", "template": [{ "type": "input_text", "text": "Target image (the look to match):" }, { "type": "input_image", "image_url": "{{image}}" }] },
+                { "$each": "candidates", "template": [{ "type": "input_text", "text": "Candidate {{label}}:" }, { "type": "input_image", "image_url": "{{image}}" }] }
+              ]
+            }
+          ],
+          "questions": [
+            {
+              "type": "choice",
+              "name": "winner",
+              "instructions": "Which candidate best fits the brief and the criteria?",
+              "choices": [{ "$each": "candidates", "template": { "value": "{{label}}", "description": "Candidate {{label}}" } }]
+            },
+            {
+              "$each": "candidates",
+              "template": [
+                {
+                  "$each": "criteria",
+                  "template": {
+                    "type": "score",
+                    "name": "score-{{label}}-{{index}}",
+                    "instructions": "Judge candidate {{label}} on this criterion only: {{item}}. How well does it meet it?",
+                    "levels": [{ "label": "poor" }, { "label": "fair" }, { "label": "good" }, { "label": "great" }]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "response": {
+        "choicePath": "answers.[name=winner].choice",
+        "scorePaths": { "*": "answers.[name=score-{{label}}-{{criterionIndex}}].score" },
+        "levels": ["poor", "fair", "good", "great"]
+      },
+      "status": "beta"
+    },
+    {
+      "id": "openai.vision",
+      "kind": "vision",
+      "provides": ["vision-check", "describe"],
+      "traits": ["any"],
+      "surface": "http",
+      "endpoints": ["POST /v1/responses"],
+      "bodyMarks": ["input_image"],
+      "docs": "https://developers.openai.com/api/reference/overview",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "notes": "Image understanding through the Responses API (POST /v1/responses with input_text and input_image items; text.format json_object for a JSON answer). The request/response below are the bake-off judge template (live-checked 2026-10-13): the judge instructions (they ask for the ranking, scores and reasons JSON), the target image when there is one, then each candidate's image after its label; the answer is the output_text of the message output item (a reasoning model puts a reasoning item first). The model comes from GET /v1/models (modelFrom: the newest gpt-<version>-mini by created, such as gpt-5.4-mini; dated snapshots and the audio, image, realtime and transcribe minis do not match).",
+      "modelFrom": { "list": "https://api.openai.com/v1/models", "items": "data", "id": "id", "match": "^gpt-[0-9]+(\\.[0-9]+)*-mini$", "newest": "created" },
+      "request": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "body": {
+          "model": "{{model}}",
+          "input": [
+            {
+              "role": "user",
+              "content": [
+                { "type": "input_text", "text": "{{instructions}}" },
+                { "$each": "targets", "template": [{ "type": "input_text", "text": "Target image (the look to match):" }, { "type": "input_image", "image_url": "{{image}}" }] },
+                { "$each": "candidates", "template": [{ "type": "input_text", "text": "Candidate {{label}}:" }, { "type": "input_image", "image_url": "{{image}}" }] }
+              ]
+            }
+          ],
+          "text": { "format": { "type": "json_object" } }
+        }
+      },
+      "response": { "textPath": "output.[type=message].content.[type=output_text].text" },
+      "cost": { "tier": "paid", "note": "gpt-5.4-mini: input $0.75 per 1M tokens; output $4.50 per 1M tokens (a newer mini the judge picks is estimated at these rates); gpt-5.4: input $2.50 per 1M tokens; output $15 per 1M tokens; images are billed as input tokens", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
+      "status": "active"
+    },
+    {
+      "id": "openai.audio-understanding",
+      "kind": "audio-understanding",
+      "provides": ["audio-check", "describe"],
+      "traits": ["any"],
+      "surface": "http",
+      "endpoints": ["POST /v1/chat/completions"],
+      "bodyMarks": ["input_audio"],
+      "docs": "https://developers.openai.com/api/docs/guides/audio-chat-completions",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "gpt-audio-1.5: audio input $32 per 1M tokens; text input $2.50 and text output $10 per 1M tokens; audio output $64 per 1M tokens", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
+      "notes": "Audio understanding through Chat Completions only (POST /v1/chat/completions; the Responses API takes text and images, not audio): a user message whose content holds text parts and input_audio parts {data: <base64>, format: wav|mp3} (WAV and MP3 only). Text is the default output (no modalities needed); the answer is choices[0].message.content. gpt-audio-1.5 lists no structured outputs, so the judge instructions ask for the verdict JSON. The model comes from GET /v1/models (modelFrom: the newest gpt-audio-* by created, a -mini only when nothing else is listed); gpt-audio, gpt-audio-mini and the gpt-4o audio models are deprecated in favour of gpt-audio-1.5 (see the deprecations page). The request/response below are the bake-off judge template: the judge instructions, the target clip when there is one, then each candidate's clips after its label.",
+      "modelFrom": { "list": "https://api.openai.com/v1/models", "items": "data", "id": "id", "match": "^gpt-audio", "avoid": "mini", "newest": "created" },
+      "accepts": ["audio/wav", "audio/mpeg"],
+      "request": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "body": {
+          "model": "{{model}}",
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                { "type": "text", "text": "{{instructions}}" },
+                { "$each": "targets", "template": [{ "type": "text", "text": "Target clip (the sound to match):" }, { "type": "input_audio", "input_audio": { "data": "{{data}}", "format": "{{format}}" } }] },
+                { "$each": "candidates", "template": [{ "type": "text", "text": "Candidate {{label}}:" }, { "$each": "clips", "template": { "type": "input_audio", "input_audio": { "data": "{{data}}", "format": "{{format}}" } } }] }
+              ]
+            }
+          ]
+        }
+      },
+      "response": { "textPath": "choices.0.message.content" },
+      "status": "active"
+    },
+    {
+      "id": "openai.transcribe",
+      "kind": "speech-to-text",
+      "provides": ["transcript", "audio-check"],
+      "traits": ["voice", "narrative"],
+      "surface": "http",
+      "endpoints": ["POST /v1/audio/transcriptions", "POST /v1/audio/translations"],
+      "docs": "https://developers.openai.com/api/docs/guides/speech-to-text",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "gpt-4o-transcribe: input $2.50 per 1M tokens; output $10 per 1M tokens; gpt-4o-mini-transcribe: input $1.25 per 1M tokens; output $5 per 1M tokens; whisper-1 $0.006 per minute", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
+      "notes": "POST /v1/audio/transcriptions (multipart: file=@clip.mp3, model, response_format json): the words a voice line or narration clip says, to check them against the script. gpt-4o-transcribe and gpt-4o-mini-transcribe answer with token usage, whisper-1 with its duration in seconds; pixelriver http prices either. To judge how a clip sounds, use openai.audio-understanding.",
+      "status": "active"
+    },
+    {
+      "id": "openai.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "icon", "ui", "portrait", "item"],
+      "traits": ["2d", "2d-painted", "vector", "ui-heavy"],
+      "surface": "http",
+      "endpoints": ["POST /v1/images/generations"],
+      "docs": "https://developers.openai.com/api/docs/guides/image-generation",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "token-billed: gpt-image-2.6 and gpt-image-2.5: text input $5 per 1M tokens; image input $8 per 1M tokens; image output $30 per 1M tokens; Batch at half price (gpt-image-2.5 only); an SVG adds the tokens of the text model that writes it, at that model's rates", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-11-08" },
+      "notes": "gpt-image-2.6-sunburst (detail and consistency across edits) and gpt-image-2.6-flare (fast) are the newest (2026-11-04). Transparent backgrounds (background: transparent, png or webp; the models cap opaque pixels at alpha 250-254, which pixelriver image raises to 255), sizes up to 3840 px per edge at most 3:1 (a 6-frame sprite row fits 1536x512), quality low|medium|high|xhigh|max, several reference images. New in 2.6: output_format gif (animated, on generations and edits: frame_count 2-16, frame_duration_ms 20-2000; pixelriver image --out x.gif --frames N --frame-ms N, then pixelriver sprite frames for a PNG sheet), output_format svg (generations only, n=1; svg.model names the text model that writes it; pixelriver image --out x.svg) and complexity low|medium|high (planning effort, default high, no extra fee; --complexity). Not on Batch or the Responses API image tool. Pick the newest gpt-image-* model from GET /v1/models and check the deprecations page: gpt-image-1-mini, gpt-image-1.5 and chatgpt-image-latest are scheduled to shut down on 2026-12-01. Org verification may be required. Weak at pixel-exact tiles: clean pixel art with pixelriver sprite clean.",
+      "status": "active"
+    },
+    {
+      "id": "openai.image-edit",
+      "kind": "image-edit",
+      "provides": ["edit", "inpaint", "variant"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "http",
+      "endpoints": ["POST /v1/images/edits"],
+      "docs": "https://developers.openai.com/api/docs/guides/image-generation",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "token-billed like image generation: gpt-image-2.5: text input $5 per 1M tokens; image input $8 per 1M tokens (the reference images); image output $30 per 1M tokens", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
+      "notes": "POST /v1/images/edits (multipart: model, prompt, image[] once per reference image, size, n, background, output_format, quality, complexity, and markup or mask): edit and inpaint with one or more reference images (same guide and models as image generation); the answer is JSON with data[].b64_json and usage. Markup (gpt-image-2.5 and 2.6): a transparent PNG annotation layer the size of the first image, with marks (a circle, an arrow) where the change goes; the prompt says what to change; never with mask. output_format gif animates a still (the reference). pixelriver image --ref <file> [--markup <layer.png>] [--out x.gif] calls it; pixelriver http with --out <file>.png decodes data[].b64_json into the PNG.",
+      "status": "active"
+    },
+    {
+      "id": "openai.voice-tts",
+      "kind": "voice-tts",
+      "provides": ["voice", "narration"],
+      "traits": ["voice", "narrative"],
+      "surface": "http",
+      "endpoints": ["POST /v1/audio/speech"],
+      "docs": "https://developers.openai.com/api/docs/guides/text-to-speech",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "You own Output; you must tell players the voice is AI-generated",
+            "obligations": ["Voices are AI-generated (OpenAI text-to-speech)"],
+            "source": "https://developers.openai.com/api/docs/guides/text-to-speech"
+          }
+        },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "gpt-4o-mini-tts $0.60 per 1M text input tokens + $12 per 1M audio output tokens; tts-1 $15 per 1M characters", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-13" },
+      "notes": "POST /v1/audio/speech; gpt-4o-mini-tts (steerable), tts-1, tts-1-hd; 13 voices. Pre-render voice lines at build time.",
+      "status": "active"
+    },
+    {
+      "id": "openai.moderation",
+      "kind": "moderation",
+      "provides": ["moderation"],
+      "traits": ["any"],
+      "surface": "http",
+      "endpoints": ["POST /v1/moderations"],
+      "docs": "https://developers.openai.com/api/docs/guides/moderation",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://developers.openai.com/api/docs/guides/moderation", "checked": "2026-10-13" },
+      "notes": "POST /v1/moderations: check player input and model output in a game's server proxy.",
+      "status": "active"
+    },
+    {
+      "id": "openai.realtime-voice",
+      "kind": "realtime-voice",
+      "provides": ["voice-chat"],
+      "traits": ["voice"],
+      "surface": "http",
+      "endpoints": ["POST /v1/realtime/client_secrets"],
+      "docs": "https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create",
+      "runtime": "server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
+        "source": "https://openai.com/policies/terms-of-use/",
+        "checked": "2026-10-13"
+      },
+      "notes": "Voice NPCs: the game's server mints a short-lived client secret (POST /v1/realtime/client_secrets, ek_ keys, 10 to 7200 s, default 600) so the browser talks to Realtime without the API key.",
+      "cost": { "tier": "paid", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-11-08",
+  "sources": [
+    "https://developers.openai.com/api/docs/models/gpt-audio-1.5",
+    "https://developers.openai.com/api/docs/guides/audio-chat-completions",
+    "https://developers.openai.com/api/docs/guides/image-generation",
+    "https://developers.openai.com/api/docs/deprecations",
+    "https://developers.openai.com/api/docs/pricing",
+    "https://openai.com/policies/terms-of-use/",
+    "https://developers.openai.com/api/docs/guides/text-to-speech",
+    "https://developers.openai.com/api/docs/guides/moderation",
+    "https://developers.openai.com/api/reference/resources/realtime/subresources/client_secrets/methods/create",
+    "https://developers.openai.com/api/reference/resources/models/methods/list",
+    "https://developers.openai.com/api/docs/guides/decisions",
+    "https://developers.openai.com/api/reference/cli/resources/decisions.md",
+    "https://developers.openai.com/api/reference/overview",
+    "https://developers.openai.com/api/docs/guides/error-codes",
+    "https://developers.openai.com/learn/docs-mcp",
+    "https://developers.openai.com/api/docs/guides/speech-to-text"
+  ],
+  "notes": "One key for text, decisions, vision, audio understanding, transcription, images, speech, moderation and realtime voice. The key is server-only: never in a game bundle. A 200 from the key check does not mean the key has credit, and there is no balance API for project keys: pixelriver services spend prices each call from the cost notes, and the account's real total is on the usage dashboard (https://platform.openai.com/usage). Never hardcode model names: list them with GET /v1/models and read the deprecations page."
+}

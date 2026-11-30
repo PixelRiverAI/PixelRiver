@@ -1,0 +1,91 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "vllm",
+  "name": "vLLM (local server)",
+  "homepage": "https://docs.vllm.ai",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:8000", "localhost:8000"],
+    "denyParams": ["server_url"],
+    "pathAllow": [
+      "GET /health",
+      "GET /version",
+      "GET /v1/models",
+      "POST /v1/chat/completions",
+      "POST /v1/completions",
+      "POST /v1/responses",
+      "POST /v1/embeddings",
+      "POST /v1/audio/transcriptions",
+      "POST /v1/audio/translations",
+      "POST /v1/messages",
+      "POST /v1/systemone"
+    ]
+  },
+  "docs": {
+    "serving": "https://docs.vllm.ai/en/latest/serving/online_serving/",
+    "serve": "https://docs.vllm.ai/en/latest/cli/serve/",
+    "multimodal": "https://docs.vllm.ai/en/latest/features/multimodal_inputs.html",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "vllm.text",
+      "kind": "text",
+      "provides": ["text", "dialogue", "embeddings", "transcription"],
+      "traits": ["any", "narrative"],
+      "surface": "local-server",
+      "docs": "https://docs.vllm.ai/en/latest/serving/online_serving/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "vllm serve <model> serves POST /v1/chat/completions, /v1/completions, /v1/responses, /v1/embeddings, /v1/audio/transcriptions, /v1/audio/translations and /v1/messages (no image or speech generation). Images and audio may be base64 data URLs. The server also downloads http(s) URLs given there; through the PixelRiver gateway a URL to any host other than the card hosts is refused, so send base64. PixelRiver refuses server_url (a remote MCP server named in the request).",
+      "cost": { "tier": "free", "note": "Apache-2.0; runs on your machine", "source": "https://github.com/vllm-project/vllm", "checked": "2026-10-15" },
+      "status": "active"
+    },
+    {
+      "id": "vllm.decision",
+      "kind": "decision",
+      "provides": ["classify", "choose", "score"],
+      "traits": ["any"],
+      "surface": "local-server",
+      "docs": "https://docs.vllm.ai/en/latest/serving/online_serving/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "POST /v1/systemone is listed among the served routes; its schema details are not documented there. Which decision models work is not documented either.",
+      "cost": { "tier": "free", "note": "Apache-2.0; runs on your machine", "source": "https://github.com/vllm-project/vllm", "checked": "2026-10-15" },
+      "status": "beta"
+    }
+  ],
+  "detect": {
+    "bins": ["vllm"],
+    "probe": { "url": "http://127.0.0.1:8000/v1/models", "expect": { "json": { "data.0.owned_by": "vllm" } } }
+  },
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://docs.vllm.ai/en/latest/serving/online_serving/",
+    "https://docs.vllm.ai/en/latest/cli/serve/",
+    "https://docs.vllm.ai/en/latest/configuration/env_vars/",
+    "https://docs.vllm.ai/en/latest/features/multimodal_inputs.html",
+    "https://huggingface.co/ggml-org/OpenJev-GGUF",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Port 8000 is shared with ComfyUI Desktop, uvicorn/FastAPI, Django and other tools: the probe recognizes vLLM by owned_by \"vllm\" in GET /v1/models. With --api-key (which this keyless card does not send) /v1 answers 401, shown as asking for a key. Runs on Linux and WSL in practice. Through PixelRiver the card allows inference and read routes only (no LoRA loading). Starting vLLM with --tool-server lets requests browse the web and run Python, so only do that when you trust every caller."
+}

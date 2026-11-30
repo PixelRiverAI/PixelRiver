@@ -1,0 +1,45 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "supabase",
+  "name": "Supabase",
+  "homepage": "https://supabase.com",
+  "auth": { "kind": "oauth-mcp" },
+  "docs": {
+    "mcp": "https://supabase.com/docs/guides/getting-started/mcp",
+    "keys": "https://supabase.com/docs/guides/api/api-keys",
+    "realtime": "https://supabase.com/docs/guides/realtime",
+    "openapi": "https://api.supabase.com/api/v1-json",
+    "llmsTxt": "https://supabase.com/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "supabase.backend",
+      "kind": "backend",
+      "provides": ["database", "auth", "storage", "leaderboard", "saves", "realtime"],
+      "traits": ["any", "multiplayer"],
+      "surface": "mcp-remote",
+      "docs": "https://supabase.com/docs/guides/getting-started/mcp",
+      "runtime": "server",
+      "cost": {
+        "tier": "free-tier",
+        "note": "Free: 2 projects, 500 MB database, 50k MAU, 200 Realtime connections, paused after 1 week idle; Pro $25 a month",
+        "source": "https://supabase.com/pricing",
+        "checked": "2026-10-13"
+      },
+      "notes": "Postgres, Auth, Storage, Edge Functions and Realtime (Broadcast, Presence). This card registers the hosted MCP read-only (https://mcp.supabase.com/mcp?read_only=true); add &project_ref=<ref> to scope it to one project, and never point a write-enabled MCP at production (Supabase warns about prompt injection). In the game ship only the publishable key (sb_publishable_..., with row-level security); the secret key (sb_secret_...) bypasses RLS and stays server-side; legacy anon and service_role keys are deprecated by the end of 2026. Validate leaderboard scores in an Edge Function. Not an authoritative game server. Free projects pause after a week idle, so eval fixtures must not rely on one.",
+      "status": "active"
+    }
+  ],
+  "mcp": { "url": "https://mcp.supabase.com/mcp?read_only=true", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://supabase.com/docs/guides/getting-started/mcp",
+    "https://supabase.com/docs/guides/api/api-keys",
+    "https://supabase.com/docs/guides/realtime",
+    "https://supabase.com/pricing",
+    "https://github.com/supabase-community/supabase-mcp",
+    "https://supabase.com/llms.txt"
+  ],
+  "notes": "Hosted MCP only through PixelRiver (OAuth handled by the host). The agent uses SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_REF only with the user's consent."
+}

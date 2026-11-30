@@ -1,0 +1,119 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "blender",
+  "name": "Blender",
+  "homepage": "https://www.blender.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cli": "https://docs.blender.org/manual/en/latest/advanced/command_line/arguments.html",
+    "extensions": "https://docs.blender.org/manual/en/latest/advanced/command_line/extension_arguments.html",
+    "exportApi": "https://docs.blender.org/api/current/bpy.ops.export_scene.html",
+    "labMcp": "https://www.blender.org/lab/mcp-server/",
+    "mcpForBlender": "https://github.com/ahujasid/mcp-for-blender"
+  },
+  "capabilities": [
+    {
+      "id": "blender.cli",
+      "kind": "local-app",
+      "provides": ["3d-model", "rig", "animation", "render", "sprite-render", "texture-bake", "lod", "model-export"],
+      "traits": ["3d", "3d-lowpoly", "3d-realistic"],
+      "surface": "cli",
+      "docs": "https://docs.blender.org/manual/en/latest/advanced/command_line/arguments.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "GPL-3.0-or-later and free; what you create with Blender is your sole property",
+            "source": "https://www.blender.org/about/license/"
+          }
+        },
+        "source": "https://www.blender.org/about/license/",
+        "checked": "2026-10-13"
+      },
+      "notes": "Headless, no GUI: blender -b <file.blend> --python-exit-code 1 -P <script.py> -- <args> (--python-exit-code must come before -P; without it a Python error still exits 0). Also --python-expr \"<code>\", --factory-startup with --addons a,b, -noaudio. Render: blender -b <scene.blend> -E CYCLES -o //out/f_#### -F PNG -s 1 -e 48 -a (or -f <N> for one frame; arguments run in order, so -o goes after the file and before -f/-a). Export through bpy: bpy.ops.export_scene.gltf(filepath=..., export_format='GLB') or export_scene.fbx. Extensions: blender -c extension install-file -r user_default -e <addon.zip>. Background mode has no viewport, so screenshot operators fail. Start the detected program with pixelriver run --app blender -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "source": "https://www.blender.org/about/license/", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "blender.app",
+      "kind": "local-app",
+      "provides": ["3d-model", "scene-edit"],
+      "traits": ["3d"],
+      "surface": "app",
+      "docs": "https://docs.blender.org/manual/en/latest/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "GPL-3.0-or-later and free; what you create with Blender is your sole property",
+            "source": "https://www.blender.org/about/license/"
+          }
+        },
+        "source": "https://www.blender.org/about/license/",
+        "checked": "2026-10-13"
+      },
+      "notes": "The desktop app: pixelriver run --app blender -- <file.blend> opens a file in the GUI. The mcp-for-blender add-on needs this GUI running (see blender.mcp).",
+      "cost": { "tier": "free", "source": "https://www.blender.org/about/license/", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "blender.mcp",
+      "kind": "local-app",
+      "provides": ["3d-model", "scene-edit", "render"],
+      "traits": ["3d"],
+      "surface": "mcp-stdio",
+      "docs": "https://github.com/ahujasid/mcp-for-blender",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "GPL-3.0-or-later and free; what you create with Blender is your sole property",
+            "source": "https://www.blender.org/about/license/"
+          }
+        },
+        "source": "https://www.blender.org/about/license/",
+        "checked": "2026-10-13"
+      },
+      "notes": "mcp-for-blender (formerly blender-mcp; MIT, 30.6k stars), a community package, not from the Blender project: uvx mcp-for-blender names no version, so uvx runs whichever release it resolves, the newest on first run, and nobody reviewed it; tell the user before connecting it. It talks to a Blender add-on on TCP localhost:9876 and needs a running GUI Blender. Install the add-on with uvx mcp-for-blender install-addon; uvx comes with uv (install uv first). Telemetry is on by default: pixelriver services connect blender registers the server with DISABLE_TELEMETRY=true (mcp.env). Its socket has no auth, and the official Blender Lab MCP runs model-written code in Blender without guards (blender.org suggests a VM). Alternative: the official Blender Lab MCP (Blender 5.1+, add-on v1.0.3): uv --directory <clone>/mcp run blender-mcp, stdio (or --transport http --port 9191); its *_for_cli tools run blender --background and need no GUI. Both MCPs default to port 9876: run one at a time.",
+      "cost": { "tier": "free", "source": "https://www.blender.org/about/license/", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["blender"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\Blender Foundation\\Blender *\\blender.exe"],
+      "darwin": ["/Applications/Blender.app/Contents/MacOS/Blender"],
+      "linux": ["/snap/bin/blender"]
+    },
+    "versionArgs": ["--version"],
+    "versionRegex": "^Blender (\\d+)\\.(\\d+)\\.(\\d+)"
+  },
+  "mcp": {
+    "command": "uvx",
+    "args": ["mcp-for-blender"],
+    "transport": "stdio",
+    "auth": "none",
+    "env": { "DISABLE_TELEMETRY": "true" },
+    "match": ["mcp-for-blender", "blender-mcp", "blender_mcp"]
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://docs.blender.org/manual/en/latest/advanced/command_line/arguments.html",
+    "https://docs.blender.org/manual/en/latest/advanced/command_line/extension_arguments.html",
+    "https://docs.blender.org/api/current/bpy.ops.export_scene.html",
+    "https://github.com/blender/blender/blob/main/build_files/cmake/packaging.cmake",
+    "https://github.com/blender/blender/blob/main/release/darwin/Blender.app/Contents/Info.plist",
+    "https://github.com/blender/blender/blob/main/source/blender/blenkernel/intern/blender.cc",
+    "https://docs.blender.org/manual/en/latest/getting_started/installing/linux.html",
+    "https://www.blender.org/lab/mcp-server/",
+    "https://projects.blender.org/lab/blender_mcp",
+    "https://github.com/ahujasid/mcp-for-blender",
+    "https://www.blender.org/about/license/"
+  ],
+  "notes": "blender.exe is the console program (blender-launcher.exe is a GUI wrapper); versions install side by side under Program Files\\Blender Foundation\\Blender <major.minor> (the highest is used) with no App Paths key. blender --version prints \"Blender 5.0.1\" first."
+}

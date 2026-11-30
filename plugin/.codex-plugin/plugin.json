@@ -1,0 +1,54 @@
+{
+  "name": "pixelriver",
+  "version": "0.10.0",
+  "description": "Build better games with AI agents: an interview that turns a vague idea into a concrete, polished game; a game knowledge wiki used throughout development; target images; \"turn it to 11\" polish; evidence-based verification; and services: image, 3D, audio and model providers, local apps and local models, with keys kept out of the agent's chat, commands, files and logs.",
+  "author": {
+    "name": "Pixel River Inc.",
+    "url": "https://pixelriver.ai"
+  },
+  "homepage": "https://pixelriver.ai",
+  "repository": "https://github.com/PixelRiverAI/PixelRiver",
+  "license": "LicenseRef-PixelRiver-1.1",
+  "keywords": [
+    "games",
+    "game-development",
+    "gamedev",
+    "pixel-art",
+    "game-assets",
+    "interview",
+    "wiki",
+    "polish",
+    "playtest",
+    "phaser",
+    "threejs",
+    "babylonjs",
+    "services"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.codex-mcp.json",
+  "interface": {
+    "displayName": "PixelRiver",
+    "shortDescription": "Build polished games with AI",
+    "longDescription": "PixelRiver makes coding agents much better at building games. It interviews you to turn a vague idea into a concrete design with a target look (generated target images you pick), scaffolds a game knowledge wiki that every later session reads and maintains, plans milestones with in-game acceptance criteria, builds until the game matches the interview, turns polish up to 11, and proves results with real playtests and screenshots. It also connects the agent to game-dev services (image, 3D, audio and model providers, local apps such as Blender, local models) through an OS key vault that keeps keys out of the agent's chat, commands, files and logs, with license and spending checks. Works in blank folders, folders of notes and images, and existing game projects.",
+    "developerName": "Pixel River Inc.",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://pixelriver.ai",
+    "brandColor": "#6d28d9",
+    "composerIcon": "./brand/pixelriver-logo-128.png",
+    "logo": "./brand/pixelriver-logo-512.png",
+    "defaultPrompt": [
+      "Use PixelRiver to make a game",
+      "Use PixelRiver to onboard this existing game and suggest what to work on next",
+      "Use PixelRiver to polish this game: turn it to 11"
+    ]
+  },
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/pixelriver-services/SKILL.md"
+    }
+  }
+}

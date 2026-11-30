@@ -1,0 +1,43 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "figma",
+  "name": "Figma (MCP)",
+  "homepage": "https://www.figma.com",
+  "auth": { "kind": "oauth-mcp" },
+  "docs": {
+    "mcp": "https://developers.figma.com/docs/figma-mcp-server/",
+    "guide": "https://github.com/figma/mcp-server-guide",
+    "limits": "https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/",
+    "llmsTxt": "https://developers.figma.com/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "figma.design",
+      "kind": "design",
+      "provides": ["ui-mockup", "design-tokens", "screenshots"],
+      "traits": ["ui-heavy"],
+      "surface": "mcp-remote",
+      "docs": "https://developers.figma.com/docs/figma-mcp-server/",
+      "runtime": "build",
+      "cost": {
+        "tier": "free-tier",
+        "note": "Starter, or View/Collab seats: 20 calls a month; a Dev or Full seat on Pro: 200 a day",
+        "source": "https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/",
+        "checked": "2026-10-13"
+      },
+      "notes": "The official remote MCP (https://mcp.figma.com/mcp, OAuth): design context as a React + Tailwind node representation, variables, screenshots, metadata, write-to-canvas, Code Connect. Only clients in Figma's catalog can connect. Claude Code: claude plugin install figma@claude-plugins-official; Codex: codex mcp add figma --url https://mcp.figma.com/mcp. The desktop app also serves 127.0.0.1:3845/mcp. The whoami tool is not rate-limited. HUD and menu mockups and design tokens; owner account only.",
+      "status": "active"
+    }
+  ],
+  "mcp": { "url": "https://mcp.figma.com/mcp", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://developers.figma.com/docs/figma-mcp-server/",
+    "https://github.com/figma/mcp-server-guide",
+    "https://developers.figma.com/docs/figma-mcp-server/local-server-installation/",
+    "https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/",
+    "https://developers.figma.com/llms.txt"
+  ],
+  "notes": "Hosted MCP only through PixelRiver (no API hosts on this card)."
+}

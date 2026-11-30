@@ -1,0 +1,26 @@
+{
+  "schema": "pixelriver.host/1",
+  "id": "copilot-cloud",
+  "name": "GitHub Copilot coding agent (cloud, on a GitHub Actions runner)",
+  "family": "copilot",
+  "priority": 88,
+  "detect": [
+    { "env": "COPILOT_AGENT_JOB_ID" },
+    { "env": "GITHUB_ACTIONS", "equals": "true", "and": [{ "env": "COPILOT_CLI" }] },
+    { "env": "GITHUB_ACTIONS", "equals": "true", "and": [{ "env": "COPILOT_AGENT_SESSION_ID" }] }
+  ],
+  "version": [{ "env": "COPILOT_CLI_BINARY_VERSION", "match": "^(\\d+)\\.(\\d+)\\.(\\d+)" }],
+  "checked": null,
+  "effort": {},
+  "workflows": "unavailable",
+  "taskList": "update_todo",
+  "rungs": [
+    { "id": "subagents", "tools": ["task"] },
+    { "id": "sequential" }
+  ],
+  "maxParallelAgents": 4,
+  "notes": [
+    "The work ends as a pull request: there is no local game server for the user to open, so report the branch and how to run it."
+  ],
+  "unverified": ["detect", "taskList", "rungs"]
+}

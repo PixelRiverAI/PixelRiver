@@ -1,0 +1,43 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "pixelorama",
+  "name": "Pixelorama",
+  "homepage": "https://pixelorama.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cli": "https://pixelorama.org/user_manual/cli/",
+    "extensions": "https://pixelorama.org/extension_system/extension_api/"
+  },
+  "capabilities": [
+    {
+      "id": "pixelorama.cli",
+      "kind": "local-app",
+      "provides": ["sprite", "sprite-sheet", "animation", "tileset"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "cli",
+      "docs": "https://pixelorama.org/user_manual/cli/",
+      "runtime": "build",
+      "notes": "Pixelorama --headless -- -e -s --scale 2 <file.pxo>. -o/--output is broken in 1.2.3 (issue #1625) and --quit is uncertain: run with a timeout and check the output files. Version: Pixelorama -- --version prints v1.2.3 (a bare --version prints the Godot engine version). Extensions: GDScript ExtensionsApi. Start the detected program with pixelriver run --app pixelorama -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "note": "MIT, free ($9.99 on Steam)", "source": "https://pixelorama.org", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["Pixelorama"],
+    "paths": {
+      "win32": [
+        "%APPDATA%\\Orama Interactive\\Pixelorama\\Pixelorama.exe",
+        "%ProgramFiles(x86)%\\Steam\\steamapps\\common\\Pixelorama\\Pixelorama.exe"
+      ],
+      "darwin": ["/Applications/Pixelorama.app/Contents/MacOS/Pixelorama"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://pixelorama.org/user_manual/cli/",
+    "https://github.com/Orama-Interactive/Pixelorama/blob/master/installer/pixelorama.nsi",
+    "https://pixelorama.org/extension_system/extension_api/"
+  ],
+  "notes": "MIT (free; $9.99 on Steam, app 2779170, default Steam library assumed). winget OramaInteractive.Pixelorama; Flathub com.orama_interactive.Pixelorama."
+}

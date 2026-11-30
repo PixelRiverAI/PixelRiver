@@ -1,0 +1,71 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "scenario",
+  "name": "Scenario",
+  "homepage": "https://www.scenario.com",
+  "auth": { "kind": "oauth-mcp" },
+  "plans": [
+    { "id": "free", "label": "Free (50 credits)" },
+    { "id": "paid", "label": "Paid (Starter and up)" }
+  ],
+  "docs": {
+    "llmsTxt": "https://docs.scenario.com/llms.txt",
+    "mcpHelp": "https://help.scenario.com/en/articles/getting-started-with-the-scenario-mcp-server",
+    "auth": "https://docs.scenario.com/get-started/documentation/quick-start-guide/step-2-authenticate-your-requests",
+    "skills": "https://github.com/scenario-labs/skills",
+    "pricing": "https://www.scenario.com/pricing"
+  },
+  "capabilities": [
+    {
+      "id": "scenario.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "texture", "tileset", "skybox", "animation", "style-training"],
+      "traits": ["2d", "2d-painted", "style-locked"],
+      "surface": "mcp-remote",
+      "docs": "https://help.scenario.com/en/articles/getting-started-with-the-scenario-mcp-server",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "free": { "commercial": false, "summary": "Free plan: personal or evaluation use only", "source": "https://www.scenario.com/pricing" },
+          "paid": { "commercial": true, "summary": "Paid plans: full commercial license; you own outputs", "source": "https://www.scenario.com/pricing" }
+        },
+        "source": "https://www.scenario.com/pricing",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free-tier", "note": "Free 50 credits; Starter $15 per month", "source": "https://www.scenario.com/pricing", "checked": "2026-10-13" },
+      "notes": "Game-asset platform: custom style training, sprite animation, textures, skyboxes and tilesets, with style-locked sets. Through the hosted MCP (90+ tools).",
+      "status": "active"
+    },
+    {
+      "id": "scenario.3d-gen",
+      "kind": "3d-gen",
+      "provides": ["3d-model"],
+      "traits": ["3d", "style-locked"],
+      "surface": "mcp-remote",
+      "docs": "https://help.scenario.com/en/articles/getting-started-with-the-scenario-mcp-server",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "free": { "commercial": false, "summary": "Free plan: personal or evaluation use only", "source": "https://www.scenario.com/pricing" },
+          "paid": { "commercial": true, "summary": "Paid plans: full commercial license; you own outputs", "source": "https://www.scenario.com/pricing" }
+        },
+        "source": "https://www.scenario.com/pricing",
+        "checked": "2026-10-13"
+      },
+      "notes": "3D export for style-locked asset sets, through the hosted MCP.",
+      "cost": { "tier": "free-tier", "source": "https://www.scenario.com/pricing", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "mcp": { "url": "https://mcp.scenario.com/mcp", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://www.scenario.com/pricing",
+    "https://help.scenario.com/en/articles/getting-started-with-the-scenario-mcp-server",
+    "https://docs.scenario.com/get-started/documentation/quick-start-guide/step-2-authenticate-your-requests",
+    "https://docs.scenario.com/llms.txt",
+    "https://github.com/scenario-labs/skills"
+  ],
+  "notes": "Connect the hosted MCP (OAuth: the host logs you in) with pixelriver services connect scenario. The REST API (https://api.cloud.scenario.com/v1) takes an API key plus secret over HTTP Basic, a two-part credential this card does not set up. Official agent skills: github.com/scenario-labs/skills."
+}

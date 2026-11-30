@@ -1,0 +1,49 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "fl-studio",
+  "name": "FL Studio",
+  "homepage": "https://www.image-line.com",
+  "auth": { "kind": "none" },
+  "docs": {
+    "export": "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/fformats_save_export.htm",
+    "midiScripting": "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm",
+    "pianoRoll": "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll_scripting_api.htm"
+  },
+  "capabilities": [
+    {
+      "id": "fl-studio.cli",
+      "kind": "local-app",
+      "provides": ["music", "sfx", "audio-render"],
+      "traits": ["music-heavy"],
+      "surface": "cli",
+      "docs": "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/fformats_save_export.htm",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "Paid app; most of the sounds, samples and patches bundled with FL Studio are copyright cleared for commercial use; its demo projects (their vocals, music data and samples) and Browser > Misc content are not",
+            "source": "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/app_copyright.htm"
+          }
+        },
+        "source": "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/app_copyright.htm",
+        "checked": "2026-11-18"
+      },
+      "notes": "Songs: pixelriver fl write <song.json> writes a multi-channel song file as a real .flp (song mode) from the installed FL's own template and presets (pixelriver fl presets lists them), pixelriver fl render renders it (wav, mp3, ogg, flac) and pixelriver fl check renders each channel alone to measure its level and pitch and set its volume (pixelriver guide fl-studio). Command-line render: FL64.exe /R /Ewav,mp3 /O\"<outdir>\" \"<project.flp>\" opens the app, renders and closes it (seconds); /F\"<folder>\" renders every .flp in a folder; the manual says FL.exe, current installs ship FL64.exe. A project saved in pattern mode renders only its current pattern. From Git Bash write the switches with two slashes (pixelriver run --app fl-studio -- //R //Ewav,mp3 \"//O<outdir>\" \"<project.flp>\"): Git Bash turns /R into R:/ and FL opens its window instead of rendering. Scripting: MIDI controller scripts in Python and piano roll .pyscript files (run by hand from the piano roll Scripts menu). The trial cannot reopen saved projects. Start the detected program with pixelriver run --app fl-studio -- <args> (it is often not on PATH).",
+      "cost": { "tier": "paid", "note": "paid editions", "source": "https://www.image-line.com", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "paths": { "win32": ["%ProgramFiles%\\Image-Line\\FL Studio *\\FL64.exe"], "darwin": ["/Applications/FL Studio *.app/Contents/MacOS/OsxFL"] }
+  },
+  "status": "active",
+  "checked": "2026-11-18",
+  "sources": [
+    "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/fformats_save_export.htm",
+    "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/app_copyright.htm",
+    "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm",
+    "https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll_scripting_api.htm"
+  ],
+  "notes": "Paid editions. Windows: Program Files\\Image-Line\\FL Studio <ver>\\FL64.exe (HKLM\\SOFTWARE\\Image-Line\\Shared\\Paths names it). Not on winget or Steam."
+}

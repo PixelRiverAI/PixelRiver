@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "pixelriver": {
+      "command": "node",
+      "args": ["./cli/pixelriver.mjs", "mcp", "--host", "codex"],
+      "cwd": ".",
+      "env_vars": ["PIXELRIVER_HOME"],
+      "default_tools_approval_mode": "writes",
+      "tool_timeout_sec": 900
+    }
+  }
+}

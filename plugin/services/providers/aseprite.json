@@ -1,0 +1,72 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "aseprite",
+  "name": "Aseprite",
+  "homepage": "https://www.aseprite.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cli": "https://www.aseprite.org/docs/cli/",
+    "api": "https://www.aseprite.org/api/",
+    "faq": "https://www.aseprite.org/faq/"
+  },
+  "capabilities": [
+    {
+      "id": "aseprite.cli",
+      "kind": "local-app",
+      "provides": ["sprite", "sprite-sheet", "animation", "tileset", "tilemap", "ui-art"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "cli",
+      "docs": "https://www.aseprite.org/docs/cli/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "Paid app (source-available EULA); the art you make is yours",
+            "source": "https://www.aseprite.org/faq/"
+          }
+        },
+        "source": "https://www.aseprite.org/faq/",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "paid",
+        "note": "$19.99; the trial cannot save",
+        "source": "https://www.aseprite.org/trial/",
+        "checked": "2026-10-13"
+      },
+      "notes": "Sheet + atlas: aseprite -b <in.aseprite> --sheet <out.png> --data <out.json> --format json-array --sheet-type packed --list-tags (also --split-layers, --split-tags, --tag, --scale N, --save-as, --trim, --filename-format). Lua: aseprite -b [file] --script-param k=v --script <x.lua> (--script-param before --script; app.params holds the parameters, app.isUIAvailable is false under -b, and the script's return <int> is the exit code). The exe is GUI-subsystem but piped stdio works. A community MCP (diivi/aseprite-mcp) drives this CLI; its run_lua_script runs unrestricted code. Start the detected program with pixelriver run --app aseprite -- <args> (it is often not on PATH).",
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["aseprite"],
+    "paths": {
+      "win32": [
+        "%ProgramFiles%\\Aseprite\\Aseprite.exe",
+        "%ProgramFiles(x86)%\\Aseprite\\Aseprite.exe",
+        "%ProgramFiles(x86)%\\Steam\\steamapps\\common\\Aseprite\\Aseprite.exe"
+      ],
+      "darwin": [
+        "/Applications/Aseprite.app/Contents/MacOS/aseprite",
+        "~/Library/Application Support/Steam/steamapps/common/Aseprite/Aseprite.app/Contents/MacOS/aseprite"
+      ],
+      "linux": ["~/.steam/debian-installation/steamapps/common/Aseprite/aseprite"]
+    },
+    "versionArgs": ["--version"],
+    "versionRegex": "^Aseprite\\s+(\\d+(?:\\.\\d+)+|1\\.x-[\\w.-]+)"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://www.aseprite.org/docs/cli/",
+    "https://www.aseprite.org/api/",
+    "https://www.aseprite.org/api/websocket",
+    "https://api.steamcmd.net/v1/info/431730",
+    "https://github.com/aseprite/aseprite/blob/main/EULA.txt",
+    "https://www.aseprite.org/trial/",
+    "https://www.aseprite.org/faq/",
+    "https://github.com/diivi/aseprite-mcp"
+  ],
+  "notes": "Steam (app 431730) copies are DRM-free; the Steam path assumes the default Steam library. aseprite.ini next to the exe means a portable install. Not on winget, choco, Flathub or snap. Free fork: libresprite."
+}

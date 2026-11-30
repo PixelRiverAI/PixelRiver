@@ -1,0 +1,63 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "texturepacker",
+  "name": "TexturePacker",
+  "homepage": "https://www.codeandweb.com/texturepacker",
+  "auth": { "kind": "none" },
+  "plans": [{ "id": "essential", "label": "Essential (free)" }, { "id": "pro", "label": "Pro" }],
+  "docs": {
+    "cli": "https://www.codeandweb.com/texturepacker/documentation/commandline",
+    "parameters": "https://www.codeandweb.com/texturepacker/documentation/commandline/parameters.md",
+    "licenses": "https://www.codeandweb.com/texturepacker/licenses-comparison.md"
+  },
+  "capabilities": [
+    {
+      "id": "texturepacker.cli",
+      "kind": "local-app",
+      "provides": ["sprite-sheet", "atlas", "texture", "image-convert"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "cli",
+      "docs": "https://www.codeandweb.com/texturepacker/documentation/commandline",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "essential": {
+            "commercial": false,
+            "summary": "Essential (free): non-commercial use, Basic algorithm only; Pro features used in Essential produce red sprites",
+            "source": "https://www.codeandweb.com/texturepacker/licenses-comparison.md"
+          },
+          "pro": {
+            "commercial": true,
+            "summary": "Pro: commercial use; the Single licence forbids CI or server use",
+            "source": "https://www.codeandweb.com/texturepacker/licenses-comparison.md"
+          }
+        },
+        "source": "https://www.codeandweb.com/texturepacker/licenses-comparison.md",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "free-tier",
+        "note": "Essential free (non-commercial); Pro $49.99",
+        "source": "https://www.codeandweb.com/texturepacker/licenses-comparison.md",
+        "checked": "2026-10-13"
+      },
+      "notes": "TexturePacker --format <exporter> --data <out.json> --sheet <out.png> --trim-mode Trim --max-size 2048 <dir> (Essential: add --algorithm Basic); a project file: TexturePacker <project.tps>; --exporter-list lists formats. The first CLI run asks to agree to the license: show it to the user, never agree for them.",
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["TexturePacker"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\CodeAndWeb\\TexturePacker\\bin\\TexturePacker.exe"],
+      "darwin": ["/Applications/TexturePacker.app/Contents/MacOS/TexturePacker"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://www.codeandweb.com/texturepacker/documentation/commandline",
+    "https://www.codeandweb.com/texturepacker/documentation/commandline/parameters.md",
+    "https://www.codeandweb.com/texturepacker/licenses-comparison.md"
+  ],
+  "notes": "Windows: not on PATH and not in winget. The Linux .deb puts TexturePacker on PATH. No version command (its output format is unverified)."
+}

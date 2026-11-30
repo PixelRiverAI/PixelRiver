@@ -1,0 +1,530 @@
+// The hands-off keep-going Stop hook (Claude Stop, Codex Stop, Copilot agentStop; the handler of `pixelriver hook Stop`). It
+// acts only when pixelriver/project.json records a hands-off build (`handsOff: true`) or `hooks.keepGoing: true` that the
+// user confirmed on this machine (the dispatcher, commands/hook.mts, hands every handler the project as
+// machine-record.mts grantedProject reads it: a cloned project's own yes is unset), so it is off by default. It lets the
+// stop through when the host is already continuing
+// from a stop hook (stop_hook_active), the project is still in the design round (stage `interviewing`, or unset while
+// plan.md has no ticked task: the build sets stage=building, and a build that never did counts from its first tick), a
+// background agent is still inside its time box (.pixelriver/agents.jsonl; a helper whose transcript ended with its
+// hand-back but whose SubagentStop never came is closed first), the last message asked the user a question or
+// ends with a local page's link line, the
+// stage is done or the budget has passed, or another session holds the build lease (build-lease.mts; this session was
+// told not to resume the build). When a row of the owner's turn has a place in the Home page and the message does not
+// end with a link line, it continues the turn with one reason: end the message with the link line. It lets the stop
+// through when, on Claude Code, the session's own PixelRiver work runs in the background (a PixelRiver command, a gate
+// or a packet, its main agent started with run_in_background in this host process and whose task notification has not
+// come: that notification wakes the turn, as the pre-tool hook's sleep-loop denial says; a wait on the owner or a
+// server is no such work). Otherwise it continues the turn with the next open plan task. Claude Code marks a continued
+// stop (stop_hook_active) and caps continuations itself; for a host with no stop_hook_active and no verified cap (Copilot agentStop), the hook keeps its
+// own: after MAX_BLOCKS continuations within BLOCK_WINDOW_MIN it lets the stop through (.pixelriver/hooks/stop-blocks.json).
+// Fast, no network.
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, fstatSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { readAgentRuns } from '../agent-ledger.mts';
+import { budgetOf, budgetReport, deriveCaps, fmtClock, windowWaitLine } from '../budget.mts';
+import { otherDriverLine, payloadSession } from '../build-lease.mts';
+import { liveGateRun } from '../gate-run.mts';
+import { processStartedAt } from './index.mts';
+import { field } from '../guards.mts';
+import { count } from '../output.mts';
+import { OPEN_OK_RE, budgetFactsAt, bulkOpenCover, checklistItems, wikiRootFor } from '../wiki.mts';
+import { linkBelowScratch } from '../paths.mts';
+import { ensureScratch } from '../services/ledger.mts';
+import { QUESTION_TOOL_RE } from '../owner-words.mts';
+
+/** Minutes after an agent's time box during which its run still counts as live (5+ silent minutes is dead). */
+export const AGENT_GRACE_MIN = 5;
+/** An unfinished ledger run older than this (minutes) is left out: a session long gone, not a running agent. */
+const AGENT_HORIZON_MIN = 24 * 60;
+/** Continuations the hook gives within BLOCK_WINDOW_MIN before it lets the stop through. */
+export const MAX_BLOCKS = 8;
+/** The window, in minutes, MAX_BLOCKS continuations are counted in: that many stops so close together is a loop. */
+export const BLOCK_WINDOW_MIN = 10;
+/** The hook's own record of its recent continuations. */
+export const STOP_BLOCKS_FILE = path.join('.pixelriver', 'hooks', 'stop-blocks.json');
+/** Bytes read from the end of the transcript to find the last assistant message. */
+const TRANSCRIPT_TAIL = 64 * 1024;
+/** The most characters the continuation reason holds (the hook output cap). */
+const REASON_MAX = 1500;
+/**
+ * The link line a message that hands the owner a local page ends with (`pixelriver turn`, `pixelriver targets review` and
+ * `pixelriver bakeoff review` tell the agent to end with it): `**[Your turn: mark 4 target images](http://127.0.0.1:<port>/…)**`,
+ * `**[Your turn: pick the <aspect>](…)**`. A turn that ends on one hands the user a page to answer.
+ */
+export const REVIEW_LINK_LINE = /^\*\*\[[^\]]+\]\(http:\/\/127\.0\.0\.1:\d{1,5}\/[^)]*\)\*\*$/;
+/** Stages in which the hook never keeps going: unset (no build yet, hookStage) and the interview's design round. */
+const DESIGN_STAGES = new Set(['', 'interviewing']);
+
+/** The parts of a project the hook reads. */
+type StopProject = { stage?: unknown; paths?: { wiki?: unknown } };
+
+export async function handle(ctx: {
+    event?: string; host?: string; payload?: Record<string, any>; root?: string | null; env?: Record<string, string | undefined>;
+    project?: Record<string, any> | null; now?: Date;
+  }): Promise<{ decision: 'block'; reason: string } | null> {
+  const { root = null, project = null, now = new Date() } = ctx ?? {};
+  const payload = ctx?.payload && typeof ctx.payload === 'object' ? ctx.payload : {};
+  if (!root || !project || !keepGoingOn(project)) return null;
+  if (payload.stop_hook_active === true) return null;
+  if (project.stage === 'done') return null;
+  if (designRound(project, root)) return null;
+  // another session drives the build (build-lease.mts): this one was told not to resume it, so it may stop
+  if (drivenElsewhere(root, payload, now)) return null;
+  let facts = {};
+  try {
+    facts = budgetFactsAt(root, project) ?? {};
+  } catch {
+    facts = {};
+  }
+  const report = budgetReport(project, { now, ...facts });
+  if (report.set && report.clock?.known && (report.clock.past || report.clock.done)) return null;
+  const caps = deriveCaps(budgetOf(project));
+  // a helper whose SubagentStop never came, though its transcript ended with the hand-back: closed first, so it is
+  // neither a live agent nor an overdue one (agent-auto.mts closeEndedRuns)
+  await closeEnded(root, now);
+  const agents = backgroundAgents(root, now, caps.agentMinutes);
+  if (agents.live.length) return null;
+  if (askedQuestion(payload) || endsWithReviewLink(payload)) return null;
+  // a row of the owner's turn waits in Home: the message that ends the turn ends with its link line, whatever runs in
+  // the background meanwhile (a gate, or `pixelriver turn wait` for that very answer)
+  const turns = await ownerRows(root, { env: ctx?.env ?? process.env, now });
+  const link = linkReason(turns);
+  if (link) return recordBlock(root, now) ? { decision: 'block', reason: link } : null;
+  // the session's own PixelRiver background work (a gate, a packet, a playtest): Claude Code's task notification wakes
+  // the turn when it ends (other hosts send none, so a stop there would end the build)
+  if ((ctx?.host ?? 'claude') === 'claude' && backgroundWork(root, payload, now).length) return null;
+  if (!recordBlock(root, now)) return null; // MAX_BLOCKS within BLOCK_WINDOW_MIN: a loop; let this stop through
+  return { decision: 'block', reason: continuation({ root, project, report, overdue: agents.overdue, host: ctx?.host ?? 'claude' }) };
+}
+
+/** closeEndedRuns (agent-auto.mts, loaded only here); a failure changes nothing. */
+async function closeEnded(root: string, now: Date) {
+  try {
+    const { closeEndedRuns } = await import('../agent-auto.mts');
+    closeEndedRuns(root, { now });
+  } catch {
+    // the ledger is best effort
+  }
+}
+
+/** A background command older than this (minutes) with no notification is no longer waited on (a lost notification). */
+export const BACKGROUND_HORIZON_MIN = 90;
+/** Bytes read from the end of the transcript for the background commands still running. */
+const BACKGROUND_TAIL = 8 * 1024 * 1024;
+/** A command that runs the PixelRiver CLI (pixelriver, pixelriver.mjs or pixelriver.cmd by any path, then a subcommand). */
+const PIXELRIVER_COMMAND = /(?:^|[\s"'&;|(\\/])pixelriver(?:\.mjs|\.cmd)?["']?\s+[a-z]/i;
+/**
+ * A command that loops (a shell `while`/`until`/`for` … `do`, a PowerShell `while (…)` or `do { … }`): it may never end
+ * though it names pixelriver (`while true; do pixelriver status; sleep 60; done`), so it never lets a stop through.
+ * Read in shellText, where a quote before it opens a shell's script (`bash -c "while …"`).
+ */
+const LOOP_COMMAND = /(?:^|[;&|({\n"'])\s*(?:(?:while|until|for)\s[\s\S]*?[;\n]\s*do(?:\s|$)|while\s*\(|do\s*\{)/i;
+/** A gate command (pixelriver scenario run): its own fresh gate record keeps it waited on past the horizon. */
+const GATE_COMMAND = /pixelriver(?:\.mjs|\.cmd)?["']?\s(?:[^;&|\n]*\s)?scenario\s+run\b/i;
+/**
+ * A PixelRiver command that waits on the owner or serves until stopped: a wait (`turn wait`, `targets wait`, `play
+ * wait`, `bakeoff wait` and the others; `keys add` or `services approve` with `--wait`), `watch` (not `--once`) and
+ * `mcp`. No work of the agent's ends it, so it never lets a stop through: a hands-off build keeps building meanwhile,
+ * and a row the owner answers holds the stop for its link line (linkReason). `home` and `play` start their page
+ * detached and end (so do `home stop` and `play stop`, `notes` and `reply`). Read in shellText: a word in a commit
+ * message is no command.
+ */
+const OWNER_WAIT_COMMAND = /pixelriver(?:\.mjs|\.cmd)?["']?\s+(?:(?:turn|styles|keys|services|bakeoff|targets|play)\s+wait\b|(?:keys\s+add|services\s+approve)\b[^;&|\n]*\s--wait\b|watch\b(?![^;&|\n]*\s--once\b)|mcp\b)/i;
+/** A quoted string in a shell command: double quotes (a backslash or PowerShell's backtick escapes) or single. */
+const QUOTED = /"(?:[^"\\`]|[\\`][\s\S])*"|'[^']*'/g;
+/** A quoted path to the CLI (`node "C:/Tools/plugin/cli/pixelriver.mjs" …`): part of the command, not data. */
+const QUOTED_CLI = /pixelriver(?:\.mjs|\.cmd)?$/i;
+/** A shell run on the quoted script that follows (`bash -c`, `bash -lc`, `cmd /c`, `pwsh -NoProfile -Command`). */
+const SCRIPT_SHELL = /(?:^|[\s;&|(])(?:bash|sh|zsh|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh(?:\.exe)?)(?:\s+[^\s"';&|]+)*?\s+(?:-\w*c|\/c|-Command)\s*$/i;
+/**
+ * A command's shell text: its quoted data blanked (`-m "…"`, `--say "…"`: a word in a commit message is no
+ * command), a quoted path to the CLI and a shell's quoted script (`bash -c "…"`) kept.
+ */
+export function shellText(command: string): string {
+  return command.replace(QUOTED, (quoted: string, at: number) => (QUOTED_CLI.test(quoted.slice(1, -1)) || SCRIPT_SHELL.test(command.slice(0, at)) ? quoted : '""'));
+}
+/** A `cd <dir>` before a wait loop (`cd /games/demo && until …`). */
+const LEADING_CD = /^\s*(?:cd|Set-Location)\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|]+)[ \t]*(?:&&|;|\n)/i;
+/**
+ * A shell wait loop that only sleeps, on one line or several (`until grep -q "passed, " gate.log; do sleep 3; done;`):
+ * its condition, then `;`, `&&` or a new line before what follows.
+ */
+const SH_WAIT_LOOP = /^\s*(?:until|while)[ \t]+([^\n]*?)[ \t]*(?:;|\n)\s*do\s+sleep[ \t]+[\d.]+[smhd]?[ \t]*;?\s*done[ \t]*(?:;|&&|\n|$)/i;
+/** PowerShell's wait loop that only sleeps (`while (-not (…)) { Start-Sleep -Seconds 3 }`): its condition. */
+const PS_WAIT_LOOP = /^\s*while[ \t]*\(([^{}\n]*)\)\s*\{\s*Start-Sleep(?:[ \t]+-(?:Seconds|Milliseconds|s|m))?[ \t]+[\d.]+[ \t]*;?\s*\}[ \t]*(?:;|&&|\n|$)/i;
+/** A loop condition that never changes: a constant (`true`, `:`, `[ 1 ]`, `(( 1 ))`, `$true`, `1`) or a sleep. */
+const CONSTANT_CONDITION = /^(?:!|-not\b)?\s*(?:true|false|:|\$true|\$false|\d+|\[\[?\s*[^\s\]]*\s*\]\]?|\(\(\s*\d+\s*\)\)|sleep\b.*)$/i;
+/**
+ * What follows a wait loop that only sleeps at the start of a command's shell text (after a `cd <dir>`, if any): a gate
+ * queued behind the running one. Null when there is none, or when the loop may never end: its condition is a constant
+ * (`while true`, `while [ 1 ]`, `while ($true)`) or a PixelRiver command (`until pixelriver scenario run …`, a retry
+ * loop on a gate that may keep failing).
+ */
+export function afterWaitLoop(text: string): string | null {
+  const body = text.replace(LEADING_CD, '');
+  const loop = SH_WAIT_LOOP.exec(body) ?? PS_WAIT_LOOP.exec(body);
+  const condition = loop?.[1];
+  if (!loop || condition === undefined) return null;
+  if (CONSTANT_CONDITION.test(condition.trim()) || PIXELRIVER_COMMAND.test(condition)) return null;
+  return body.slice(loop[0].length);
+}
+
+/** A JSON object's fields, or null for anything else. */
+const fieldsOf = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v)) : null);
+
+/** What one background command the session waits on is. */
+export type BackgroundWork = { what: string; since: string | null };
+
+/**
+ * The PixelRiver work of this session still running in the background, whose end wakes the turn: the PixelRiver
+ * commands the main agent started with run_in_background whose task notification has not come (Claude Code's
+ * transcript: the launch, the host's backgroundTaskId for it, no <task-notification> naming it and no TaskStop or
+ * KillShell of it), started after this session's process last started (heartbeat `processes` under the payload's
+ * session id; a payload with none: the host's `processAt`. A launch from before a restart died with the old process
+ * and is never notified) and within BACKGROUND_HORIZON_MIN, or a gate launch whose gate record (gate-run.mts) is fresh and this
+ * session's (its main agent's, not a helper's). A gate record alone counts for nothing: a gate the owner started in a
+ * terminal, or one sent off with `&`, sends no notification. A wait on the owner or a server (OWNER_WAIT_COMMAND) and
+ * any other background command (a dev server, a script of the game, a loop) may never end, so it never lets a stop
+ * through; only a gate queued behind a wait loop that only sleeps counts, while this session's gate record is live.
+ * Never throws.
+ */
+export function backgroundWork(root: string, payload: Record<string, unknown>, now = new Date()): BackgroundWork[] {
+  let since: string | null = null;
+  let gateIsMine = false;
+  try {
+    const session = payloadSession(payload);
+    // this session's own process start: another session started in the game folder since takes nothing away
+    since = processStartedAt(root, 'claude', session);
+    const run = liveGateRun(root, { now: now.getTime() });
+    gateIsMine = Boolean(run && run.agentId === null && session && run.sessionId === session);
+  } catch {
+    // no readable heartbeat or gate record
+  }
+  return backgroundCommands(payload, now, { since, gateIsMine });
+}
+
+/**
+ * The PixelRiver commands started with run_in_background that still run, from the transcript's tail (backgroundWork).
+ * `since`: launches before it are gone (the host's process restarted). `gateIsMine`: a live gate of this session's
+ * keeps a gate launch waited on past the horizon.
+ */
+export function backgroundCommands(payload: Record<string, unknown>, now = new Date(), { since = null, gateIsMine = false }: { since?: string | null; gateIsMine?: boolean } = {}): BackgroundWork[] {
+  const file = typeof payload?.transcript_path === 'string' ? payload.transcript_path : null;
+  if (!file) return [];
+  let tail = '';
+  let fd = null;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, BACKGROUND_TAIL);
+    const buf = new Uint8Array(len);
+    readSync(fd, buf, 0, len, size - len);
+    tail = new TextDecoder().decode(buf);
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+  const launches = new Map<string, { command: string; at: string | null }>();
+  const taskOf = new Map<string, string>();
+  const endedTools = new Set<string>();
+  const endedTasks = new Set<string>();
+  for (const line of tail.split('\n')) {
+    if (line.includes('<task-id>') || line.includes('<tool-use-id>')) {
+      for (const m of line.matchAll(/<task-id>([^<\s]{1,80})<\/task-id>/g)) endedTasks.add(m[1]);
+      for (const m of line.matchAll(/<tool-use-id>([^<\s]{1,120})<\/tool-use-id>/g)) endedTools.add(m[1]);
+    }
+    if (!line.includes('run_in_background') && !line.includes('backgroundTaskId') && !line.includes('"TaskStop"') && !line.includes('"KillShell"')) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue; // the first line of the tail is usually cut
+    }
+    const rec = fieldsOf(parsed);
+    if (!rec || rec.isSidechain === true) continue; // a helper's own call: its own notification, not this turn's
+    const body = fieldsOf(rec.message)?.content;
+    const content: unknown[] = Array.isArray(body) ? body : [];
+    const at = typeof rec.timestamp === 'string' && Number.isFinite(Date.parse(rec.timestamp)) ? rec.timestamp : null;
+    if (rec.type === 'assistant') {
+      for (const block of content) {
+        const c = fieldsOf(block);
+        if (c?.type !== 'tool_use' || typeof c.id !== 'string') continue;
+        const input = fieldsOf(c.input) ?? {};
+        if ((c.name === 'Bash' || c.name === 'PowerShell') && input.run_in_background === true && typeof input.command === 'string' && PIXELRIVER_COMMAND.test(input.command)) {
+          launches.set(c.id, { command: input.command, at });
+        } else if (c.name === 'TaskStop' || c.name === 'KillShell') {
+          const id = input.task_id ?? input.shell_id ?? input.id;
+          if (typeof id === 'string') endedTasks.add(id);
+        }
+      }
+    } else if (rec.type === 'user') {
+      const task = fieldsOf(rec.toolUseResult)?.backgroundTaskId;
+      if (typeof task !== 'string') continue;
+      for (const block of content) {
+        const c = fieldsOf(block);
+        if (c?.type === 'tool_result' && typeof c.tool_use_id === 'string') taskOf.set(c.tool_use_id, task);
+      }
+    }
+  }
+  const out: BackgroundWork[] = [];
+  const sinceMs = since === null ? NaN : Date.parse(since);
+  for (const [id, { command, at }] of launches) {
+    const task = taskOf.get(id);
+    // the host never said it runs in the background (refused, failed to start): nothing runs
+    if (!task || endedTasks.has(task) || endedTools.has(id)) continue;
+    // the command as the shell runs it: a word inside a quoted argument (a commit message) is no command
+    const text = shellText(command);
+    // a wait on the owner, or a server: no work of the agent's ends it
+    if (OWNER_WAIT_COMMAND.test(text)) continue;
+    // a loop may never end; but a gate queued behind a wait loop that only sleeps counts while this session's gate runs
+    // (its gate record: the one it waits for, then its own), as the gate does unqueued
+    let rest = text;
+    if (LOOP_COMMAND.test(text)) {
+      const queued = afterWaitLoop(text);
+      if (queued === null || LOOP_COMMAND.test(queued) || !GATE_COMMAND.test(queued) || !gateIsMine) continue;
+      rest = queued;
+    }
+    const atMs = at === null ? NaN : Date.parse(at);
+    if (Number.isFinite(atMs) && Number.isFinite(sinceMs) && atMs < sinceMs) continue; // launched before a restart
+    if (Number.isFinite(atMs) && now.getTime() - atMs > BACKGROUND_HORIZON_MIN * 60000 && !(gateIsMine && GATE_COMMAND.test(rest))) continue;
+    const words = command.replace(/\s+/g, ' ').trim();
+    const from = words.search(/pixelriver(?:\.mjs|\.cmd)?["']?\s/i);
+    out.push({ what: words.slice(Math.max(0, from), Math.max(0, from) + 70), since: at });
+  }
+  return out;
+}
+
+/** The rows that wait on the owner in this project (turns.mts, loaded only here, once no question, link line or live agent lets the stop through). */
+async function ownerRows(root: string, { env = process.env, now = new Date() } = {}) {
+  try {
+    const { ownerTurns } = await import('../turns.mts');
+    return await ownerTurns(root, { env, now });
+  } catch {
+    return []; // the reader could not load: no row is known to wait
+  }
+}
+
+/**
+ * The one reason a stop is held for the owner's turn, or null: a row has a place in the Home page, and the message
+ * did not end with a link line (the caller checked that), so the owner would not know something waits.
+ * @param rows the owner's turn (turns.mts ownerTurns)
+ */
+export function linkReason(rows: readonly Record<string, any>[]) {
+  const waiting = (rows ?? []).filter((r) => r.kind !== 'answer');
+  if (!waiting.some((r) => r.to)) return null;
+  return `the owner has ${count(waiting.length, 'thing')} waiting: end your message with the link line from pixelriver turn`;
+}
+
+/** Does another session hold a fresh build lease (this session has an id and is not the holder)? Never throws. */
+function drivenElsewhere(root: string, payload: unknown, now: Date) {
+  try {
+    return otherDriverLine(root, { session: payloadSession(payload), now }) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Count one more continuation in STOP_BLOCKS_FILE (only those within BLOCK_WINDOW_MIN are kept): false, and the record
+ * cleared, when MAX_BLOCKS are already there, so this stop goes through and a later one starts the count again. An
+ * unreadable record counts as none; one that cannot be written still blocks (the host's own cap applies).
+ */
+export function recordBlock(root: string, now = new Date()) {
+  const file = path.join(root, STOP_BLOCKS_FILE);
+  const since = now.getTime() - BLOCK_WINDOW_MIN * 60000;
+  let recent = [];
+  try {
+    const kept = JSON.parse(readFileSync(file, 'utf8'))?.blocks;
+    recent = Array.isArray(kept) ? kept.filter((t) => typeof t === 'string' && Date.parse(t) >= since && Date.parse(t) <= now.getTime()) : [];
+  } catch {
+    recent = [];
+  }
+  const full = recent.length >= MAX_BLOCKS;
+  if (linkBelowScratch(file)) return !full; // never written through a link
+  try {
+    ensureScratch(root, { noLinks: true });
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ blocks: full ? [] : [...recent, now.toISOString()] })}\n`);
+  } catch {
+    // a read-only project: the host's own cap applies
+  }
+  return !full;
+}
+
+/**
+ * Is the keep-going hook on for this project: a hands-off build or hooks.keepGoing? `project` is the project as granted on
+ * this machine (machine-record.mts grantedProject), as the dispatcher hands it over.
+ */
+export function keepGoingOn(project: Record<string, unknown> | null | undefined) {
+  const hooks = project?.hooks;
+  return project?.handsOff === true || (typeof hooks === 'object' && hooks !== null && 'keepGoing' in hooks && hooks.keepGoing === true);
+}
+
+/**
+ * The background agents of the ledger still out (the newest run of each name with no doneAt: a reused name's new run,
+ * never the old run's doneAt; within AGENT_HORIZON_MIN): `live` while inside their box (plus AGENT_GRACE_MIN),
+ * `overdue` once past it (their notes are read and the missing items relaunched).
+ */
+export function backgroundAgents(root: string, now = new Date(), boxMinutes = 15): { live: Array<Record<string, any>>; overdue: Array<Record<string, any> & { lateMin: number }> } {
+  const live = [];
+  const overdue = [];
+  for (const a of readAgentRuns(root)) {
+    const start = Date.parse(a.startedAt ?? '');
+    if (a.doneAt || a.supersededAt || !Number.isFinite(start) || now.getTime() - start > AGENT_HORIZON_MIN * 60000) continue;
+    const box = typeof a.box === 'number' && a.box > 0 ? a.box : boxMinutes;
+    const late = Math.floor((now.getTime() - start) / 60000 - box);
+    if (late <= AGENT_GRACE_MIN) live.push(a);
+    else overdue.push({ ...a, lateMin: late });
+  }
+  return { live, overdue };
+}
+
+/**
+ * The last assistant message's text and tool calls: the payload's own field (Codex: last_assistant_message), else the
+ * tail of the transcript (Claude Code: transcript_path, one JSON object per line).
+ */
+export function lastAssistant(payload: Record<string, unknown> | null | undefined): { text: string; tools: string[] } | null {
+  if (typeof payload?.last_assistant_message === 'string') return { text: payload.last_assistant_message, tools: [] };
+  const file = typeof payload?.transcript_path === 'string' ? payload.transcript_path : null;
+  if (!file) return null;
+  let tail = '';
+  let fd = null;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, TRANSCRIPT_TAIL);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    tail = buf.toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+  const lines = tail.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let rec;
+    try {
+      rec = JSON.parse(lines[i]);
+    } catch {
+      continue; // the first line of the tail is usually cut
+    }
+    if (rec?.type !== 'assistant') continue;
+    const content = Array.isArray(rec.message?.content) ? rec.message.content : typeof rec.message?.content === 'string' ? [{ type: 'text', text: rec.message.content }] : [];
+    const text = content.filter((c: unknown) => field(c, 'type') === 'text' && typeof field(c, 'text') === 'string').map((c: unknown) => field(c, 'text')).join('\n');
+    const tools = content.filter((c: unknown) => field(c, 'type') === 'tool_use' && typeof field(c, 'name') === 'string').map((c: unknown) => field(c, 'name'));
+    if (text.trim() || tools.length) return { text, tools };
+  }
+  return null;
+}
+
+/** Did the last assistant message ask the user something (a question tool, or a line ending in "?" near its end)? */
+export function askedQuestion(payload: Record<string, unknown> | null | undefined) {
+  const last = lastAssistant(payload);
+  if (!last) return false;
+  // a question tool (owner-words.mts QUESTION_TOOL_RE): the turn ends to wait for the answer
+  if (last.tools.some((t) => QUESTION_TOOL_RE.test(t))) return true;
+  const lines = last.text.split('\n').map((l) => l.replace(/[*_`)"'\]\s]+$/, '')).filter((l) => l.trim());
+  return lines.slice(-4).some((l) => l.endsWith('?'));
+}
+
+/** Does plan.md have a ticked task (any checked box)? */
+function planHasTick(root: string, project: StopProject | null) {
+  try {
+    const text = readFileSync(path.join(wikiRootFor(root, project), 'plan.md'), 'utf8').replace(/\r\n?/g, '\n');
+    return checklistItems({ path: 'plan.md', text }, null).some((it) => it.ticked);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The stage the hooks go by: pixelriver/project.json `stage` (trimmed, lower case); unset, `building` once plan.md has a
+ * ticked task (a build whose agent never ran `pixelriver project set stage=building`), else '' (no build yet: the interview).
+ * Without a root an unset stage stays ''. A stage that is no string reads as 'unknown'.
+ */
+export function hookStage(root: string | null, project: StopProject | null) {
+  const raw = project?.stage;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim().toLowerCase();
+  if (raw != null && typeof raw !== 'string') return 'unknown';
+  return root && planHasTick(root, project) ? 'building' : '';
+}
+
+/**
+ * Is the project still in the interview: stage `interviewing`, or unset while plan.md has no ticked task (hookStage)?
+ * Its design round ends on the read-back.
+ */
+export function designRound(project: StopProject | null, root: string | null = null) {
+  return DESIGN_STAGES.has(hookStage(root, project));
+}
+
+/** Does the last assistant message end with a local review page's link line (REVIEW_LINK_LINE)? */
+export function endsWithReviewLink(payload: Record<string, unknown> | null | undefined) {
+  const last = lastAssistant(payload);
+  if (!last) return false;
+  const line = last.text.split('\n').map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
+  return REVIEW_LINK_LINE.test(line);
+}
+
+/**
+ * The plan's work: per milestone (`### M<n>`) its open tasks (unticked, not "n/a:" or "left open:", not under a bulk
+ * left-open line); `current` is the first milestone with any.
+ */
+export function planWork(root: string, project: StopProject | null): { current: { id: string; open: number; next: string } | null; open: number } {
+  let text = '';
+  try {
+    text = readFileSync(path.join(wikiRootFor(root, project), 'plan.md'), 'utf8').replace(/\r\n?/g, '\n');
+  } catch {
+    return { current: null, open: 0 };
+  }
+  const page = { path: 'plan.md', text };
+  const covered = bulkOpenCover(page, { budgetSet: Boolean(budgetOf(project)) });
+  const open = checklistItems(page, null).filter((it) => !it.ticked && !OPEN_OK_RE.test(it.text) && !covered(it.line));
+  const inMilestone = open.filter((it) => it.milestone !== null).sort((a, b) => a.milestone! - b.milestone! || a.line - b.line);
+  const first = inMilestone[0] ?? open[0] ?? null;
+  if (!first) return { current: null, open: 0 };
+  const same = open.filter((it) => it.milestone === first.milestone);
+  return { current: { id: first.milestone === null ? 'plan.md' : `M${first.milestone}`, open: same.length, next: first.text.split(/\s[—–]\s|\s--?\s/)[0].slice(0, 120) }, open: open.length };
+}
+
+/**
+ * How every continuation starts. Copilot sends a block's reason back as the next user prompt (and fires
+ * userPromptSubmitted for it), so the prompt hook skips a prompt that starts with this: it is PixelRiver's, not the owner's.
+ */
+export const CONTINUATION_LEAD = 'PixelRiver hands-off build:';
+
+/**
+ * The continuation: the next open task, any overdue agent, and the budget's "now" (while the last critic round waits for
+ * its window: when it opens and the work until then).
+ */
+function continuation({ root, project, report, overdue, host = 'claude' }: { root: string; project: StopProject; report: ReturnType<typeof budgetReport>; overdue: ReturnType<typeof backgroundAgents>['overdue']; host?: string }) {
+  const parts = [`${CONTINUATION_LEAD} not done yet, so keep going (the user is away; a stop now ends the build early).`];
+  for (const a of overdue.slice(0, 3)) {
+    parts.push(`Background agent ${a.name}'s box ended ${a.lateMin} min ago with no "pixelriver agent done": read its notes${a.notes ? ` (${a.notes})` : ''}, use what it wrote and relaunch only the missing items.`);
+  }
+  const work = planWork(root, project);
+  if (work.current) {
+    parts.push(`${work.current.id} has ${count(work.current.open, 'open task')} (next: ${work.current.next}); ${work.open} open in plan.md in all.`);
+  } else {
+    const finishing = project.stage === 'finishing';
+    parts.push(`plan.md has no open task and the stage is ${project.stage ?? 'unset'}: ${finishing ? 'Finishing next' : 'stage=finishing first (under a time budget it waits for the quality floor: raise the lowest critic dimensions until then), then Finishing'} (ship checks, the done audit, stage=done, the final note).`);
+  }
+  // the last critic round waits for its window: when it opens and the work until then (the packet's refusal names the
+  // same), in place of the budget's "now", which says it too; never once Finishing may start or is under way (the
+  // budget's "now" names Finishing then)
+  const wait = windowWaitLine(report, { stage: project.stage });
+  const now = report?.set ? report.now : null;
+  if (wait) parts.push(wait);
+  else if (now?.target) parts.push(`Budget now: ${now.id}, by ${fmtClock(now.by)}: ${now.target}.`);
+  parts.push(host === 'claude' ? STOP_RULE : STOP_RULE_ELSEWHERE);
+  return parts.join(' ').slice(0, REASON_MAX);
+}
+
+/**
+ * When a stop is right, as this hook reads it, and what it saw: the pre-tool hook's sleep-loop denial (CLAUDE_WAIT_RULE)
+ * says the same about waiting.
+ */
+export const STOP_RULE = 'Stopping is right only to ask the user a question (or hand them a page), at stage=done or past the budget, or to wait while background work runs: a background agent inside its time box (the hooks record each helper, resumed ones too: pixelriver agent list), or a PixelRiver command you started with run_in_background (a gate, a packet, not a wait on the owner; its task notification wakes you). None runs now, so start the work named above; never register a helper the hooks record under a second name. pixelriver status has the rest.';
+/** STOP_RULE on a host that sends no task notification (Codex, Copilot): only a helper inside its box counts. */
+export const STOP_RULE_ELSEWHERE = 'Stopping is right only to ask the user a question (or hand them a page), at stage=done or past the budget, or while a background agent is inside its time box (pixelriver agent list). None is, so start the work named above. pixelriver status has the rest.';

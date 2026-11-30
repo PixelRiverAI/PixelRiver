@@ -1,0 +1,138 @@
+// Part of PixelRiver (Pixel River Inc.), PixelRiver License 1.1: use inside your game; credit required. https://pixelriver.ai
+// Entry point: input, audio, responsive view, the Phaser game, the DOM UI and the screen flow.
+// Phaser scenes: Boot (textures) -> Title (attract backdrop) -> Play (the core loop). Pause,
+// Settings, Game over and Victory are DOM overlays driven by core/flow.ts.
+// In dev builds the playtest kit owns Phaser's clock (startPhaser: pause, tick, dilate, watch) and
+// definePlaytest() below is the test surface (window.__playtest) for scenarios and playtest scripts.
+
+import Phaser from 'phaser';
+import { GAME, PALETTE, VIEW } from './core/constants';
+import { initAudio, musicState, play as playSound, sfxPlayed, SOUNDS } from './core/audio';
+import { input } from './core/input';
+import { initView, onViewChange } from './core/scale';
+import { flow } from './core/flow';
+import { store } from './core/save';
+import { devScreenParam } from './core/testhook';
+import { createUI } from './ui/ui';
+import { BootScene } from './scenes/BootScene';
+import { TitleScene } from './scenes/TitleScene';
+import { PlayScene } from './scenes/PlayScene';
+import { canvasSize, cssZoom } from './scenes/view';
+import { definePlaytest, setReady } from './playtest/index.js';
+import { startPhaser } from './playtest/phaser.js';
+
+const parent = document.getElementById('game') as HTMLElement;
+input.init(parent);
+initAudio();
+initView();
+const size = canvasSize();
+
+const game = new Phaser.Game({
+  type: Phaser.AUTO,
+  parent,
+  backgroundColor: PALETTE.bg,
+  banner: false,
+  // The canvas renders at device resolution; scenes work in game units through a zoomed camera
+  // (scenes/view.ts), so phones get sharp shapes and text. Pixel art (VIEW.pixelArt): the canvas is the logical size,
+  // Scale.NONE shows it at a whole number of device pixels per unit (cssZoom()) and ui.css places it (.pixel-canvas).
+  pixelArt: VIEW.pixelArt,
+  scale: VIEW.pixelArt
+    ? { mode: Phaser.Scale.NONE, autoCenter: Phaser.Scale.NO_CENTER, width: size.width, height: size.height, zoom: cssZoom() }
+    : { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: size.width, height: size.height },
+  // All sound is synthesized in core/audio.ts; keys come from core/input.ts.
+  audio: { noAudio: true },
+  input: { keyboard: false },
+  physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
+  scene: [BootScene, TitleScene, PlayScene],
+});
+// Boot is asynchronous (textures): BootScene calls setReady(true) once the title is up.
+setReady(false);
+// The pad once per game step (menus too): a held direction repeats on game time, inside a kit tick as well.
+startPhaser(game, { update: () => input.stepPad() });
+
+// Keep the canvas matched to the window (portrait/landscape) so FIT never letterboxes a phone.
+if (VIEW.pixelArt) {
+  // The canvas exists once Phaser boots (at once for a module script); READY covers a later boot.
+  const mark = (): void => game.canvas?.classList.add('pixel-canvas');
+  mark();
+  game.events.once(Phaser.Core.Events.READY, mark);
+}
+onViewChange(() => {
+  const next = canvasSize();
+  if (!VIEW.pixelArt) {
+    game.scale.setGameSize(next.width, next.height);
+    return;
+  }
+  // Scale.NONE: resize the canvas itself, then zoom it by whole device pixels again.
+  game.scale.resize(next.width, next.height);
+  game.scale.setZoom(cssZoom());
+});
+
+const ui = createUI({
+  tagline: GAME.tagline,
+  controls: [
+    { label: 'Move', keys: 'WASD / Arrows', pad: 'Left stick / D-pad', touch: 'Drag the left side' },
+    { label: 'Dash', keys: 'Space', pad: 'Ⓐ', touch: 'Dash button' },
+    { label: 'Pause', keys: 'Esc / P', pad: 'Start', touch: 'Pause button' },
+  ],
+  touch: { layout: 'stick', buttons: [{ action: 'action', label: 'Dash' }] },
+});
+
+const scenes = game.scene;
+const playScene = (): PlayScene | null =>
+  scenes.isActive('Play') || scenes.isPaused('Play') ? (scenes.getScene('Play') as PlayScene) : null;
+
+flow.init(
+  {
+    title: () => {
+      scenes.stop('Play');
+      scenes.stop('Boot');
+      if (!scenes.isActive('Title')) scenes.start('Title');
+    },
+    start: () => {
+      scenes.stop('Title');
+      scenes.start('Play');
+    },
+    setPaused: (paused) => {
+      if (paused && scenes.isActive('Play')) scenes.pause('Play');
+      else if (!paused && scenes.isPaused('Play')) scenes.resume('Play');
+    },
+    snapshot: () => playScene()?.snapshot() ?? { score: 0 },
+  },
+  ui,
+  { jump: devScreenParam() },
+);
+
+// Dev-only test surface. Replace the example's actions, objectives and scenarios with the game's:
+// one objective per win condition / Asked-for outcome, one scenario per stage, boss and ending.
+definePlaytest({
+  state: () => ({
+    scene: flow.screen,
+    paused: flow.paused,
+    // the menu's screen and highlighted row ({ screen, selected }: ui/menu.ts); the pad-menu scenarios read game.menu
+    menu: ui.menu(),
+    ...(playScene()?.snapshot() ?? { score: 0 }),
+    // the saved settings (volumes, mute, reduced shake): scenarios such as volume-slider read game.settings
+    settings: { ...store.data.settings },
+    sfxPlayed: { ...sfxPlayed },
+    music: musicState(),
+  }),
+  actions: {
+    start: { legal: () => flow.screen === 'title', apply: () => flow.start() },
+    // Keyboard focus to the page, off every button (as after a click on the game): keys steps then reach the page.
+    focusBody: { apply: () => ui.focusBody() },
+    // Dev-only: every declared sound (SOUNDS) once through play(), for audio coverage. Run it after a real key or
+    // tap (audio unlocks on the first gesture): {"keys": ["Space"]}, {"act": {"id": "play-every-sound"}}, {"tick": 600}.
+    'play-every-sound': { apply: () => SOUNDS.forEach((name) => playSound(name)) },
+  },
+  objectives: [{ id: 'win', describe: 'Collect every pickup: the victory screen shows', done: () => flow.screen === 'victory' }],
+  scenarios: {
+    play: () => flow.start(),
+    // The run starts on the next step (Phaser starts scenes between frames), already one pickup short.
+    'near-win': () => {
+      if (flow.screen !== 'title') throw new Error('near-win starts a run from the title screen');
+      PlayScene.setup = 'near-win';
+      flow.start();
+    },
+  },
+});

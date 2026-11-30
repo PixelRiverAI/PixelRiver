@@ -1,0 +1,39 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "davinci-resolve",
+  "name": "DaVinci Resolve",
+  "homepage": "https://www.blackmagicdesign.com/products/davinciresolve",
+  "auth": { "kind": "none" },
+  "docs": {
+    "scripting": "https://github.com/samuelgursky/davinci-resolve-mcp/blob/main/docs/reference/resolve_scripting_api.txt",
+    "studio": "https://www.blackmagicdesign.com/products/davinciresolve/studio"
+  },
+  "capabilities": [
+    {
+      "id": "davinci-resolve.app",
+      "kind": "local-app",
+      "provides": ["trailer-video", "video-edit", "color-grade", "audio-edit"],
+      "traits": ["any"],
+      "surface": "app",
+      "docs": "https://github.com/samuelgursky/davinci-resolve-mcp/blob/main/docs/reference/resolve_scripting_api.txt",
+      "runtime": "build",
+      "cost": { "tier": "paid", "note": "Free, or Studio $295; external scripting, which this card uses, is a Studio feature", "source": "https://www.blackmagicdesign.com/products/davinciresolve/studio", "checked": "2026-10-13" },
+      "notes": "Scripting (README under %PROGRAMDATA%\\Blackmagic Design\\DaVinci Resolve\\Support\\Developer\\Scripting): set RESOLVE_SCRIPT_API, RESOLVE_SCRIPT_LIB and PYTHONPATH, then DaVinciResolveScript.scriptapp(\"Resolve\"); Resolve must be running, or started with Resolve.exe -nogui. Use ffmpeg for simple trailers.",
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "paths": {
+      "win32": ["%ProgramFiles%\\Blackmagic Design\\DaVinci Resolve\\Resolve.exe"],
+      "darwin": ["/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/MacOS/Resolve"],
+      "linux": ["/opt/resolve/bin/resolve"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/samuelgursky/davinci-resolve-mcp/blob/main/docs/reference/resolve_scripting_api.txt",
+    "https://www.blackmagicdesign.com/products/davinciresolve/studio"
+  ],
+  "notes": "Not on winget or Steam."
+}

@@ -1,0 +1,2405 @@
+{
+  "nes-8bit": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Moon-surface platformer in side view: a small astronaut with a wrench hops between grey rock ledges toward a broken radio dish that sparks on the rim of a crater; two crater crabs scuttle below, a satellite drifts overhead, a spare battery blinks on a ledge, the Earth hangs as a tiled blue disc in the black sky.",
+    "hud": "a black bar along the top: three heart icons at the left, a battery icon with the count '03' in the middle, the score '004200' at the right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/nes-8bit/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/nes-8bit/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 9,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "8bit-plus": {
+    "genres": [
+      "Platformer",
+      "Action"
+    ],
+    "scene": "Volcano-island action platformer at midday: a young volcano scout in a tin helmet swings from a vine over a stream of lava toward a golden conch shell; fire-frogs hop along the black rock shelf, palm trees and a lava fall stand behind, the cone smokes into a clear blue sky, a parrot watches from a stump.",
+    "hud": "three heart icons top-left and a shell icon with the count '12' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/8bit-plus/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/8bit-plus/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 5,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "micro-8bit": {
+    "genres": [
+      "Platformer",
+      "Arcade"
+    ],
+    "scene": "Library-tower platformer on a single screen at midnight: a tiny librarian climbs ladders between crooked shelves to collect five flashing books; a bookworm inches along the top shelf, two flapping books patrol the middle floor, a candle drips on a reading desk, a round window shows a yellow crescent moon on black.",
+    "hud": "the score '001350' top-left, a candle icon that burns down as the timer top-right, three small librarian life icons bottom-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/micro-8bit/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/micro-8bit/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 5,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "pocket-4shade": {
+    "genres": [
+      "Adventure",
+      "RPG"
+    ],
+    "scene": "Hedge-maze adventure seen from above: a young beekeeper in a veiled hat walks a gravel path with a smoke pot toward a giant hive hanging in an old apple tree; three fat bees circle a sundial, a rake stands by a shed, a ladder leans on a gate, a tile-bordered box at the bottom shows three dots.",
+    "hud": "a honey-jar icon with the count '07' top-right; a tile-bordered box along the bottom holding only three dots",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/pocket-4shade/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/pocket-4shade/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "gbc": {
+    "genres": [
+      "Adventure",
+      "RPG"
+    ],
+    "scene": "Tulip-village adventure seen from above: a girl with a red kite and a letter in her hand stops at a wooden canal bridge blocked by three hissing geese; rows of red, yellow and pink tulips run to the edges, a windmill turns behind a bakery, a rowing boat is tied up below the bridge.",
+    "hud": "three small heart icons top-left and an envelope icon with the count '2' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/gbc/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/gbc/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 10,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "snes-16bit": {
+    "genres": [
+      "RPG",
+      "Adventure"
+    ],
+    "scene": "Top-down three-quarter JRPG town: a party of three adventurers walks through a harbour fish market at sunset during a lantern festival; striped awnings, crates of fish, a cat on a barrel, paper lanterns strung between rooftops, sailing boats at the dock; a merchant greets them in a blue gradient dialogue box shown with a portrait and three dots instead of words.",
+    "hud": "party portraits with HP bars along the bottom; blue gradient dialogue box",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/snes-16bit/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/snes-16bit/agent.png",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 25,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "genesis-16bit": {
+    "genres": [
+      "Shooter",
+      "Platformer"
+    ],
+    "scene": "Train-roof run-and-gun at stormy dusk: a stowaway heroine with a rivet gun sprints along the wagons of an armoured freight train as crab-legged walker robots drop from a hovering gunship; the train crosses a steel trestle bridge, refinery chimneys flare on the horizon, sparks and shell casings fly, dithered storm clouds scroll behind.",
+    "hud": "a segmented health bar and two life icons top-left, the score '0125400' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/genesis-16bit/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/genesis-16bit/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "gba": {
+    "genres": [
+      "Strategy",
+      "RPG"
+    ],
+    "scene": "Low-tide beach tactics: four chibi heroes (a lancer, a healer with a parasol, an archer and a small mage) stand on blue movement tiles facing three giant hermit crabs that wear a teapot, a bucket and a helmet as shells; tide pools, starfish and a beached rowing boat break up the bright sand, a hand cursor points at the lancer.",
+    "hud": "a small unit panel bottom-left with the lancer's portrait, a green health bar and the digits '24', and a turn counter '3' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/gba/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/gba/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 5,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "arcade-sprite": {
+    "genres": [
+      "Fighting"
+    ],
+    "scene": "Circus-ring fighting game at night: a broad-shouldered blacksmith woman with a hammer gauntlet lands a rising uppercut, drawn with a smear, on a wiry acrobat on short stilts; sawdust and splinters fly, strings of bulbs sag across the tent, a brass band and a crowd in the stands cheer behind them.",
+    "hud": "two long health bars across the top with a round timer '57' between them, two small round-win pips under each bar, a power gauge in each bottom corner; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/arcade-sprite/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "pc98-anime": {
+    "genres": [
+      "Visual novel",
+      "Mystery"
+    ],
+    "scene": "Late-night radio mystery: a young woman DJ in headphones leans toward a microphone in a small booth, one hand on a row of faders; behind the glass a rainy city of neon signs with no letters glows magenta and cyan, a reel-to-reel deck turns, a phone line blinks on the switchboard, a blank message box waits below.",
+    "hud": "a blank message box along the bottom with a small arrow, and a column of four command icons (eye, hand, speech bubble, door) at the left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/pc98-anime/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "dos-vga": {
+    "genres": [
+      "Point-and-click"
+    ],
+    "scene": "Balloon-workshop point-and-click adventure at sunset: a young inventor in goggles studies a half-inflated patchwork balloon inside an old barn while a goat chews the anchor rope; warm light falls through gaps in the planks onto a wicker basket, a sewing machine, hanging sandbags and a blueprint pinned to a beam, an arrow cursor hovers over a pair of shears.",
+    "hud": "a bar along the bottom with six verb icons (eye, hand, mouth, boot, gear, bag) at the left and four inventory slots at the right holding a spanner, a candle and a coil of rope; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/dos-vga/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/dos-vga/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 5,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "ega-dither": {
+    "genres": [
+      "Adventure",
+      "Mystery"
+    ],
+    "scene": "Rocket-diner mystery adventure at dusk: a teenager with a flashlight stands by a pickup truck with its hood up outside a desert roadside diner shaped like a rocket; a coyote watches from the cacti, a sign of bare bulbs flickers with no letters, one window glows cyan, the sky is a dithered blend of magenta and blue over flat mesas.",
+    "hud": "a blank parser line along the bottom with a blinking cursor, and the score digits '12' top-right; no words",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/ega-dither/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/ega-dither/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "fantasy-console": {
+    "genres": [
+      "Arcade"
+    ],
+    "scene": "Deep-sea pearl-diving arcade game: a tiny yellow submarine with a grabbing claw lifts a pearl from a giant clam; pink jellyfish drift up the screen in a loose column, an anglerfish with a glowing lure waits in the bottom-right corner, bubbles rise past orange coral, the water is flat navy over a black sea floor.",
+    "hud": "three heart icons top-left and a pearl icon with the count '08' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/fantasy-console/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/fantasy-console/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 9,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "hi-bit": {
+    "genres": [
+      "Metroidvania",
+      "Platformer"
+    ],
+    "scene": "Overgrown-subway action platformer: a one-eyed scavenger with a lantern staff leaps from the roof of a rusted train car toward a hanging vine in an abandoned station taken over by plants; daylight falls through the broken ceiling in stepped bands, a vending machine still glows warm, a moss-backed tortoise robot blocks the platform, ferns crowd the tracks.",
+    "hud": "four small leaf-shaped health pips and a lantern charge bar top-left, a gear icon with the count '31' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/hi-bit/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/hi-bit/agent.png",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 14,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "moody-pixel": {
+    "genres": [
+      "Platformer",
+      "Metroidvania"
+    ],
+    "scene": "Side-view platformer at night: a little witch carrying a pumpkin lantern walks the moonlit ramparts of a ruined castle; jack-o-lanterns glow on the stones, a banner hangs from an iron pole, a lamp post spills dithered light, a hill town with lit windows and an observatory fades into fog, a small ghost floats on a far ledge.",
+    "hud": "3 hearts and a lantern icon top-left; no text",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/moody-pixel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/moody-pixel/agent.png",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 180,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "painterly-pixel": {
+    "genres": [
+      "Adventure"
+    ],
+    "scene": "Mountain-pass narrative adventure at blue hour: a young cartographer with a rolled map talks to an old tea seller whose wagon is parked under strings of prayer flags; a shaggy yak dozes in harness, steam rises from a brass kettle on a lamp-lit counter, ranges fade one behind another toward a pale sky, snow dusts a cairn.",
+    "hud": "a small compass icon top-left and three satchel slots top-right holding a map, a cup and a coin; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/painterly-pixel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/painterly-pixel/agent.png",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 10,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "lit-pixel": {
+    "genres": [
+      "Roguelike",
+      "Platformer"
+    ],
+    "scene": "Drilling-platform action roguelite on a stormy night: a diver welder with a lit torch faces an electric eel creature coiled round a crane on a rig far out at sea; the torch throws warm banded light across wet steel gantries, the eel pulses cold blue, rain streaks past a swinging hook, waves break white against the legs below.",
+    "hud": "a health bar and a fuel bar stacked top-left, two round ability icons bottom-left, a small cell counter '14' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/lit-pixel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/lit-pixel/agent.png",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 13,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "minimal-pixel": {
+    "genres": [
+      "Adventure"
+    ],
+    "scene": "Frozen-lake atmospheric adventure under an aurora: a tiny tall figure leads a tiny reindeer on a rope across the flat ice toward one lit cabin window; three standing stones break the horizon, the aurora is stacked bands of green and violet, the mountains are two flat triangles, a single crack in the ice runs toward the foreground.",
+    "hud": "none",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/minimal-pixel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/minimal-pixel/agent.png",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "one-bit": {
+    "genres": [
+      "Point-and-click",
+      "Horror"
+    ],
+    "scene": "Point-and-click horror adventure in two colours: a lighthouse keeper's study at night during a storm; rain lashes the round window, the lighthouse beam sweeps the sea outside, an old telephone rings on the desk, a long shadow climbs the spiral stairs, a hand cursor hovers over a brass key.",
+    "hud": "an inventory bar along the bottom with three item icons; hand cursor",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/one-bit/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/one-bit/agent.png",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 14,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "one-bit-3d": {
+    "genres": [
+      "Mystery",
+      "Puzzle"
+    ],
+    "scene": "Observatory first-person mystery at night: a huge brass telescope on a geared mount points through the open slit of a mountain dome at a field of stars; a spiral stair curls up the wall, star charts are pinned above a desk, a chair lies overturned beside a spilled inkwell, an astrolabe glints on the table, snow has blown in across the floorboards.",
+    "hud": "none",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/one-bit-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/one-bit-3d/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "three.js"
+      }
+    }
+  },
+  "luminous-painted": {
+    "genres": [
+      "Metroidvania",
+      "Platformer"
+    ],
+    "scene": "Redwood-forest platformer at sunrise: a small child in bark armour glides on a leaf between giant backlit ferns above a waterfall gorge; a stag beetle the size of a cart climbs a root bridge ahead, glowing seeds float in gold shafts of light, teal shadow fills the hollows, moss hangs in dark foreground shapes.",
+    "hud": "four seed-shaped life pips and a thin glow gauge top-left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/luminous-painted/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "inked-atmospheric": {
+    "genres": [
+      "Metroidvania"
+    ],
+    "scene": "Chimney-rooftop metroidvania on a foggy night: a small chimney sweep with a long brush pole vaults from a slate ridge to a leaning chimney stack; attic lanterns glow dim through the fog, an iron weathercock that has come loose stalks the next roof on clawed feet, smoke wraiths curl from the pots, spires fade one behind another into blue-grey.",
+    "hud": "three small smoke-puff icons bottom-left as health and a brush icon with the count '2' bottom-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/inked-atmospheric/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "inked-painterly": {
+    "genres": [
+      "Action",
+      "Roguelike"
+    ],
+    "scene": "Opera-stage action roguelike at night: an exiled duellist in a long coat dashes with a rapier through three masked marionettes that swing down on their strings; toppled scenery flats, a painted moon and velvet curtains ring the boards, brass footlights burn along the edge, cut strings and splinters hang in the air.",
+    "hud": "a red health bar in an ornamented frame top-left, three round ability icons bottom-centre, and a dialogue box bottom-left with a full-body painted portrait of a stage manager and only three dots; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/inked-painterly/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "oil-painted-anime": {
+    "genres": [
+      "Action",
+      "RPG"
+    ],
+    "scene": "Lotus-pond action RPG under a full moon: a fan dancer in ornate lacquered armour leaps from an arched red bridge, two iron war fans spread, at a giant catfish spirit that rears out of the water wearing a crown of reeds; floating paper lanterns rock on the ripples, pink lotus flowers as big as shields fold in the spray.",
+    "hud": "a portrait medallion with a green health bar and a blue spirit bar top-left, a combo count '18' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/oil-painted-anime/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "rubber-hose": {
+    "genres": [
+      "Action",
+      "Platformer"
+    ],
+    "scene": "Barbershop boss fight in side view: a plucky mail-carrier pup on roller skates jumps a pair of snipping scissor hands and swats a soap bubble back with his mail bag at a towering living barber chair with a striped pole for a neck; hopping shaving brushes march along the checkered floor, foam drifts up, combs and mirrors rattle on the wall.",
+    "hud": "three stamp-shaped life icons top-left and the hand-drawn score digits '0350' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/rubber-hose/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/rubber-hose/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "feature-animation": {
+    "genres": [
+      "Adventure"
+    ],
+    "scene": "Stone-pillar canyon narrative adventure in late afternoon: a falconer prince and an elderly mapmaker lead two laden mules along a ledge trail toward a rope bridge whose far end has been cut; a condor circles in the gap, patterned scrub clings to the towering striped rock, long shadows stripe the trail.",
+    "hud": "a row of five small supply dots top-left, three of them filled; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/feature-animation/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "tv-cartoon": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Museum after-hours platformer: a lanky janitor pole-vaults on his mop over a snapping dinosaur skeleton that has climbed off its stand in a natural history hall; a stuffed mammoth blinks, a suit of armour tiptoes behind a pillar, soap bubbles float up from a spilled bucket, a golden ticket spins above a display case.",
+    "hud": "three soap-bubble hearts top-left and a ticket icon with the count '12' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/tv-cartoon/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/tv-cartoon/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 9,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "flash-cartoon": {
+    "genres": [
+      "Action",
+      "Party"
+    ],
+    "scene": "Birthday-party co-op brawler: two big-headed kids in cardboard armour whack a stampede of grinning piñata monsters with pool noodles in a suburban backyard; sweets burst out of a striped donkey, a bouncy castle wobbles behind the fence, a cake with one candle waits on a picnic table, a garden gnome looks on in horror.",
+    "hud": "two round player portraits with health bars top-left and top-right, a combo counter '7' under the left one; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/flash-cartoon/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/flash-cartoon/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 10,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "anime-cel": {
+    "genres": [
+      "Fighting"
+    ],
+    "scene": "Skyscraper-girder fighting game at sunrise: a stunt skater in jet-powered roller boots throws a flying kick, the boot foreshortened toward the camera, at a giant rigger in a hard hat who swings a chained beam; speed lines and a white impact flash cross the frame, a crane and the hazy city lie far below.",
+    "hud": "two angular health bars slanting in from the top corners with a three-segment gauge under each, and a small round counter '42' at the bottom centre; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/anime-cel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "visual-novel": {
+    "genres": [
+      "Visual novel"
+    ],
+    "scene": "Rainy bus-stop visual novel: a classmate with a broken umbrella and a kitten peeking from her school bag turns to the player with an embarrassed smile; behind her a tin-roofed shelter, a round mirror on a pole, wet rice fields and a single country road fade into grey summer rain, a blank text box waits below.",
+    "hud": "a semi-transparent text box across the bottom with a blank name plate and a small advance arrow; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/visual-novel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "chibi": {
+    "genres": [
+      "RPG"
+    ],
+    "scene": "School sports-field RPG battle: four chibi students from different clubs (a kendo captain, a tennis ace, a chemistry prefect with a fizzing flask and a drum major) line up against three mischievous fox spirits in gym bibs; chalk lanes, a scoreboard showing only digits and a row of cherry trees frame the bright field.",
+    "hud": "four small portrait tiles with green health bars along the bottom-left, a turn counter '2' top-centre, four round skill icons bottom-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/chibi/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/chibi/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "pastoral-anime": {
+    "genres": [
+      "Simulation",
+      "Adventure"
+    ],
+    "scene": "Summer-countryside life sim: a travelling vet on a bicycle with a sidecar full of ducklings pedals up a lane between flooded rice paddies toward a thatched farmhouse; towering cumulus clouds fill the sky, an egret lifts off the water, a scarecrow wears a straw hat, dappled sunlight falls through a persimmon tree.",
+    "hud": "a small sundial clock icon top-left and a satchel icon with the count '3' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/pastoral-anime/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "watercolour": {
+    "genres": [
+      "Adventure"
+    ],
+    "scene": "Flooded-village narrative adventure on a grey rainy morning: a small figure in a red scarf carries a birdcage along a plank laid between two rooftops that stand alone above the water beside a church spire; a weathervane turns, a chair floats by, a stork nests on a chimney, pale washes of rain bleed into the white of the paper.",
+    "hud": "none",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/watercolour/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "sumi-e": {
+    "genres": [
+      "Adventure"
+    ],
+    "scene": "River-gorge ink adventure in morning mist: a lone ferryman poles a bamboo raft past a leaning plum branch as an enormous carp leaps in an arc of ink splashes; the cliffs are a few dry brush strokes fading into wash, two cranes cross the empty upper paper, a red seal sits in the corner.",
+    "hud": "three small red seal dots top-left as lives; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/sumi-e/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "pen-and-ink": {
+    "genres": [
+      "Puzzle"
+    ],
+    "scene": "Ocean-liner hidden-object puzzle: dozens of tiny passengers fill four decks of a ship drawn in cross-section, with cabins, a ballroom with a band, a steaming kitchen and an engine room of pistons; somewhere a stowaway cat sleeps in a lifeboat, a magnifying-glass cursor hovers over the funnel, waves and gulls are hatched in fine lines.",
+    "hud": "a strip along the bottom with five small target silhouettes (a cat, a trumpet, a hat, a key, a teapot), two of them ticked; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/pen-and-ink/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/pen-and-ink/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 10,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "crayon-doodle": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Floor-is-lava living-room platformer: a crayon-drawn kid in a saucepan helmet jumps from a sofa cushion to a wobbling footstool across a carpet scribbled red and orange; a cat sits safe on a bookshelf, a paper boat sails the lava, a lamp, a goldfish bowl and a drawn sun in the window look on.",
+    "hud": "a handwritten score '37' top-right and three scribbled hearts top-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/crayon-doodle/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/crayon-doodle/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "manuscript-woodcut": {
+    "genres": [
+      "Adventure"
+    ],
+    "scene": "Royal-menagerie narrative adventure painted as a manuscript page: a young scribe carries a sealed scroll past an elephant drawn with a trumpet for a trunk, a lion with a human face and an ostrich eating a horseshoe; keepers in pointed shoes hold gilded chains, a rabbit knight rides a snail along the page edge.",
+    "hud": "a blank caption banner along the bottom and three wax-seal tokens top-left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/manuscript-woodcut/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/manuscript-woodcut/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 10,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "storybook": {
+    "genres": [
+      "Adventure",
+      "Puzzle"
+    ],
+    "scene": "Moon-ladder storybook adventure above the clouds at night: a little girl in a nightgown and her patchwork elephant climb a ladder of knotted bedsheets toward a crescent moon hung with lanterns; star-moths flutter around them, a sleepy owl gatekeeper holds a ring of keys on a cloud ledge, a tiny village twinkles far below.",
+    "hud": "a blank parchment ribbon along the bottom with only an ornamental flourish, and three star tokens top-left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/storybook/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "comic-halftone": {
+    "genres": [
+      "Action"
+    ],
+    "scene": "Printing-hall beat-'em-up after midnight: a masked reporter heroine kicks a trench-coated robot gangster into a rolling newspaper press while a second swings a wrench; blank newspapers fly off the conveyor, heavy black shadows cut the machines, a jagged impact burst without letters fills the gap between two panels.",
+    "hud": "a yellow health bar with a small portrait top-left, the score digits '04800' top-right, a speech balloon holding only an exclamation mark; no words",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/comic-halftone/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/comic-halftone/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 10,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "gothic-ink": {
+    "genres": [
+      "Roguelike",
+      "RPG"
+    ],
+    "scene": "Drowned-graveyard roguelike RPG on a foggy night: four weary expedition members (a lamplighter widow with a lantern halberd, a one-armed bell-ringer, a gravedigger with a spade and a ratcatcher with a caged ferret) stand knee-deep in black water before a towering sexton whose head is a cracked bell; leaning crosses and one red ribbon break the grey.",
+    "hud": "four small iron-framed portraits with red health bars along the bottom-left and a row of four ability icons bottom-centre; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/gothic-ink/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/gothic-ink/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 11,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "cute-macabre": {
+    "genres": [
+      "Simulation"
+    ],
+    "scene": "Crypt-bakery management game: a chubby bat in a little apron slides a tray of skull-shaped buns into an oven marked with chalk symbols while a toad stirs a cauldron of pink soup with a bone ladle; small ghosts queue at the counter holding coins, candles drip on stacked coffins used as shelves.",
+    "hud": "a row of three order tickets with bun icons top-left, a coin counter '86' top-right and a round timer ring beside it; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/cute-macabre/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/cute-macabre/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "paper-cutout": {
+    "genres": [
+      "Puzzle",
+      "Adventure"
+    ],
+    "scene": "Undersea paper-theatre puzzle adventure: a paper diver in a round brass helmet pulls a paper tab that raises the mast of a cut-out wreck as a ladder; layered blue paper waves hang above, paper fish dangle on threads, a red paper octopus peeks from a porthole, seaweed strips curl up from the floor with small shadows behind them.",
+    "hud": "three paper star tokens top-left, one still blank; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/paper-cutout/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/paper-cutout/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "felt-and-yarn": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Patchwork-hills platformer: a little felt mouse in a thimble helmet bounces from one thread spool to the next over a river of blue ribbon; a pincushion hedgehog rolls along a seam, button flowers nod on yarn stems, yarn clouds hang from stitches in a pale blue felt sky, a patch pocket hides an acorn.",
+    "hud": "three heart-shaped buttons top-left and an acorn counter '25' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/felt-and-yarn/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/felt-and-yarn/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "collage": {
+    "genres": [
+      "Point-and-click"
+    ],
+    "scene": "Cloud-railway point-and-click adventure: a conductor with a pocket watch for a head, cut from an old engraving, checks tickets on a platform in the clouds beside a locomotive built from a photographed kettle and typewriter keys; the passengers are marble torsos with bird heads, a jointed paper hand cursor reaches for a ticket on the floor.",
+    "hud": "an inventory strip along the bottom with three cut-out items (a key, a feather, a spoon); no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/collage/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "flat-scenic": {
+    "genres": [
+      "Arcade"
+    ],
+    "scene": "Power-line endless runner at dusk: a tightrope walker with a long balancing pole and a lantern runs along cables that sag between pylons across layered hills; three crows wait on the wire ahead, a line of wind turbines turns on a far ridge, fireflies drift over simple tree shapes, a huge sun disc sinks behind the last layer.",
+    "hud": "a thin balance meter at the bottom centre and a pylon count '86' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/flat-scenic/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/flat-scenic/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 2,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "transit-diagram": {
+    "genres": [
+      "Puzzle",
+      "Simulation"
+    ],
+    "scene": "Mail-boat route puzzle laid out as a diagram of an archipelago: thick red, yellow and green lines hop between pale sand islands at 45 and 90 degrees; small boat tokens slide along them, each island has a ring, diamond or half-moon dock, parcel crates pile up at one diamond dock, a grey storm blob drifts across the green line.",
+    "hud": "a delivered-parcel counter '148' top-right and a small tide gauge top-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/transit-diagram/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/transit-diagram/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "shape-minimal": {
+    "genres": [
+      "Puzzle",
+      "Platformer"
+    ],
+    "scene": "Three-shape puzzle platformer: a big slow orange circle carries a small teal triangle on its back toward a ledge neither could reach alone, while a long yellow bar tips a seesaw to lift them; the level is dark grey blocks, one light throws soft shadows to the right, a ring of small yellow dots marks the goal above.",
+    "hud": "three small white dots top-right, one filled; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/shape-minimal/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/shape-minimal/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 2,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "tri-tone-diorama": {
+    "genres": [
+      "Puzzle"
+    ],
+    "scene": "Floating-oasis isometric puzzle: a tiny white goat waits on the stair of an adobe tower above three sluice gates; turning a gate sends a thin channel of water down stepped terraces to a palm-ringed pool, one channel is still dry, a rope ladder and a striped awning hang from flat walls.",
+    "hud": "three small droplet icons top-centre, two of them filled, and a round undo arrow bottom-left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/tri-tone-diorama/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/tri-tone-diorama/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "hyper-casual": {
+    "genres": [
+      "Arcade"
+    ],
+    "scene": "Pastel-planet one-tap arcade game: a bright red ball rocket swings on a dotted orbit around a small mint moon, about to let go toward a peach planet with a ring; star dots and two lilac moons wait further on, a burst of confetti marks the last landing, the background is calm pale lavender.",
+    "hud": "a big rounded score number '27' at the top centre; no other text",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/hyper-casual/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/hyper-casual/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 3,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "glossy-casual": {
+    "genres": [
+      "Puzzle"
+    ],
+    "scene": "Sushi-bar match-3 puzzle: a seven-by-seven board of glossy sushi pieces (salmon, prawn, omelette, cucumber roll and wasabi drop) shines on a bamboo mat as a row of three salmon pops into sparkles; a big-eyed cat chef mascot waves a paddle at the left, a conveyor of tiny plates loops along the top.",
+    "hud": "a moves counter '18' and a score '2450' in chunky bevelled panels at the right, three star slots above them, a round pause button top-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/glossy-casual/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/glossy-casual/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "cozy-flat": {
+    "genres": [
+      "Puzzle"
+    ],
+    "scene": "Houseboat tidying puzzle seen from above on a rainy morning: a hand cursor lowers a record onto a small player beside a rounded bunk; a kettle steams on a pot-bellied stove, a dog sleeps on a rag rug, potted herbs line the sill, books and a mug wait to be shelved, rain rings dot the canal outside.",
+    "hud": "a small row of five item dots top-centre, three of them filled; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/cozy-flat/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/cozy-flat/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "swiss-modernist": {
+    "genres": [
+      "Puzzle",
+      "Strategy"
+    ],
+    "scene": "Air-traffic poster puzzle: three red triangle planes queue on a diagonal toward three black runway bars marked with the huge numerals 1, 2 and 3; a yellow circle marks the tower, a blue square a storm cell drifting in, a giant pale numeral 7 fills the empty left third, thin grid lines show through.",
+    "hud": "the numeral '7' as the landed count, used as a graphic at the left, and a thin black timer bar along the bottom; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/swiss-modernist/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/swiss-modernist/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "mid-century-poster": {
+    "genres": [
+      "Action",
+      "Arcade"
+    ],
+    "scene": "Bank-vault stealth game seen from straight above: a jagged cut-paper burglar with a sack slips between the off-white vision wedges of two angular guards; the vault door is a huge black circle, desks are blocky rectangles, a revolving door is a cross inside a ring, dropped coins are a trail of burnt-orange dots.",
+    "hud": "three small sack icons top-left and a loot count '9' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/mid-century-poster/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/mid-century-poster/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "silhouette": {
+    "genres": [
+      "Puzzle",
+      "Platformer"
+    ],
+    "scene": "Foggy-marsh puzzle platformer: a hatted figure on tall stilts wades between black reeds and stilt huts; a giant heron stands motionless ahead, its neck a hook against the grey, a rope and a broken ladder hang from a hut, a jar of fireflies tied to one stilt is the only light.",
+    "hud": "none",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/silhouette/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/silhouette/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "silhouette-colour": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Sunset-savanna platformer: a nimble runner carrying a glowing lantern on a pole dashes along the backs of a migrating herd of giant long-necked beasts wading a shallow delta; flat-topped acacia trees, termite mounds and a line of flamingos are solid black against an orange, magenta and violet sky, water rings shine where the herd steps.",
+    "hud": "three small glowing dots top-left as lives; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/silhouette-colour/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/silhouette-colour/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "neon-vector": {
+    "genres": [
+      "Shooter",
+      "Arcade"
+    ],
+    "scene": "Clock-dial arena shooter seen from above: a tiny bright pendulum ship at the centre of a round neon dial fires twin streams of light at swarms of outline gears, keys and coiled springs rolling in from the rim; a huge outline cog turns in one corner, explosions throw spark bursts, the twelve hour ticks flare one by one.",
+    "hud": "the score '36400' at the bottom centre and three small pendulum icons bottom-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/neon-vector/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/neon-vector/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 2,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "vector-line": {
+    "genres": [
+      "Arcade"
+    ],
+    "scene": "Space-salvage arcade game drawn in white lines on black: a small wireframe tug fires a tow line toward a tumbling derelict satellite while wireframe comets cross the screen; a ringed planet is a few arcs in one corner, broken panels drift as open polygons, a thin exhaust trail fades behind the tug.",
+    "hud": "the score '03450' in vector-stroke numerals top-left and three small tug outlines top-right as lives; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/vector-line/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/vector-line/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 4,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "wire-grid": {
+    "genres": [
+      "Strategy"
+    ],
+    "scene": "Storm-coast rescue strategy on a glowing chart: cyan wireframe contour lines trace cliffs, a bay and a reef; four blinking ship icons crawl toward harbour, a helicopter icon draws a light trail to a flashing distress marker, a storm cell turns as a spiral of dashes, a radar sweep crosses the screen.",
+    "hud": "a squared readout panel bottom-left with the digits '04' and '17', and a wind arrow top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/wire-grid/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/wire-grid/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "wireframe-3d": {
+    "genres": [
+      "Arcade",
+      "Shooter"
+    ],
+    "scene": "Wireframe-canyon arcade flyer: the view skims a magenta grid floor between cyan mesas and under a stone arch drawn only in glowing edges; three wireframe hawks dive from the right, a line of ring gates recedes toward the horizon, the nose of the player's glider shows at the bottom edge, speed lines streak past.",
+    "hud": "the score '018200' top-left and a thin shield bar top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/wireframe-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/wireframe-3d/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 17,
+        "method": "three.js"
+      }
+    }
+  },
+  "synthwave": {
+    "genres": [
+      "Racing"
+    ],
+    "scene": "Laser-grid coast-road racing at night: a wedge-shaped hover truck with two glowing tail bars chases a rival toward a huge striped sun; wireframe mountains rise on the left, palm silhouettes whip past on the right, a neon dolphin statue marks the next bend, scanlines cross the frame.",
+    "hud": "a speed readout '212' in chrome digits bottom-right, a race position '2' top-left and a timer '48' top-centre; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/synthwave/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/synthwave/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 11,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "vaporwave": {
+    "genres": [
+      "Exploration",
+      "Puzzle"
+    ],
+    "scene": "Flooded-mall first-person exploration: ankle-deep still water mirrors a pink-to-teal skylight over a pastel checkerboard floor in an empty shopping atrium; a marble bust stands on a plinth between potted palms, an escalator climbs to nowhere, a floating grey window with bevelled edges shows a blank panel and one button under a pointer cursor.",
+    "hud": "the floating grey window with one blank button and the pointer cursor; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/vaporwave/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/vaporwave/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 5,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "interface-game": {
+    "genres": [
+      "Simulation"
+    ],
+    "scene": "Pawn-shop desk-inspection sim on a rainy evening: on the green baize desk lie a pocket watch, a magnifier, a ledger of blank lines, a brass scale and a tag punch; through the small counter hatch above, a customer's gloved hands slide a violin case forward, rain runs down the shop window behind them.",
+    "hud": "a small clock showing '18:40' and a coin total '35' on the desk's top edge; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/interface-game/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/interface-game/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "desktop-os": {
+    "genres": [
+      "Mystery"
+    ],
+    "scene": "Weather-station desktop mystery during a storm: one bevelled grey window loops a pixel radar map, another holds a chat with a distant keeper shown as grey placeholder bars, a third shows a kite club's web page with a tiled cloud background and a blinking banner; buoy icons dot the teal desktop of the station's old computer.",
+    "hud": "a taskbar along the bottom with four pixel icons and a clock reading '23:47'; every other piece of text is a grey placeholder bar",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/desktop-os/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/desktop-os/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "terminal": {
+    "genres": [
+      "Puzzle",
+      "Simulation"
+    ],
+    "scene": "Deep-sea habitat terminal sim: a green phosphor screen in the control room shows a box-drawn map of six linked modules, one flashing where water is coming in; columns of pressure numbers scroll in a side panel, a bar gauge drops, a block cursor blinks after a prompt arrow at the bottom.",
+    "hud": "a side panel of pressure digits such as '0412' and '0388', a bar gauge, and a prompt arrow with a blinking block cursor; digits and symbols only, no words",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/terminal/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/terminal/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 9,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "ascii-glyph": {
+    "genres": [
+      "Roguelike"
+    ],
+    "scene": "Mushroom-cavern roguelike drawn in typed characters: a white @ stands in a ring of torchlight beside green fungus glyphs; a red D sleeps on a heap of yellow $ signs, a blue river of ~ is crossed by a bridge of = signs, a pack of small g glyphs comes down a corridor of # walls.",
+    "hud": "a side panel at the right with a row of heart symbols, the digits '34' and '12', and a depth number '7'; single glyphs and digits only, no words",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/ascii-glyph/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/ascii-glyph/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "rhythm-abstract": {
+    "genres": [
+      "Rhythm"
+    ],
+    "scene": "Three-lane rhythm game on a black field: a small white dot runs along three glowing lane lines, switching lanes as blocks of amber and violet slide in on the beat; a ring pulses outward from the centre, equaliser columns sweep along the bottom, six mirrored petals spin behind the lanes, motion streaks trail every shape.",
+    "hud": "a thin progress line along the top edge and a streak count '64' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/rhythm-abstract/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/rhythm-abstract/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 5,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "ambient-generative": {
+    "genres": [
+      "Sandbox"
+    ],
+    "scene": "Tide-pool ambient sandbox at night: a soft ring cursor steers a drifting swarm of gold plankton toward a sleeping anemone that opens into a glowing rosette when they touch; translucent cells and pale orbs float through deep blue water, thin tendrils sway in from the edges, two rosettes already shine cyan.",
+    "hud": "none",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/ambient-generative/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/ambient-generative/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 3,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "card-frame": {
+    "genres": [
+      "Card"
+    ],
+    "scene": "Weather-deck card battle on a wooden table: a fanned hand of five cards (a lightning bolt, a rain cloud, a gust, a sun and a snowflake) faces a scarecrow enemy token wearing a crown of dry wheat; the lightning card is lifted and glowing, three rain tokens sit beside the scarecrow, a draw pile sits at the right.",
+    "hud": "an energy dial showing '3' at the right end of the hand, a draw pile count '12' beside it, a round health badge '41' under the scarecrow, cost gems with single digits on each card; rules boxes blank",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/card-frame/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/card-frame/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "card-flat": {
+    "genres": [
+      "Card"
+    ],
+    "scene": "Travelling-theatre swipe-card game: one large card shows a flat faceted portrait of a haughty tenor in a ruff holding out a contract; the field behind is deep curtain red, two small arrows hint left and right, three plain meters for coins, audience and troupe mood sit down the left edge.",
+    "hud": "three vertical meters with a coin, an eye and a mask icon at the left, and a season number '4' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/card-flat/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/card-flat/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 2,
+        "method": "canvas 2D"
+      }
+    }
+  },
+  "retro-console-3d": {
+    "genres": [
+      "Adventure"
+    ],
+    "scene": "Hot-spring town 3D adventure on a misty morning: a young porter with an oversized backpack climbs a zigzag of wooden stairs past steaming pools toward a cable-car station; three macaques soak up to their chins, towels flap on a line, a red gondola fades into pale green fog that closes off the peaks.",
+    "hud": "a parcel icon with the count '3' top-left and a round stamina ring top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/retro-console-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/retro-console-3d/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 13,
+        "method": "three.js"
+      }
+    }
+  },
+  "ps1-bright": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Funfair-pier 3D platformer on a sunny afternoon: a chunky mustard-yellow tapir in a striped scarf bounces off a drum-top trampoline toward a row of spinning golden tickets; wind-up tin seagulls patrol the boardwalk, a Ferris wheel and a helter-skelter stand against pink-orange haze over the sea, flags snap along the rail.",
+    "hud": "a golden ticket icon with the count '23' top-left and three small scarf-shaped life icons top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/ps1-bright/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/ps1-bright/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 9,
+        "method": "three.js"
+      }
+    }
+  },
+  "ps1-horror": {
+    "genres": [
+      "Horror",
+      "Survival"
+    ],
+    "scene": "Empty swimming-hall survival horror at night: a weak flashlight beam crosses cracked tiles to a drained pool; lane ropes hang slack, a lifeguard chair lies on its side, a sign of dead bulbs has no letters, and at the far end of the deep end a tall figure stands facing the wall.",
+    "hud": "a small battery icon with three bars bottom-left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/ps1-horror/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/ps1-horror/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 19,
+        "method": "three.js"
+      }
+    }
+  },
+  "n64-soft": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Autumn treehouse-village 3D platformer: a round dormouse knight with a walnut-shell shield bounces across giant mushroom caps toward a rope bridge strung with lanterns; golden leaves float as pickups, a fat owl in a nightcap guards a door in a trunk, thick orange fog swallows the far trees.",
+    "hud": "a golden leaf icon with the count '45' top-left and a ring of five nut-shaped health pips top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/n64-soft/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/n64-soft/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "three.js"
+      }
+    }
+  },
+  "retro-fps": {
+    "genres": [
+      "Shooter"
+    ],
+    "scene": "Cathedral-nave first-person shooter: red and blue light from stained glass pools on checkered tiles as three stone-winged gargoyle sprites swoop between the pillars and a floating brass censer swings in trailing smoke; a pixel-art crossbow fills the bottom of the view, a glowing green key hangs over the altar.",
+    "hud": "a heart icon with '100' bottom-left, a bolt icon with '50' bottom-right and a small key icon top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/retro-fps/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/retro-fps/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "three.js"
+      }
+    }
+  },
+  "retro-fps-sprites": {
+    "genres": [
+      "Shooter"
+    ],
+    "scene": "Pyramid-tomb first-person shooter: two bandaged guard sprites lurch down a blocky corridor of painted stone lit by torches while a swarm of scarab sprites pours from a cracked jar; a gold sarcophagus leans at the far end, sand trickles from the ceiling, a pixel-art flare pistol points up from the bottom of the view.",
+    "hud": "a status bar along the bottom with health '86', flares '12' and a scarab count '3'; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/retro-fps-sprites/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/retro-fps-sprites/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "three.js"
+      }
+    }
+  },
+  "retro-fps-models": {
+    "genres": [
+      "Shooter"
+    ],
+    "scene": "Volcanic-foundry first-person shooter: a four-armed low-poly forge golem strides across a basalt bridge out of the heat haze, lit orange from the lava river below and green from glowing wall panels; chains and a huge ladle hang overhead, slag drips, a chunky slag cannon juts in from the bottom right.",
+    "hud": "a simple number HUD: health '74' bottom-left and ammo '30' bottom-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/retro-fps-models/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/retro-fps-models/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 17,
+        "method": "three.js"
+      }
+    }
+  },
+  "low-poly": {
+    "genres": [
+      "Exploration",
+      "Adventure"
+    ],
+    "scene": "Third-person sailing exploration at golden hour: a small sailboat glides between low-poly islands with faceted cliffs, a lighthouse and a few pine trees; a whale breaches beside the boat, seabirds circle, the low sun lights faceted waves, distant islands fade into warm fog.",
+    "hud": "a small compass top-right and a map shard icon top-left; no text",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/low-poly/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/low-poly/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 24,
+        "method": "three.js"
+      }
+    }
+  },
+  "low-poly-gradient": {
+    "genres": [
+      "Exploration"
+    ],
+    "scene": "Dry-seabed narrative exploration at dawn: a rusted fishing trawler leans on its keel far from any water, its long shadow reaching the viewer; tyre tracks lead to a striped tent and a parked motorbike, a line of camels crosses the horizon, the sky runs from deep teal to orange in clean bands.",
+    "hud": "none",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/low-poly-gradient/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/low-poly-gradient/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "three.js"
+      }
+    }
+  },
+  "voxel": {
+    "genres": [
+      "Adventure",
+      "Sandbox"
+    ],
+    "scene": "Jungle-chunk voxel adventure: a blocky explorer with a torch and a backpack crosses a rope bridge over a waterfall toward a stepped stone temple; a voxel toucan sits on a branch, a jaguar crouches in the ferns, vines hang off the cut edge of the floating chunk, a chest glints on the temple's top step.",
+    "hud": "three red cube hearts top-left and a gem icon with the count '5' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/voxel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/voxel/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "three.js"
+      }
+    }
+  },
+  "voxel-blocks": {
+    "genres": [
+      "Sandbox",
+      "Survival"
+    ],
+    "scene": "Snow-tundra block-building survival at dusk: a blocky builder in a red parka lifts an ice block onto the dome of a half-built block igloo; a campfire block glows beside a sled, two blocky reindeer graze by square pines, the first stars show in a purple sky above cubes of drifted snow.",
+    "hud": "a satchel panel at the right edge with four block icons and the stack counts '24' and '8', and a small thermometer gauge top-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/voxel-blocks/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/voxel-blocks/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 10,
+        "method": "three.js"
+      }
+    }
+  },
+  "white-minimal": {
+    "genres": [
+      "Puzzle"
+    ],
+    "scene": "White-atrium first-person puzzle: a single cobalt-blue thread runs from the viewer's feet across a narrow bridge and up a stair to a cobalt lantern hanging on a far landing; one orange cube rests on a plinth near at hand, stair flights hang at odd angles in soft shadow, everything else in the vast hall is white.",
+    "hud": "a single small dot reticle in the centre; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/white-minimal/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/white-minimal/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "three.js"
+      }
+    }
+  },
+  "toon-cel": {
+    "genres": [
+      "Action"
+    ],
+    "scene": "Evening-market cartoon action: a young noodle chef with a giant wok strapped to her back slides down a canvas awning after a runaway dumpling as big as a beach ball; three grumpy pot-lid robots bounce along the stalls behind her, paper lanterns swing, steam rises in swirls, chunky outlined rooftops stand against flat bands of orange sky.",
+    "hud": "a round heat dial top-left and a dumpling icon with the count '5' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/toon-cel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/toon-cel/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 17,
+        "method": "three.js"
+      }
+    }
+  },
+  "soft-cel": {
+    "genres": [
+      "Adventure",
+      "Exploration"
+    ],
+    "scene": "Grass-steppe open-world adventure: a nomad boy riding a shaggy long-horned ox crests a windswept ridge; below, round felt tents and a herd sit beside a river bend, a hawk hangs on the wind, cloud shadows slide over the grass, snow peaks stand pale in the haze.",
+    "hud": "a small round compass top-right and a thin waterskin gauge bottom-left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/soft-cel/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/soft-cel/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 11,
+        "method": "three.js"
+      }
+    }
+  },
+  "anime-3d": {
+    "genres": [
+      "Action",
+      "RPG"
+    ],
+    "scene": "Salt-lake action RPG at sunset: an anime heroine with a long glaive dashes across ankle-deep water that mirrors the whole pink and gold sky; three crystal jellyfish float toward her trailing light, salt pillars stand like broken columns, her wake and a ring of petals break the reflection.",
+    "hud": "a small portrait with a slim health bar top-left and two round skill icons bottom-centre, one showing a cooldown digit '4'; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/anime-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "anime-2d-faithful": {
+    "genres": [
+      "Fighting"
+    ],
+    "scene": "Baseball-stadium fighting game on a rainy night: a brawler in a striped uniform holds a finishing pose after a swing of her bat that trails hand-drawn fire, while a giant in padded umpire armour reels back; rain streaks through the floodlights, the scoreboard shows only digits, the crowd is a wall of colour.",
+    "hud": "two health bars along the bottom edge with a round counter '63' between them and one burst icon above each; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/anime-2d-faithful/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "ink-line-3d": {
+    "genres": [
+      "Exploration"
+    ],
+    "scene": "Cloud-sea gondola exploration: a small explorer pedals a one-seat cable gondola strung between needle-thin rock spires; rope bridges, a tiny hut and a windsock cling to the nearest spire, a flock of manta-shaped kites drifts past, everything is flat pastel colour inside clean ink lines with hatching in the shadows.",
+    "hud": "none",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/ink-line-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/ink-line-3d/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 13,
+        "method": "three.js"
+      }
+    }
+  },
+  "comic-cel-3d": {
+    "genres": [
+      "Shooter"
+    ],
+    "scene": "Scrapyard-arena first-person shooter at harsh noon: a pack of scrap-built robot dogs bounds over crushed cars toward the viewer while a hulking junk golem swings a car door; a magnet crane dangles a fridge overhead, tyres burn with inked smoke, the player's hand holds a chunky revolver wrapped in tape.",
+    "hud": "a single segmented health bar top-left and an ammo count '6' beside the weapon; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/comic-cel-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "painterly-3d": {
+    "genres": [
+      "Adventure"
+    ],
+    "scene": "Bamboo-grove 3D adventure in morning mist: a pilgrim under a huge red paper umbrella leaps across stepping stones in a stream; a stone fox statue wears a bib, a row of small cairns leads uphill, bamboo trunks are single brush strokes fading to wash, only the umbrella and the bib carry strong colour.",
+    "hud": "a small paper charm icon with the count '3' top-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/painterly-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/painterly-3d/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "three.js"
+      }
+    }
+  },
+  "hand-painted-3d": {
+    "genres": [
+      "RPG",
+      "Action"
+    ],
+    "scene": "Sandstone-bazaar online RPG: a chunky badger warrior with an oversized mallet and a tiny owl mage turn from a spice stall under striped awnings as a sand wyrm bursts through the paving; baskets, rugs and brass lamps scatter, painted highlights edge every crate, a small diamond marker floats over a merchant.",
+    "hud": "a round portrait with a health bar and a mana bar top-left, an action bar of eight square ability icons with cooldown digits bottom-centre, a round minimap top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/hand-painted-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "stylized-pbr": {
+    "genres": [
+      "Platformer",
+      "Party"
+    ],
+    "scene": "Bright 3D platformer on a floating sky island during a harvest festival: a round raccoon hero bounces off a giant springy mushroom toward hot-air balloons, wind turbines spin, picnic blankets and pumpkins on the grass, puffy clouds and a bright sun, a co-op partner waves from a balloon basket.",
+    "hud": "a collectible acorn counter top-left as a number '17' and a health ring top-right",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/stylized-pbr/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "material-3d": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Wooden marble-run 3D platformer: a painted wooden duck on wheels rolls down a grooved ramp toward a seesaw; peg people watch from a block arch, a wooden train waits at a level crossing, marbles click along a spiral tower, every surface is carved, painted wood with visible grain on a miniature tabletop set.",
+    "hud": "a marble icon with the count '9' top-left and three wooden star slots top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/material-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/material-3d/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 21,
+        "method": "three.js"
+      }
+    }
+  },
+  "toy-plastic": {
+    "genres": [
+      "Party"
+    ],
+    "scene": "Water-park party minigame: eight glossy bath-toy animals in inflatable rings bump each other around a wave pool toward the mouth of a spiral slide; a rubber duck tips a wind-up whale over a float line, beach balls bob, a giant tipping bucket is about to spill, everything shines like new plastic.",
+    "hud": "four small player badges across the top with the scores '3', '1', '2' and '0', and a round timer '28' top-centre; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/toy-plastic/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/toy-plastic/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "three.js"
+      }
+    }
+  },
+  "claymation": {
+    "genres": [
+      "Adventure",
+      "Point-and-click"
+    ],
+    "scene": "Burrow post-office clay adventure: a lumpy clay mole postman in a peaked cap hands a parcel across a counter to a worm clerk in spectacles; clay roots curl through the ceiling, pigeonholes hold tiny letters, a snail waits with a mail cart in the next tunnel, thumbprints show on every wall.",
+    "hud": "an inventory strip of four round slots along the bottom holding a stamp, a key and a ball of string; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/claymation/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/claymation/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "three.js"
+      }
+    }
+  },
+  "clay-captured": {
+    "genres": [
+      "RPG"
+    ],
+    "scene": "Clay-swamp RPG battle: a lumpy heron wizard and a turnip squire with a fork face a three-eyed swamp blob that drips over a log; clay cattails and a painted backdrop of green dusk stand behind, photographed fingerprints and seams show on every figure, a plain menu box waits at the bottom.",
+    "hud": "a plain menu box bottom-centre with four icons (a fork, a shield, a bottle, a running arrow) and two small health bars above the heroes; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/clay-captured/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "papercraft-3d": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Papercraft-castle 3D platformer: a folded paper knight on a corrugated cardboard horse charges across a fold-down drawbridge toward a castle of cardboard tubes; a paper dragon on threads breathes strips of orange tissue, confetti falls, printed brick patterns wrap the towers, white cut edges show on every fold.",
+    "hud": "three folded paper hearts top-left and a paper star counter '120' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/papercraft-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/papercraft-3d/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "three.js"
+      }
+    }
+  },
+  "cozy-3d": {
+    "genres": [
+      "Simulation"
+    ],
+    "scene": "Hillside-farm cozy farming sim in early morning: a chunky farmer in overalls waters a row of round pumpkins beside a cottage with a domed roof; two alpacas lean over a fence, blob-shaped trees dot the slope, laundry lifts on a line, a mail flag is up on a pastel postbox.",
+    "hud": "a round clock dial top-left reading '6:10', a coin count '480' top-right, a toolbar of six rounded tool icons bottom-centre; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/cozy-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/cozy-3d/agent.webp",
+        "model": "claude-fable-5-2",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 9,
+        "method": "three.js"
+      }
+    }
+  },
+  "photoreal": {
+    "genres": [
+      "Mystery"
+    ],
+    "scene": "Pebble-shore first-person mystery under an overcast sky: a stone fishing hut with a slate roof stands beside a beached wooden boat and a rusted winch; nets dry on a rack, a door hangs open on darkness, wet kelp marks the tide line, low cloud hides the top of the headland.",
+    "hud": "a thin compass strip at the top centre with tick marks only; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/photoreal/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "grounded-real": {
+    "genres": [
+      "Survival",
+      "Adventure"
+    ],
+    "scene": "Rainforest survival adventure at golden hour: a lone botanist with a pack and a plant press wades a shallow stream as shafts of light cut the mist; a capybara drinks at the far bank, buttress roots and hanging vines frame the water, a specimen tin and a rolled tarp ride on the pack.",
+    "hud": "a small round stamina ring bottom-left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/grounded-real/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "military-gritty": {
+    "genres": [
+      "Shooter"
+    ],
+    "scene": "Railway-yard military shooter in a fictional conflict: the view follows a squadmate who signals a halt behind sandbags; derailed freight wagons and a fallen signal gantry block the tracks, sunlight shafts through dust and smoke, a rifle is held low at the right, brick rubble covers the sleepers.",
+    "hud": "an ammo count '28' bottom-right, a small compass strip top-centre and one squad marker dot; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/military-gritty/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "bodycam": {
+    "genres": [
+      "Action",
+      "Horror"
+    ],
+    "scene": "Flooded car-park search-and-rescue seen through a chest camera at night: gloved hands hold a flashlight low over knee-deep black water in an underground garage; traffic cones float past half-sunk cars, a ramp light flickers green, ripples spread from something behind a pillar, a white timestamp sits in the corner.",
+    "hud": "none except a white timestamp '02:14:07' in the top-right corner; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/bodycam/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "dark-fantasy": {
+    "genres": [
+      "Action",
+      "RPG"
+    ],
+    "scene": "Ashen-moor action RPG: a lone pilgrim warrior in a tattered cloak, a great bell hammer on one shoulder, walks toward the petrified skeleton of a colossal serpent coiled round a broken aqueduct; mist fills the arches, crows lift from rusted spears, a single pale green beacon burns on a far tower.",
+    "hud": "a thin white health bar and a thin amber stamina bar bottom-centre; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/dark-fantasy/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "horror-real": {
+    "genres": [
+      "Horror",
+      "Survival"
+    ],
+    "scene": "Sanatorium bath-ward survival horror: a row of rusted tubs on wet tiles runs down a derelict ward in the weak glow of a hand-held paraffin lamp; mould climbs the walls, a wheelchair faces the corner, a curtain rail hangs by one bracket, a trail of wet drag marks leads to a door that is slowly closing.",
+    "hud": "a small lamp-oil gauge bottom-right; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/horror-real/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "pixel-diorama": {
+    "genres": [
+      "RPG"
+    ],
+    "scene": "Monastery-library JRPG: two pixel sprites, a tinker girl and an old bard with a lute, stand before a great brass orrery in a candle-lit library; a monk sprite reaches from a ladder, shelves climb into shadow, evening light shafts fall through high windows onto floating dust, their shadows stretch across the flagstones.",
+    "hud": "two small party plates bottom-right with portraits, green health bars and the digits '142' and '96'; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/pixel-diorama/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/pixel-diorama/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 4,
+        "method": "three.js"
+      }
+    }
+  },
+  "sprites-on-polygons": {
+    "genres": [
+      "Strategy",
+      "RPG"
+    ],
+    "scene": "Hill-fort gatehouse tactics RPG in grey rain: a shield-bearer, a slinger on the wall and a herbalist with a satchel hold a line of yellow range tiles against three bandit sprites and an ox-drawn battering ram; the low-polygon walls, stairs and moat form a square chunk floating on black.",
+    "hud": "a unit status box top-right with the shield-bearer's portrait and the digits '38' and '52', and a round camera-turn icon bottom-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/sprites-on-polygons/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/sprites-on-polygons/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 4,
+        "method": "three.js"
+      }
+    }
+  },
+  "pixel-3d": {
+    "genres": [
+      "Exploration",
+      "Simulation"
+    ],
+    "scene": "Walled-garden cozy exploration: a kid with a butterfly net crosses a brick path between sunflowers and bean poles toward a small glasshouse; koi turn in a round pond, a dog sleeps by a wheelbarrow, grass tufts sway as billboards, everything is rendered small and blown up into crisp pixels.",
+    "hud": "a butterfly icon with the count '6' top-left; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/pixel-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/pixel-3d/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 6,
+        "method": "three.js"
+      }
+    }
+  },
+  "standees-3d": {
+    "genres": [
+      "Survival",
+      "Simulation"
+    ],
+    "scene": "Alpine-meadow paper-standee camp sim: a tall chef with a ladle stirs a standee cauldron while a tiny scout pitches a tent and a bear in a scarf fishes a paper stream, all of them flat card figures; standee flowers, rocks and a windmill cast soft shadows on real 3D grass that recedes to paper mountains.",
+    "hud": "three round need meters (a bowl, a flame, a moon) top-left and a day counter '5' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/standees-3d/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/standees-3d/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 7,
+        "method": "three.js"
+      }
+    }
+  },
+  "prerendered": {
+    "genres": [
+      "RPG"
+    ],
+    "scene": "Glasshouse-laboratory isometric RPG: a small investigator sprite steps onto checkered tiles between brass pipes and glass domes that hold strange plants; a carnivorous flower turns toward her, a kettle-sized boiler hisses, every surface has the smooth baked highlights of an offline render lit from the upper left.",
+    "hud": "a small portrait with a health bar top-left and a row of five item slots bottom-centre; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/prerendered/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "prerendered-cg": {
+    "genres": [
+      "Platformer"
+    ],
+    "scene": "Tin-toy assembly-line platformer: a glossy wind-up tin frog leaps from a conveyor belt to a giant brass gear; two round bomb-bots with shiny domes patrol the belt, steam vents puff, crates of marbles ride an overhead rail, every creature has the smooth baked highlights of a computer render lit from the upper left.",
+    "hud": "three brass key icons top-left and a marble counter '36' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/prerendered-cg/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/prerendered-cg/agent.webp",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 4,
+        "method": "three.js"
+      }
+    }
+  },
+  "fixed-camera-stills": {
+    "genres": [
+      "Horror",
+      "Survival"
+    ],
+    "scene": "Aquarium fixed-camera survival horror after closing: a low-poly night guard with a ring of keys walks a curved gallery lit only by tall tanks; rays glide overhead in a glass tunnel, a wet-floor cone has fallen, one great tank stands dark with its lid pushed aside and a trail of water leading away.",
+    "hud": "none",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/fixed-camera-stills/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "paintover-backdrops": {
+    "genres": [
+      "RPG"
+    ],
+    "scene": "Winepress-yard isometric role-playing game in autumn drizzle: a tax inspector, a monk and a hired sword question a cooper beside stacked barrels in a hill town at harvest; an ox cart of grapes waits at the gate, wet cobbles shine, vine rows climb the slope behind, a panel at the right holds a portrait and blank lines.",
+    "hud": "a dialogue panel down the right side with a painted portrait of the cooper and five blank grey lines, and three small party portraits bottom-left; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/paintover-backdrops/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  },
+  "sprite-scaling": {
+    "genres": [
+      "Racing"
+    ],
+    "scene": "Lagoon jet-ski racing at noon: the player's red jet-ski leans into a curve of striped water marked by buoys; rock arches, palm islets and a rival rider grow in chunky steps as they approach, a volcano island sits on the horizon under puffy clouds, spray fans out behind.",
+    "hud": "a boost bar bottom-left, a timer '37' top-centre and a lap number '2' top-right; digits only",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/sprite-scaling/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      },
+      "agent": {
+        "file": "gallery/sprite-scaling/agent.png",
+        "model": "claude-opus-5-5",
+        "date": "2026-11-15",
+        "effort": "high",
+        "minutes": 8,
+        "method": "pixel art in plain code",
+        "pixelated": true
+      }
+    }
+  },
+  "fmv": {
+    "genres": [
+      "Mystery"
+    ],
+    "scene": "Hotel night-desk video mystery: a performer dressed as a night porter in a burgundy uniform leans over a rendered reception counter with a brass bell and a board of room keys; a green-screen halo edges his shoulders, a rendered lobby clock and a revolving door sit behind, three choice buttons wait below.",
+    "hud": "three choice buttons under the video window showing only icons (a key, a bell, a door) and a small inventory tray at the right; no words or numbers",
+    "examples": {
+      "imagegen": {
+        "file": "gallery/fmv/imagegen.webp",
+        "model": "gpt-image-2.6-sunburst",
+        "date": "2026-11-15",
+        "quality": "high"
+      }
+    }
+  }
+}

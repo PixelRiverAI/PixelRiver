@@ -1,0 +1,19 @@
+{
+  "name": "warm-no-relink",
+  "proves": "Template example (keep it green): the boot warm-up links every shader program before the title, so a run links none: mines, warning rings, explosions with their pooled flash lights and the game over all draw with programs linked at boot. game.gl counts programs by identity (a material disposed in play never hides a relink) and game.gl.late names any linked late: an effect warmUp never drew goes into play.effects(); load every model before warmUp, and after a later load (a level, a section) await warmUp again with { watch: gl }; a name with \"light count changed\" is a light added, removed or hidden in play, which no warm-up fixes: take lights from the lightPool and set their intensity (the relink gate line names it too). A program linked in play is a frame frozen for its compile (hundreds of ms per lit program on a real GPU)",
+  "seed": 1,
+  "steps": [
+    { "act": { "id": "start" } },
+    { "watch": { "event": "hit", "maxFrames": 1800 } },
+    { "tick": 120 },
+    { "screenshot": "after-hit" }
+  ],
+  "expect": {
+    "events": [{ "name": "hit" }],
+    "state": [
+      { "path": "game.gl.warmed", "op": ">", "value": 0 },
+      { "path": "game.gl.relinked", "op": "==", "value": 0 },
+      { "path": "game.gl.late", "op": "==", "value": "none" }
+    ]
+  }
+}

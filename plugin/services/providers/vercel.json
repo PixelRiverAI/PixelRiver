@@ -1,0 +1,81 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "vercel",
+  "name": "Vercel",
+  "homepage": "https://vercel.com",
+  "auth": { "kind": "cli-login" },
+  "docs": {
+    "deploy": "https://vercel.com/docs/cli/deploy",
+    "global": "https://vercel.com/docs/cli/global-options",
+    "mcp": "https://vercel.com/docs/mcp/vercel-mcp",
+    "llmsTxt": "https://vercel.com/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "vercel.deploy",
+      "kind": "deploy",
+      "provides": ["publish", "static-hosting", "html5"],
+      "traits": ["any"],
+      "surface": "cli",
+      "docs": "https://vercel.com/docs/cli/deploy",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Hobby (free) is for non-commercial use only: ads and payments count as commercial, so a monetized game needs a paid plan",
+            "source": "https://vercel.com/docs/limits/fair-use-guidelines"
+          }
+        },
+        "source": "https://vercel.com/docs/limits/fair-use-guidelines",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "free-tier",
+        "note": "Hobby free: 100 GB transfer, 100 deploys a day",
+        "source": "https://vercel.com/docs/plans/hobby",
+        "checked": "2026-10-13"
+      },
+      "notes": "vercel deploy --prod --yes (non-interactive by default when it detects an agent); vercel <file.html> --temporary deploys a single file with no account. CI: VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID; vercel whoami shows the login. Warn the user when the game has an ad SDK or in-app purchases.",
+      "status": "active"
+    },
+    {
+      "id": "vercel.mcp",
+      "kind": "deploy",
+      "provides": ["publish", "static-hosting"],
+      "traits": ["any"],
+      "surface": "mcp-remote",
+      "docs": "https://vercel.com/docs/mcp/vercel-mcp",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Hobby (free) is for non-commercial use only: ads and payments count as commercial, so a monetized game needs a paid plan",
+            "source": "https://vercel.com/docs/limits/fair-use-guidelines"
+          }
+        },
+        "source": "https://vercel.com/docs/limits/fair-use-guidelines",
+        "checked": "2026-10-13"
+      },
+      "notes": "The official Vercel MCP at https://mcp.vercel.com (OAuth; Claude Code and Codex are allowlisted clients); it can deploy.",
+      "cost": { "tier": "free-tier", "source": "https://vercel.com/docs/plans/hobby", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "bins": ["vercel"] },
+  "mcp": { "url": "https://mcp.vercel.com", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://vercel.com/docs/cli/deploy",
+    "https://vercel.com/docs/cli/global-options",
+    "https://vercel.com/docs/cli/whoami",
+    "https://vercel.com/docs/mcp/vercel-mcp",
+    "https://vercel.com/changelog/vercel-mcp-can-now-deploy-code",
+    "https://vercel.com/docs/plans/hobby",
+    "https://vercel.com/docs/limits/fair-use-guidelines",
+    "https://vercel.com/llms.txt"
+  ],
+  "notes": "CLI and MCP only (no API hosts on this card). Login is not checked by PixelRiver (the docs give no exit status for vercel whoami)."
+}

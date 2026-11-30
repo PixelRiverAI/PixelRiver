@@ -1,0 +1,44 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "zbrush",
+  "name": "Maxon ZBrush",
+  "homepage": "https://www.maxon.net/en/zbrush",
+  "auth": { "kind": "none" },
+  "docs": {
+    "python": "https://developers.maxon.net/docs/zbrush/py/2026_0_0/manuals/man_getting_started.html",
+    "api": "https://developers.maxon.net/docs/zbrush/py/2026_1_0/manuals/api_overview.html"
+  },
+  "capabilities": [
+    {
+      "id": "zbrush.cli",
+      "kind": "local-app",
+      "provides": ["sculpt", "retopo", "lod", "texture", "model-export"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "cli",
+      "docs": "https://developers.maxon.net/docs/zbrush/py/2026_0_0/manuals/man_getting_started.html",
+      "runtime": "build",
+      "notes": "ZBrush 2026.0+ (Python 3.11, module zbrush.commands): ZBrush.exe -batch -script <x.py> <args> exits 0 or 1; whether -batch shows a window is unverified. The API has no vertex or UV access. Other routes: ZScript and GoZ. Start the detected program with pixelriver run --app zbrush -- <args> (it is often not on PATH).",
+      "cost": { "tier": "subscription", "note": "subscription (Maxon App / Maxon One)", "source": "https://www.maxon.net/en/zbrush", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "paths": {
+      "win32": [
+        "%ProgramFiles%\\Maxon ZBrush *\\ZBrush.exe",
+        "%ProgramFiles%\\Maxon\\ZBrush *\\ZBrush.exe",
+        "%ProgramFiles%\\Pixologic\\ZBrush *\\ZBrush.exe"
+      ],
+      "darwin": ["/Applications/Maxon ZBrush */ZBrush.app/Contents/MacOS/ZBrush"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://developers.maxon.net/docs/zbrush/py/2026_0_0/manuals/man_getting_started.html",
+    "https://developers.maxon.net/docs/zbrush/py/2026_1_0/manuals/api_overview.html",
+    "https://help.maxon.net/zbr/en-us/Content/html/reference-guide/zscript/zscript-python.html",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Maxon/ZBrush/2026"
+  ],
+  "notes": "Subscription (Maxon App / Maxon One). No Linux build."
+}

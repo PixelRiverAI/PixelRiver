@@ -1,0 +1,36 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "mistral",
+  "name": "Mistral AI",
+  "homepage": "https://docs.mistral.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "MISTRAL_API_KEY", "label": "API key" }],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["api.mistral.ai"],
+    "check": { "method": "GET", "url": "https://api.mistral.ai/v1/models", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "api": "https://docs.mistral.ai/api/",
+    "modelsEndpoint": "https://docs.mistral.ai/api/endpoint/models",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "mistral.text",
+      "kind": "text",
+      "provides": ["text", "dialogue"],
+      "traits": ["any", "narrative"],
+      "surface": "http",
+      "docs": "https://docs.mistral.ai/api/",
+      "runtime": "build-or-server",
+      "notes": "Chat completions at POST https://api.mistral.ai/v1/chat/completions. GET /v1/models lists the models.",
+      "cost": { "tier": "free-tier", "note": "Studio has a Free mode that gives an API key at no cost; paid use is billed", "source": "https://docs.mistral.ai/getting-started/quickstart/", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": ["https://docs.mistral.ai/api/", "https://docs.mistral.ai/api/endpoint/models"],
+  "notes": "Server-only key. Output terms, vision and other capabilities are not on this card (not verified on 2026-10-13): read the current docs before relying on them."
+}

@@ -1,0 +1,51 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "xai",
+  "name": "xAI (Grok API)",
+  "homepage": "https://docs.x.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "XAI_API_KEY", "label": "API key" }],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["api.x.ai"],
+    "check": { "method": "GET", "url": "https://api.x.ai/v1/models", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://docs.x.ai/llms.txt",
+    "apiReference": "https://docs.x.ai/docs/api-reference",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "xai.text",
+      "kind": "text",
+      "provides": ["text", "dialogue"],
+      "traits": ["any", "narrative"],
+      "surface": "http",
+      "docs": "https://docs.x.ai/docs/api-reference",
+      "runtime": "build-or-server",
+      "notes": "Responses endpoint POST https://api.x.ai/v1/responses (the examples use the OpenAI SDK with base_url https://api.x.ai/v1). GET /v1/models lists the models this key can use.",
+      "cost": { "tier": "paid", "note": "billed per token", "source": "https://docs.x.ai/docs/models", "checked": "2026-10-15" },
+      "status": "active"
+    },
+    {
+      "id": "xai.vision",
+      "kind": "vision",
+      "provides": ["vision-check", "describe"],
+      "traits": ["any"],
+      "surface": "http",
+      "runtime": "build-or-server",
+      "notes": "Image understanding; read the current docs (llms.txt) for the request shape. This card ships no bake-off judge template.",
+      "cost": { "tier": "paid", "note": "billed per token", "source": "https://docs.x.ai/docs/models", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://docs.x.ai/docs/api-reference",
+    "https://docs.x.ai/developers/rest-api-reference/inference/models",
+    "https://docs.x.ai/llms.txt"
+  ],
+  "notes": "Server-only key. The API also generates images and video (see llms.txt); those capabilities are left out of this card because their output terms were not verified (the terms page did not load on 2026-10-13). An account with an unpaid balance may answer team_blocked."
+}

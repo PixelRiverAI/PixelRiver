@@ -1,0 +1,48 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "firebase",
+  "name": "Firebase",
+  "homepage": "https://firebase.google.com",
+  "auth": { "kind": "cli-login" },
+  "docs": {
+    "mcp": "https://firebase.google.com/docs/ai-assistance/mcp-server",
+    "apiKeys": "https://firebase.google.com/docs/projects/api-keys",
+    "llmsTxt": "https://firebase.google.com/docs/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "firebase.backend",
+      "kind": "backend",
+      "provides": ["database", "auth", "saves", "remote-config", "static-hosting"],
+      "traits": ["any"],
+      "surface": "mcp-stdio",
+      "docs": "https://firebase.google.com/docs/ai-assistance/mcp-server",
+      "runtime": "server",
+      "cost": {
+        "tier": "free-tier",
+        "note": "Spark (free): Firestore 50k reads a day, Realtime Database 100 simultaneous connections; Cloud Functions only on Blaze",
+        "source": "https://firebase.google.com/pricing",
+        "checked": "2026-10-13"
+      },
+      "notes": "Firestore, Realtime Database, Auth, Hosting, Functions, Remote Config. Official MCP server: npx -y firebase-tools@latest mcp (stdio; it logs in through the firebase CLI, with a firebase_login tool); Claude Code also has the plugin firebase@firebase. The web config apiKey is not a secret (Security Rules and App Check protect the data); admin credentials and a Gemini key stay server-side. Spark cannot validate scores server-side (no Functions).",
+      "status": "active"
+    }
+  ],
+  "detect": { "bins": ["firebase"] },
+  "mcp": {
+    "command": "npx",
+    "args": ["-y", "firebase-tools@latest", "mcp"],
+    "transport": "stdio",
+    "auth": "none",
+    "match": ["firebase-tools", "firebase-mcp"]
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://firebase.google.com/docs/ai-assistance/mcp-server",
+    "https://firebase.google.com/docs/projects/api-keys",
+    "https://firebase.google.com/pricing",
+    "https://firebase.google.com/docs/llms.txt"
+  ],
+  "notes": "The MCP runs on the user's firebase CLI login, never a key from PixelRiver."
+}

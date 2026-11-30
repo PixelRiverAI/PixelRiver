@@ -1,0 +1,41 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "game-icons",
+  "name": "game-icons.net",
+  "homepage": "https://game-icons.net",
+  "auth": { "kind": "none", "apiHosts": ["api.iconify.design"], "pathAllow": ["GET /**"] },
+  "docs": {
+    "about": "https://game-icons.net/about.html",
+    "repo": "https://github.com/game-icons/icons",
+    "iconify": "https://api.iconify.design/collections?prefixes=game-icons"
+  },
+  "capabilities": [
+    {
+      "id": "game-icons.icons",
+      "kind": "font-icon",
+      "provides": ["icon", "item-icon", "ability-icon"],
+      "traits": ["2d", "ui-heavy"],
+      "surface": "download",
+      "docs": "https://game-icons.net/about.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "CC BY 3.0: credit each icon's author",
+            "obligations": ["Icons from game-icons.net by their authors (CC BY 3.0): name the author of each icon used"],
+            "source": "https://game-icons.net/about.html"
+          }
+        },
+        "source": "https://game-icons.net/about.html",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://game-icons.net/about.html", "checked": "2026-10-13" },
+      "notes": "About 4.1k game SVG icons for items and abilities. No own API: get them through Iconify (prefix game-icons, https://api.iconify.design/game-icons/<icon>.svg) or the repo ZIPs. Generate the per-author credits.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": ["https://game-icons.net/about.html", "https://github.com/game-icons/icons", "https://api.iconify.design/collections?prefixes=game-icons,lucide,pixelarticons,mdi"]
+}

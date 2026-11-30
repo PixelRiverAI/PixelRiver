@@ -1,0 +1,30 @@
+{
+  "name": "pad-menu-focus",
+  "proves": "Template example (keep it while the menus keep their rows; rename the row ids when the buttons change): the menus act on the highlighted row, never on browser focus: with Settings highlighted and browser focus lost, pad A opens Settings, never starts the game. With no prior click or key, the pad moves the title highlight to Settings (game.menu.selected, the dev state's menu); after a blur pad A opens Settings, not Play; after another blur d-pad right steps the highlighted Master volume slider (0.8 -> 0.85, core/save.ts) and pad A flips the highlighted Reduced screen shake switch (false in the test browser: no reduced-motion preference); B goes back to the title, which opens on Play again (its hint says A starts). Runs on the emulated standard pad (navigator.getGamepads() stub), not a real controller",
+  "seed": 1,
+  "steps": [
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.selected", "op": "==", "value": "play" }] } },
+    { "pad": { "press": ["down"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.selected", "op": "==", "value": "settings" }] } },
+    "blur",
+    { "pad": { "press": ["a"] } },
+    { "wait": 100 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "settings" }, { "path": "game.menu.selected", "op": "==", "value": "back" }], "countersAtMost": { "run_start": 0 } } },
+    { "pad": { "press": ["down"] } },
+    "blur",
+    { "pad": { "press": ["right"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "settings" }, { "path": "game.menu.selected", "op": "==", "value": "master" }, { "path": "game.settings.master", "op": "==", "value": 0.85, "tolerance": 0.001 }] } },
+    { "pad": { "press": ["up"] } },
+    { "pad": { "press": ["up"] } },
+    "blur",
+    { "pad": { "press": ["a"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "settings" }, { "path": "game.menu.selected", "op": "==", "value": "reducedShake" }, { "path": "game.settings.reducedShake", "op": "==", "value": true }] } },
+    { "pad": { "press": ["b"] } },
+    { "wait": 100 },
+    { "pad": "disconnect" }
+  ],
+  "expect": {
+    "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.selected", "op": "==", "value": "play" }, { "path": "game.settings.master", "op": "==", "value": 0.85, "tolerance": 0.001 }, { "path": "game.settings.reducedShake", "op": "==", "value": true }],
+    "countersAtMost": { "run_start": 0 }
+  }
+}

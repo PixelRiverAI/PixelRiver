@@ -1,0 +1,17 @@
+{
+  "name": "pixelriver",
+  "owner": {
+    "name": "Pixel River Inc."
+  },
+  "metadata": {
+    "description": "PixelRiver: a plugin that makes AI agents better at building games."
+  },
+  "plugins": [
+    {
+      "name": "pixelriver",
+      "source": "./plugin",
+      "description": "Build better games with AI agents: interview, game knowledge wiki, target images, polish, verification and services.",
+      "version": "0.10.0"
+    }
+  ]
+}

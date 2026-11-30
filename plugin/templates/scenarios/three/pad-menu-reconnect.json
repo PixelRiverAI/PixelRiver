@@ -1,0 +1,30 @@
+{
+  "name": "pad-menu-reconnect",
+  "proves": "Template example (keep it): a pad that drops out mid-menu keeps the menu's place. The title highlight moves to Settings, the pad disconnects (gamepaddisconnected) and focus is lost; when it comes back, A opens Settings. Then A held on Settings goes back to the title, the pad drops out still holding A and comes back holding it: nothing happens (still the title, Play highlighted, no run) until A is released; the next A starts one run. Runs on the emulated standard pad, not a real controller",
+  "seed": 1,
+  "steps": [
+    { "pad": { "press": ["down"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.selected", "op": "==", "value": "settings" }] } },
+    { "pad": "disconnect" },
+    "blur",
+    { "pad": { "press": ["a"] } },
+    { "wait": 100 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "settings" }, { "path": "game.menu.selected", "op": "==", "value": "back" }] } },
+    { "pad": { "hold": ["a"], "frames": 2 } },
+    { "wait": 100 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.selected", "op": "==", "value": "play" }] } },
+    { "pad": "disconnect" },
+    { "pad": { "hold": ["a"], "frames": 10 } },
+    { "wait": 100 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.selected", "op": "==", "value": "play" }], "countersAtMost": { "run_start": 0 } } },
+    { "pad": "release" },
+    { "pad": { "press": ["a"], "frames": 2 } },
+    { "wait": 100 },
+    { "pad": "disconnect" }
+  ],
+  "expect": {
+    "state": [{ "path": "game.scene", "op": "==", "value": "play" }],
+    "counters": { "run_start": 1 },
+    "countersAtMost": { "run_start": 1 }
+  }
+}

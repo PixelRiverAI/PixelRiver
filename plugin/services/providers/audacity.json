@@ -1,0 +1,42 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "audacity",
+  "name": "Audacity",
+  "homepage": "https://www.audacityteam.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "scripting": "https://manual.audacityteam.org/man/scripting.html",
+    "reference": "https://manual.audacityteam.org/man/scripting_reference.html",
+    "changelog4": "https://www.audacityteam.org/changelog/4.0.0/"
+  },
+  "capabilities": [
+    {
+      "id": "audacity.app",
+      "kind": "local-app",
+      "provides": ["audio-edit", "sfx", "audio-render"],
+      "traits": ["any"],
+      "surface": "app",
+      "docs": "https://manual.audacityteam.org/man/scripting.html",
+      "runtime": "build",
+      "notes": "No headless mode. Audacity 3.x only: mod-script-pipe (enable under Preferences > Modules) with the GUI running; pipes \\\\.\\pipe\\ToSrvPipe and FromSrvPipe on Windows, /tmp/audacity_script_pipe.to.<uid> on Unix; commands such as Import2:, Export2:, GetInfo: Type=Tracks Format=JSON. The manual calls the pipe not suitable for services. Audacity 4.0 has no scripting pipe. For batch conversion and loudness use ffmpeg instead.",
+      "cost": { "tier": "free", "note": "GPL, free", "source": "https://www.audacityteam.org", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["audacity"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\Audacity\\Audacity.exe", "%ProgramFiles%\\Audacity 4\\bin\\Audacity4.exe"],
+      "darwin": ["/Applications/Audacity.app/Contents/MacOS/Audacity"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://manual.audacityteam.org/man/scripting.html",
+    "https://manual.audacityteam.org/man/scripting_reference.html",
+    "https://www.audacityteam.org/changelog/4.0.0/",
+    "https://github.com/audacity/audacity/tree/release-4.0.1/buildscripts/packaging/Windows"
+  ],
+  "notes": "GPL, free. Audacity 4.x installs to Program Files\\Audacity 4\\bin\\Audacity4.exe. This card runs no version command (audacity -v on Windows is unreliable)."
+}

@@ -1,0 +1,41 @@
+{
+  "schema": "pixelriver.host/1",
+  "id": "copilot-cli",
+  "name": "GitHub Copilot CLI",
+  "family": "copilot",
+  "familyDefault": true,
+  "priority": 85,
+  "detect": [
+    { "env": "COPILOT_CLI" },
+    { "env": "COPILOT_AGENT_SESSION_ID" },
+    { "env": "COPILOT_PLUGIN_ROOT" },
+    { "env": "AI_AGENT", "match": "^github[-_]copilot[-_]cli" }
+  ],
+  "version": [{ "env": "COPILOT_CLI_BINARY_VERSION", "match": "^(\\d+)\\.(\\d+)\\.(\\d+)" }],
+  "checked": "1.0.83",
+  "checkedAt": "2026-10-24",
+  "effort": {
+    "config": "copilot-settings",
+    "change": "copilot --effort xhigh, or /model; per-subagent effort in /subagents"
+  },
+  "settings": "copilot-settings",
+  "workflows": "unavailable",
+  "taskList": "update_todo",
+  "rungs": [
+    { "id": "subagents", "tools": ["task"] },
+    { "id": "sequential" }
+  ],
+  "maxParallelAgents": 4,
+  "optIn": "The task tool needs no opt-in: give a one-line cost notice instead of a consent question.",
+  "notes": [
+    "/fleet is typed by the user; when they started with it, the same caps hold for its fan-out.",
+    "maxParallelAgents is the host's limit (Copilot Pro documents 4); PixelRiver keeps the lower of it and pixelriver budget's maxParallelAgents.",
+    "Effort cannot be read here: start with copilot --effort xhigh or /model; per-helper effort in /subagents (the session hook says so once per project).",
+    "Dynamic workflows need --experimental and are absent from 1.0.83.",
+    "Custom subagents read AGENTS.md only with include-custom-instructions: true.",
+    "AI credits are the cost lever: /limits set max-ai-credits <n>.",
+    "Plugin hooks get COPILOT_PLUGIN_ROOT (and CLAUDE_PLUGIN_ROOT); hook stdout is read as one JSON object. subagentStop takes no context, so PixelRiver's notification hook on agent_completed adds the one \"helper finished\" line.",
+    "/tasks shows subagents; list_agents and read_agent read their state.",
+    "PixelRiver's plugin agents (agents/, named in plugin.json) list Claude Code tool names; Copilot reads Read, Grep, Glob, Bash, PowerShell, Write and Edit as its read, search, execute and edit aliases and ignores the Claude-only keys (effort, maxTurns, disallowedTools, background)."
+  ]
+}

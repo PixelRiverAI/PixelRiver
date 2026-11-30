@@ -1,0 +1,51 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "rodin",
+  "name": "Rodin (Hyper3D by Deemos)",
+  "homepage": "https://hyper3d.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "RODIN_API_KEY", "label": "API key" }],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["api.hyper3d.com"],
+    "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
+    "check": { "method": "GET", "url": "https://api.hyper3d.com/api/v2/check_balance", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://hyper3d.ai/llms.txt",
+    "api": "https://docs.hyper3d.ai/",
+    "gen25": "https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5",
+    "checkBalance": "https://docs.hyper3d.ai/en/api-specification/check-balance",
+    "skills": "https://github.com/DeemosTech/rodin3d-skills",
+    "pricing": "https://hyper3d.ai/pricing?lang=en"
+  },
+  "capabilities": [
+    {
+      "id": "rodin.3d-gen",
+      "kind": "3d-gen",
+      "provides": ["3d-model", "pbr"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "http",
+      "docs": "https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "Not verified: only the pricing page was read (it says Creator plan and up allow unlimited export and any use; the API needs the Business plan), not the full terms. Check them before you ship anything made with it", "source": "https://hyper3d.ai/pricing?lang=en" } },
+        "source": "https://hyper3d.ai/pricing?lang=en",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "subscription", "note": "no API on the Free plan; Business $120 a month includes full API access", "source": "https://hyper3d.ai/pricing?lang=en", "checked": "2026-10-13" },
+      "notes": "1 to 5 images and/or text to GLB, USDZ, FBX or OBJ; Quad mode 4k to 50k faces; PBR. High quality, expensive API. REST at https://api.hyper3d.com/api/v2.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://docs.hyper3d.ai/",
+    "https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5",
+    "https://docs.hyper3d.ai/en/api-specification/check-balance",
+    "https://hyper3d.ai/pricing?lang=en",
+    "https://github.com/DeemosTech/rodin3d-skills"
+  ],
+  "notes": "No downloadHosts: the download API docs show only placeholder file URLs (example.invalid), so a result URL is refused (host-not-allowed) until a user card adds its exact host, checked against a live answer and approved by the user. RODIN_API_KEY is the name in the docs example. Old developer.hyper3d.ai URLs redirect to the new docs; the docs site's own llms.txt is an app shell, so llmsTxt here is the marketing site's."
+}

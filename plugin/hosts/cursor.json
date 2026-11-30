@@ -1,0 +1,34 @@
+{
+  "schema": "pixelriver.host/1",
+  "id": "cursor",
+  "name": "Cursor (editor agent or cursor-agent CLI)",
+  "family": "cursor",
+  "familyDefault": true,
+  "priority": 80,
+  "detect": [
+    { "env": "CURSOR_AGENT" },
+    { "env": "CURSOR_PLUGIN_ROOT" },
+    { "env": "CURSOR_SANDBOX" },
+    { "env": "CURSOR_EXTENSION_HOST_ROLE", "equals": "agent-exec" },
+    { "env": "CURSOR_TRACE_ID", "weak": true }
+  ],
+  "version": [],
+  "checked": null,
+  "supported": false,
+  "effort": {
+    "change": "the model picker"
+  },
+  "workflows": "unavailable",
+  "taskList": "todo_write",
+  "rungs": [
+    { "id": "subagents", "tools": ["Task"] },
+    { "id": "sequential" }
+  ],
+  "maxParallelAgents": 4,
+  "notes": [
+    "PixelRiver does not support Cursor: no Cursor manifest or hook file ships, and PixelRiver has not been run there. This card only names the host when a session runs in it.",
+    "Cursor reads .claude/skills and .claude/agents.",
+    "Hooks: sessionStart and postToolUse can add context (additional_context); the plugin root is CURSOR_PLUGIN_ROOT."
+  ],
+  "unverified": ["taskList"]
+}

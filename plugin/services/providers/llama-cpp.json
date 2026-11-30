@@ -1,0 +1,101 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "llama-cpp",
+  "name": "llama.cpp llama-server (local)",
+  "homepage": "https://github.com/ggml-org/llama.cpp",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:9931", "localhost:9931", "127.0.0.1:8080", "localhost:8080"],
+    "denyParams": ["server_url"],
+    "pathAllow": [
+      "GET /health",
+      "GET /v1/health",
+      "GET /props",
+      "GET /v1/models",
+      "POST /completion",
+      "POST /tokenize",
+      "POST /detokenize",
+      "POST /apply-template",
+      "POST /embedding",
+      "POST /embeddings",
+      "POST /rerank",
+      "POST /reranking",
+      "POST /v1/rerank",
+      "POST /infill",
+      "POST /v1/completions",
+      "POST /v1/chat/completions",
+      "POST /v1/responses",
+      "POST /v1/embeddings",
+      "POST /v1/messages",
+      "POST /v1/messages/count_tokens",
+      "POST /v1/systemone"
+    ]
+  },
+  "docs": {
+    "server": "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md",
+    "systemone": "https://github.com/ggml-org/llama.cpp/pull/29818",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "llama-cpp.text",
+      "kind": "text",
+      "provides": ["text", "dialogue", "embeddings", "rerank"],
+      "traits": ["any", "narrative"],
+      "surface": "local-server",
+      "docs": "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "OpenAI-compatible POST /v1/chat/completions, /v1/completions, /v1/responses, /v1/embeddings, /v1/rerank; Anthropic-style /v1/messages; native POST /completion. GET /props has build_info, model_path and modalities; GET /v1/models has one model (owned_by llamacpp). Images: base64 data URLs in image_url (chat), or base64 in multimodal_data of POST /completion (with matching media markers in the prompt). Server tools (--tools, --mcp-servers-config) run only through /tools, which PixelRiver does not allow. Images and audio may be base64 data URLs. The server also downloads http(s) URLs given there; through the PixelRiver gateway a URL to any host other than the card hosts is refused, so send base64. PixelRiver refuses server_url (a remote MCP server named in the request).",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://github.com/ggml-org/llama.cpp", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "llama-cpp.decision",
+      "kind": "decision",
+      "provides": ["classify", "choose", "score"],
+      "traits": ["any"],
+      "surface": "local-server",
+      "docs": "https://github.com/ggml-org/llama.cpp/pull/29818",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "POST /v1/systemone (System One shape; PR #29818, merged 2026-10-02; b11361 was a pre-release and the first stable build is unclear); a decision model lists \"decisions\" in output_modalities of GET /v1/models. Architectures: lev, kev, openjev, laya, julia-1, and the LiquidAI d1-3B GGUF (which takes images). OpenJev is CC BY-NC 4.0 (non-commercial).",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://github.com/ggml-org/llama.cpp", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["llama-server"],
+    "probe": { "url": "http://127.0.0.1:9931/props", "expect": { "json": { "build_info": true } } }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md",
+    "https://github.com/ggml-org/llama.cpp/pull/29818",
+    "https://newreleases.io/project/github/ggml-org/llama.cpp/release/b10240",
+    "https://huggingface.co/LiquidAI/d1-3B-GGUF",
+    "https://huggingface.co/ggml-org/lev-GGUF",
+    "https://huggingface.co/ggml-org/OpenJev-GGUF",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Current builds listen on 127.0.0.1:9931 (LLAMA_ARG_PORT); older builds used 8080 (the b10240 notes announced the change), which LocalAI also uses, so the probe only checks 9931 and recognizes llama-server by build_info in GET /props (an older build: GET http://127.0.0.1:8080/props; the card allows both ports). Through PixelRiver the card refuses POST /props, /slots (save, restore, erase) and /lora-adapters. --api-key turns on a key, which this keyless card does not send (requests then get 401; /health stays public)."
+}

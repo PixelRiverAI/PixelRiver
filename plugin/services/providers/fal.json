@@ -1,0 +1,98 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "fal",
+  "name": "fal.ai",
+  "commonAccount": true,
+  "homepage": "https://fal.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "FAL_KEY", "label": "API key" }],
+    "headers": { "Authorization": "Key {key}" },
+    "apiHosts": ["api.fal.ai", "queue.fal.run"],
+    "downloadHosts": ["fal.media", "v2.fal.media", "v3.fal.media", "v3b.fal.media"],
+    "thirdPartyCode": true,
+    "denyParams": ["fal_webhook", "webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
+    "check": { "method": "GET", "url": "https://api.fal.ai/v1/models/pricing?endpoint_id=fal-ai/flux/dev", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://fal.ai/docs/llms.txt",
+    "docsMcp": "https://fal.ai/docs/mcp",
+    "client": "https://fal.ai/docs/model-apis/client",
+    "queue": "https://fal.ai/docs/model-apis/model-endpoints/queue",
+    "platformApis": "https://fal.ai/docs/platform-apis/v1",
+    "hostedMcp": "https://fal.ai/docs/model-apis/mcp",
+    "pricing": "https://fal.ai/pricing",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "fal.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "icon", "concept-art", "texture"],
+      "traits": ["any", "2d", "2d-painted"],
+      "surface": "http",
+      "docs": "https://fal.ai/docs/model-apis/model-endpoints/queue",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "fal claims no IP in output but does not expressly assign it to you; each model's own terms apply (check the model page)", "source": "https://www.fal.ai/legal/terms-of-service" } },
+        "source": "https://www.fal.ai/legal/terms-of-service",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "per output, by model: Nano Banana $0.0398 per image, Z-Image Turbo $0.005 per megapixel", "source": "https://fal.ai/pricing", "checked": "2026-10-13" },
+      "notes": "1,000+ models (FLUX, Nano Banana, GPT Image, Z-Image and more). Find models without a key: GET https://api.fal.ai/v1/models. Generate: POST https://queue.fal.run/<model id>, poll GET .../requests/<request id>/status, then GET .../requests/<request id>; result files are temporary URLs, so download them at once.",
+      "status": "active"
+    },
+    {
+      "id": "fal.3d-gen",
+      "kind": "3d-gen",
+      "provides": ["3d-model"],
+      "traits": ["3d"],
+      "surface": "http",
+      "docs": "https://fal.ai/models/fal-ai/trellis-2",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "TRELLIS weights are MIT; fal claims no IP in output but does not expressly assign it; each model's own terms apply", "source": "https://www.fal.ai/legal/terms-of-service" } },
+        "source": "https://www.fal.ai/legal/terms-of-service",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "TRELLIS.2 (fal-ai/trellis-2) $0.25 to $0.35 per model", "source": "https://fal.ai/models/fal-ai/trellis-2", "checked": "2026-10-13" },
+      "notes": "Image to GLB with TRELLIS.2 and other 3D models in the catalog, through the same queue API.",
+      "status": "active"
+    },
+    {
+      "id": "fal.music-gen",
+      "kind": "music-gen",
+      "provides": ["music", "sfx"],
+      "traits": ["music-heavy"],
+      "surface": "http",
+      "docs": "https://fal.ai/models/fal-ai/stable-audio-25/text-to-audio/llms.txt",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "Stable Audio 2.5: Stability's community license allows commercial use under $1M annual revenue; whether it covers output made through fal is not verified, and fal does not expressly assign output", "source": "https://stability.ai/license" } },
+        "source": "https://stability.ai/license",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "Stable Audio 2.5 $0.20 per clip", "source": "https://fal.ai/models/fal-ai/stable-audio-25/text-to-audio/llms.txt", "checked": "2026-10-13" },
+      "notes": "Music beds and SFX through the same queue API.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://fal.ai/docs/documentation/agent/sdk/library",
+    "https://fal.ai/docs/model-api-reference/video-generation-api/kling-video-v1-standard",
+    "https://fal.ai/pricing",
+    "https://fal.ai/docs/model-apis/client",
+    "https://fal.ai/docs/model-apis/mcp",
+    "https://fal.ai/docs/model-apis/model-endpoints/queue",
+    "https://fal.ai/docs/platform-apis/v1",
+    "https://fal.ai/docs/platform-apis/v1/models/pricing",
+    "https://fal.ai/docs/platform-apis/v1/account/billing",
+    "https://www.fal.ai/legal/terms-of-service",
+    "https://fal.ai/models/fal-ai/trellis-2",
+    "https://fal.ai/models/fal-ai/stable-audio-25/text-to-audio/llms.txt",
+    "https://stability.ai/license"
+  ],
+  "notes": "Result files are on fal.media, v2.fal.media, v3.fal.media and v3b.fal.media (downloadHosts, fetched without the key); some older models answer with storage.googleapis.com/falserverless URLs, a shared Google host that is never a download host here: fetch those outside PixelRiver only with the user's say-so. The key goes in Authorization: Key <key>. Do not validate a key with GET /v1/models (auth is optional there, so a bad key still gets 200). The card has no balance recipe: where the billing answer (GET /v1/account/billing) keeps the credit figure is not verified. fal also has an official hosted MCP (OAuth) at mcp.fal.ai; see the hostedMcp docs for its address. Browser games call fal only through a server proxy (@fal-ai/server-proxy). Webhook and callback parameters (fal_webhook and the like) are refused: poll the queue instead. Community models in the catalog run their author's code on the inputs you send (thirdPartyCode): send only what you would share with that author."
+}

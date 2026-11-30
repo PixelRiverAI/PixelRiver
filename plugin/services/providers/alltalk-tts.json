@@ -1,0 +1,50 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "alltalk-tts",
+  "name": "AllTalk TTS (local)",
+  "homepage": "https://github.com/erew123/alltalk_tts",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:7851", "localhost:7851"],
+    "pathAllow": ["GET /api/ready", "GET /api/voices", "GET /api/currentsettings", "POST /v1/audio/speech"]
+  },
+  "docs": {
+    "repo": "https://github.com/erew123/alltalk_tts",
+    "status": "https://github.com/erew123/alltalk_tts/wiki/API-%E2%80%90-Server-&-TTS-Engine-Status-API",
+    "openai": "https://github.com/erew123/alltalk_tts/wiki/API-%E2%80%90-OpenAI-V1-Speech-Compatible-Endpoint"
+  },
+  "capabilities": [
+    {
+      "id": "alltalk-tts.voice-tts",
+      "kind": "voice-tts",
+      "provides": ["voice", "narration"],
+      "traits": ["voice", "narrative"],
+      "surface": "local-server",
+      "docs": "https://github.com/erew123/alltalk_tts/wiki/API-%E2%80%90-OpenAI-V1-Speech-Compatible-Endpoint",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "AllTalk itself is AGPL-3.0; the TTS engine and voice model you load have their own licenses. Check them before you ship",
+            "source": "https://github.com/erew123/alltalk_tts"
+          }
+        },
+        "source": "https://github.com/erew123/alltalk_tts",
+        "checked": "2026-10-13"
+      },
+      "notes": "POST /v1/audio/speech maps the OpenAI voices (alloy, echo, fable, nova, onyx, shimmer); GET /api/voices and /api/currentsettings read the setup; GET /api/ready answers Ready or Unloaded. Never GET /api/reload_config (a GET with side effects); PixelRiver refuses it.",
+      "cost": { "tier": "free", "note": "open source (AGPL-3.0); runs on your machine at no charge", "source": "https://github.com/erew123/alltalk_tts", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "probe": { "url": "http://127.0.0.1:7851/api/ready", "expect": { "status": [200] } } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/erew123/alltalk_tts",
+    "https://github.com/erew123/alltalk_tts/wiki/API-%E2%80%90-Server-&-TTS-Engine-Status-API",
+    "https://github.com/erew123/alltalk_tts/wiki/API-%E2%80%90-OpenAI-V1-Speech-Compatible-Endpoint"
+  ],
+  "notes": "Port 7851 (confignew.json port_number changes it). v2 lives on the alltalkbeta branch. No auth documented."
+}

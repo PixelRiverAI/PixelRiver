@@ -1,0 +1,46 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "substance-designer",
+  "name": "Adobe Substance 3D Designer (SAT command lines)",
+  "homepage": "https://www.adobe.com/products/substance3d/apps/designer.html",
+  "auth": { "kind": "none" },
+  "docs": {
+    "sbsrender": "https://adobedocs.github.io/substance-automation-toolkit/pysbs/sat_commandlines/sbsrender_options.html",
+    "sat": "https://www.adobe.com/learn/substance-3d-designer/web/substance-automation-toolkit",
+    "changelog": "https://adobedocs.github.io/substance-automation-toolkit/CHANGELOG.html"
+  },
+  "capabilities": [
+    {
+      "id": "substance-designer.cli",
+      "kind": "local-app",
+      "provides": ["material", "pbr-texture-set", "texture", "texture-bake"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "cli",
+      "docs": "https://adobedocs.github.io/substance-automation-toolkit/pysbs/sat_commandlines/sbsrender_options.html",
+      "runtime": "build",
+      "notes": "Headless command lines next to the Designer exe: sbscooker --inputs <m.sbs> --output-path <dir>; sbsrender render --input <m.sbsar> --output-path <existing-dir> --set-value $outputsize@11,11 --output-format png --engine sse2 ($outputsize is log2, so 11 = 2048; sse2 is the CPU engine); sbsrender info --input <m.sbsar>. --output-path must already exist; unknown --set-value ids are ignored. sbsbaker became substance3d_baker in 15.0.1. The full SAT and pysbs are Enterprise only. Start the detected program with pixelriver run --app substance-designer -- <args> (it is often not on PATH).",
+      "cost": { "tier": "subscription", "note": "Adobe subscription, or a Steam perpetual license", "source": "https://www.adobe.com/products/substance3d/apps/designer.html", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["sbsrender"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\Adobe\\Adobe Substance 3D Designer\\sbsrender.exe"],
+      "darwin": ["/Applications/Adobe Substance 3D Designer.app/Contents/MacOS/sbsrender"],
+      "linux": ["/opt/Adobe/Adobe_Substance_3D_Designer/sbsrender"]
+    },
+    "versionArgs": ["--version"],
+    "versionRegex": "(\\d+)\\.(\\d+)\\.(\\d+)"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://experienceleague.adobe.com/en/docs/substance-3d-designer/using/pipeline-and-project-configuration/retrieving-the-installation-path",
+    "https://adobedocs.github.io/substance-automation-toolkit/pysbs/sat_commandlines/sbsrender_options.html",
+    "https://www.adobe.com/learn/substance-3d-designer/web/substance-automation-toolkit",
+    "https://adobedocs.github.io/substance-automation-toolkit/CHANGELOG.html",
+    "https://api.steamcmd.net/v1/info/4329280"
+  ],
+  "notes": "Adobe subscription or Steam perpetual (app 4329280). This card looks for sbsrender (the App Paths key names the Designer GUI exe, which is not looked up so that no version command runs on it)."
+}

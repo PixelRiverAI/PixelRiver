@@ -1,0 +1,44 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "poly-haven",
+  "name": "Poly Haven",
+  "homepage": "https://polyhaven.com",
+  "auth": { "kind": "none", "apiHosts": ["api.polyhaven.com"], "downloadHosts": ["dl.polyhaven.org"], "pathAllow": ["GET /**"] },
+  "docs": {
+    "llmsTxt": "https://polyhaven.com/llms.txt",
+    "openapi": "https://api.polyhaven.com/api-docs/swagger.json",
+    "repo": "https://github.com/Poly-Haven/Public-API",
+    "terms": "https://github.com/Poly-Haven/Public-API/blob/master/ToS.md",
+    "license": "https://polyhaven.com/license"
+  },
+  "capabilities": [
+    {
+      "id": "poly-haven.assets",
+      "kind": "asset-library",
+      "provides": ["hdri", "texture", "pbr", "3d-model"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "http",
+      "docs": "https://github.com/Poly-Haven/Public-API",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "CC0: no credit needed for downloaded files. Calling the API live from a game needs a unique Referer or User-Agent and a visible credit", "source": "https://polyhaven.com/license" } },
+        "source": "https://polyhaven.com/license",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free; the API will never require payment, a license or a key", "source": "https://github.com/Poly-Haven/Public-API/blob/master/ToS.md", "checked": "2026-10-13" },
+      "notes": "About 1k HDRIs, 870 PBR textures and 520 models (glTF, FBX, blend; maps 1k to 8k). REST, no key: GET /types, /assets?t=<type>, /info/<id>, /files/<id>. Vendor the files into the game (no SLA). Models are realistic, not low-poly. Great for HDRI lighting and PBR textures in Three.js or Babylon.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://api.polyhaven.com/files/brown_planks_03",
+    "https://github.com/Poly-Haven/Public-API",
+    "https://github.com/Poly-Haven/Public-API/blob/master/ToS.md",
+    "https://polyhaven.com/license",
+    "https://api.polyhaven.com/api-docs/swagger.json",
+    "https://polyhaven.com/llms.txt"
+  ],
+  "notes": "Send a unique User-Agent. The /files answer lists download URLs on dl.polyhaven.org (downloadHosts). Also built into mcp-for-blender."
+}

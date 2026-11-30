@@ -1,0 +1,39 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "chrome-devtools-mcp",
+  "name": "Chrome DevTools MCP",
+  "homepage": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+  "auth": { "kind": "none" },
+  "docs": {
+    "readme": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+    "tools": "https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md"
+  },
+  "capabilities": [
+    {
+      "id": "chrome-devtools-mcp.devtools",
+      "kind": "testing",
+      "provides": ["performance", "console", "network", "memory", "screenshots", "lighthouse"],
+      "traits": ["any"],
+      "surface": "mcp-stdio",
+      "docs": "https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md",
+      "runtime": "build",
+      "notes": "Performance traces and insights (FPS, jank), console with source maps, network, Lighthouse, heap snapshots (memory leaks on scene restart), screenshots. This card registers it with telemetry off (--no-usage-statistics --no-performance-crux; it is on by default). Add --headless --isolated for evals. Complements Playwright.",
+      "cost": { "tier": "free", "note": "Apache-2.0, no key", "source": "https://github.com/ChromeDevTools/chrome-devtools-mcp", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "mcp": {
+    "command": "npx",
+    "args": ["-y", "chrome-devtools-mcp@latest", "--no-usage-statistics", "--no-performance-crux"],
+    "transport": "stdio",
+    "auth": "none",
+    "match": ["chrome-devtools-mcp"]
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+    "https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/tool-reference.md"
+  ],
+  "notes": "Dev-time only, no key. Apache-2.0. Registry name io.github.ChromeDevTools/chrome-devtools-mcp."
+}

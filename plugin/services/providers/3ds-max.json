@@ -1,0 +1,36 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "3ds-max",
+  "name": "Autodesk 3ds Max (Windows)",
+  "homepage": "https://www.autodesk.com/products/3ds-max",
+  "auth": { "kind": "none" },
+  "docs": {
+    "batch": "https://help.autodesk.com/cloudhelp/2026/ENU/3DSMax-Batch/files/GUID-48A78515-C24B-4E46-AC5F-884FBCF40D59.htm",
+    "python": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-Python/files/MAXDEV_Python_executing_python_html.html"
+  },
+  "capabilities": [
+    {
+      "id": "3ds-max.cli",
+      "kind": "local-app",
+      "provides": ["3d-model", "lod", "rig", "animation", "texture-bake", "model-export", "render"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "cli",
+      "docs": "https://help.autodesk.com/cloudhelp/2026/ENU/3DSMax-Batch/files/GUID-48A78515-C24B-4E46-AC5F-884FBCF40D59.htm",
+      "runtime": "build",
+      "notes": "No UI: 3dsmaxbatch.exe <script.ms|.py> -sceneFile <x.max> -mxsString k:v -listenerLog <log.txt> -v 5 -dm on. Its exit code is unreliable (it returned -130 on success): check a marker line in the listener log or the output files. Scrub PYTHONHOME, PYTHONPATH and VIRTUAL_ENV from the environment. GUI: 3dsmax.exe -U PythonHost <s.py> (or -U MAXScript <s.ms>) -silent. OLE MAX.Application needs a running Max and register_OLE_bridge.ms run once. Start the detected program with pixelriver run --app 3ds-max -- <args> (it is often not on PATH).",
+      "cost": { "tier": "subscription", "note": "subscription (Windows only)", "source": "https://www.autodesk.com/products/3ds-max", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "paths": { "win32": ["%ProgramFiles%\\Autodesk\\3ds Max *\\3dsmaxbatch.exe"] } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://help.autodesk.com/cloudhelp/2026/ENU/3DSMax-Batch/files/GUID-48A78515-C24B-4E46-AC5F-884FBCF40D59.htm",
+    "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-Python/files/MAXDEV_Python_executing_python_html.html",
+    "https://help.autodesk.com/cloudhelp/2025/ENU/MAXScript-Help/files/Interaction-with-Other/OLE-Automation/GUID-7B244BAA-4200-44D6-BEBF-EE22B01C5F21.html",
+    "https://github.com/mahbodez/mitsuba-max/blob/dfba3eb805ad0d9a5614e894b945cef742fe087c/docs/PROBE_RESULTS.md",
+    "https://github.com/Autodesk/3dsmax-usd/blob/66477f2c2c0657c88ea74e43c37c3d9ac31219fc/src/ApplicationPlugins/usd-component/Contents/bin/RunUsdTool.ps1"
+  ],
+  "notes": "Windows only; subscription. Installs as Program Files\\Autodesk\\3ds Max <year> (the folder gives the version)."
+}

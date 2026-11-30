@@ -1,0 +1,55 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "unreal",
+  "name": "Unreal Engine 5",
+  "homepage": "https://www.unrealengine.com",
+  "auth": { "kind": "none" },
+  "docs": {
+    "python": "https://dev.epicgames.com/documentation/en-us/unreal-engine/scripting-the-unreal-editor-using-python",
+    "args": "https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-command-line-arguments-reference",
+    "mcp": "https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unreal-editor?lang=en-US",
+    "remoteControl": "https://dev.epicgames.com/documentation/en-us/unreal-engine/remote-control-api-http-reference-for-unreal-engine"
+  },
+  "capabilities": [
+    {
+      "id": "unreal.cli",
+      "kind": "local-app",
+      "provides": ["export-build", "cook", "level-scene", "asset-gen", "tests"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "cli",
+      "docs": "https://dev.epicgames.com/documentation/en-us/unreal-engine/scripting-the-unreal-editor-using-python",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Free to use; a 5% royalty applies above $1M lifetime gross per product (read from search snippets: the EULA page refused the fetch). Check the EULA",
+            "source": "https://www.unrealengine.com/en-US/eula/unreal"
+          }
+        },
+        "source": "https://www.unrealengine.com/en-US/eula/unreal"
+      },
+      "notes": "Python (enable the per-project PythonScriptPlugin first; it is off by default): UnrealEditor-Cmd.exe (on macOS and Linux the editor binary UnrealEditor, with the same arguments) <P.uproject> -run=pythonscript -script=\"<C:\\s.py>\" -unattended -nosplash -nullrhi -stdout -FullStdOutLogOutput, or the full editor with -ExecutePythonScript=\"<C:\\s.py>\". Package: Engine\\Build\\BatchFiles\\RunUAT.bat (RunUAT.sh on macOS and Linux) BuildCookRun -project=<abs.uproject> -platform=Win64 (or Mac, Linux) -clientconfig=Shipping -build -cook -stage -pak -archive -archivedirectory=<dir> -unattended; cook only: -run=cook -targetplatform=Windows. The first open compiles shaders and can take long. Official Unreal MCP (UE 5.8, Experimental; plugins \"Unreal MCP\" and \"All Toolsets\"): http://127.0.0.1:8000/mcp, HTTP, no auth; ModelContextProtocol.GenerateClientConfig ClaudeCode writes .mcp.json; launch flags -ModelContextProtocolStartServer -ModelContextProtocolPort=N (not wired by this card). Remote Control API: PUT http://127.0.0.1:30010/remote/object/call (RemoteControl plugin + WebControl.StartServer). Start the detected program with pixelriver run --app unreal -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "note": "free to download and use (read from search snippets: the EULA page refused the fetch)", "source": "https://www.unrealengine.com/en-US/eula/unreal" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["UnrealEditor-Cmd", "UnrealEditor"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\Epic Games\\UE_5.*\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe"],
+      "darwin": ["/Users/Shared/Epic Games/UE_5.*/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://dev.epicgames.com/documentation/en-us/unreal-engine/scripting-the-unreal-editor-using-python",
+    "https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-command-line-arguments-reference",
+    "https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unreal-editor?lang=en-US",
+    "https://dev.epicgames.com/documentation/en-us/unreal-engine/remote-control-api-http-reference-for-unreal-engine",
+    "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-8-release-notes",
+    "https://www.unrealengine.com/en-US/eula/unreal"
+  ],
+  "notes": "On Windows, UnrealEditor-Cmd.exe is the console twin of UnrealEditor.exe. This card finds launcher installs under Program Files\\Epic Games\\UE_5.x (macOS: /Users/Shared/Epic Games/UE_5.x) and UnrealEditor-Cmd or UnrealEditor on PATH. Installs elsewhere (on Windows listed in HKLM\\SOFTWARE\\EpicGames\\Unreal Engine\\<5.x> InstalledDirectory, %ProgramData%\\Epic\\UnrealEngineLauncher\\LauncherInstalled.dat, or HKCU\\SOFTWARE\\Epic Games\\Unreal Engine\\Builds for source builds; Linux builds have no fixed folder) are not detected: ask the user for the path and record it with pixelriver services app-path unreal <path>. The version is in Engine/Build/Build.version. A .uproject pins its engine in EngineAssociation."
+}

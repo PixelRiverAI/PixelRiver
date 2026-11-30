@@ -1,0 +1,69 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "agent",
+  "name": "Your agent (made in code)",
+  "auth": { "kind": "none" },
+  "capabilities": [
+    {
+      "id": "agent.code-2d",
+      "kind": "image-gen",
+      "provides": ["sprite", "ui", "pixel-art", "vector"],
+      "fallbackFor": ["image-edit", "texture"],
+      "traits": ["any", "2d", "pixel-art", "vector"],
+      "surface": "host-native",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Made by your agent in code; you own it" } },
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free: drawn by your agent in canvas, SVG or pixel code" },
+      "status": "active"
+    },
+    {
+      "id": "agent.procedural-3d",
+      "kind": "3d-gen",
+      "provides": ["3d-model", "lowpoly"],
+      "traits": ["any", "3d", "3d-lowpoly"],
+      "surface": "host-native",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Made by your agent in code; you own it" } },
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free: made by the agent in code" },
+      "notes": "uses Blender script when blender is ready",
+      "status": "active"
+    },
+    {
+      "id": "agent.procedural-sfx",
+      "kind": "sfx-gen",
+      "provides": ["sfx"],
+      "traits": ["any", "retro-audio"],
+      "surface": "host-native",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Made by your agent in code; you own it" } },
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free: synthesized in code (ZzFX or Web Audio)" },
+      "status": "active"
+    },
+    {
+      "id": "agent.procedural-music",
+      "kind": "music-gen",
+      "provides": ["music"],
+      "traits": ["any", "retro-audio"],
+      "surface": "host-native",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Made by your agent in code; you own it" } },
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free: sequenced in code (Tone.js or Web Audio)" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "notes": "The agent itself: procedural and code-made work. Always free: no key, no install. `pixelriver services suggest` offers it for the asset needs its capabilities list (2D, 3D, SFX, music) and as a code-made stand-in for the needs a capability names in fallbackFor; for any other need it adds a note that the agent has no built-in capability."
+}

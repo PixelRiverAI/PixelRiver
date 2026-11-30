@@ -1,0 +1,51 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "ace-step",
+  "name": "ACE-Step 1.5 API (local music)",
+  "homepage": "https://github.com/ace-step/ACE-Step-1.5",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:8001", "localhost:8001"],
+    "denyParams": ["src_audio_path", "reference_audio_path"],
+    "pathAllow": ["GET /health", "GET /v1/models", "GET /v1/stats", "POST /release_task", "POST /query_result"]
+  },
+  "docs": {
+    "repo": "https://github.com/ace-step/ACE-Step-1.5",
+    "api": "https://github.com/ace-step/ACE-Step-1.5/blob/main/docs/en/API.md",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "ace-step.music-gen",
+      "kind": "music-gen",
+      "provides": ["music"],
+      "traits": ["music-heavy"],
+      "surface": "local-server",
+      "docs": "https://github.com/ace-step/ACE-Step-1.5/blob/main/docs/en/API.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "MIT; the model card says outputs are commercially usable",
+            "source": "https://huggingface.co/ACE-Step/acestep-v15-base/blob/main/README.md"
+          }
+        },
+        "source": "https://huggingface.co/ACE-Step/acestep-v15-base/blob/main/README.md",
+        "checked": "2026-10-13"
+      },
+      "notes": "Songs from 10 s to 10 min, low VRAM. Start the API with uv run acestep-api. Async: POST /release_task, then poll POST /query_result, which gives the audio file path. PixelRiver refuses GET /v1/audio?path= (it reads any file path on the machine), so through the PixelRiver gateway the card starts jobs but cannot fetch results; the outputs are local files the agent reads from disk (temporary files default to .cache/acestep/tmp, ACESTEP_TMPDIR). PixelRiver also refuses src_audio_path and reference_audio_path (the server would read any file path); upload the audio with --form src_audio=@<file> or reference_audio=@<file> instead. GET /v1/models lists the DiT models.",
+      "cost": { "tier": "free", "note": "open source (MIT); runs on your machine at no charge", "source": "https://github.com/ace-step/ACE-Step-1.5", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "probe": { "url": "http://127.0.0.1:8001/health", "expect": { "json": { "data.service": "ACE-Step API" } } } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/ace-step/ACE-Step-1.5",
+    "https://github.com/ace-step/ACE-Step-1.5/blob/main/docs/en/API.md",
+    "https://huggingface.co/ACE-Step/acestep-v15-base/blob/main/README.md"
+  ],
+  "notes": "API port 8001 (ACESTEP_API_PORT); the Gradio UI (7860) is not used. An optional key (ACESTEP_API_KEY or --api-key) makes requests need a bearer token, which this keyless card does not send. Training and init routes are refused through PixelRiver."
+}

@@ -1,0 +1,37 @@
+{
+  "name": "pixelriver",
+  "displayName": "PixelRiver",
+  "version": "0.10.0",
+  "description": "Build better games with AI agents: an interview that turns a vague idea into a concrete, polished game; a game knowledge wiki used throughout development; target images; \"turn it to 11\" polish; evidence-based verification; and services: image, 3D, audio and model providers, local apps and local models, with keys kept out of the agent's chat, commands, files and logs.",
+  "author": {
+    "name": "Pixel River Inc.",
+    "url": "https://pixelriver.ai"
+  },
+  "homepage": "https://pixelriver.ai",
+  "repository": "https://github.com/PixelRiverAI/PixelRiver",
+  "license": "LicenseRef-PixelRiver-1.1",
+  "keywords": [
+    "games",
+    "game-development",
+    "gamedev",
+    "pixel-art",
+    "game-assets",
+    "interview",
+    "wiki",
+    "polish",
+    "playtest",
+    "phaser",
+    "threejs",
+    "babylonjs",
+    "services"
+  ],
+  "icon": "./brand/pixelriver-logo-512.png",
+  "userConfig": {
+    "workflows": {
+      "type": "boolean",
+      "title": "Multi-agent workflows",
+      "description": "Let PixelRiver run reviews, critic rounds, target checks, the done audit and asset batches as multi-agent workflows (/pixelriver:review, /pixelriver:critic-round, /pixelriver:target-check, /pixelriver:done-audit, /pixelriver:asset-fanout). On by default; turn it off here to keep to one agent. They use more of your usage: one review workflow measured 0.3-2.6M tokens. A standing preference: PixelRiver still records each game's consent in its project.",
+      "default": true
+    }
+  }
+}

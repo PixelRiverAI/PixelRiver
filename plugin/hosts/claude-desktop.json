@@ -1,0 +1,43 @@
+{
+  "schema": "pixelriver.host/1",
+  "id": "claude-desktop",
+  "name": "Claude Code in the Claude desktop app",
+  "family": "claude",
+  "priority": 100,
+  "detect": [
+    { "env": "CLAUDE_CODE_ENTRYPOINT", "match": "^claude-desktop(-3p)?$", "and": [{ "env": "CLAUDECODE" }] }
+  ],
+  "version": [{ "env": "AI_AGENT", "match": "^claude-code_(\\d+)-(\\d+)-(\\d+)" }],
+  "checked": "2.1.308",
+  "checkedAt": "2026-10-24",
+  "effort": {
+    "env": ["CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL"],
+    "config": "claude-settings",
+    "measured": "xhigh",
+    "measuredNote": "PixelRiver builds were measured at xhigh + Ultracode",
+    "change": "the Effort menu (Ctrl+Shift+E) or /effort, where Ultracode is a toggle"
+  },
+  "settings": "claude-settings",
+  "workflows": "needs-opt-in",
+  "taskList": { "tool": "mcp__ccd_turn__update_plan", "maxItems": 12, "since": "2.1.308" },
+  "rungs": [
+    { "id": "workflow", "tools": ["Workflow"], "optIn": "user" },
+    { "id": "subagents", "tools": ["Agent", "Task"] },
+    { "id": "sequential" }
+  ],
+  "maxParallelAgents": 9,
+  "maxParallelBySize": { "small": 4, "medium": 9, "large": 20, "unrestricted": 20 },
+  "preview": "start the preview from .claude/launch.json with the host's preview tool",
+  "optIn": "The Workflow tool runs only after opt-in: the user typed \"ultracode\", Ultracode is on, the user asked for a workflow in their own words, the user typed a skill or slash command (such as /pixelriver:pixelriver) whose instructions call Workflow, or the user asked for a named or saved workflow. A skill the agent loads on its own does not count: describe the workflow and its cost, then ask.",
+  "notes": [
+    "Background Agent subagents need no opt-in: up to 20 at once, 3 levels deep.",
+    "Effort is readable as $CLAUDE_EFFORT in the Bash tool and in hooks (not in the PowerShell tool). Ultracode shows only as the \"Ultracode is on\" reminder or an ultracode key in a settings file.",
+    "The task-list tool takes 1-12 steps. It was not present in 2.1.299.",
+    "workflowSizeGuideline in settings: small is fewer than 5 agents, medium fewer than 10, large fewer than 50. Unset means medium, or small on Pro plans. maxParallelAgents is that host limit; PixelRiver keeps the lower of it and pixelriver budget's maxParallelAgents.",
+    "CLAUDE_CODE_DISABLE_WORKFLOWS, disableWorkflows: true or enableWorkflows: false turn workflows off."
+  ],
+  "sources": [
+    "https://code.claude.com/docs/en/hooks",
+    "https://code.claude.com/docs/en/tools-reference"
+  ]
+}

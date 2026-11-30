@@ -1,0 +1,54 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "itch-butler",
+  "name": "itch.io (butler)",
+  "homepage": "https://itch.io",
+  "auth": { "kind": "cli-login" },
+  "docs": {
+    "push": "https://itch.io/docs/butler/pushing.html",
+    "login": "https://itch.io/docs/butler/login.html",
+    "install": "https://itch.io/docs/butler/installing.html",
+    "html5": "https://itch.io/docs/creators/html5",
+    "api": "https://itch.io/docs/api/serverside"
+  },
+  "capabilities": [
+    {
+      "id": "itch-butler.publish",
+      "kind": "deploy",
+      "provides": ["publish", "itch", "html5", "static-hosting"],
+      "traits": ["any"],
+      "surface": "cli",
+      "docs": "https://itch.io/docs/butler/pushing.html",
+      "runtime": "build",
+      "cost": {
+        "tier": "free",
+        "note": "free hosting, no ads; creator-set revenue share (default 10%)",
+        "source": "https://itch.io/updates/introducing-open-revenue-sharing",
+        "checked": "2026-10-13"
+      },
+      "notes": "butler push <dist> <user>/<game>:html5 --userversion <X> (add --dry-run to check first); delta uploads. The first-time page setup (kind HTML, \"playable in browser\") is manual: the user does it once in the browser. HTML5 ZIP: index.html at the root; at most 1,000 files, 500 MB extracted, 200 MB per file; relative paths are case-sensitive. Godot 4 web builds need the SharedArrayBuffer checkbox on the page. Login: butler login (browser) or BUTLER_API_KEY (the wharf key) for CI; butler version and butler which show the install.",
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["butler"],
+    "paths": {
+      "win32": ["%APPDATA%\\itch\\broth\\butler\\versions\\*\\butler.exe"],
+      "darwin": ["~/Library/Application Support/itch/broth/butler/versions/*/butler"],
+      "linux": ["~/.config/itch/broth/butler/versions/*/butler"]
+    },
+    "loggedIn": { "file": ["~/.config/itch/butler_creds", "~/Library/Application Support/itch/butler_creds"] }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://itch.io/docs/butler/pushing.html",
+    "https://itch.io/docs/butler/login.html",
+    "https://itch.io/docs/butler/installing.html",
+    "https://itch.io/docs/creators/html5",
+    "https://itch.io/docs/api/serverside",
+    "https://github.com/itchio/butler",
+    "https://itch.io/updates/introducing-open-revenue-sharing"
+  ],
+  "notes": "butler is a standalone zip on PATH or the itch app's copy under its data folder's broth\\butler\\versions (%APPDATA%\\itch on Windows, ~/Library/Application Support/itch on macOS, ~/.config/itch on Linux; .chosen-version names the active one). butler login stores credentials in %USERPROFILE%\\.config\\itch\\butler_creds on Windows, ~/Library/Application Support/itch/butler_creds on macOS and ~/.config/itch/butler_creds on Linux, which is what PixelRiver checks (it never reads the file); a CI login through BUTLER_API_KEY alone shows as logged out. No MCP server."
+}

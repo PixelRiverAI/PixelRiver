@@ -1,0 +1,89 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "godot",
+  "name": "Godot Engine",
+  "homepage": "https://godotengine.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cli": "https://docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html",
+    "download": "https://godotengine.org/download/windows/",
+    "mcp": "https://github.com/Coding-Solo/godot-mcp"
+  },
+  "capabilities": [
+    {
+      "id": "godot.cli",
+      "kind": "local-app",
+      "provides": ["level-scene", "export-build", "playtest", "asset-import"],
+      "traits": ["2d", "3d"],
+      "surface": "cli",
+      "docs": "https://docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "MIT: free for commercial games; ship the Godot license notice with the game",
+            "source": "https://godotengine.org/license/"
+          }
+        },
+        "source": "https://godotengine.org/license/",
+        "checked": "2026-10-13"
+      },
+      "notes": "Script: godot --headless --path <proj> -s <tool.gd> -- <args> (the script extends SceneTree or MainLoop and calls quit()). Export: godot --headless --path <proj> --export-release \"<preset>\" <out> (also --export-debug, --export-pack); run --import once first; export templates go in %APPDATA%\\Godot\\export_templates\\<version>. --check-only parses scripts; --quit-after N; --write-movie <out.avi>. Unknown flags are ignored silently and -q means quiet, not quit. Prefer the _console.exe build on Windows. .NET builds need the .NET SDK and cannot export to Web; Godot 4 web exports need SharedArrayBuffer headers. Start the detected program with pixelriver run --app godot -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "source": "https://godotengine.org/license/", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "godot.mcp",
+      "kind": "local-app",
+      "provides": ["level-scene", "playtest"],
+      "traits": ["2d", "3d"],
+      "surface": "mcp-stdio",
+      "docs": "https://github.com/Coding-Solo/godot-mcp",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "MIT: free for commercial games; ship the Godot license notice with the game",
+            "source": "https://godotengine.org/license/"
+          }
+        },
+        "source": "https://godotengine.org/license/",
+        "checked": "2026-10-13"
+      },
+      "notes": "Coding-Solo/godot-mcp (MIT, 6k stars), a community package, not from the Godot project: npx -y @coding-solo/godot-mcp names no version, so npx runs whichever release it resolves, the newest on first run, and nobody reviewed it; tell the user before connecting it. Stdio, headless (no plugin, no running editor); tools such as run_project, get_debug_output, create_scene. Set GODOT_PATH, because its Windows auto-detection only checks C:\\Program Files\\Godot\\Godot.exe. For input injection and screenshots in a running editor (Godot 4.5+): npx -y @satelliteoflove/godot-mcp (WebSocket 6550; not wired by this card).",
+      "cost": { "tier": "free", "source": "https://godotengine.org/license/", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["godot_console", "godot", "godot4"],
+    "paths": {
+      "win32": ["~\\scoop\\shims\\godot.exe", "%LOCALAPPDATA%\\Microsoft\\WinGet\\Packages\\GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe\\Godot_v*_win64_console.exe"],
+      "darwin": ["/Applications/Godot.app/Contents/MacOS/Godot", "/Applications/Godot_mono.app/Contents/MacOS/Godot"],
+      "linux": ["~/.local/bin/Godot_v*_linux.x86_64"]
+    },
+    "versionArgs": ["--version"],
+    "versionRegex": "^(\\d+)\\.(\\d+)(?:\\.(\\d+))?\\.(stable|dev\\d*|alpha\\d*|beta\\d*|rc\\d*)"
+  },
+  "mcp": {
+    "command": "npx",
+    "args": ["-y", "@coding-solo/godot-mcp"],
+    "transport": "stdio",
+    "auth": "none",
+    "match": ["@coding-solo/godot-mcp", "godot-mcp"]
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://godotengine.org/download/windows/",
+    "https://docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/g/GodotEngine/GodotEngine",
+    "https://github.com/ScoopInstaller/Extras/blob/master/bucket/godot.json",
+    "https://github.com/godotengine/godot/blob/master/core/version.h",
+    "https://github.com/Coding-Solo/godot-mcp",
+    "https://godotengine.org/license/"
+  ],
+  "notes": "No installer and no registry entries on Windows: downloads are portable (Godot_v4.x-stable_win64.exe plus ..._console.exe; Linux Godot_v4.x-stable_linux.x86_64), so a copy outside PATH, the winget package folder or its aliases (godot, godot_console), Scoop or ~/.local/bin is not found: record it under its download name with pixelriver services app-path godot <path> (the _console.exe on Windows). godot --version prints 4.7.2.stable.official.<hash>. GDScript LSP (6005), DAP (6006) and the debugger (6007) exist only while the editor runs."
+}

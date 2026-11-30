@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "f=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}}/cli/pixelriver.mjs\"; [ -f \"$f\" ] || f=\"${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs\"; [ ! -f \"$f\" ] || node \"$f\" hook sessionStart --host copilot; exit 0",
+        "powershell": "$r = @($env:PLUGIN_ROOT, $env:COPILOT_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT) | Where-Object { $_ } | Select-Object -First 1; $f = if ($r) { Join-Path $r \"cli/pixelriver.mjs\" } else { \"\" }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { $h = if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { Join-Path $HOME \".pixelriver\" }; $f = Join-Path $h \"bin/pixelriver.mjs\" }; if (Test-Path -LiteralPath $f) { node $f hook sessionStart --host copilot }; exit 0",
+        "timeoutSec": 10
+      }
+    ],
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "f=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}}/cli/pixelriver.mjs\"; [ -f \"$f\" ] || f=\"${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs\"; [ ! -f \"$f\" ] || node \"$f\" hook userPromptSubmitted --host copilot; exit 0",
+        "powershell": "$r = @($env:PLUGIN_ROOT, $env:COPILOT_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT) | Where-Object { $_ } | Select-Object -First 1; $f = if ($r) { Join-Path $r \"cli/pixelriver.mjs\" } else { \"\" }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { $h = if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { Join-Path $HOME \".pixelriver\" }; $f = Join-Path $h \"bin/pixelriver.mjs\" }; if (Test-Path -LiteralPath $f) { node $f hook userPromptSubmitted --host copilot }; exit 0",
+        "timeoutSec": 15
+      }
+    ],
+    "preToolUse": [
+      {
+        "type": "command",
+        "matcher": "bash|powershell|local_shell",
+        "bash": "f=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}}/cli/pixelriver.mjs\"; [ -f \"$f\" ] || f=\"${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs\"; [ ! -f \"$f\" ] || node \"$f\" hook preToolUse --host copilot; exit 0",
+        "powershell": "$r = @($env:PLUGIN_ROOT, $env:COPILOT_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT) | Where-Object { $_ } | Select-Object -First 1; $f = if ($r) { Join-Path $r \"cli/pixelriver.mjs\" } else { \"\" }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { $h = if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { Join-Path $HOME \".pixelriver\" }; $f = Join-Path $h \"bin/pixelriver.mjs\" }; if (Test-Path -LiteralPath $f) { node $f hook preToolUse --host copilot }; exit 0",
+        "timeoutSec": 15
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "matcher": "edit|create|str_replace|str_replace_editor|apply_patch|bash|powershell|local_shell",
+        "bash": "f=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}}/cli/pixelriver.mjs\"; [ -f \"$f\" ] || f=\"${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs\"; [ ! -f \"$f\" ] || node \"$f\" hook postToolUse --host copilot; exit 0",
+        "powershell": "$r = @($env:PLUGIN_ROOT, $env:COPILOT_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT) | Where-Object { $_ } | Select-Object -First 1; $f = if ($r) { Join-Path $r \"cli/pixelriver.mjs\" } else { \"\" }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { $h = if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { Join-Path $HOME \".pixelriver\" }; $f = Join-Path $h \"bin/pixelriver.mjs\" }; if (Test-Path -LiteralPath $f) { node $f hook postToolUse --host copilot }; exit 0",
+        "timeoutSec": 15
+      }
+    ],
+    "subagentStart": [
+      {
+        "type": "command",
+        "bash": "f=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}}/cli/pixelriver.mjs\"; [ -f \"$f\" ] || f=\"${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs\"; [ ! -f \"$f\" ] || node \"$f\" hook subagentStart --host copilot; exit 0",
+        "powershell": "$r = @($env:PLUGIN_ROOT, $env:COPILOT_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT) | Where-Object { $_ } | Select-Object -First 1; $f = if ($r) { Join-Path $r \"cli/pixelriver.mjs\" } else { \"\" }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { $h = if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { Join-Path $HOME \".pixelriver\" }; $f = Join-Path $h \"bin/pixelriver.mjs\" }; if (Test-Path -LiteralPath $f) { node $f hook subagentStart --host copilot }; exit 0",
+        "timeoutSec": 15
+      }
+    ],
+    "subagentStop": [
+      {
+        "type": "command",
+        "bash": "f=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}}/cli/pixelriver.mjs\"; [ -f \"$f\" ] || f=\"${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs\"; [ ! -f \"$f\" ] || node \"$f\" hook subagentStop --host copilot; exit 0",
+        "powershell": "$r = @($env:PLUGIN_ROOT, $env:COPILOT_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT) | Where-Object { $_ } | Select-Object -First 1; $f = if ($r) { Join-Path $r \"cli/pixelriver.mjs\" } else { \"\" }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { $h = if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { Join-Path $HOME \".pixelriver\" }; $f = Join-Path $h \"bin/pixelriver.mjs\" }; if (Test-Path -LiteralPath $f) { node $f hook subagentStop --host copilot }; exit 0",
+        "timeoutSec": 15
+      }
+    ],
+    "notification": [
+      {
+        "type": "command",
+        "matcher": "agent_completed",
+        "bash": "f=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}}/cli/pixelriver.mjs\"; [ -f \"$f\" ] || f=\"${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs\"; [ ! -f \"$f\" ] || node \"$f\" hook notification --host copilot; exit 0",
+        "powershell": "$r = @($env:PLUGIN_ROOT, $env:COPILOT_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT) | Where-Object { $_ } | Select-Object -First 1; $f = if ($r) { Join-Path $r \"cli/pixelriver.mjs\" } else { \"\" }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { $h = if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { Join-Path $HOME \".pixelriver\" }; $f = Join-Path $h \"bin/pixelriver.mjs\" }; if (Test-Path -LiteralPath $f) { node $f hook notification --host copilot }; exit 0",
+        "timeoutSec": 15
+      }
+    ],
+    "agentStop": [
+      {
+        "type": "command",
+        "bash": "f=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}}/cli/pixelriver.mjs\"; [ -f \"$f\" ] || f=\"${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs\"; [ ! -f \"$f\" ] || node \"$f\" hook agentStop --host copilot; exit 0",
+        "powershell": "$r = @($env:PLUGIN_ROOT, $env:COPILOT_PLUGIN_ROOT, $env:CLAUDE_PLUGIN_ROOT) | Where-Object { $_ } | Select-Object -First 1; $f = if ($r) { Join-Path $r \"cli/pixelriver.mjs\" } else { \"\" }; if (-not $f -or -not (Test-Path -LiteralPath $f)) { $h = if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { Join-Path $HOME \".pixelriver\" }; $f = Join-Path $h \"bin/pixelriver.mjs\" }; if (Test-Path -LiteralPath $f) { node $f hook agentStop --host copilot }; exit 0",
+        "timeoutSec": 15
+      }
+    ]
+  }
+}

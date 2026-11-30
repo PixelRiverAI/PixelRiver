@@ -1,0 +1,47 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "substance-painter",
+  "name": "Adobe Substance 3D Painter",
+  "homepage": "https://www.adobe.com/products/substance3d/apps/painter.html",
+  "auth": { "kind": "none" },
+  "docs": {
+    "commandLines": "https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/pipeline-and-integration/configuration/command-lines",
+    "remoteControl": "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/tutorials/remote-control",
+    "export": "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/api/substancepainter-package/export"
+  },
+  "capabilities": [
+    {
+      "id": "substance-painter.app",
+      "kind": "local-app",
+      "provides": ["pbr-texture-set", "texture-bake", "material", "texture"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "app",
+      "docs": "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/tutorials/remote-control",
+      "runtime": "build",
+      "notes": "No headless mode. Launch flags --mesh, --export-path, --enable-remote-scripting; with remote scripting on, POST http://localhost:60041/run.json {\"python\": \"<base64>\"} (or {\"js\": ...}) runs code in the app, with no auth (PixelRiver does not call it). Python API: substance_painter.project.create, export.export_project_textures(config). Launching again while Painter runs only focuses the existing window. --version opens a window, so this card runs no version command.",
+      "cost": { "tier": "subscription", "note": "Adobe subscription, or the Steam perpetual Substance 3D Painter 2026", "source": "https://www.adobe.com/products/substance3d/apps/painter.html", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "paths": {
+      "win32": ["%ProgramFiles%\\Adobe\\Adobe Substance 3D Painter\\Adobe Substance 3D Painter.exe"],
+      "darwin": ["/Applications/Adobe Substance 3D Painter.app/Contents/MacOS/Adobe Substance 3D Painter"],
+      "linux": [
+        "/opt/Adobe/Adobe_Substance_3D_Painter/Adobe Substance 3D Painter",
+        "/opt/Adobe/Adobe_Substance_3D_Painter/Adobe_Substance_3D_Painter"
+      ]
+    },
+    "registry": { "appPaths": ["Adobe Substance 3D Painter.exe"] }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/pipeline-and-integration/installation-and-preferences/retrieving-the-installation-path",
+    "https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/pipeline-and-integration/configuration/command-lines",
+    "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/tutorials/remote-control",
+    "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/api/substancepainter-package/export",
+    "https://api.steamcmd.net/v1/info/4329260"
+  ],
+  "notes": "Adobe subscription, or the Steam perpetual \"Substance 3D Painter 2026\" (app 4329260; its folder is not looked up). The App Paths key names the exe. Linux: the program file name in /opt/Adobe/Adobe_Substance_3D_Painter was not confirmed on an install, so the card looks for it with spaces and with underscores."
+}

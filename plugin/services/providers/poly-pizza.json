@@ -1,0 +1,39 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "poly-pizza",
+  "name": "Poly Pizza",
+  "homepage": "https://poly.pizza",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "POLYPIZZA_AUTH_TOKEN", "label": "API key (free, from your Poly Pizza settings)" }],
+    "headers": { "x-auth-token": "{key}" },
+    "apiHosts": ["api.poly.pizza"],
+    "downloadHosts": ["static.poly.pizza"],
+    "pathAllow": ["GET /v1.1/**"],
+    "check": { "method": "GET", "url": "https://api.poly.pizza/v1.1/search/tree", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": { "openapi": "https://poly.pizza/apispec/v1.1.yaml" },
+  "capabilities": [
+    {
+      "id": "poly-pizza.models",
+      "kind": "asset-library",
+      "provides": ["3d-model", "lowpoly"],
+      "traits": ["3d", "3d-lowpoly"],
+      "surface": "http",
+      "docs": "https://poly.pizza/apispec/v1.1.yaml",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "Per model: CC0, or CC-BY 3.0 (credit the author with the Attribution string the API returns). Filter with License=1 for CC0 only", "source": "https://poly.pizza/apispec/v1.1.yaml" } },
+        "source": "https://poly.pizza/apispec/v1.1.yaml",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://poly.pizza/apispec/v1.1.yaml", "checked": "2026-10-13" },
+      "notes": "Low-poly GLB models with triangle count and an animated flag. GET https://api.poly.pizza/v1.1/search/<keyword>, /search, /model/<id>, /list/<id>, /user/<username>. Each model's API answer carries a ready Attribution string: put it in the credits. Excellent for stylised low-poly web games.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": ["https://poly.pizza/apispec/v1.1.yaml"],
+  "notes": "The key is free; POLYPIZZA_AUTH_TOKEN is a community convention. The spec warns that a key in a web app could easily be sniffed, so use it at build time only. Without a key, search answers 401. Model files and thumbnails (Download, Thumbnail) are on static.poly.pizza (downloadHosts, fetched without the key). Also built into mcp-for-blender."
+}

@@ -1,0 +1,270 @@
+// `pixelriver watch [--once] [--interval <seconds>]`: the optional, experimental PixelRiver monitor. Claude Code starts it
+// from plugin/monitors/monitors.json the first time the pixelriver-build skill runs (plugin monitors never start under -p),
+// and each line it prints reaches the agent as a notification. One line, once, when:
+//   - the budget clock crosses the quality floor, Finishing time (87.5%) or the end of the budget;
+//   - a helper in the agent ledger (.pixelriver/agents.jsonl) has written nothing to its notes file for agentMinutes or more;
+//   - a critic's scores file (.pixelriver/critic/r<n>/scores.md or scores-<k>.md) is complete, or is partial and has not
+//     changed for agentMinutes (a critic the ledger does not hold);
+//   - a dev server a PixelRiver run started still holds its port after that run ended (two checks in a row);
+//   - a helper track is all in, or its staged tree gated green, while another track's helpers are still out
+//     (tracks.mts readinessEvents): commit it on its own now.
+// The first check of a run only notes what is already true; later checks print what changes. --once prints what is
+// true now and exits, leaving out the rounds polish/juice.md logs already. A check that throws (the budget, helpers,
+// scores, tracks or ports check) is said once with its error while the others still run; --once then exits 1. Outside a PixelRiver project it prints nothing and
+// exits 0. It reads small files only and makes no network calls (the port check connects to localhost). Its behaviour
+// on Windows hosts is unverified.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { usage } from '../output.mts';
+import { PROJECT_FILE, findProjectRoot, readProject } from '../project.mts';
+import { budgetOf, budgetReport, deriveCaps } from '../budget.mts';
+import { CRITIC_DIMENSIONS, budgetFactsAt, criticLog, readWikiPage, wikiRootFor } from '../wiki.mts';
+import { toPosix } from '../paths.mts';
+import { isFiniteNumber } from '../guards.mts';
+import { DIMENSION_LABELS } from '../progress.mts';
+import { agentStates } from '../agent-ledger.mts';
+import { readinessEvents, trackReadiness } from '../tracks.mts';
+import { devServerRecords, isSameProcess } from '../serve.mts';
+import { portOpen } from '../wiki-records.mts';
+import type { CommandContext } from './index.mts';
+
+/** Seconds between checks by default: an event reaches the agent within about a minute. */
+export const WATCH_INTERVAL_S = 30;
+/** Checks in a row a port must stay held before it is reported. */
+const HELD_CHECKS = 2;
+
+/** A fresh watch state: what was already reported (or already true at the first check). */
+export function watchState(): { primed: boolean; crossed: Set<string>; silent: Set<string>; scored: Set<string>; held: Map<number, number>; reported: Set<string>; errors: Set<string>; failed: string[] } {
+  return { primed: false, crossed: new Set(), silent: new Set(), scored: new Set(), held: new Map(), reported: new Set(), errors: new Set(), failed: [] };
+}
+
+/**
+ * Record that one check threw: `state.failed` names it for this step, and its line is returned the first time this
+ * check fails with this message (null after that).
+ */
+function checkFailed(state: ReturnType<typeof watchState>, name: string, err: unknown) {
+  state.failed.push(name);
+  const msg = String(err instanceof Error ? err.message : err).replace(/\s+/g, ' ').slice(0, 200);
+  const key = `${name}:${msg}`;
+  if (state.errors.has(key)) return null;
+  state.errors.add(key);
+  return `PixelRiver watch: the ${name} check failed: ${msg}`;
+}
+
+/** Dimension ids and display names (lower case) to their id. */
+const DIM_NAMES = new Map(CRITIC_DIMENSIONS.flatMap((d) => [[d.toLowerCase(), d], [String(DIMENSION_LABELS[d] ?? d).toLowerCase(), d]]));
+/** A scores row: "| coreLoop | 7.5 | … |" or "| Core loop | 7.5 |". */
+const SCORE_ROW_RE = /^\s*\|\s*([^|]+?)\s*\|\s*(\d{1,2}(?:\.\d)?)\s*(?:\/\s*10\s*)?\|/;
+/** The critic's closing line: the one change it would make first. */
+const FIRST_CHANGE_RE = /\b(?:first|one)\b[^|\n]{0,60}\bchange\b|\bchange\b[^|\n]{0,30}\bfirst\b/i;
+
+/**
+ * A critic scores file's state: the dimensions it scores and whether it is complete (all 13 scored, or at least one
+ * scored and the closing "change I would make first" line written).
+ */
+export function scoresState(text: string) {
+  const dims = new Set();
+  let closing = false;
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const m = SCORE_ROW_RE.exec(line);
+    const dim = m ? DIM_NAMES.get(m[1].replace(/[*_`]/g, '').trim().toLowerCase()) : null;
+    if (dim) dims.add(dim);
+    else if (!/^\s*\|/.test(line) && FIRST_CHANGE_RE.test(line)) closing = true;
+  }
+  return { dims: dims.size, complete: dims.size === CRITIC_DIMENSIONS.length || (dims.size > 0 && closing) };
+}
+
+/** The critic scores files: `[{ round, rel, file }]` under .pixelriver/critic/r<n>/ (scores.md and scores-<k>.md). */
+function scoresFiles(root: string) {
+  const base = path.join(root, '.pixelriver', 'critic');
+  const out: { round: number; rel: string; file: string }[] = [];
+  let rounds = [];
+  try {
+    rounds = readdirSync(base).filter((n) => /^r\d{1,3}$/.test(n));
+  } catch {
+    return out;
+  }
+  for (const r of rounds) {
+    let names = [];
+    try {
+      names = readdirSync(path.join(base, r)).filter((n) => /^scores(?:-[\w-]{1,40})?\.md$/i.test(n));
+    } catch {
+      continue;
+    }
+    for (const n of names) out.push({ round: Number(r.slice(1)), rel: `.pixelriver/critic/${r}/${n}`, file: path.join(base, r, n) });
+  }
+  return out.sort((a, b) => a.round - b.round || (a.rel < b.rel ? -1 : 1));
+}
+
+const readText = (file: string) => {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+};
+
+/** A file's last write (ms), or null. */
+const mtimeMs = (file: string) => {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return null;
+  }
+};
+
+/** A project-relative path as the scores files are named (".pixelriver/critic/r2/scores-1.md"), or null. */
+const relKey = (rel: unknown) => (typeof rel === 'string' && rel.trim() ? toPosix(rel.trim()).replace(/^\.\//, '') : null);
+
+/** The critic rounds polish/juice.md logs (their numbers), or none. */
+function loggedRounds(root: string, project: ReturnType<typeof readProject> | null) {
+  try {
+    const page = project ? readWikiPage(wikiRootFor(root, project), 'polish/juice.md') : null;
+    return new Set(page && !page.error ? (criticLog(page.body)?.rounds ?? []).map((r) => r.n) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * One check: the lines to print for what changed since the last check (`state` is updated). The first check of a
+ * state only records what is already true, unless `report` (the --once view: everything true now).
+ * @param root project root
+ */
+export async function watchStep(root: string, state: ReturnType<typeof watchState>, { now = new Date(), report = false, probe = portOpen, alive = isSameProcess }: { now?: Date; report?: boolean; probe?: (port: number) => Promise<boolean>; alive?: (pid: number, startedAt: number) => boolean } = {}): Promise<string[]> {
+  // the first check of a run only notes what is already true
+  const quiet = !report && !state.primed;
+  const out: string[] = [];
+  const once = (set: Set<string>, key: string, line: string) => {
+    if (set.has(key)) return;
+    set.add(key);
+    if (!quiet) out.push(line);
+  };
+  state.failed = [];
+  // each check runs on its own: one that throws is said (once per message) and the others still run
+  const check = async (name: string, fn: () => unknown) => {
+    try {
+      await fn();
+    } catch (err) {
+      const line = checkFailed(state, name, err);
+      if (line) out.push(line);
+    }
+  };
+  let project = null;
+  try {
+    project = readProject(root);
+  } catch {
+    project = null;
+  }
+  const caps = deriveCaps(budgetOf(project));
+  // the budget clock
+  await check('budget', () => {
+    const r = project ? budgetReport(project, { now, ...budgetFactsAt(root, project) }) : ({ set: false } as const);
+    if (!r.set || !r.clock.known || r.clock.done) return;
+    const c = r.clock;
+    const used = `${c.elapsed} of ${c.total} min`;
+    const marks = [
+      { id: 'floor', at: r.floor?.known ? r.floor.at : null, line: `PixelRiver budget: ${used} used, past the quality floor (${r.floor?.at} min): Finishing may start once every critic dimension is 8+ or no round fits; pixelriver budget says what is next` },
+      { id: 'finishing', at: c.finishingAt, line: `PixelRiver budget: ${used} used, Finishing is due (87.5%): stop adding; pixelriver project set stage=finishing, then the done audit (pixelriver budget)` },
+      { id: 'end', at: c.total, line: `PixelRiver budget: ${used} used, the budget is spent: finish now; known gaps go in the final note (pixelriver budget)` },
+    ];
+    for (const m of marks) if (isFiniteNumber(m.at) && c.elapsed >= m.at) once(state.crossed, m.id, m.line);
+  });
+  // helpers whose notes file stays silent past agentMinutes
+  let helpers: ReturnType<typeof agentStates> = [];
+  await check('helpers', () => {
+    helpers = agentStates(root, now);
+    for (const a of helpers) {
+      // a helper the host tracks (an agent id: SubagentStop closes it) is running inside its box, notes or none
+      if (a.agentId && a.state === 'running') continue;
+      const silentFor = a.notesAgeMin ?? a.ranMin;
+      if (silentFor < caps.agentMinutes) continue;
+      const what = a.notesAgeMin === null ? `has written no notes file (${a.notes ?? 'none named'}) in ${a.ranMin} min` : `has not changed its notes file ${a.notes} for ${a.notesAgeMin} min`;
+      once(state.silent, `${a.name}@${a.started}`, `PixelRiver helper ${a.name} (${a.role}) ${what} (agentMinutes ${caps.agentMinutes}): use what it wrote, relaunch the missing items, then pixelriver agent done ${a.name}`);
+    }
+  });
+  // critic scores files: complete ones, and partial ones that stopped changing (a critic the ledger does not hold). A
+  // round polish/juice.md logs already is history: --once leaves it out, and a file of it completing later is said so
+  await check('scores', () => {
+    const logged = loggedRounds(root, project);
+    const ledgerNotes = new Set(helpers.map((a) => relKey(a.notes)).filter(Boolean));
+    for (const f of scoresFiles(root)) {
+      if (report && logged.has(f.round)) continue;
+      if (state.scored.has(f.rel)) continue; // one report per file: a later rewrite of a complete file is the same round
+      const s = scoresState(readText(f.file));
+      const dims = `${s.dims} of ${CRITIC_DIMENSIONS.length} dimensions scored`;
+      if (s.complete) {
+        const next = logged.has(f.round) ? `after round ${f.round} was logged in polish/juice.md: add what it changes to that round, then pixelriver critic scores` : 'log the round in polish/juice.md, then pixelriver critic scores';
+        once(state.scored, f.rel, `PixelRiver critic r${f.round}: ${f.rel} is complete (${dims}): ${next}`);
+        continue;
+      }
+      const mtime = mtimeMs(f.file);
+      const ageMin = mtime === null ? null : Math.floor((now.getTime() - mtime) / 60000);
+      if (!s.dims || logged.has(f.round) || ledgerNotes.has(f.rel) || ageMin === null || ageMin < caps.agentMinutes) continue;
+      // keyed by the write it stopped at: a file that changes and stops again is said again
+      once(state.silent, `${f.rel}@${mtime}`, `PixelRiver critic r${f.round}: ${f.rel} is partial (${dims}) and has not changed for ${ageMin} min (agentMinutes ${caps.agentMinutes}): the critic may have stopped; use what it scored and relaunch it for the rest`);
+    }
+  });
+  // a track all in while another is still out: say it once, so its commit never waits for the slowest track
+  await check('tracks', () => {
+    for (const e of readinessEvents(trackReadiness(root, { now }))) once(state.reported, `track:${e.key}`, e.line);
+  });
+  // a dev server whose PixelRiver run ended still holds its port
+  await check('ports', async () => {
+    for (const rec of devServerRecords(root)) {
+      const key = `port:${rec.port}@${rec.spawnedAt}`;
+      if (state.reported.has(key)) continue; // said once: no more probes or process queries for it
+      let open = false;
+      try {
+        open = await probe(rec.port);
+      } catch {
+        open = false;
+      }
+      const owner = rec.owner && Number.isInteger(rec.owner.pid) ? rec.owner : null;
+      // the owner check runs a process query (PowerShell on Windows): only for a port that is held
+      const ownerAlive = open && owner ? Boolean(alive(owner.pid, owner.startedAt)) : false;
+      const n = open && !ownerAlive ? (state.held.get(rec.port) ?? 0) + 1 : 0;
+      state.held.set(rec.port, n);
+      if (n >= HELD_CHECKS || (report && open && !ownerAlive)) {
+        once(state.reported, key, `PixelRiver port ${rec.port} is still held by a dev server a PixelRiver run started (${rec.cmd.slice(0, 80)}) after that run ended: playtest it directly (pixelriver playtest http://localhost:${rec.port}/) or let the next pixelriver playtest stop it`);
+      }
+    }
+  });
+  state.primed = true;
+  return out;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** @param ctx */
+export async function run(ctx: CommandContext & { deps?: { now?: () => Date; probe?: (port: number) => Promise<boolean>; alive?: (pid: number, startedAt: number) => boolean; sleep?: (ms: number) => Promise<void>; maxSteps?: number } }) {
+  const { flags, argv } = ctx;
+  if (argv.length) usage(`pixelriver watch takes no arguments (got "${String(argv[0]).slice(0, 40)}")`);
+  const interval = flags.interval === undefined ? WATCH_INTERVAL_S : Number(flags.interval);
+  if (!Number.isFinite(interval) || interval < 5 || interval > 3600) usage('--interval takes seconds from 5 to 3600');
+  const root = findProjectRoot(ctx.cwd);
+  try {
+    statSync(path.join(root, PROJECT_FILE));
+  } catch {
+    return { data: null, silent: true };
+  }
+  const deps = ctx.deps ?? {};
+  const now = () => (deps.now ? deps.now() : new Date());
+  const step = (state: ReturnType<typeof watchState>, report: boolean) => watchStep(root, state, { now: now(), report, ...(deps.probe ? { probe: deps.probe } : {}), ...(deps.alive ? { alive: deps.alive } : {}) })
+    .catch((err) => [checkFailed(state, 'watch', err)].filter(Boolean));
+  if (flags.once === true) {
+    const state = watchState();
+    const lines = await step(state, true);
+    const exitCode = state.failed.length ? 1 : 0;
+    if (!lines.length) return { data: [], text: 'PixelRiver watch: nothing to report', textOnly: true };
+    return { data: lines, text: lines.join('\n'), textOnly: true, ...(exitCode ? { exitCode } : {}) };
+  }
+  // the monitor: runs until the host stops it; each event is one line on stdout as it happens
+  const state = watchState();
+  const wait = deps.sleep ?? sleep;
+  for (let i = 0; deps.maxSteps === undefined || i < deps.maxSteps; i++) {
+    for (const line of await step(state, false)) ctx.stdout.write(`${line}\n`);
+    await wait(interval * 1000);
+  }
+  return { data: null, silent: true };
+}

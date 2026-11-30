@@ -1,0 +1,35 @@
+# Contributing to PixelRiver
+
+Pixel River Inc. develops PixelRiver in a private repository. The public repository holds its releases, so it takes
+issues, not pull requests. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Bugs and ideas
+
+Open an issue with the bug report or the feature request form. For a bug, include:
+
+- the host and its version (Claude Code, Codex or GitHub Copilot CLI), `pixelriver --version`, your operating system
+  and `node --version` (PixelRiver needs Node.js 24 or newer);
+- what you ran (the command or the prompt), what you expected and what happened, with the output or the error, and a
+  screenshot when the problem is visual;
+- the steps that reproduce it.
+
+Your agent can run `pixelriver feedback export`, which writes a bundle of how the session went with paths and names
+replaced. Read it first, then attach it if you want; it sends nothing. Leave keys, personal names and private paths
+out of an issue.
+
+For an idea, say what you are trying to do, where PixelRiver falls short today, and how you would know it worked.
+
+## Security problems
+
+Report them privately from the repository's **Security** tab, as [SECURITY.md](SECURITY.md) says, never in a public
+issue.
+
+## Pull requests
+
+Pull requests are not accepted: the code is developed in a private repository, and fixes reach users in a release.
+
+## What happens to what you send
+
+Pixel River Inc. may use the ideas, bug reports and suggestions you send freely, in PixelRiver and anywhere else, and
+owes you nothing for them ([LICENSE](LICENSE), section 7). Files of your game that you attach to show a problem stay
+yours and are used only to look into your report.

@@ -1,0 +1,8 @@
+[
+  {
+    "name": "pixelriver-watch",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" watch",
+    "description": "PixelRiver build events: the budget crossing the quality floor, Finishing time or its end; a helper's notes gone silent; a complete critic scores file; a dev server left holding its port",
+    "when": "on-skill-invoke:pixelriver:pixelriver-build"
+  }
+]

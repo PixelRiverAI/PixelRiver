@@ -1,0 +1,72 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "recraft",
+  "name": "Recraft",
+  "homepage": "https://www.recraft.ai",
+  "auth": { "kind": "oauth-mcp" },
+  "plans": [
+    { "id": "free", "label": "Free" },
+    { "id": "paid", "label": "Paid" }
+  ],
+  "docs": {
+    "llmsTxt": "https://www.recraft.ai/docs/llms.txt",
+    "docsMcp": "https://recraft.ai/docs/mcp",
+    "remoteMcp": "https://www.recraft.ai/docs/mcp-reference/remote-server.md",
+    "api": "https://www.recraft.ai/docs",
+    "pricing": "https://www.recraft.ai/docs/api-reference/pricing",
+    "ownership": "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership"
+  },
+  "capabilities": [
+    {
+      "id": "recraft.image-gen",
+      "kind": "image-gen",
+      "provides": ["vector", "svg", "icon", "ui", "logo"],
+      "traits": ["2d", "vector", "ui-heavy"],
+      "surface": "mcp-remote",
+      "docs": "https://www.recraft.ai/docs/mcp-reference/remote-server.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "free": { "commercial": false, "summary": "Free plan: Recraft owns the images; they are public and non-commercial, and that stays true after you upgrade; no training on outputs", "source": "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership" },
+          "paid": { "commercial": true, "summary": "Paid plans: you own outputs; no training on outputs", "source": "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership" }
+        },
+        "source": "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free-tier", "note": "the hosted MCP spends your Recraft plan credits (the Studio balance): free users get a limited credit allowance, paid plans a monthly allowance with top-ups", "source": "https://www.recraft.ai/docs/mcp-reference/remote-server.md", "checked": "2026-10-15" },
+      "notes": "Raster images and native SVG vectors, with a style taken from 1 to 10 reference images. Good for UI, icons, logos and scalable art.",
+      "status": "active"
+    },
+    {
+      "id": "recraft.image-edit",
+      "kind": "image-edit",
+      "provides": ["background-removal", "vectorize"],
+      "traits": ["2d", "vector"],
+      "surface": "mcp-remote",
+      "docs": "https://www.recraft.ai/docs/mcp-reference/remote-server.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "free": { "commercial": false, "summary": "Free plan: Recraft owns the images; they are public and non-commercial, and that stays true after you upgrade; no training on outputs", "source": "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership" },
+          "paid": { "commercial": true, "summary": "Paid plans: you own outputs; no training on outputs", "source": "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership" }
+        },
+        "source": "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership",
+        "checked": "2026-10-13"
+      },
+      "notes": "Background removal and vectorizing.",
+      "cost": { "tier": "free-tier", "note": "the hosted MCP spends your Recraft plan credits (the Studio balance): free users get a limited credit allowance, paid plans a monthly allowance with top-ups", "source": "https://www.recraft.ai/docs/mcp-reference/remote-server.md", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "mcp": { "url": "https://mcp.recraft.ai/mcp", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://www.recraft.ai/docs",
+    "https://www.recraft.ai/docs/mcp-reference/remote-server.md",
+    "https://www.recraft.ai/docs/api-reference/pricing",
+    "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership",
+    "https://www.recraft.ai/docs/llms.txt"
+  ],
+  "notes": "Connect the hosted MCP (OAuth: the host logs you in) with pixelriver services connect recraft. The local npm MCP server is archived. There is also an OpenAI-SDK-compatible REST API with RECRAFT_API_TOKEN; its host is not on this card (add a user card from the docs to use it through pixelriver http). A free-plan image stays Recraft's even after an upgrade, so make shipping assets on a paid plan."
+}

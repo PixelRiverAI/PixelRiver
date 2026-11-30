@@ -1,0 +1,28 @@
+{
+  "name": "input-devices",
+  "proves": "Template example (keep it; point \"turn\" at the game's main-action event and .touch-action at its touch button): every device drives the main action at the phone size of the recorded orientation (pixelriver scaffold --orientation sets \"sizes\"): a tap on Play starts one run and a tap on the touch WAIT button waits one turn; then the pad (standard mapping) pauses with Start, moves the menu focus with the d-pad, quits to the title with A, starts a new run with A and waits one turn with A",
+  "seed": 1,
+  "sizes": "phone-landscape,phone-portrait",
+  "steps": [
+    { "tap": "[data-screen=\"title\"] [data-action=\"play\"]", "frames": 2 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }], "counters": { "run_start": 1 }, "countersAtMost": { "run_start": 1 } } },
+    { "tap": ".touch-action", "frames": 10 },
+    { "expect": { "counters": { "turn": 1 }, "countersAtMost": { "turn": 1 } } },
+    { "pad": { "press": ["start"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "pause" }] } },
+    { "wait": 100 },
+    { "pad": { "press": ["up"] } },
+    { "pad": { "press": ["a"] } },
+    { "wait": 100 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }], "countersAtMost": { "run_start": 1 } } },
+    { "pad": { "press": ["a"], "frames": 2 } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }], "counters": { "run_start": 2 }, "countersAtMost": { "run_start": 2, "turn": 1 } } },
+    { "pad": { "press": ["a"], "frames": 10 } },
+    { "pad": "disconnect" }
+  ],
+  "expect": {
+    "state": [{ "path": "game.scene", "op": "==", "value": "play" }],
+    "counters": { "run_start": 2, "turn": 2 },
+    "countersAtMost": { "run_start": 2, "turn": 2 }
+  }
+}

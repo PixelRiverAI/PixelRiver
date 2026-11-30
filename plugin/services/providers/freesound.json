@@ -1,0 +1,55 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "freesound",
+  "name": "Freesound",
+  "homepage": "https://freesound.org",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "token", "label": "API token" }],
+    "headers": { "Authorization": "Token {token}" },
+    "apiHosts": ["freesound.org"],
+    "pathAllow": ["GET /apiv2/**"],
+    "check": { "method": "GET", "url": "https://freesound.org/apiv2/usage/", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "api": "https://freesound.org/docs/api/",
+    "overview": "https://freesound.org/docs/api/overview.html",
+    "auth": "https://freesound.org/docs/api/authentication.html",
+    "terms": "https://freesound.org/docs/api/terms_of_use.html",
+    "faq": "https://freesound.org/help/faq/"
+  },
+  "capabilities": [
+    {
+      "id": "freesound.sounds",
+      "kind": "asset-library",
+      "provides": ["sfx", "ambience"],
+      "traits": ["any"],
+      "surface": "http",
+      "docs": "https://freesound.org/docs/api/overview.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": false,
+            "summary": "The API terms of use are non-commercial: commercial use requires contacting Freesound. Each sound also has its own license (CC0, CC-BY or CC-BY-NC)",
+            "source": "https://freesound.org/docs/api/terms_of_use.html"
+          }
+        },
+        "source": "https://freesound.org/docs/api/terms_of_use.html",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free; 60 requests a minute, 2,000 a day", "source": "https://freesound.org/docs/api/overview.html", "checked": "2026-10-13" },
+      "notes": "Search Creative Commons sounds and get previews with a token; original files need OAuth2. Non-commercial API terms: for a commercial game, contact Freesound first, keep to CC0 sounds and generate credits for CC-BY ones.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://freesound.org/docs/api/overview.html",
+    "https://freesound.org/docs/api/authentication.html",
+    "https://freesound.org/docs/api/terms_of_use.html",
+    "https://freesound.org/help/faq/"
+  ],
+  "notes": "Warning: the Freesound API terms of use are non-commercial. The token goes in Authorization: Token <token> (never ?token= in a URL); /apiv2/me/ is OAuth2-only, so the key check uses /apiv2/usage/ (from the authentication docs, partly verified). No env var is documented. Through PixelRiver the card allows only GET requests to the API (/apiv2/...)."
+}

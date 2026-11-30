@@ -1,0 +1,451 @@
+// `pixelriver targets lock|add|set|link|list|score|aim|decide|check|summary|packet`: Game Targets (../game-targets.mts), the list
+// of what the locked target images mean for the game. The agent locks the chosen images, writes the targets as a JSON
+// file and adds them, links them to plan tasks (one by one with `set`, many at once with `link`), makes a target check's
+// packet for fresh scorers (`packet`), records their scores (with evidence) and the user's aim, and `check` says where it
+// stands: the weighted score, the aim, what is open, and diminishing returns.
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { collectRepeated } from '../args.mts';
+import {
+  addTargets, appendRound, checkTargets, linkTargets, lockTargets, MAX_GAP, readTargets, recordDecision, recordScores, setAim, setTarget, shortenGaps, STATES, TARGETS_FILE, targetArtDir,
+} from '../game-targets.mts';
+import type { Target } from '../game-targets.mts';
+import { errorMessage } from '../guards.mts';
+import { CliError, count, usage } from '../output.mts';
+import { capHeroScores, heroOfTarget } from '../scene-hero.mts';
+import { readScenes } from '../scene-store.mts';
+import { pngSize } from '../style-guess.mts';
+import { stripBom } from '../services/ledger.mts';
+import { visibleText } from '../services/pages.mts';
+import type { CommandContext } from './index.mts';
+
+/** Text for one line of output: control characters out, runs of space as one, at most `max` characters. */
+export const plain = (s: unknown, max = 200) => visibleText(String(s ?? '').replace(/\s+/g, ' ')).slice(0, max);
+const fail = (message: string, code: string, fix?: string) => new CliError(message, 1, { error: { code, ...(fix ? { fix } : {}) } });
+/** A repeatable value flag's values (`--task a --task b`), from the raw argv when there is one. */
+export const repeated = (ctx: CommandContext, flag: string) => {
+  const raw = collectRepeated(Array.isArray(ctx.rawArgv) ? ctx.rawArgv : [], flag);
+  if (raw.length) return raw;
+  return typeof ctx.flags[flag] === 'string' ? [ctx.flags[flag]] : [];
+};
+
+/** A JSON file the agent wrote (targets or scores), as a list. */
+function jsonList(root: string, ctx: CommandContext, what: string) {
+  const [file, ...extra] = ctx.argv;
+  if (!file || extra.length) usage(`pixelriver targets ${what} takes one JSON file`);
+  const full = path.resolve(ctx.cwd, file);
+  if (!existsSync(full)) throw fail(`${file} does not exist`, 'targets-file', `write the ${what === 'add' ? 'targets' : 'scores'} as a JSON list to a file first`);
+  let value;
+  try {
+    value = JSON.parse(readFileSync(full, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (err) {
+    throw fail(`${file} is not valid JSON (${plain(errorMessage(err), 120)})`, 'targets-file');
+  }
+  if (!Array.isArray(value)) throw fail(`${file} must hold a JSON list`, 'targets-file');
+  return value;
+}
+
+const number = (v: unknown, flag: string, code: string) => {
+  const n = Number(v);
+  if (typeof v !== 'string' || v.trim() === '' || !Number.isFinite(n)) throw fail(`--${flag} needs a number (got ${plain(v, 30)})`, code);
+  return n;
+};
+
+/** --round: a whole round number from 1, or null when not given. */
+function roundFlag(ctx: CommandContext) {
+  if (ctx.flags.round === undefined) return null;
+  const n = number(ctx.flags.round, 'round', 'targets-round');
+  if (!Number.isSafeInteger(n) || n < 1) throw fail(`--round needs a whole round number from 1 (got ${plain(ctx.flags.round, 30)})`, 'targets-round');
+  return n;
+}
+
+/** The Game Targets data, or the targets-invalid refusal. */
+function readValid(root: string) {
+  const r = readTargets(root);
+  if (!r.ok) throw fail(`${TARGETS_FILE} is invalid: ${r.problems.slice(0, 3).join('; ')}`, 'targets-invalid', 'fix the file by hand (or restore it from git)');
+  return r.data;
+}
+
+/** "6.0 (3 ✓ of 5 essential)". */
+function checkText(check: ReturnType<typeof checkTargets>, data: Pick<NonNullable<Parameters<typeof checkTargets>[0]>, 'aim'>) {
+  const lines = [`Game Targets: ${check.accepted} accepted of ${check.targets}; weighted score ${check.weighted.toFixed(1)} of 10${check.counted !== check.accepted ? ` over the ${check.counted} from the picture and spec` : ''}${check.trend.length > 1 ? ` (passes: ${check.trend.map((w) => w.toFixed(1)).join(' → ')})` : ''}.`];
+  if (check.agentChoices?.length) lines.push(`Left out of the weighted score and the aim: ${check.agentChoices.length} restating the builder's own choices (source kind decision: ${check.agentChoices.slice(0, 8).join(', ')}${check.agentChoices.length > 8 ? ', …' : ''}); the score is against the creator's picture and spec.`);
+  if (!check.aim.set) lines.push('No aim set: record it from the user\'s words (pixelriver targets aim --min <n> --importance <1-3> --why "<their words>").');
+  // check is checkTargets(data), whose aim.set is Boolean(data.aim)
+  else lines.push(`Aim: importance ≥ ${data.aim!.importance} at ${data.aim!.min.toFixed(1)}+ ("${plain(data.aim!.why, 120)}"): ${check.aim.met ? 'met' : `${check.aim.failing.length} below`}.`);
+  if (check.unscored.length) lines.push(`Unscored: ${check.unscored.length} (${check.unscored.slice(0, 8).join(', ')}${check.unscored.length > 8 ? ', …' : ''}).`);
+  if (check.unjudged?.length) lines.push(`Hero techniques unjudged: ${check.unjudged.length} (${check.unjudged.slice(0, 8).join(', ')}${check.unjudged.length > 8 ? ', …' : ''}): scored without a judgement of their techniques, so open until the next target check or a scene round judges them.`);
+  if (check.openFindings.length) lines.push(`Open findings: ${check.openFindings.join(', ')}: show them to the user by control level (hands-off: accept them).`);
+  if (check.untasked.length) lines.push(`Without a plan task: ${check.untasked.length} (pixelriver targets set <id> --task "<plan task>", many at once: pixelriver targets link; or --state deferred --reason …).`);
+  if (check.diminishing && !check.decided) lines.push('Diminishing returns: the last two passes each gained less than 0.5. Tell the user and ask (hands-off: decide and record it with pixelriver targets decide).');
+  if (check.decided) lines.push(`Decision: ${check.decided.choice} (${check.decided.by}: "${plain(check.decided.why, 120)}").`);
+  if (check.next.length && !check.complete) lines.push(`Next: ${check.next.join(', ')}.`);
+  lines.push(check.complete ? 'Complete: every accepted target is scored and the aim is met (or the decision is to stop).' : 'Not complete yet.');
+  return lines.join('\n');
+}
+
+const rows = (targets: Target[]) => targets.map((t) => {
+  const s = t.scores.length ? t.scores[t.scores.length - 1].score : null;
+  return { id: t.id, category: t.category, importance: t.importance, state: t.state, score: s, statement: t.statement };
+});
+
+function lock(ctx: CommandContext, root: string) {
+  const subject = typeof ctx.flags.subject === 'string' ? ctx.flags.subject : null;
+  const alternates = repeated(ctx, 'alternate');
+  if (subject && alternates.length) usage('--alternate is for a game lock: a subject lock keeps every file it names (pixelriver targets lock --subject <slug> <file>…)');
+  if (!ctx.argv.length && !alternates.length) usage('pixelriver targets lock <state>=<file>… [--alternate <state>=<file>]… (or --subject <slug> <file>…)');
+  const pair = (arg: string) => {
+    const m = /^([a-z0-9][a-z0-9-]{0,40})=(.+)$/.exec(arg);
+    if (subject) return { state: null, source: path.relative(root, path.resolve(ctx.cwd, m && !existsSync(path.resolve(ctx.cwd, arg)) ? m[2] : arg)) };
+    if (!m) usage(`${plain(arg, 60)}: name the state each image shows (<state>=<file>, e.g. play=${plain(arg, 40)})`);
+    return { state: m[1], source: path.relative(root, path.resolve(ctx.cwd, m[2])) };
+  };
+  const images = [...ctx.argv.map(pair), ...alternates.map((a) => ({ ...pair(a), alternate: true }))];
+  const round = roundFlag(ctx);
+  const l = lockTargets(root, { subject, round, images });
+  const shapes = subject ? [] : l.images.filter((i) => i.state && !i.file.includes('/alternates/')).map((i) => leadShape(root, i.file)).filter((s): s is string => s !== null);
+  const text = [`Lock ${l.n} (${l.scope}${l.round ? `, round ${l.round}` : ''}): ${l.images.map((i) => i.file).join(', ')}.`, ...shapes.map((s) => `note: ${s}`), 'Next: write Game Targets from the locked images and every mark and note (pixelriver-target-art references/game-targets.md), then pixelriver targets add <targets.json>.'].join('\n');
+  return { data: { ...l, ...(shapes.length ? { notes: shapes } : {}) }, text };
+}
+
+/** The game's view as WxH: the first size under art/direction.md "## Resolution and on-screen sizes", else null. */
+export function gameView(root: string): { width: number; height: number } | null {
+  const file = path.join(root, path.dirname(targetArtDir(root, null)), 'direction.md');
+  if (!existsSync(file)) return null;
+  const section = (readFileSync(file, 'utf8').replace(/\r\n?/g, '\n').split(/^## Resolution and on-screen sizes[ \t]*$/m)[1]?.split(/^## /m)[0] ?? '').replace(/TODO\(pixelriver\)[^\n]*/g, '');
+  const m = /\b(\d{2,5})\s*[x×]\s*(\d{2,5})\b/.exec(section);
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : null;
+}
+
+const ratioText = (w: number, h: number) => {
+  const known: Array<[number, string]> = [[16 / 9, '16:9'], [16 / 10, '16:10'], [3 / 2, '3:2'], [4 / 3, '4:3'], [1, '1:1'], [21 / 9, '21:9'], [9 / 16, '9:16']];
+  const hit = known.find(([r]) => Math.abs(w / h / r - 1) < 0.02);
+  return hit ? hit[1] : `${(w / h).toFixed(2)}:1`;
+};
+
+/**
+ * What a locked lead's shape asks of the build, or null: against the game's view (art/direction.md Resolution), a
+ * shape that differs by more than 3% (the frame shows more or less than the picture: say what fills it); with no view
+ * written yet, the lead's own shape to check once it is. Either way, whether the picture shows the HUD is the agent's
+ * to record (a picture without one leaves the HUD's place and look to the design).
+ */
+export function leadShape(root: string, file: string): string | null {
+  let size: { width: number; height: number } | null = null;
+  try {
+    size = pngSize(readFileSync(path.join(root, file)));
+  } catch {
+    return null;
+  }
+  if (!size || !size.width || !size.height) return null;
+  const own = `${file} is ${size.width}x${size.height} (${ratioText(size.width, size.height)})`;
+  const hud = 'and whether it shows the HUD (without one, the HUD\'s place and look come from the design, not the picture)';
+  const view = gameView(root);
+  if (!view) return `${own}: when the game's view (art/direction.md Resolution and on-screen sizes) has another shape, record what the frame shows beyond or short of the picture, ${hud}, in the visual-target decision and the Target frames caption`;
+  const a = size.width / size.height, b = view.width / view.height;
+  if (Math.abs(a / b - 1) <= 0.03) return null;
+  const wider = b > a;
+  return `${own} and the game's view ${view.width}x${view.height} (${ratioText(view.width, view.height)}): the frame shows ${wider ? 'more width' : 'more height'} than the picture (about ${Math.round(Math.abs((wider ? view.width - view.height * a : view.height - view.width / a)))} px of the view's ${wider ? 'columns' : 'rows'}). Record what fills it, ${hud}, in the visual-target decision and the Target frames caption, so every brief and review reads the picture the same way`;
+}
+
+async function add(ctx: CommandContext, root: string) {
+  const scene = typeof ctx.flags.scene === 'string' ? ctx.flags.scene : null;
+  const task = typeof ctx.flags.task === 'string' ? ctx.flags.task : null;
+  let list = jsonList(root, ctx, 'add');
+  let scoped = null;
+  if (scene) {
+    // scoped targets (scene-pass.mts): ids GT-<scene>-NN, the scene stamped, regions checked, the plan task linked
+    scoped = (await import('../scene-pass.mts')).scopeTargetList(root, scene, list, { task });
+    list = scoped.list;
+  } else if (task) list = list.map((t) => (t && typeof t === 'object' && !Array.isArray(t) ? { ...t, tasks: [...new Set([...(Array.isArray(t.tasks) ? t.tasks : []), task])] } : t));
+  const r = scoped?.problems.length ? { added: [], problems: scoped.problems } : addTargets(root, list);
+  if (r.problems.length) return { data: r, text: `Nothing added (all or none):\n${r.problems.map((p) => `  ${p}`).join('\n')}`, exitCode: 1 };
+  // valid: addTargets loaded the file through load, which refuses an invalid one (game-targets.mts:223), and wrote it
+  const check = checkTargets((readTargets(root) as Extract<ReturnType<typeof readTargets>, { ok: true }>).data);
+  const lines = [...(r.warnings ?? []).map((w) => `warning: ${plain(w, 500)}`), `Added ${count(r.added.length, 'target')}${scene ? ` to scene ${scene} (${r.added[0]}${r.added.length > 1 ? `..${r.added.at(-1)!.replace(/^.*-/, '')}` : ''})` : ''}; ${check.accepted} accepted of ${check.targets}.${check.openFindings.length ? ` Findings to show the user: ${check.openFindings.join(', ')}.` : ''}${check.untasked.length ? ` Link each accepted target to plan tasks (cite its id in the plan task's line, then pixelriver targets link links them all; or targets set <id> --task "<plan task>", or --task on the add): ${check.untasked.length} without one.` : ''}`];
+  if (scoped) {
+    const added = list.filter((t) => r.added.includes(t.id));
+    const without = added.filter((t) => typeof t.region !== 'string');
+    lines.push(`regions: ${added.length - without.length} of ${added.length} name one${without.length ? ` (none: ${without.map((t) => t.id).join(', ')})` : ''}; linked to ${scoped.task ? `"${plain(scoped.task, 100)}"` : 'no plan task (--task "<plan task>")'}`);
+    for (const h of scoped.hints) lines.push(`hint: ${h}`);
+    lines.push(`next: pixelriver scene show ${scene}`);
+  }
+  return { data: { ...r, ...(scoped ? { scene, hints: scoped.hints, task: scoped.task } : {}) }, text: lines.join('\n') };
+}
+
+const SET_USAGE = 'pixelriver targets set <id> [--state <state>] [--reason "<why>"|none] [--task "<plan task>"]… [--region <scene region>|frame|none] [--subject <scene>|none]';
+
+/**
+ * Why `targets set` refused its positionals, naming the argument: a word left over after a flag's value is almost
+ * always unquoted text a shell split (`--task Draw the map` reads as --task "Draw" and two stray words).
+ */
+export function setArgumentError(id: string | undefined, extra: string[], rawArgv: unknown): CliError {
+  const usageFix = `the form is ${SET_USAGE}`;
+  if (!id) return new CliError('pixelriver targets set needs the target\'s id first (GT-<category>-<nn>, as targets list prints it)', 2, { error: { code: 'usage', fix: usageFix } });
+  const stray = extra[0];
+  const raw = Array.isArray(rawArgv) ? rawArgv.filter((t): t is string => typeof t === 'string') : [];
+  // the stray word's place in the raw argv (after the id), and the flag whose value comes right before it
+  const idAt = raw.indexOf(id);
+  const at = raw.indexOf(stray, idAt + 1);
+  let flag = -1;
+  for (let i = at - 1; i > idAt && i >= 0; i--) if (raw[i].startsWith('--')) { flag = i; break; }
+  const more = extra.length > 1 ? ` (and ${extra.length - 1} more: ${extra.slice(1, 4).map((s) => `"${plain(s, 30)}"`).join(', ')}${extra.length > 4 ? ', …' : ''})` : '';
+  if (at >= 0 && flag >= 0 && flag + 1 < at && !raw[flag].includes('=')) {
+    const name = raw[flag];
+    const words = raw.slice(flag + 1, at + extra.length).join(' ');
+    return new CliError(`unexpected argument "${plain(stray, 60)}" after ${plain(name, 30)} "${plain(raw[flag + 1], 60)}"${more}: a value with spaces must be quoted as one argument`, 2, {
+      error: { code: 'usage', argument: stray, fix: `quote the whole value: ${plain(name, 30)} "${plain(words, 120)}" (from a script, pass it as one argument, not through a shell string); ${usageFix}` },
+    });
+  }
+  return new CliError(`unexpected argument "${plain(stray, 60)}"${more}: pixelriver targets set takes one target id (${plain(id, 40)}); every other value goes after its flag`, 2, { error: { code: 'usage', argument: stray, fix: usageFix } });
+}
+
+async function set(ctx: CommandContext, root: string) {
+  const [id, ...extra] = ctx.argv;
+  if (!id || extra.length) throw setArgumentError(id, extra, ctx.rawArgv);
+  if (ctx.flags.state !== undefined && !STATES.includes(ctx.flags.state)) usage(`--state must be one of ${STATES.join(', ')}`);
+  const tasks = repeated(ctx, 'task');
+  const linking = typeof ctx.flags.region === 'string' || typeof ctx.flags.subject === 'string';
+  // a --region or --subject that names nothing in scenes.json is refused (scene-pass.mts checkLink: a typo links
+  // nothing, and no hero cap would ever apply); frame is the whole frame of the target's scene
+  if (linking) (await import('../scene-pass.mts')).checkLink(root, id, { region: ctx.flags.region, subject: ctx.flags.subject });
+  const t = setTarget(root, id, {
+    // a --state not in STATES (all strings) was refused above
+    ...(ctx.flags.state !== undefined ? { state: ctx.flags.state as string } : {}),
+    ...(ctx.flags.reason !== undefined ? { reason: String(ctx.flags.reason) } : {}),
+    ...(tasks.length ? { addTasks: tasks } : {}),
+    ...(typeof ctx.flags.region === 'string' ? { region: ctx.flags.region } : {}),
+    ...(typeof ctx.flags.subject === 'string' ? { subject: ctx.flags.subject } : {}),
+  });
+  let link = t.subject || t.region ? `; scene ${t.subject ?? 'none'}, region ${t.region ?? 'none'}` : '';
+  if (t.region) {
+    const read = readScenes(root);
+    const hero = read.ok && read.data ? heroOfTarget(read.data, t) : null;
+    link += ` (${hero ? `the hero element ${hero.scene}/${hero.region.name}: its score is capped by its techniques` : 'not a hero element: no cap'})`;
+  }
+  return { data: t, text: `${t.id}: ${t.state}${t.reason ? ` (${t.reason})` : ''}; tasks: ${t.tasks.join('; ') || 'none'}${link}.` };
+}
+
+/** A target id a plan line cites, in any case (ids are written GT-<lowercase>-<nn>). */
+const CITED_ID_RE = /\bGT-[a-z0-9]+(?:-[a-z0-9]+)*-\d{2,3}\b/gi;
+const citedId = (s: string) => `GT-${s.slice(3).toLowerCase()}`;
+
+/**
+ * The links a map file asks for: `{ "GT-ui-01": "<plan task>" | ["<task>", …] }`, or a list of
+ * `{ "id": "GT-ui-01", "task": "<plan task>" }` (or `"tasks": [ … ]`). A shape it cannot read is refused (targets-file), named.
+ */
+export function readLinkMap(value: unknown, file: string): Array<{ id: string; tasks: string[] }> {
+  const shape = `${file} must map target ids to plan task texts: { "GT-ui-01": "<plan task>", "GT-chars-02": ["<task>", "<task>"] }`;
+  const taskList = (v: unknown, id: string): string[] => {
+    const list = typeof v === 'string' ? [v] : Array.isArray(v) ? v : null;
+    if (!list || !list.length || !list.every((x): x is string => typeof x === 'string')) throw fail(`${file}: ${plain(id, 40)} needs a plan task text or a list of them`, 'targets-file', shape);
+    return list;
+  };
+  if (Array.isArray(value)) {
+    return value.map((e, i) => {
+      if (typeof e !== 'object' || e === null || Array.isArray(e)) throw fail(`${file}: entry ${i + 1} is not an object`, 'targets-file', shape);
+      const r = e as Record<string, unknown>;
+      if (typeof r.id !== 'string') throw fail(`${file}: entry ${i + 1} has no "id"`, 'targets-file', shape);
+      return { id: r.id, tasks: taskList(r.tasks ?? r.task, r.id) };
+    });
+  }
+  if (typeof value !== 'object' || value === null) throw fail(`${file} is not a map of target ids`, 'targets-file', shape);
+  const entries = Object.entries(value);
+  if (!entries.length) throw fail(`${file} names no target`, 'targets-file', shape);
+  return entries.map(([id, v]) => ({ id, tasks: taskList(v, id) }));
+}
+
+/**
+ * The links plan.md's task lines already write: every task line that cites target ids (`- [ ] Frog sprite (GT-chars-01,
+ * GT-anim-02) — accept: …`) links each cited id to that task's text before its accept or evidence tail, a trailing
+ * list of the cited ids left off. Each link keeps its plan.md `line`, so a refusal can name where an unknown id came from.
+ */
+export function planLinks(items: Array<{ line: number; claim: string; text: string }>): Array<{ id: string; tasks: string[]; line: number }> {
+  const out: Array<{ id: string; tasks: string[]; line: number }> = [];
+  for (const it of items) {
+    const ids = [...new Set((it.text.match(CITED_ID_RE) ?? []).map(citedId))];
+    if (!ids.length) continue;
+    // "Frog sprite: idle, hop (GT-chars-01, GT-anim-02)" is linked as "Frog sprite: idle, hop": still the task's opening words
+    const bare = it.claim.replace(/\s*\((?:\s*,?\s*GT-[a-z0-9]+(?:-[a-z0-9]+)*-\d{2,3}\b)+\s*\)\s*$/i, '').trim();
+    const task = (bare || it.claim).slice(0, 600);
+    for (const id of ids) out.push({ id, tasks: [task], line: it.line });
+  }
+  return out;
+}
+
+/**
+ * `pixelriver targets link [<map.json>]`: many targets linked to plan tasks in one call, with the checks of targets
+ * set, all or none. With no file it reads the target ids plan.md's task lines already cite.
+ */
+async function link(ctx: { argv: string[]; cwd: string }, root: string) {
+  const [file, ...extra] = ctx.argv;
+  if (extra.length) usage(`pixelriver targets link takes at most one map file (got ${ctx.argv.length} arguments: quote a path with spaces)`);
+  let links: Array<{ id: string; tasks: string[]; line?: number }>;
+  let from: string;
+  if (file) {
+    const full = path.resolve(ctx.cwd, file);
+    if (!existsSync(full)) throw fail(`${file} does not exist`, 'targets-file', 'write the links as JSON first: { "GT-ui-01": "<plan task>" }, or run pixelriver targets link with no file to link the ids plan.md\'s tasks cite');
+    let value: unknown;
+    try {
+      value = JSON.parse(stripBom(readFileSync(full, 'utf8')));
+    } catch (err) {
+      throw fail(`${file} is not valid JSON (${plain(err instanceof Error ? err.message : err, 120)})`, 'targets-file', 'write it as JSON: { "GT-ui-01": "<plan task>" }');
+    }
+    links = readLinkMap(value, file);
+    from = file;
+  } else {
+    const [{ readProject }, { readWikiPage, wikiRootFor }, { planOutline }] = await Promise.all([import('../project.mts'), import('../wiki.mts'), import('../progress.mts')]);
+    let project = null;
+    try {
+      project = readProject(root);
+    } catch {
+      project = null;
+    }
+    const page = readWikiPage(wikiRootFor(root, project), 'plan.md');
+    if (!page || page.error) throw fail(`plan.md ${page ? 'has a frontmatter error' : 'does not exist'}: pixelriver targets link with no file reads the target ids its task lines cite`, 'targets-file', 'fix plan.md, or name the links in a map file: pixelriver targets link <map.json>');
+    links = planLinks(planOutline(page).items);
+    from = 'plan.md';
+    if (!links.length) throw fail('no task line of plan.md cites a target id', 'targets-file', 'cite the ids a task builds in its line ("- [ ] Frog sprite (GT-chars-01) — accept: …"), or name the links in a map file: pixelriver targets link <map.json>');
+  }
+  const r = linkTargets(root, links);
+  if (r.problems.length) {
+    // an unknown id from the plan: say which line cites it
+    const where = (p: string) => {
+      const id = /^(GT-\S+?):/.exec(p)?.[1];
+      const at = id ? links.find((l) => l.id === id && l.line !== undefined) : undefined;
+      return at ? `${p} (plan.md line ${at.line})` : p;
+    };
+    return { data: { from, ...r }, text: `Nothing linked (all or none):\n${r.problems.map((p) => `  ${where(p)}`).join('\n')}`, exitCode: 1 };
+  }
+  const after = readTargets(root);
+  const check = checkTargets(after.ok ? after.data : null);
+  const links_ = r.linked.reduce((n, l) => n + l.added.length, 0);
+  const text = `Linked ${count(r.linked.length, 'target')} to plan tasks from ${plain(from, 80)} (${count(links_, 'new link')})${r.already.length ? `; ${r.already.length} already linked` : ''}. Without a plan task: ${check.untasked.length ? `${check.untasked.length} (${check.untasked.slice(0, 8).join(', ')}${check.untasked.length > 8 ? ', …' : ''})` : 'none'}.`;
+  return { data: { from, ...r, untasked: check.untasked }, text };
+}
+
+function list(ctx: CommandContext, root: string) {
+  if (ctx.flags.state !== undefined && !STATES.includes(ctx.flags.state)) usage(`--state must be one of ${STATES.join(', ')}`);
+  const data = readValid(root);
+  let targets = data?.targets ?? [];
+  if (ctx.flags.state !== undefined) targets = targets.filter((t) => t.state === ctx.flags.state);
+  if (ctx.flags.category !== undefined) targets = targets.filter((t) => t.category === ctx.flags.category);
+  // --scene: the scene's own targets (subject, scene-pass.mts passTargets)
+  if (ctx.flags.scene !== undefined) targets = targets.filter((t) => t.subject === ctx.flags.scene);
+  const out = targets.map((t) => ({ ...rows([t])[0], ...(t.subject || t.region ? { subject: t.subject ?? null, region: t.region ?? null } : {}) }));
+  const text = out.length ? out.map((t) => `${t.id}  [${t.category}, ${t.importance}, ${t.state}${t.subject || t.region ? `, ${t.region ?? 'no region'}` : ''}]  ${t.score === null ? '—' : t.score.toFixed(1)}  ${plain(t.statement, 140)}`).join('\n') : data ? 'No targets match.' : 'No Game Targets yet: lock the chosen images (pixelriver targets lock), then add the list.';
+  return { data: { targets: out }, text };
+}
+
+async function score(ctx: CommandContext, root: string) {
+  // a gap over MAX_GAP is shortened at a word end and said: one long line never throws away the other scores
+  const fitted = shortenGaps(jsonList(root, ctx, 'score'));
+  // a hero element's target (its region has a technique list) is capped by its judged techniques: 4 while one is
+  // absent, 7 while one is partial. A score over its cap is recorded at the cap, said; the rest of the pass stands. One
+  // whose techniques nobody judged keeps its score, marked unjudged, and stays open for the next check
+  const { scores, capped, unjudged } = capHeroScores(root, fitted.scores);
+  let commit = null;
+  try {
+    commit = (await import('../wiki.mts')).headCommit(root) ?? null;
+  } catch {
+    commit = null;
+  }
+  const into = ctx.flags.pass === undefined ? null : number(ctx.flags.pass, 'pass', 'targets-score');
+  const pass = recordScores(root, scores, { by: typeof ctx.flags.by === 'string' ? ctx.flags.by : 'agent', scope: typeof ctx.flags.scope === 'string' ? ctx.flags.scope : 'other', commit, pass: into });
+  // valid and there: recordScores loaded the file through load, which refuses an invalid one (game-targets.mts:223),
+  // and wrote it (save)
+  const data = (readTargets(root) as Extract<ReturnType<typeof readTargets>, { ok: true }>).data!;
+  const check = checkTargets(data);
+  const cappedLines = capped.map((c) => `capped: ${c.id} recorded at ${c.cap}, not ${c.score} (hero ${c.hero}: ${c.techniques.slice(0, 4).join(', ')} ${c.by === 'absent' ? 'absent' : 'partial'}, from ${c.from}). Judge its techniques in a scene round (pixelriver scene packet ${c.hero.split('/')[0]}), or give their statuses in the score ("techniques": { "${c.techniques[0]}": "present|partial|absent" }) and score it again`);
+  const unjudgedLines = unjudged.map((u) => `techniques unjudged: ${u.id} recorded at ${u.score} as scored (hero ${u.hero}: ${u.techniques.slice(0, 4).join(', ')}${u.techniques.length > 4 ? ', …' : ''} judged by nobody, so no cap): it stays open; the next target check judges them (its packet lists each hero's techniques) or a scene round does (pixelriver scene packet ${u.hero.split('/')[0]}), and the cap applies from then on`);
+  const gapLines = fitted.shortened.map((g) => `warning: ${g.id}: the gap was ${g.from} characters, at most ${MAX_GAP}: recorded shortened at a word end (${g.to} characters)`);
+  return { data: { pass, check, capped: capped.map(({ text, ...c }) => c), unjudged, shortened: fitted.shortened }, text: [...gapLines, `Pass ${pass.n} (${pass.scope}, by ${pass.by}): ${count(scores.length, 'score')}; weighted ${pass.weighted.toFixed(1)}.`, ...cappedLines, ...unjudgedLines, checkText(check, data)].join('\n') };
+}
+
+function aim(ctx: CommandContext, root: string) {
+  if (ctx.argv.length) usage('pixelriver targets aim --min <0-10> --importance <1-3> --why "<the user\'s words>"');
+  const a = setAim(root, { min: number(ctx.flags.min, 'min', 'targets-aim'), importance: number(ctx.flags.importance, 'importance', 'targets-aim'), why: typeof ctx.flags.why === 'string' ? ctx.flags.why : '' });
+  return { data: a, text: `Aim: every accepted target of importance ≥ ${a.importance} at ${a.min.toFixed(1)} or more ("${a.why}").` };
+}
+
+function decide(ctx: CommandContext, root: string) {
+  const [choice, ...extra] = ctx.argv;
+  if (!choice || extra.length) usage('pixelriver targets decide <continue|stop|change> --by user|agent --why "<words>"');
+  const d = recordDecision(root, { by: ctx.flags.by, choice, why: typeof ctx.flags.why === 'string' ? ctx.flags.why : '' });
+  return { data: d, text: `Decision ${d.n}: ${d.choice} (${d.by}).` };
+}
+
+async function check(ctx: CommandContext, root: string) {
+  if (ctx.argv.length) usage('pixelriver targets check takes no arguments (--scene <scene> checks one scene\'s targets)');
+  const data = readValid(root);
+  if (typeof ctx.flags.scene === 'string') {
+    // one scene's targets: its own weighted score and trend over the passes that scored them (scene-pass.mts)
+    const { sceneCheck } = await import('../scene-pass.mts');
+    const s = sceneCheck(data, ctx.flags.scene);
+    if (!s.check.targets) return { data: s.check, text: `No Game Targets of scene ${plain(ctx.flags.scene, 40)} yet: pixelriver targets add --scene ${plain(ctx.flags.scene, 40)} <targets.json>`, exitCode: 1 };
+    return { data: { scene: ctx.flags.scene, ...s.check }, text: checkText(s.check, s.data).replace(/^Game Targets:/, `Game Targets (scene ${ctx.flags.scene}):`), ...(s.check.complete ? {} : { exitCode: 1 }) };
+  }
+  const c = checkTargets(data);
+  const text = data ? checkText(c, data) : 'No Game Targets yet: lock the chosen images (pixelriver targets lock), then add the list.';
+  return { data: c, text, ...(c.complete ? {} : { exitCode: 1 }) };
+}
+
+/**
+ * `pixelriver targets summary <file.md> [--round <n>]`: the round summary goes to rounds.md, and to the open look review's
+ * window when there is one (`post`, from the review commands).
+ */
+function summary(ctx: CommandContext, root: string, { post = null }: { post?: ((root: string, page: { r: number; text: string }) => unknown) | null } = {}) {
+  const [file, ...extra] = ctx.argv;
+  if (!file || extra.length) usage('pixelriver targets summary <file.md> [--round <n>]');
+  const full = path.resolve(ctx.cwd, file);
+  if (!existsSync(full)) throw fail(`${file} does not exist`, 'targets-file', 'write the round summary to a markdown file first');
+  const text = readFileSync(full, 'utf8');
+  const r = appendRound(root, { round: roundFlag(ctx), text });
+  const posted = post ? Boolean(post(root, { r: r.round, text })) : false;
+  return { data: { round: r.round, posted }, text: `Round ${r.round} summary added to ${r.file}${posted ? ' and shown as the first card of the review in Home' : ''}.` };
+}
+
+/**
+ * `pixelriver targets packet [--scope …] [--milestone M<n> | --ids GT-a-01,…] [--rescore latest]`: the folder a fresh scorer
+ * reads for a target check (../targets-packet.mts), loaded only here (it pulls in the capture code). --rescore: the
+ * packet scores targets the latest pass missed, so the score command joins that pass (--pass <n>).
+ */
+async function packet(ctx: CommandContext & { env?: Record<string, string | undefined>; deps?: { targetsPacket?: Parameters<typeof import('../targets-packet.mts').targetsPacket>[2] } }, root: string) {
+  if (ctx.argv.length) usage('pixelriver targets packet [--scope milestone|finishing|other] [--milestone M<n>] [--ids GT-a-01,GT-b-02 | --scene <scene>] [--rescore latest]');
+  const { formatTargetsPacket, parseIds, targetsPacket } = await import('../targets-packet.mts');
+  let ids = parseIds(repeated(ctx, 'ids'));
+  if (typeof ctx.flags.scene === 'string') {
+    if (ids.length) usage('--scene and --ids both name the targets: pass one');
+    if (typeof ctx.flags.milestone === 'string') usage('--scene and --milestone both name the targets: pass one');
+    // a scene's accepted targets (scene-pass.mts), as --ids
+    const { passTargets } = await import('../scene-pass.mts');
+    ids = passTargets(readValid(root), ctx.flags.scene).map((t) => t.id);
+    if (!ids.length) throw fail(`scene ${plain(ctx.flags.scene, 40)} has no accepted Game Targets`, 'targets-packet', `pixelriver targets add --scene ${plain(ctx.flags.scene, 40)} <targets.json>`);
+  }
+  const p = await targetsPacket(root, {
+    scope: typeof ctx.flags.scope === 'string' ? ctx.flags.scope : undefined,
+    milestone: typeof ctx.flags.milestone === 'string' ? ctx.flags.milestone : null,
+    ids,
+    rescore: typeof ctx.flags.rescore === 'string' ? ctx.flags.rescore : null,
+    env: ctx.env ?? process.env,
+  }, ctx.deps?.targetsPacket ?? {});
+  return { data: p, text: formatTargetsPacket(p, ctx.cwd) };
+}
+
+/** Value flags of each Game Targets subcommand. */
+export const GAME_TARGET_FLAGS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  lock: ['alternate', 'subject', 'round'],
+  add: ['scene', 'task'],
+  set: ['state', 'reason', 'task', 'region', 'subject'],
+  link: [],
+  list: ['state', 'category', 'scene'],
+  score: ['by', 'scope', 'pass'],
+  aim: ['min', 'importance', 'why'],
+  decide: ['by', 'why'],
+  check: ['scene'],
+  summary: ['round'],
+  packet: ['scope', 'milestone', 'ids', 'rescore', 'scene'],
+});
+
+/** A Game Targets subcommand: `opts` is what summary takes (the open review's window to post to). */
+type GameTargetCommand = (ctx: CommandContext, root: string, opts?: Parameters<typeof summary>[2]) => unknown;
+export const GAME_TARGET_COMMANDS: Readonly<Record<string, GameTargetCommand>> = Object.freeze({ lock, add, set, link, list, score, aim, decide, check, summary, packet });

@@ -1,0 +1,245 @@
+PixelRiver License 1.1
+
+Copyright (c) 2026 Pixel River Inc.
+
+In short: PixelRiver is free to use, including for games you sell. Every public release of a game
+made with PixelRiver shows the PixelRiver logo and the words "Made with PixelRiver" on its credits
+page. You may not redistribute PixelRiver or a changed version of it, train AI models on it, or use
+it to build a competing product. PixelRiver is source-available, not open source. The definitions
+and numbered terms below are the license; this summary is not.
+
+Definitions
+
+"PixelRiver" (or "the Software") means everything Pixel River Inc. publishes under this license: the
+plugin with its command-line tools, skills, agents, workflows, hooks, templates, starter projects,
+kits, cards, style atlas and example pictures, the Brand Kit and the documentation, in source or any
+other form.
+
+"You" means the person or organization using the Software, directly or through an AI agent.
+
+"Your Project" means a game, app or other work that you design, build, test or polish with the help
+of the Software. A work you only tried the Software on, which keeps nothing the Software or an agent
+following it made, changed or fixed, is not Your Project. Nor is the Software, a changed version of
+it, an Add-on or a Competing Product.
+
+"Game Code" means what the Software, or an agent following it, copies from the Software into Your
+Project to stay there: starter and template source, the playtest and pixel-art kits, scenario, audit
+and settings files, wiki page templates, agent instruction blocks, and code its skills give for use
+in a project. What you or your agent add to those parts or write in their place is yours. Working
+files under .pixelriver/ are not Game Code and may hold copies of the Software's pages: keep that
+folder out of public repositories and releases.
+
+"Public Release" means making Your Project available to the public to play, download or buy: a store
+or web release, a demo, early access, a free web game, a game-jam entry, an open playtest, a build
+for backers, subscribers or anyone who signs up, or a build link the public can find. It does not
+include builds or unlisted links given only to testers, publishers, clients or press you chose one
+by one; screenshots, trailers, streams or videos; or source code in a repository.
+
+"Brand Kit" means the official PixelRiver logo and badge files and their usage rules (BRAND.md) in
+the Software's brand folder (plugin/brand/ in the repository).
+
+"Substantial Part" means any whole skill, agent, workflow, hook, template, card, style-atlas entry,
+picture or source file of the Software; more than 400 words or 50 lines taken from one; or more than
+1,500 words or 150 lines taken from the Software in total, in one work or in works offered together;
+each including a translation, summary or rewording.
+
+"Add-on" means a skill, agent, workflow, hook, template, card, style, prompt pack, tool or other
+extension made for use with the Software: one that needs the Software to work, or whose main purpose
+is to add to, change or extend what the Software does. Your Project is not an Add-on, and neither is
+a general tool or service that also works with the Software.
+
+"Competing Product" means a product or service offered to others, paid or free, that helps people or
+AI agents design, build, test or polish games or other software and can stand in for the Software or
+for a main part of what it does: for example a game-development plugin, a skill, prompt or agent
+pack, a playtest tool, a starter collection, or a hosted service doing the same. A game is not a
+Competing Product; a product mainly for making other games is not a game. A tool you build only for
+your own team is not a Competing Product.
+
+1. Acceptance. By downloading, installing, copying or using the Software, you agree to these terms,
+also when an AI agent does it for you. They are promises you make and conditions of every permission
+given here. If you use it for an organization, you agree for it if you have the right to; if not,
+you agree for yourself and must tell the project's owner about the Credit first.
+
+2. Use and patents. You may download, install and use the Software for free, commercial work
+included. Get it only from the official sources: https://pixelriver.ai, the repository
+https://github.com/PixelRiverAI/PixelRiver and its releases, and any source either of them names.
+A copy got elsewhere, except from your own team (section 6), carries no permission. Pixel River Inc.
+will not assert against you, or against those who carry or run Your Project, any patent it owns or
+controls that the Software itself would infringe, while you use the Software, and Game Code in Your
+Project, as this license allows; this binds whoever later holds such a patent. The promise ends for
+you, and for any company you control or that controls you, if one of you brings a patent claim
+against Pixel River Inc., or against anyone over the Software.
+
+3. Your Project and Game Code. Pixel River Inc. claims no ownership of Your Project: you may use,
+change, sell and distribute it with no fee. You may use, change, compile and distribute Game Code as
+part of Your Project, in source or built form, including in its public source repository, on two
+conditions:
+(a) every Public Release of Your Project shows the Credit (section 5); and
+(b) you do not offer Game Code on its own, or Your Project or a part of it as a template, starter,
+kit or tool for making other projects; a project whose main use to others is the Game Code in it
+counts as that. Publishing the source of a real game that others may read, fork and build on is
+fine.
+Stores, platforms and code hosts may handle Your Project, Game Code included, under their standard
+terms as far as needed to host, show, deliver or fork it, and players may run the copies they get.
+Game Code stays under this license wherever it goes; the rest of Your Project may carry any license
+you choose. Keep the PixelRiver notice that comes with Game Code in its source (a built copy needs
+none) and, where you publish the source, say in its README that it holds PixelRiver Game Code under
+this license: anyone who gets it may use that Game Code only as part of that project, or of one
+built on it, on these same terms, the Credit included.
+
+4. Outputs. What your AI agent writes or makes for Your Project while following the Software is
+yours. Game Code and any copy, translation, summary or rewording of the Software are not outputs.
+Where this section or section 3 seems to allow what section 6 or sections 8 to 10 forbid, those
+sections win.
+
+5. Credit. Every Public Release of Your Project must show the PixelRiver Credit:
+(a) What: a "Made with PixelRiver" badge from the Brand Kit, or the Brand Kit logo with those words
+beside it, unaltered: resizing without stretching, converting the file format, and scrolling or
+fading with the credits are fine. The words must be readable on the smallest screen Your Project
+supports, for as long as the other credits. BRAND.md sets only the smallest size, the clear space
+and which badge suits which background.
+(b) Where: inside Your Project, on its credits page: the screen, whatever it is called, that names
+the people, tools or assets behind it, which a player can open from the main or pause menu without
+finishing the game or paying. If there is none, add one. Only a project with no screens of its own
+gives the Credit on its store or download page instead. The Credit is asked for nowhere else.
+(c) Words only: where an image cannot be shown, or the written rules of a platform, store or jam
+forbid it, the words "Made with PixelRiver" alone are enough for that place.
+(d) Link: where a link is possible and allowed, link the Credit to https://pixelriver.ai.
+The Credit is owed from the first Public Release after the Software was first used on Your Project,
+and by its updates, ports and new editions. The Brand Kit of any version you used on it stays good:
+a later logo or rule never makes a release wrong. A release of Your Project by someone else (a
+client, publisher or buyer) counts as yours: put the Credit in your agreement with them. The Credit
+is a condition of every permission in this license and a promise you make. Only Pixel River Inc. can
+waive or withdraw it, in writing (section 17).
+
+6. Changes and Add-ons. You may change the Software, and write Add-ons, for your own use and your
+team's. Your team is the people and companies who work on your projects under an agreement with you,
+such as employees, contractors, testers and publishers; not an open community, your customers or the
+users of a service you run. You may give your team the Software, with your changes and Add-ons, in
+private, and run it on machines and cloud services you use, for work on your projects only. Tell
+them these terms apply. A team member's misuse that you did not ask for, and that you act to stop
+once you learn of it, is their violation, not yours. You may not give, sell, publish or otherwise
+distribute an Add-on to anyone outside your team without Pixel River Inc.'s written permission
+(section 17). You own your changes and Add-ons, but may use them only as this license allows.
+
+7. Feedback. Pixel River Inc. accepts no code contributions to the Software. If you send ideas, bug
+reports or suggestions, Pixel River Inc. may use them freely, in the Software and anywhere else, and
+owes you nothing for them. Files of Your Project that you attach to show a problem stay yours and
+are used only to look into your report.
+
+8. No redistribution. You may not sell, rent, lend, sublicense, publish, host for others or
+otherwise distribute the Software, a changed version of it, a Substantial Part of it, or a product
+or service that contains or is derived from any of them, or let others use the Software through a
+service you run. A patch or installer that makes a changed version on someone else's machine counts
+too. Only these are allowed:
+(a) Game Code as part of Your Project (section 3);
+(b) sharing with your team (section 6);
+(c) a fork of the official repository, made with its host's fork function, left unchanged and kept
+only to read the Software. You may not tell, help or invite anyone outside your team to install or
+use the Software from your fork or from any other copy you host, and you will delete the fork or
+make it private when Pixel River Inc. asks in writing;
+(d) in a review, tutorial, talk, bug report or question written for people to read, that names
+PixelRiver: quoting less than a Substantial Part, showing the Software in use in screenshots or
+video, and showing parts of Your Project's Game Code as far as needed to show a problem. Text made
+for an AI agent to follow is never a quote.
+(e) the unaltered Brand Kit badge and logo files that give the Credit, as part of Your Project, in
+its releases and in its source repository.
+
+9. No competing product. You may not use the Software, a changed version of it or any part of it to
+build, improve or provide a Competing Product.
+
+10. AI training and rewrites. You may not:
+(a) use any part of the Software, or records of an agent following it, to train, fine-tune or distil
+a machine-learning model or to build a dataset, or to build a prompt library or retrieval index for
+anyone outside your team; or
+(b) have a person or an AI model rewrite, translate, summarize or re-implement the Software, or a
+Substantial Part of it, to make anything these terms would not let you make from the Software
+itself.
+The AI coding agent you use may read the Software to work on Your Project. You do not break (a)
+because the provider of that agent, a code host or a store handles or learns from your sessions or
+files under its standard terms, unless you set that up to get around this section, or by tuning your
+own team's model on Your Project's files.
+
+11. Notices. Keep this license and the copyright notice with every copy of the Software you have,
+and do not remove or change the notices in its source. This license file need not ship inside Your
+Project.
+
+12. Names and logo. Pixel River Inc. permits you to show the PixelRiver name and the unaltered Brand
+Kit logo and badges as the trademark policy (TRADEMARKS.md) allows: to give the Credit, and to say
+truthfully that Your Project was made with PixelRiver or that something works with PixelRiver. Do
+not suggest that Pixel River Inc. made, sponsors or endorses Your Project or anything else of yours.
+The permission lasts while this license does, and after that for released projects that keep the
+Credit. Pixel River Inc. may tell you in writing to take the Credit off a project: that project then
+owes none and may not show the name or the logo. This license grants no other rights in the names
+"Pixel River" and "PixelRiver" or their logos, and all goodwill from your use belongs to Pixel River
+Inc.
+
+13. Third-party parts and services. Components of other authors included with the Software keep
+their own licenses (see THIRD_PARTY_NOTICES.md). Outside services you connect to it follow their own
+terms, which also decide your rights in what they generate. The Software's notes on other companies'
+terms, prices or licenses may be out of date and are not legal advice.
+
+14. Term. This license lasts for as long as you follow it. Later versions of the Software may carry
+different terms, but Pixel River Inc. will not end this license for the versions you already have or
+for projects you have already released, except under section 15.
+
+15. Violations. If you break these terms, your license ends at once.
+(a) Outside sections 8 to 10: you get your license back, as if it had not ended, each time you
+follow these terms again and take practical steps to correct what came before, before Pixel River
+Inc. notifies you in writing of that violation or within 30 days after its notice. For a missing
+Credit, that means adding it to the store or download page of each Public Release within those 30
+days, and to the release itself in its next update, no later than 90 days after the notice if the
+release can still be updated. Doing again on purpose what a notice named falls under (b).
+(b) Sections 8 to 10, or a violation not corrected in time: your license comes back only when Pixel
+River Inc. says so in writing, after you have taken down every copy, product, dataset and model made
+against these terms. Installing the Software again, yourself or through anyone you control, gives no
+new license.
+If you do not get your license back, stop using the Software and remove your copies of it, other
+than Game Code in Your Projects: your rights in that Game Code continue for those projects, with
+their fixes, updates and ports, while each Public Release shows the Credit. A notice names the
+violation and goes to a contact address that you or Your Project publish or, if there is none,
+through the store or host that carries the release. It counts as received 7 days after it is sent,
+and the 30 and 90 days run from then. After your license ends, however it ends, section 5 still
+covers Your Projects whenever they are released, and sections 7 to 12 and 18 to 22 and the limits of
+section 6 continue.
+
+16. Versions. A new version of this license applies to you once you install a release that ships
+with it; the Software's CHANGELOG names each release that changes this license. A project started
+under an earlier version may keep that version's section 5 and Brand Kit for its whole life.
+
+17. Other terms and waivers. Pixel River Inc. may offer the Software under other terms, such as a
+commercial license that allows redistribution, permission to distribute an Add-on, or a waiver of
+the Credit for a release. Ask in writing at licensing@pixelriver.ai. Pixel River Inc. decides each
+request and may set conditions. Nothing is granted, and the Credit stays owed, until a written
+answer from that address or a document signed by Pixel River Inc. says so.
+
+18. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT.
+
+19. Limitation of liability. TO THE EXTENT THE LAW ALLOWS, PIXEL RIVER INC. IS NOT LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE, INCLUDING LOST PROFITS, LOST
+DATA AND COSTS CHARGED BY OUTSIDE SERVICES YOU CONNECT TO IT. Where the law does not allow a limit
+in sections 18 and 19, it applies as far as the law allows.
+
+20. Whole agreement. This license, with the BRAND.md and TRADEMARKS.md of the same release, is the
+whole agreement about the Software; where they differ, this license wins. A written permission
+(section 17) changes it only for what that permission names. The summary at the top, the FAQ and the
+README explain these terms and are not terms. A term a court finds unenforceable applies as far as
+the law allows, and the rest stays in force. Not acting on a violation gives up no right to act on
+it later. Nothing in this license takes away rights the law says cannot be given up.
+
+21. Assignment. Pixel River Inc. may assign this license, and it benefits its successors. You may
+not transfer yours without its written permission, with one exception: when you sell or hand over
+Your Project, your rights in its Game Code go with it, and the new owner takes them on these terms,
+the Credit included. Once the new owner has agreed to these terms for it, its later releases are
+theirs, not yours.
+
+22. Law and courts. The laws of the State of Delaware, USA govern this license, without their
+conflict-of-law rules and without the United Nations Convention on Contracts for the International
+Sale of Goods. Notice comes before court: over a missing Credit or any other violation that section
+15(a) lets you correct, Pixel River Inc. will first send the notice of section 15 and wait for the
+time to correct it to pass; and before you go to court, write to licensing@pixelriver.ai and allow
+30 days for an answer. Disputes that remain go to the state and federal courts located in Delaware,
+and you and Pixel River Inc. accept their jurisdiction. Pixel River Inc. may also ask a court
+anywhere to stop a violation that happens there. If you are a consumer, the mandatory law and the
+courts of the place where you live stay open to you.

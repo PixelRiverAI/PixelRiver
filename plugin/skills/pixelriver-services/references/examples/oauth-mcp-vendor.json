@@ -1,0 +1,46 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "example-insights",
+  "name": "Example Insights",
+  "homepage": "https://insights.example",
+  "auth": { "kind": "oauth-mcp" },
+  "docs": {
+    "mcp": "https://docs.insights.example/mcp-server",
+    "llmsTxt": "https://docs.insights.example/llms.txt",
+    "browserSdk": "https://docs.insights.example/sdk/browser"
+  },
+  "capabilities": [
+    {
+      "id": "example-insights.analytics",
+      "kind": "analytics",
+      "provides": ["events", "funnels", "crash-reporting"],
+      "traits": ["any"],
+      "surface": "mcp-remote",
+      "docs": "https://docs.insights.example/mcp-server",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Your data stays yours; the browser SDK is MIT" } },
+        "source": "https://insights.example/terms",
+        "checked": "2026-10-14"
+      },
+      "cost": { "note": "Free: 1 project, 100k events a month", "source": "https://insights.example/pricing", "checked": "2026-10-14" },
+      "notes": "The hosted MCP (OAuth, read-only tools) reads dashboards, funnels and crashes back into the session: pixelriver services connect example-insights --host claude|codex|both, then the user signs in (/mcp in Claude Code, codex mcp login example-insights). In the game: the browser SDK with the public project key, which is safe to ship; the personal API key never goes in game code.",
+      "status": "active"
+    }
+  ],
+  "mcp": {
+    "url": "https://mcp.insights.example/mcp",
+    "transport": "http",
+    "auth": "oauth",
+    "match": ["mcp.insights.example"]
+  },
+  "status": "active",
+  "checked": "2026-10-14",
+  "sources": [
+    "https://docs.insights.example/llms.txt",
+    "https://docs.insights.example/mcp-server",
+    "https://insights.example/pricing",
+    "https://insights.example/terms"
+  ],
+  "notes": "Fictional vendor (.example domains): the shape of an OAuth MCP card written by an agent. Hosted MCP only: no apiHosts, so PixelRiver never sends a key to it. Never add this card; copy its shape."
+}

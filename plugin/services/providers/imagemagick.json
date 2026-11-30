@@ -1,0 +1,45 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "imagemagick",
+  "name": "ImageMagick 7",
+  "homepage": "https://imagemagick.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "montage": "https://imagemagick.org/montage/",
+    "security": "https://imagemagick.org/security-policy/",
+    "license": "https://imagemagick.org/license/"
+  },
+  "capabilities": [
+    {
+      "id": "imagemagick.cli",
+      "kind": "local-app",
+      "provides": ["image-convert", "sprite-sheet", "texture", "icon", "sprite"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "cli",
+      "docs": "https://imagemagick.org/montage/",
+      "runtime": "build",
+      "notes": "Resize: magick <in.png> -resize 50% <out.png>. Strip: magick a.png b.png +append strip.png. Grid sheet: magick montage <frames/*.png> -tile 8x -geometry +0+0 -background none <sheet.png>. Never call convert on Windows (System32\\convert.exe is the FAT-to-NTFS tool; ImageMagick 7 ships no convert.exe). Ubuntu 24.04 ships ImageMagick 6 (convert, no magick). Use a restrictive policy.xml for untrusted inputs.",
+      "cost": { "tier": "free", "note": "ImageMagick License, free", "source": "https://imagemagick.org/license/", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["magick"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\ImageMagick-7.*\\magick.exe"],
+      "darwin": ["/opt/homebrew/bin/magick", "/usr/local/bin/magick"]
+    },
+    "versionArgs": ["-version"],
+    "versionRegex": "^Version: ImageMagick (\\d+)\\.(\\d+)\\.(\\d+)-(\\d+)"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/ImageMagick/Configure/blob/main/Installer/Inno/inc/registry-application.isx",
+    "https://imagemagick.org/montage/",
+    "https://imagemagick.org/license/",
+    "https://imagemagick.org/security-policy/",
+    "https://packages.ubuntu.com/noble/imagemagick"
+  ],
+  "notes": "ImageMagick License (GPL-compatible), free. Windows: Program Files\\ImageMagick-7.x-Q16-HDRI (HKLM\\SOFTWARE\\ImageMagick\\Current BinPath); winget ImageMagick.ImageMagick."
+}

@@ -1,0 +1,20 @@
+{
+  "name": "pixelriver",
+  "interface": {
+    "displayName": "PixelRiver"
+  },
+  "plugins": [
+    {
+      "name": "pixelriver",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

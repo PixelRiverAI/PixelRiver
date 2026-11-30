@@ -1,0 +1,46 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "magicavoxel",
+  "name": "MagicaVoxel",
+  "homepage": "https://ephtracy.github.io/mv_main.html",
+  "auth": { "kind": "none" },
+  "docs": {
+    "voxFormat": "https://github.com/ephtracy/voxel-model/blob/master/MagicaVoxel-file-format-vox.txt",
+    "commands": "https://ephtracy.github.io/mv_commands.html",
+    "releases": "https://github.com/ephtracy/ephtracy.github.io/releases"
+  },
+  "capabilities": [
+    {
+      "id": "magicavoxel.app",
+      "kind": "local-app",
+      "provides": ["voxel-model", "iso-sprite", "render", "model-export"],
+      "traits": ["3d", "3d-lowpoly"],
+      "surface": "app",
+      "docs": "https://github.com/ephtracy/voxel-model/blob/master/MagicaVoxel-file-format-vox.txt",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "Closed-source freeware, free to use for any project",
+            "source": "https://ephtracy.github.io/mv_main.html"
+          }
+        },
+        "source": "https://ephtracy.github.io/mv_main.html",
+        "checked": "2026-10-13"
+      },
+      "notes": "No automation: only an in-app console (o, xs, size, ...). The agent route is to write .vox files from the format spec, then let the user open them in the app.",
+      "cost": { "tier": "free", "source": "https://ephtracy.github.io/mv_main.html", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/ephtracy/ephtracy.github.io/releases",
+    "https://ephtracy.github.io/mv_commands.html",
+    "https://github.com/ephtracy/voxel-model/blob/master/MagicaVoxel-file-format-vox.txt",
+    "https://ephtracy.github.io/mv_main.html"
+  ],
+  "notes": "A portable zip (MagicaVoxel-0.99.7.2-win64.zip) unpacked to a folder the user chooses, with no registry entries and an unverified exe name, so this card cannot detect it: ask the user. macOS is frozen at 0.99.6.2; no Linux build."
+}

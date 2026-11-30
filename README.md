@@ -1,0 +1,466 @@
+# PixelRiver
+
+PixelRiver is a plugin for AI coding agents that makes games with them: it interviews you, sets the look with target
+images you pick, builds milestone by milestone, and playtests every build.
+
+## Install (tell your agent)
+
+Tell your agent "Install PixelRiver from https://github.com/PixelRiverAI/PixelRiver.git", or run the commands
+yourself:
+
+1. Check that `node --version` prints v24 or newer and that `git --version` works. PixelRiver needs Node.js 24 or newer
+   and git; install them first if they are missing (Node.js from https://nodejs.org).
+2. Run the two commands for your host, then do what the line under them says.
+
+**Claude Code** (primary):
+
+```bash
+claude plugin marketplace add https://github.com/PixelRiverAI/PixelRiver.git
+claude plugin install pixelriver@pixelriver
+```
+
+Restart Claude Code, or start a new session.
+
+**Codex** (supported):
+
+```bash
+codex plugin marketplace add https://github.com/PixelRiverAI/PixelRiver.git
+codex plugin add pixelriver@pixelriver
+```
+
+Start a new session, open `/hooks` and trust each PixelRiver entry: Codex runs a plugin's hooks only after you trust
+them.
+
+**GitHub Copilot CLI** (experimental):
+
+```bash
+copilot plugin marketplace add PixelRiverAI/PixelRiver
+copilot plugin install pixelriver@pixelriver
+```
+
+Start a new session. No game has been built in a live Copilot session yet.
+
+Install only through these plugin commands. Do not pass the URL to `plugin install`, and do not copy the skills
+folders: skills on their own miss the CLI, the hooks and the agents.
+
+## Start
+
+Open an empty folder in your host, type `/pixelriver` and pick PixelRiver from the menu (in Codex, `$pixelriver`), or
+say "Use PixelRiver to make a game". Add your pitch. PixelRiver asks a few questions, then builds. [Use](#use) gives
+the exact command for each host.
+
+## What it needs
+
+- **A local agent host:** Claude Code (in a terminal, the desktop app or an IDE), Codex, or GitHub Copilot CLI.
+  PixelRiver does not install in claude.ai chat or in Cowork. The Claude and Codex desktop apps share plugins with
+  their CLIs, so install once in the CLI.
+- **Node.js 24 or newer**, and **git** with your name and email set: PixelRiver commits each milestone.
+- **Optional:** an OpenAI API key for target images and art (inside Codex, its own image tool works without one);
+  ElevenLabs, Meshy or Tripo keys; Blender and ffmpeg.
+
+The first session after the install creates `~/.pixelriver` (`%USERPROFILE%\.pixelriver` on Windows). PixelRiver
+keeps its launcher and its own state there ([What PixelRiver runs and writes](#what-pixelriver-runs-and-writes)).
+
+## Update
+
+Each release is a new version on the repository's default branch. An installed copy keeps its version until you
+update it:
+
+- **Claude Code:** third-party marketplaces do not update on their own by default. Turn on auto-update for
+  `pixelriver` under `/plugin`, Marketplaces, or run `claude plugin marketplace update pixelriver`, then
+  `claude plugin update pixelriver@pixelriver`.
+- **Codex:** run `codex plugin marketplace upgrade pixelriver`, then `codex plugin add pixelriver@pixelriver` again.
+  In a new session, open `/hooks` and trust any PixelRiver entry shown as untrusted (only changed definitions ask
+  again).
+- **GitHub Copilot CLI:** run `copilot plugin marketplace update pixelriver`, then
+  `copilot plugin update pixelriver@pixelriver`.
+
+A host loads a plugin once per session. After an update, an open session's `pixelriver` commands run the newer CLI,
+and its skills load at the next session start.
+
+**Installed from a release zip before?** Remove that plugin and its marketplace first, as in [Uninstall](#uninstall)
+step 2, then install as above. Your keys and `~/.pixelriver` stay.
+
+## Uninstall
+
+1. While PixelRiver is still installed, ask your agent to remove your keys (`pixelriver keys list`, then
+   `pixelriver keys rm <name>` for each) and any MCP server it connected (`pixelriver services disconnect`).
+2. Remove the plugin and its marketplace from each host:
+   - **Claude Code:** `claude plugin uninstall pixelriver@pixelriver`, then
+     `claude plugin marketplace remove pixelriver`.
+   - **Codex:** `codex plugin remove pixelriver@pixelriver`, then `codex plugin marketplace remove pixelriver`.
+   - **GitHub Copilot CLI:** `copilot plugin uninstall pixelriver@pixelriver`, then
+     `copilot plugin marketplace remove pixelriver`.
+3. Delete `~/.pixelriver`. If another Pixel River app keeps files there, delete only the ones
+   [the guide](docs/guide.md) lists.
+
+The [guide](docs/guide.md) also covers the zip install, the first game, costs and troubleshooting step by step.
+
+## What it does
+
+1. **An interview** turns a rough idea ("a cozy farming game but in space") into a design: core loop, scope, playtime,
+   a time budget, controls for every input device, art and audio direction.
+2. **The look is yours to pick.** While the look is open, a style round shows up to 4 named art styles in the Style
+   Browser, then **target images** (generated in-game mockups) set the visual bar.
+3. **A game wiki** in the repository (`pixelriver/wiki/`) keeps design and decisions across sessions. Agents read the
+   page that owns a file before they change it and write back what they learn.
+4. **Starter projects** (Phaser, three.js, canvas, and Babylon.js Lite as a preview; Vite and TypeScript) come with
+   screens, a Credits screen, audio, phone scaling, and keyboard, mouse, gamepad and touch input.
+5. **Checks sized to each change.** `pixelriver playtest` plays the build in headless Chromium, committed scenarios
+   gate every commit, and a dev-only playtest kit (`window.__playtest`) gives a fixed clock and seeded randomness.
+6. **Reviews by fresh agents:** a correctness review, scored critic rounds on the production build, and a done audit
+   by an agent that did not build the game. Where the host offers it, several run at once.
+7. **Services:** outside APIs, local apps and local models (image, 3D, audio, text) used without the agent ever seeing
+   a key, with licenses, spend and blind bake-offs tracked ([Services](#services)).
+
+You get three local pages: Home (`pixelriver home`: what waits on you, the look beside the newest build, the Style
+Browser), the Play window (`pixelriver play`) and the Connect page where you paste a key.
+
+<img src="docs/img/pixelriver-at-a-glance.svg" alt="PixelRiver at a glance: you, your AI agent and your game on one line. You get three local pages: Home, Play and Connect. The agent gets skills, the CLI and checks. The game gets a starter, the playtest kit in dev builds only, and its wiki. Under all three sit the style atlas and the services, used without the agent seeing a key.">
+
+## Games made with PixelRiver
+
+These four games were made with PixelRiver, each in a different style: detailed pixel art, neon vector, bright
+illustration and a cozy diorama.
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://hopinto.fun/games/halloween-vibe"><img src="docs/img/games/halloween-vibe.webp" width="320" height="180" alt="Pixel art of Wren the witch with her lantern beside carved pumpkins at night, a castle on the hill behind her, under the game's title."><br><b>Halloween Vibe</b></a>
+      <br>A pixel-art platformer
+    </td>
+    <td align="center">
+      <a href="https://hopinto.fun/games/clockwork-rush"><img src="docs/img/games/clockwork-rush.webp" width="320" height="180" alt="A glowing pendulum inside a neon clock face fires at a ring of cyan, green and magenta clockwork enemies."><br><b>Clockwork Rush</b></a>
+      <br>A neon twin-stick shooter
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="https://hopinto.fun/games/gumdrop-galactic"><img src="docs/img/games/gumdrop-galactic.webp" width="320" height="180" alt="Pip the bunny fires jellybeans from a peppermint rocket at flying gummy bears in a pink sky, beside the game's title."><br><b>Gumdrop Galactic</b></a>
+      <br>A candy shoot-'em-up
+    </td>
+    <td align="center">
+      <a href="https://hopinto.fun/games/keitora"><img src="docs/img/games/keitora.webp" width="320" height="180" alt="A small yellow truck carries watermelons up a village road, past a vending stall and rice paddies, above the game's title."><br><b>Keitora: Michikusa Summer</b></a>
+      <br>A cozy driving story
+    </td>
+  </tr>
+</table>
+
+All four can be played in the browser at https://hopinto.fun.
+
+## Use
+
+In an empty folder, start the game with one line for your host, followed by your pitch:
+
+| Host | Type this |
+|---|---|
+| Claude Code | `/pixelriver:pixelriver <your pitch>` (a typed PixelRiver command is also your yes to multi-agent workflows) |
+| Codex | `$pixelriver:pixelriver <your pitch>`, or pick PixelRiver from the `$` popup |
+| GitHub Copilot CLI | `/pixelriver <your pitch>` (the other PixelRiver skills are `/pixelriver:<name>`) |
+| Any host | `Use PixelRiver to make <your pitch>` |
+
+Effort matters. Hands-off games built on Claude Code at xhigh effort with Ultracode used about 3.5-4.5% of a week of
+usage each on Claude's Max 20x plan; smaller plans use more of the week. PixelRiver has no cost measurement on Codex or
+Copilot. The guide's [effort and cost section](docs/guide.md#effort-time-and-cost) has the details.
+
+A hands-off build ("don't ask me questions, make the choices yourself") keeps going until the done audit passes. On
+Claude Code an optional `/goal` keeps the session going, for example
+`/goal pixelriver status shows stage done and the final note written, or the time budget has passed`.
+
+PixelRiver detects the folder and picks the path:
+
+| Folder | What happens |
+|---|---|
+| Blank, or only notes/images/docs | **New game**: interview (at most 3 questions at a time, each with a proposed default) → style round (when the look is open) → target images → wiki → milestone plan → build until the game matches what was agreed |
+| Existing game code | **Onboard**: survey the project, run it, write the wiki from evidence, then suggest 3–5 ranked next steps |
+| Already a PixelRiver project | **Resume**: do what you asked (wiki first), or summarize where things stand and propose the next step |
+
+A new game, from the first line to done:
+
+<img src="docs/img/how-a-game-gets-made.svg" alt="How a game gets made, in five steps: 1, your idea; 2, the interview and the look (a style round, then target images you pick); 3, the plan, which you approve; 4, the build, milestone by milestone, with a quick check for each change and the full check at each milestone close, while you play the build and leave notes; 5, the finish: critic rounds, a done audit by an agent that did not build the game, and the ship check. Done means seen working.">
+
+While a game builds you see a task list mirrored from the plan (where the host has one), one line per finished
+milestone with a screenshot, and the critic scores after each round. When something waits on you, the agent's message
+ends with one bold link line; `pixelriver turn` lists what waits, and the status line and Home say so too. On Claude
+Code, `pixelriver statusline setup` offers PixelRiver's progress line for the status line (`--yes` adds it to the
+game's `.claude/settings.json` after you agree).
+
+### Game folders
+
+`pixelriver init` (run right after detection) writes two folders into the game:
+
+- `pixelriver/`: **committed**. `project.json` and the wiki (`pixelriver/wiki/game.md` is the front door).
+- `.pixelriver/`: **local only** (it ignores itself in git). Playtest captures, unchosen image drafts, image
+  provenance, helper notes, hook records, the commit gate's records and caches.
+
+It also adds a short PixelRiver block to the game's `AGENTS.md` (and `CLAUDE.md` if one exists), so later sessions
+keep using the wiki. The first `pixelriver init` in a project prints a three-line license note. New games get
+`git init` and a commit at the end of each milestone, through the scenario gate; PixelRiver commits locally and never
+pushes.
+
+Between milestone closes, checks are sized to each change. A tweak you ask for is shown first, then committed through
+the quick gate (`pixelriver scenario run --quick --commit`): the scenarios the change can reach plus a smoke set, one
+size each, in about 90 seconds. What it leaves is owed until `pixelriver scenario run --changed` runs it in the
+background. A wide change, a milestone close and Finishing take the full gate (`--all`).
+
+### Shipped games
+
+A production build holds no PixelRiver tooling: the playtest kit (`window.__playtest`) and the Babylon.js Lite
+starter's `window.__pixelriver` test hook exist only in dev builds. The starter's code compiles in as Game Code, which
+stays under the PixelRiver License inside your game. The only PixelRiver text in the build is the credit: the
+**Made with PixelRiver** badge on the game's Credits screen, linked to https://pixelriver.ai.
+
+`pixelriver ship-check` checks the production build. It reports `credit-missing` when the build shows no credit: a
+warning before Finishing, an error at the final ship gate. `pixelriver project set ship.credit="<where or why>"` keeps
+it a warning. It records one of the license's two exceptions and waives nothing: a project with no screens of its own
+(its credit is on its store or download page), or written terms from Pixel River Inc. Your agent sets it only on your
+words.
+
+## Skills
+
+| Skill | Use |
+|---|---|
+| `pixelriver` | Entry point and router ("use PixelRiver", "PixelRiver init", the typed starters above) |
+| `pixelriver-new-game` | Interview → wiki → plan → build |
+| `pixelriver-onboard` | Survey an existing project → wiki from evidence → what next |
+| `pixelriver-build` | Milestone loop: query wiki → implement → playtest → fix → ingest → lint, then critic rounds, review, done audit |
+| `pixelriver-wiki` | Query and maintain the game wiki during any work in a PixelRiver project |
+| `pixelriver-target-art` | Target frames, reference images, matching the look, generated and code-drawn art |
+| `pixelriver-polish` | "Turn it to 11" catalog → acceptance criteria → `polish/juice.md` |
+| `pixelriver-verify` | A standalone "test or verify this": evidence ladder, `pixelriver playtest`, scenarios, target comparison |
+| `pixelriver-services` | Keys, keyed calls, local apps and models, licenses, bake-offs, new service cards |
+
+Claude Code also gets the plugin's agents (`pixelriver:critic`, `pixelriver:auditor`, `pixelriver:review-lens`,
+`pixelriver:skeptic`, `pixelriver:asset-worker`, `pixelriver:wiki-scribe`, `pixelriver:recorder`,
+`pixelriver:target-scorer`, `pixelriver:scene-reviewer`), its workflows (`/pixelriver:review`,
+`/pixelriver:critic-round`, `/pixelriver:done-audit`, `/pixelriver:asset-fanout`, `/pixelriver:target-check`) and an
+experimental monitor (`pixelriver watch`). The workflows are on by default; `/plugin configure pixelriver@pixelriver`
+turns them off as a standing preference, and each game records its own answer.
+
+### Hosts
+
+- **Claude Code** (primary): skills appear as `pixelriver:pixelriver`, `pixelriver:pixelriver-new-game` and so on.
+- **Codex** (supported): the plugin also starts the PixelRiver gateway MCP server in each session, so keyed calls run
+  outside the shell sandbox. Until the hooks run, `pixelriver status` says "no PixelRiver hook has run here"; the
+  skills still work, with less help between turns.
+- **GitHub Copilot CLI** (experimental): `copilot skill list` lists the nine PixelRiver skills; in a session, check
+  `/plugin list`, `/skills list` and `/env`. Copilot reads `.github/plugin/marketplace.json` before `.claude-plugin/`,
+  and its hooks come from `hooks/copilot-hooks.json`. VS Code's agent plugins (a preview) can load a clone's `plugin/`
+  folder through the `chat.plugins.enabled` and `chat.pluginLocations` settings; that is untested too.
+- **Cursor and Gemini CLI** are not supported. PixelRiver detects them and says so.
+
+## CLI
+
+The CLI is zero-dependency Node in TypeScript: `plugin/cli/pixelriver.mjs` checks the Node version and loads
+`main.mts`, and Node 24 or newer runs the `.mts` files directly, with no build step. Every command takes `--json` and
+`--cwd <dir>`. `pixelriver --help` lists the commands by area, `--help --all` every form, and
+`pixelriver <command> --help` one command in full.
+
+A command that fails under `--json` prints `{ "ok": false, "message", "code", "error" }`. `message` is the error text
+and `code` the exit code. `error` is the same text, or `{ message, code, owner, fix }` when the error names its kind,
+what only you can do next (`owner`, which the agent relays to you word for word) and a fix for the agent. In a
+terminal the same texts print as `pixelriver: error: …`, then an `owner:` line, then a `fix:` line.
+
+Agents run bare `pixelriver` (on PATH in Claude Code's Bash tool), else the stable launcher
+`node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs"`, which every pixelriver command keeps current. In
+PowerShell, use the path the session-start hook's `PixelRiver CLI:` line prints. Helper prompts and committed scripts
+use bare `pixelriver` or that launcher, never a versioned plugin path. To type a command yourself, run
+`node "$HOME/.pixelriver/bin/pixelriver.mjs" …` once PixelRiver has run once.
+
+```text
+pixelriver turn | turn wait                what waits on you (a round to mark, a pick, a key page, …); block until you answer anything
+pixelriver home [--new-link] | home stop   the game's Home page: what waits on you, the game now, what happened so far; stop it
+pixelriver detect | init | status          classify the folder; create pixelriver/ and .pixelriver/; one-screen orientation (--line, --tasklist)
+pixelriver project set <key>=<value>       update pixelriver/project.json (title, stack, traits, budget, stage, the ship.* waivers, …)
+pixelriver capabilities [--host]           image options and Playwright; the host line (effort, workflows, rung, task list)
+pixelriver budget                          the time budget: minutes used and left, phase, quality floor, caps
+pixelriver scaffold <stack>                copy a starter game (phaser, three, canvas, babylon) with the playtest kit
+pixelriver playtest <url|dir>              build, serve, play headless → .pixelriver/playtest/<ts>/report.json + PNGs
+pixelriver playtest install-browser        install the Chromium build the game's own Playwright needs (never a bare npx install)
+pixelriver scenario run --all [--commit]   the commit gate: every committed scenario on a fresh seeded game
+pixelriver scenario run --quick | --changed   what the pending change can reach, one size each (the rest is owed); what is owed
+pixelriver critic packet | review packet   the capture set for a critic round; the correctness review
+pixelriver audit ready                     before the done audit: the blockers already known
+pixelriver milestone close M<n>            close a milestone once its tasks are ticked and a playtest is newer than the code
+pixelriver wiki lint|tick|owners|brief|learn|request|note   keep the wiki true; tick with evidence; brief a helper
+pixelriver image "<prompt>" --out f.png    target frames and assets (--purpose target|asset, --ref, --batch; .gif, .svg, --markup)
+pixelriver styles list|show|guess|use|browse|picks|wait   the style atlas: styles you can make now, one in full, a shortlist for a picture, the game's own style, the Style Browser
+pixelriver targets review|wait|show        the look review: a round of target images in the game's Home page
+pixelriver targets lock|add|set|score|check Game Targets: lock the chosen images, the detailed list, target checks and the aim
+pixelriver model check|optimize|mark       generated 3D models: check against the raw download; a smaller shipped file; grip and muzzle markers
+pixelriver sprite check|clean|frames, zoom, compare, sheet   pixel-art checks, GIF to sprite sheet, target-frame checks
+pixelriver pixel add | pixel stats <picture>   the pixel kit (pixel art drawn in code); a frame's dither, edges, value and accents against its style
+pixelriver pixel sample <picture> --at <name>=x,y   the mean hex of named points or rects of a picture: the palette taken from a target
+pixelriver fl presets|write|render|check   songs as FL Studio projects from the installed FL Studio's own presets, rendered by FL Studio
+pixelriver guide [<name>] [--section "…"]  print a PixelRiver reference by name, whole or one section; no name lists them
+pixelriver ship-check [--finishing]        the production build: no kit, no PixelRiver string but the credit, the credit shown (credit-missing), no unsafe URL read, no placeholder text; the download weight and the waivers
+```
+
+Image generation uses the OpenAI key from the vault (`pixelriver keys add openai`) or `OPENAI_API_KEY`, else Codex's
+image tool (inside Codex, the agent's own image tool needs no key). Keys are never written to files or game code.
+`--purpose target` (default) is for target frames and references; `--purpose asset` is for in-game art and is refused
+when `PIXELRIVER_IMAGE_SCOPE=targets`: the skills then draw in-game art in code instead.
+
+## Services
+
+Each service PixelRiver knows is a provider card (JSON data: hosts, auth headers, key check, license and cost per plan),
+so a new vendor or version needs no PixelRiver update. About 90 cards ship. An agent can write one from the vendor's
+docs (`pixelriver services add`); it stays unreviewed (no key goes to its hosts, nothing it names runs) until the user
+approves it.
+
+A card summarizes its provider's terms as of the card's `checked` date. It may be out of date and is not legal advice:
+the provider's own terms decide.
+
+```text
+pixelriver services status             what is usable now, one row per capability (the session hook prints a brief)
+pixelriver services suggest --need k   rank what could make it: services, free libraries and code-made work (agent.*)
+pixelriver services setup              read-only view for the setup conversation: found, what to ask the user about, suggestions
+pixelriver keys add <name>             a local page (127.0.0.1) where the USER pastes a key: checked, stored in the OS key store
+pixelriver keys list|test|rm|doctor    credential metadata and checks; values are never printed
+pixelriver http <provider> <METHOD> https://<host>/<path>   a keyed call through the broker
+pixelriver run --with <provider> -- <cmd>                   a vendor CLI or keyed script with the key in its env
+pixelriver bakeoff new|add|review|wait|pick                 blind bake-offs between sources for one aspect
+pixelriver scan [--staged]             leak scan of a build or the git index for every key PixelRiver can read
+pixelriver mcp                         the gateway MCP server (Codex)
+```
+
+- **The vault.** Keys live in the OS key store (Windows Credential Manager, macOS Keychain, Linux Secret Service), or
+  stay where they are (an env var or a secret manager command: `pixelriver keys source`). `keys.json` holds names and
+  states only. The user pastes keys on a local page; they never pass through the agent's chat, argv or files. Each
+  `PIXELRIVER_HOME` keeps its own key store entries.
+- **The broker** (`pixelriver http`) adds the key itself, only for the card's API hosts over https. It refuses other
+  hosts and the parameters a card forbids (webhooks), and fetches result files from the card's download hosts without
+  the key. It redacts every output and writes binary results with a provenance record (`pixelriver/provenance/`). It
+  logs every call to `.pixelriver/spend.jsonl` and prints the license note on first use. After a 402 it holds paid
+  calls to that provider for 10 minutes.
+- **The setup conversation.** At the start of a game, after onboarding, or when the user asks, the agent runs
+  `pixelriver services setup` (Codex: `services_status` with `setup: true`) and says what is usable. It asks ONE
+  checklist question of which accounts and apps the user has, suggests a few that fit (free first), connects each yes
+  one at a time and records the choices. On Claude Code and Copilot the agent runs `pixelriver keys add <name>` and the
+  user pastes the key on the page it opens. MCP servers are registered for Claude Code and Codex only
+  (`pixelriver services connect`, after the user's yes); on Copilot the agent shows the entry to add by hand.
+- **The Codex gateway.** Codex's shell sandbox has no network, so the plugin starts an MCP server (`services_status`,
+  `service_http`, `keys_add`, `keys_wait`) that runs the broker outside the sandbox. It adds checks: approved cards
+  only, files only inside the project, and no outside URL a vendor could fetch. On Windows `keys_add` opens the key
+  page in the user's browser itself (for an approved card). Elsewhere it gives the agent an absolute command (Node and
+  `$PIXELRIVER_HOME/bin/pixelriver.mjs` by full path) for the user to run in a terminal outside Codex, and `keys_wait`
+  reports the result. Every command a PixelRiver message or page asks the user to run is absolute: `pixelriver` is not
+  on the user's PATH, and Command Prompt would run a `pixelriver.cmd` planted in the current folder.
+- **Bake-offs.** When two or more sources could make an aspect (enemy sprites, an SFX set), a blind review picks the
+  winner: a model judge, fresh agent sessions, or the user in the game's Home page. The pick is recorded in
+  `pixelriver/project.json` and the wiki.
+- **Licenses and spend.** `pixelriver services licenses` lists what every asset owes its provider and flags shipped
+  assets not cleared for commercial use; `pixelriver services spend` shows calls and spend against each service's
+  allowance.
+
+PixelRiver's test suite passes on Windows 11 and on Linux (Ubuntu 24.04, Node 24 and 26). Games have been built end to
+end only on Windows, and macOS is not tested yet: please report what you find. On Linux without a Secret Service
+(headless, SSH or WSL), keep keys in environment variables or a secret manager command (`pixelriver keys source`).
+Known gaps:
+[known limitations](plugin/skills/pixelriver-services/references/known-limitations.md).
+
+## What PixelRiver runs and writes
+
+- **Hooks.** Every hook runs one program, `pixelriver hook <event>`: in Claude Code, in Copilot, and in Codex once you
+  trust the hooks in `/hooks`. Outside a PixelRiver game folder it prints nothing, and it never makes a network call.
+  - At session start, and again after a fork or a compaction, it orients the agent: the services ready to use, where
+    the build stands and the time-budget clock.
+  - Before a shell command it refuses a foreground sleep loop, a delete that goes through a link to outside the
+    folder, and a build command from a session the build lease moved away from.
+  - It warns about a commit outside the scenario gate, a forced `git add -f` you did not ask for, and a foreground
+    scenario run that would outlast the shell call.
+  - It names the wiki page that owns an edited file, records requests made during the build, briefs helpers, collects
+    their learnings, and keeps a hands-off build going while plan tasks are open (one you said yes to on this
+    machine: a cloned game's own project.json switches on nothing).
+  - A question card, or a prompt only the terminal shows, is only recorded (`.pixelriver/activity.json`), so the
+    status line says "your turn". No hook answers a permission prompt.
+  - On Windows, Codex runs each hook through `cmd.exe` by its full path and the plugin's `bin/pixelriver.cmd`, so no
+    file in the game folder can run in their place.
+  - Each run also keeps the launcher in `~/.pixelriver/bin` pointing at the newest installed CLI.
+- **Outside the game folder** PixelRiver writes only `~/.pixelriver` (the launcher, key metadata without values,
+  approvals, your yes per game folder and the games it made, cards you add, small state files, learnings from finished
+  games), the OS key store and temporary folders it removes. Your host's settings change only after you say yes: an
+  MCP server it connects,
+  `pixelriver host setup --ultracode --yes` or `pixelriver statusline setup --yes` (the game's own
+  `.claude/settings.json`).
+- **The Play window** (`pixelriver play`) lets a game load and reach only its own files. A script, font or data file
+  the game asks another host for is blocked there (the window says what it blocked), so the game must bundle it.
+- **Network:** PixelRiver has no telemetry. It contacts a provider only for a provider command, a key check, a balance
+  read or a card's public docs; keys go only to that provider's own API hosts.
+
+## Environment variables
+
+None of these is needed. Each changes one thing for the processes that see it:
+
+| Variable | What it does |
+|---|---|
+| `PIXELRIVER_HOME` | The folder PixelRiver keeps its own state in, in place of `~/.pixelriver`. Each home has its own key store entries. |
+| `PIXELRIVER_IMAGE_SCOPE=targets` | `pixelriver image` makes target frames and drafts only: `--purpose asset` is refused, and the skills draw in-game art in code. |
+| `PIXELRIVER_IMAGE_MODEL` | The image model `pixelriver image` asks for. It wins over `--model`; without either, the newest `gpt-image-*` model the key can use. |
+| `PIXELRIVER_SVG_MODEL` | The model that writes an SVG image. It wins over `--svg-model`. |
+| `PIXELRIVER_PLAYTEST_GPU` | Unset: runs draw in software, and on a machine with a GPU a second browser replays them there to catch frames that go blank. `1`: the run itself uses the GPU, and the second browser draws in software. `0`: no GPU check (for a broken driver). |
+| `PIXELRIVER_UNATTENDED=1` | Nobody is present, as with `CI=true`: the Play window and the look review refuse, the agent judges bake-offs alone, no key is read from the clipboard, and `services connect --apply` refuses. |
+| `PIXELRIVER_NO_HOST_WRITES=1` | PixelRiver changes no host configuration: `services connect --apply`, `host setup --yes` and `statusline setup --yes` refuse and say why. |
+| `PIXELRIVER_NO_HANDOFF=1` | A session keeps running the CLI it loaded, not a newer installed one. |
+| `PIXELRIVER_DEBUG=1` | `pixelriver statusline` says on stderr why it printed nothing. |
+
+Provider keys can also come from the provider's usual variable, such as `OPENAI_API_KEY`
+([Services](#services)).
+
+## Repository layout
+
+```
+plugin/                            the plugin: skills/, agents/, workflows/, hooks/, hosts/, cli/, bin/, kit/,
+                                   templates/, services/, styles/ (the style atlas), monitors/, brand/ (the logo and
+                                   the credit badges), README.md, LICENSE, TRADEMARKS.md, LICENSE-FAQ.md,
+                                   THIRD_PARTY_NOTICES.md and a manifest per host (.claude-plugin/, .codex-plugin/,
+                                   plugin.json for Copilot)
+.claude-plugin/marketplace.json    the Claude Code marketplace: pixelriver
+.agents/plugins/marketplace.json   the Codex marketplace: pixelriver
+.github/plugin/marketplace.json    the Copilot marketplace: pixelriver (Copilot reads it before .claude-plugin/)
+.github/ISSUE_TEMPLATE/            the bug report and feature request forms
+.github/workflows/install-smoke.yml   checks that each release's manifests parse and its CLI starts on Linux, macOS
+                                   and Windows
+docs/guide.md                      the guide: install, first game, costs, troubleshooting and uninstall
+docs/img/                          the pictures on this page
+README.md, CHANGELOG.md            this page; what changed in each release
+LICENSE, LICENSE-FAQ.md            the PixelRiver License, and answers to common questions about it
+TRADEMARKS.md                      how the PixelRiver name and logo may be used
+SECURITY.md                        how to report a security problem
+CONTRIBUTING.md, CODE_OF_CONDUCT.md   issues and ideas; how we treat each other
+THIRD_PARTY_NOTICES.md             the third-party components PixelRiver includes, with their licenses
+```
+
+## License
+
+PixelRiver is free to use and source-available under the [PixelRiver License 1.1](LICENSE). In short:
+
+- PixelRiver is free to use, including for games you sell.
+- Every public release of a game made with PixelRiver shows the PixelRiver logo and the words "Made with PixelRiver"
+  on its credits page.
+- You may not redistribute PixelRiver or a changed version of it, train AI models on it, or use it to build a
+  competing product.
+- Add-ons for PixelRiver may be given to others only with Pixel River Inc.'s written permission.
+- PixelRiver is source-available, not open source.
+
+The license is what counts; this summary is not the license. [LICENSE-FAQ.md](LICENSE-FAQ.md) answers common
+questions, and [TRADEMARKS.md](TRADEMARKS.md) covers the name and the logo. The badges and how to place them are in
+[plugin/brand/BRAND.md](plugin/brand/BRAND.md). For a waiver, a permission or other terms, write to
+licensing@pixelriver.ai. Third-party components keep their own licenses
+([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+## Trademarks
+
+"Pixel River", "PixelRiver" and the PixelRiver logo are trademarks of Pixel River Inc. ([TRADEMARKS.md](TRADEMARKS.md)).
+PixelRiver is independent: it is not affiliated with, sponsored or endorsed by Anthropic, OpenAI, GitHub, Microsoft,
+Image-Line, or the third-party providers and games it names. Their names are trademarks of their owners. GitHub
+Copilot, Visual Studio Code, Windows, PowerShell, Xbox and Minecraft are trademarks of the Microsoft group of
+companies, and FL Studio is a trademark of Image-Line. PixelRiver uses these names only to say what it works with or to
+describe a style.
+
+## Contributing and security
+
+Bug reports and ideas are welcome as [issues](https://github.com/PixelRiverAI/PixelRiver/issues);
+[CONTRIBUTING.md](CONTRIBUTING.md) says what to include. PixelRiver is developed in a private repository, so pull
+requests are not accepted. Report security problems privately, as [SECURITY.md](SECURITY.md) says, not in a public
+issue.

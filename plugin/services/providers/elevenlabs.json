@@ -1,0 +1,196 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "elevenlabs",
+  "name": "ElevenLabs",
+  "commonAccount": true,
+  "homepage": "https://elevenlabs.io",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "ELEVENLABS_API_KEY", "label": "API key" }],
+    "headers": { "xi-api-key": "{key}" },
+    "apiHosts": ["api.elevenlabs.io"],
+    "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
+    "pathAllow": ["GET /v1/**", "GET /v2/**", "POST /v1/sound-generation", "POST /v1/music", "POST /v1/music/**", "POST /v1/text-to-speech/**", "POST /v1/text-to-voice/**"],
+    "check": { "method": "GET", "url": "https://api.elevenlabs.io/v1/user", "valid": [200], "invalid": [401, 403] },
+    "balance": {
+      "method": "GET",
+      "url": "https://api.elevenlabs.io/v1/user/subscription",
+      "valid": [200],
+      "invalid": [401, 403],
+      "extract": { "characterCount": "character_count", "characterLimit": "character_limit", "characterResetUnix": "next_character_count_reset_unix" }
+    }
+  },
+  "plans": [
+    { "id": "free", "label": "Free" },
+    { "id": "paid", "label": "Paid self-serve (Starter, Creator, Pro and up)" },
+    { "id": "enterprise", "label": "Enterprise" }
+  ],
+  "docs": {
+    "llmsTxt": "https://elevenlabs.io/docs/llms.txt",
+    "openapi": "https://api.elevenlabs.io/openapi.json",
+    "apiCatalog": "https://elevenlabs.io/.well-known/api-catalog",
+    "agentSkills": "https://elevenlabs.io/.well-known/agent-skills/index.json",
+    "hostedMcp": "https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp",
+    "pricing": "https://elevenlabs.io/pricing",
+    "errors": "https://elevenlabs.io/docs/eleven-api/resources/errors",
+    "models": "https://elevenlabs.io/docs/overview/models"
+  },
+  "limits": {
+    "concurrent": 2,
+    "note": "ElevenLabs counts the requests in flight per account: Free 2, Starter 3, Creator 5, Pro 10 (music 2 on every self-serve plan). PixelRiver runs at most 2 keyed POSTs at once across every project on this machine (a shared key counts once) and queues the rest; a user card can raise it for a bigger plan.",
+    "busy": [
+      { "status": 429, "match": "concurrent_limit_exceeded" },
+      { "status": 429, "match": "too_many_concurrent_requests" },
+      { "status": 429, "match": "system_busy" }
+    ],
+    "planLimit": [
+      { "status": 403, "match": "subscription_required", "fix": "the plan does not cover this feature or output format: send output_format=mp3_44100_128 (every plan); mp3_44100_192 needs Creator or above, pcm_44100 needs Pro or above, and music needs a paid plan (pixelriver http elevenlabs GET https://api.elevenlabs.io/v1/user/subscription shows the tier)" }
+    ],
+    "noCredits": [
+      { "status": 401, "match": "quota_exceeded" },
+      { "status": 401, "match": "insufficient_credits" }
+    ],
+    "refused": [
+      { "status": [400, 422], "match": "bad_prompt", "fix": "describe the style; never name artists, bands or shows", "suggestion": "detail.data.prompt_suggestion" },
+      { "status": [400, 422], "match": "bad_composition_plan", "fix": "describe each section's style; never name artists, bands or shows" }
+    ]
+  },
+  "capabilities": [
+    {
+      "id": "elevenlabs.sfx-gen",
+      "kind": "sfx-gen",
+      "provides": ["sfx", "ambience", "loop"],
+      "traits": ["any"],
+      "surface": "http",
+      "endpoints": ["POST /v1/sound-generation"],
+      "docs": "https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "free": { "commercial": false, "summary": "Free plan: no commercial use; attribution required", "source": "https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform" },
+          "paid": { "commercial": true, "summary": "Paid plans include a commercial license; sound effects may be used combined into your game, but not redistributed on their own or as a library", "source": "https://elevenlabs.io/sound-effects-terms" },
+          "enterprise": { "commercial": true, "summary": "Commercial license; sound effects may be used combined into your game, but not redistributed on their own or as a library", "source": "https://elevenlabs.io/sound-effects-terms" }
+        },
+        "source": "https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "free-tier",
+        "note": "40 credits per second when duration_seconds is set; 200 credits per generation without it; plans: Free 10k credits, Starter $6 (30k), Creator $22 (121k), Pro $99 (600k) a month",
+        "measure": { "seconds": "duration_seconds" },
+        "source": "https://elevenlabs.io/docs/overview/capabilities/sound-effects",
+        "checked": "2026-10-18"
+      },
+      "limits": { "ranges": { "duration_seconds": [0.5, 30], "prompt_influence": [0, 1] } },
+      "notes": "POST /v1/sound-generation with JSON {text, duration_seconds (0.5 to 30; leave it out and the model picks the length), prompt_influence (0 to 1, default 0.3), loop (true: a seamless loop, eleven_text_to_sound_v2)}. PixelRiver refuses a duration_seconds or prompt_influence outside those ranges before the call. Output format in the query: output_format=mp3_44100_128 works on every plan; mp3_44100_192 needs Creator or above and pcm_44100 Pro or above (a 403 subscription_required is plan-limit, not a bad key). The answer is the MP3 itself: always pass --out. The best hosted SFX: generate once and commit the files.",
+      "example": {
+        "method": "POST",
+        "url": "https://api.elevenlabs.io/v1/sound-generation",
+        "query": { "output_format": "mp3_44100_128" },
+        "body": { "text": "short bright coin pickup chime, cartoon game", "duration_seconds": 0.8, "prompt_influence": 0.5 },
+        "out": "assets/sfx/coin.mp3",
+        "capability": "elevenlabs.sfx-gen"
+      },
+      "status": "active"
+    },
+    {
+      "id": "elevenlabs.music-gen",
+      "kind": "music-gen",
+      "provides": ["music"],
+      "traits": ["music-heavy"],
+      "surface": "http",
+      "endpoints": ["POST /v1/music", "POST /v1/music/*"],
+      "docs": "https://elevenlabs.io/docs/api-reference/music/compose",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "free": { "commercial": false, "summary": "Eleven Music is for paid subscribers only", "source": "https://elevenlabs.io/docs/overview/capabilities/music" },
+          "paid": { "commercial": "conditional", "summary": "Self-serve plans cover only an Indie Game: under $500k lifetime game revenue and under $1M developer revenue; Studio Games need Enterprise", "source": "https://elevenlabs.io/music-terms" },
+          "enterprise": { "commercial": "conditional", "summary": "Studio Games (over the indie revenue caps) are covered by an Enterprise agreement; its terms apply", "source": "https://elevenlabs.io/music-terms" }
+        },
+        "source": "https://elevenlabs.io/music-terms",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "subscription",
+        "note": "900 credits per minute of music (music_length_ms, or the composition plan's section or chunk lengths; when the model picks the length the call stays unpriced); paid subscribers only",
+        "measure": { "milliseconds": ["music_length_ms", "composition_plan.sections[].duration_ms", "composition_plan.chunks[].duration_ms"] },
+        "source": "https://elevenlabs.io/pricing",
+        "checked": "2026-10-18"
+      },
+      "limits": {
+        "concurrent": 2,
+        "ranges": { "music_length_ms": [3000, 600000], "composition_plan.sections[].duration_ms": [3000, 120000], "composition_plan.chunks[].duration_ms": [3000, 120000] }
+      },
+      "notes": "POST /v1/music with JSON {prompt, music_length_ms (3000 to 600000; leave it out and the model picks), force_instrumental, model_id (music_v1 by default, music_v2, music_v2_5)}, or {composition_plan} instead of prompt (sections or chunks of 3000 to 120000 ms each). The answer is the audio itself: always pass --out (output_format in the query; mp3_44100_128 is safe on every plan). At most 2 music requests run at once on any self-serve plan. No loop or stems flag. Prompts: describe the style (genre, instruments, tempo, mood, era); never name artists, bands, songs or shows and never quote lyrics: such a prompt is refused (HTTP 400 bad_prompt, \"violated our Terms of Service\"; a composition plan gets bad_composition_plan), which pixelriver http reports as prompt-refused with ElevenLabs' suggested prompt when it sends one. Tell the user about the indie revenue cap before using it for a commercial game.",
+      "example": {
+        "method": "POST",
+        "url": "https://api.elevenlabs.io/v1/music",
+        "query": { "output_format": "mp3_44100_128" },
+        "body": { "prompt": "cheerful chiptune town theme, 120 bpm, loopable, instrumental", "music_length_ms": 60000, "force_instrumental": true },
+        "out": "assets/music/town.mp3",
+        "capability": "elevenlabs.music-gen"
+      },
+      "status": "active"
+    },
+    {
+      "id": "elevenlabs.voice-tts",
+      "kind": "voice-tts",
+      "provides": ["voice", "narration"],
+      "traits": ["voice", "narrative"],
+      "surface": "http",
+      "endpoints": ["POST /v1/text-to-speech/*", "POST /v1/text-to-voice/*"],
+      "docs": "https://elevenlabs.io/docs/api-reference/text-to-speech/convert",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "free": { "commercial": false, "summary": "Free plan: no commercial use; attribution required", "source": "https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform" },
+          "paid": { "commercial": true, "summary": "Paid plans include a commercial license", "source": "https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform" },
+          "enterprise": { "commercial": true, "summary": "Commercial license", "source": "https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform" }
+        },
+        "source": "https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform",
+        "checked": "2026-10-13"
+      },
+      "notes": "POST /v1/text-to-speech/{voice_id} with JSON {text, model_id, voice_settings}; the voices from GET /v2/voices (or GET /v1/voices), the models from GET /v1/models. Characters per request: eleven_v3 5,000, eleven_multilingual_v2 10,000, eleven_flash_v2_5 40,000. Output format in the query (mp3_44100_128 is safe on every plan); the answer is the audio itself: always pass --out. Voice design is POST /v1/text-to-voice/design. Pre-render NPC and narrator lines at build time. A browser can play TTS live only with a server-minted single-use tts_websocket token.",
+      "cost": {
+        "tier": "free-tier",
+        "note": "1 credit per character (eleven_multilingual_v2, the default, and eleven_v3); eleven_flash_v2_5 and eleven_turbo_v2_5: 0.5 credits per character on paid plans",
+        "source": "https://elevenlabs.io/pricing",
+        "checked": "2026-10-18"
+      },
+      "example": {
+        "method": "POST",
+        "url": "https://api.elevenlabs.io/v1/text-to-speech/<voice_id from GET /v2/voices>",
+        "query": { "output_format": "mp3_44100_128" },
+        "body": { "text": "Welcome back, captain!", "model_id": "eleven_multilingual_v2" },
+        "out": "assets/voice/welcome.mp3",
+        "capability": "elevenlabs.voice-tts"
+      },
+      "status": "active"
+    }
+  ],
+  "mcp": { "url": "https://api.elevenlabs.io/v1/mcp", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-18",
+  "sources": [
+    "https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert",
+    "https://elevenlabs.io/docs/overview/capabilities/sound-effects",
+    "https://elevenlabs.io/pricing",
+    "https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform",
+    "https://elevenlabs.io/sound-effects-terms",
+    "https://elevenlabs.io/docs/api-reference/music/compose",
+    "https://elevenlabs.io/docs/overview/capabilities/music",
+    "https://elevenlabs.io/docs/eleven-api/guides/cookbooks/music/quickstart",
+    "https://elevenlabs.io/music-terms",
+    "https://elevenlabs.io/docs/api-reference/tokens/create",
+    "https://elevenlabs.io/docs/api-reference/user/get",
+    "https://elevenlabs.io/docs/api-reference/user/subscription/get",
+    "https://elevenlabs.io/docs/api-reference/authentication",
+    "https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp",
+    "https://github.com/elevenlabs/elevenlabs-js",
+    "https://elevenlabs.io/docs/eleven-api/resources/errors",
+    "https://elevenlabs.io/docs/overview/models",
+    "https://elevenlabs.io/pricing/api"
+  ],
+  "notes": "Out of credits, ElevenLabs answers HTTP 401 with quota_exceeded (or insufficient_credits) in the body: that is no-credits (limits.noCredits), the key stays valid. The balance recipe reads usage counters (characterCount, characterLimit) and the reset time; pixelriver services balance prints the credits left (limit minus count) and the reset date, and --need <credits> warns when they fall short. Usage counters are not credit left, so a balance read never ends a no-credits hold for ElevenLabs: the hold runs its 10 minutes. The key goes in the xi-api-key header; ELEVENLABS_API_KEY is the SDK default. Scoped keys may be refused on /v1/user, and 403 also means an IP-allowlist failure. Regional hosts (api.us., api.eu.residency.) are not on this card. The hosted MCP (OAuth, connect with pixelriver services connect elevenlabs) documents TTS and agents tools, not SFX; the local elevenlabs-mcp package is archived. Through PixelRiver the card allows GET reads (/v1 and /v2) and only the sound effect, music, text-to-speech and voice design endpoints (no agents, sharing or other publishing), and refuses webhook and callback parameters. Concurrency (limits.concurrent): PixelRiver queues keyed POSTs across the processes on this machine; a 429 concurrent_limit_exceeded or system_busy is busy (PixelRiver waits and sends again), never a rate-limit stop. A 403 subscription_required is plan-limit: the key stays valid. A 400 bad_prompt (a music prompt naming an artist, band or show) is prompt-refused (limits.refused): reword the prompt; the key stays valid. Credits: pixelriver services spend estimates each call from the cost notes (sound effects by duration, music by length, speech by characters); the balance line counts the whole account, other projects on the same key included."
+}

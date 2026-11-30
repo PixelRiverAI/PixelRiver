@@ -1,0 +1,35 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "ambientcg",
+  "name": "ambientCG",
+  "homepage": "https://ambientcg.com",
+  "auth": { "kind": "none", "apiHosts": ["ambientcg.com"], "pathAllow": ["GET /api/**", "GET /get"], "downloadHosts": ["acg-download.struffelproductions.com"] },
+  "docs": {
+    "api": "https://docs.ambientcg.com/api/",
+    "apiV3": "https://docs.ambientcg.com/api/v3/",
+    "license": "https://docs.ambientcg.com/license/"
+  },
+  "capabilities": [
+    {
+      "id": "ambientcg.assets",
+      "kind": "asset-library",
+      "provides": ["texture", "pbr", "hdri", "3d-model"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "http",
+      "docs": "https://docs.ambientcg.com/api/v3/",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "CC0", "source": "https://docs.ambientcg.com/license/" } },
+        "source": "https://docs.ambientcg.com/license/",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://docs.ambientcg.com/license/", "checked": "2026-10-13" },
+      "notes": "About 2.9k CC0 materials, HDRIs and models as ZIPs (1K to 8K). REST, no key: https://ambientcg.com/api/v3/assets, /api/v3/categories, /api/v3/collections, /api/v3/rss (v2: /api/v2/full_json). Tileable terrain and prop textures. No CORS header and run by one person, so vendor the files.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": ["https://docs.ambientcg.com/api/", "https://docs.ambientcg.com/api/v3/", "https://docs.ambientcg.com/license/", "https://ambientcg.com/get?file=Bricks001_1K-JPG.zip"],
+  "notes": "The API docs call it potentially not as reliable as a company's API. The API returns download links on ambientcg.com (/get?file=...), which this card allows; they redirect (302, checked 2026-10-13) to acg-download.struffelproductions.com, the download host on this card, which PixelRiver follows with no key."
+}

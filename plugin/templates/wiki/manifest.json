@@ -1,0 +1,32 @@
+{
+  "standard": [
+    "game.md",
+    "design/concept.md",
+    "design/core-loop.md",
+    "design/scope.md",
+    "design/controls.md",
+    "design/progression.md",
+    "art/direction.md",
+    "audio/direction.md",
+    "ui/flow.md",
+    "tech/stack.md",
+    "tech/verification.md",
+    "tech/services.md",
+    "polish/juice.md",
+    "plan.md",
+    "decisions/index.md",
+    "learnings.md"
+  ],
+  "templates": {
+    "Character": "world/characters/_template.md",
+    "Enemy": "world/enemies/_template.md",
+    "Level": "world/levels/_template.md",
+    "Environment": "world/environments/_template.md",
+    "Item": "world/items/_template.md",
+    "Mechanic": "design/mechanics/_template.md",
+    "Story": "narrative/_template.md",
+    "Asset": "assets/_template.md",
+    "Decision": "decisions/_template.md",
+    "Setting": "world/_template.md"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "tiled",
+  "name": "Tiled",
+  "homepage": "https://www.mapeditor.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "export": "https://doc.mapeditor.org/en/stable/manual/export/",
+    "scripting": "https://doc.mapeditor.org/en/stable/manual/scripting/"
+  },
+  "capabilities": [
+    {
+      "id": "tiled.cli",
+      "kind": "local-app",
+      "provides": ["level-map", "tilemap", "tileset", "world-layout"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "cli",
+      "docs": "https://doc.mapeditor.org/en/stable/manual/export/",
+      "runtime": "build",
+      "notes": "Export: tiled --export-map json <in.tmx> <out.json> (or --export-tileset); modifiers --embed-tilesets, --detach-templates, --resolve-types-and-properties, --minimize; --export-formats lists them. Scripts: tiled --evaluate <script.js> <args>. Rasterize: tmxrasterizer <map.tmx> <out.png>. Linux needs X (use xvfb-run). Agents can also write TMJ JSON directly. Start the detected program with pixelriver run --app tiled -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "note": "GPL, free", "source": "https://www.mapeditor.org", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["tiled"],
+    "paths": { "win32": ["%ProgramFiles%\\Tiled\\tiled.exe"], "darwin": ["/Applications/Tiled.app/Contents/MacOS/Tiled"] },
+    "versionArgs": ["--version"],
+    "versionRegex": "^Tiled (\\d+\\.\\d+(?:\\.\\d+)?)"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/mapeditor/tiled/blob/master/dist/win/installer.wxs",
+    "https://github.com/mapeditor/tiled/blob/master/src/tiledapp/main.cpp",
+    "https://doc.mapeditor.org/en/stable/manual/export/",
+    "https://doc.mapeditor.org/en/stable/manual/scripting/",
+    "https://www.mapeditor.org/"
+  ],
+  "notes": "GPL (libtiled and tmxrasterizer BSD), free. Windows MSI: Program Files\\Tiled (HKLM\\Software\\mapeditor.org\\Tiled InstallDir; no App Paths). winget Tiled.Tiled; Linux: Flathub org.mapeditor.Tiled, snap, AppImage. tiled --version prints \"Tiled 1.12.2\"."
+}

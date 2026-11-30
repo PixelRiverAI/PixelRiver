@@ -1,0 +1,462 @@
+// `pixelriver status [--line | --tasklist | --json]`
+import { historicalEvidence, historicalLines, status } from '../wiki.mts';
+import { budgetLines, fmtClock } from '../budget.mts';
+import { count, fail } from '../output.mts';
+import { findProjectRoot, readProject } from '../project.mts';
+import { unconfirmedLine } from '../machine-record.mts';
+import { HOOKS_STALE_MIN, hooksLine } from '../hooks/index.mts';
+import { activityText, durationText, readActivity } from '../activity.mts';
+import { FINISHING_ID, clip, computeProgress, dimLabel, forcedText, orchestrationText, unverifiedText } from '../progress.mts';
+import { devServerLine, devServerStatus, resumeSummary } from '../resume.mts';
+import { lookText } from '../scene-record.mts';
+import { installedKit, kitAddCommand } from '../kit.mts';
+import { scenesLine, scenesSummary } from '../scene-pass.mts';
+import { leaseStatusLine } from '../build-lease.mts';
+import { tiesLine, waitingTies } from '../services/bakeoff-closeups.mts';
+import { ownerTurns, turnsLine } from '../turns.mts';
+import { unfiledSummary } from '../wiki-unfiled.mts';
+import { FROM_WORDS, readGameStyle } from '../game-style.mts';
+import type { GameStyleRead } from '../game-style.mts';
+import { existsSync } from 'node:fs';
+import { homePaths, pixelriverHome } from '../services/home.mts';
+import { OWED_COMMAND, owedDue, owedText, readOwed } from '../owed.mts';
+import type { Owed } from '../owed.mts';
+import { namedSoundsGap, namedSoundsGapLine } from '../audio-coverage.mts';
+import type { CommandContext } from './index.mts';
+import type { computeLanes } from '../progress.mts';
+
+/** The words of a thrown value. */
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** The scoped passes (open scenes, owed look passes, scene-pass.mts), or null; never throws. */
+function scenesOf(root: string) {
+  try {
+    return scenesSummary(root);
+  } catch {
+    return null;
+  }
+}
+
+/** The scoped passes' line after the Look: line, at most one line. */
+function withScenes(lines: string[], summary: ReturnType<typeof scenesOf>): string[] {
+  const line = scenesLine(summary);
+  if (!line) return lines;
+  const at = lines.findLastIndex((l: string) => /^(?:Look|Game Targets|critic):/.test(l));
+  return at < 0 ? [line, ...lines] : [...lines.slice(0, at + 1), line, ...lines.slice(at + 1)];
+}
+
+/** The tasklist as text: "[x] M1: …", "[>] M2: …", "[ ] Finishing". */
+function tasklistText(items: ReadonlyArray<{ status: string; content: string }>) {
+  if (!items.length) return 'no plan milestones yet: the task list starts once plan.md has "### M<n>: …" milestones with tasks';
+  const box: Record<string, string> = { completed: '[x]', in_progress: '[>]', pending: '[ ]' };
+  return items.map((t) => `${box[t.status] ?? '[ ]'} ${t.content}`).join('\n');
+}
+
+/** Milestones the milestones line names one by one; past it, runs are merged ("M1-M40 closed (212 of 212)"). */
+export const MILESTONES_SHOWN = 12;
+
+type MilestoneRow = { id: string; done: number; total: number; closed: boolean };
+
+/**
+ * "M1 5 of 5, closed · M2 2 of 2, not closed · M3 4 of 7 · Finishing 0 of 7". Past MILESTONES_SHOWN milestones, as the
+ * task list does (progress.mts), runs of closed ones merge from the top ("M1-M40 closed (212 of 212)"), then runs of
+ * untouched later ones from the bottom ("M60-M99 0 of 214"), then the middle folds into one entry ("M45-M80: 36
+ * milestones, 90 of 180"), so a long plan never makes the line grow with its history.
+ */
+export function milestonesText(p: { milestones: readonly MilestoneRow[]; finishing: { done: number; total: number } | null }) {
+  type Run = { from: string; to: string; n: number | null; count: number; done: number; total: number; kind: 'closed' | 'untouched' | null; text: string };
+  const num = (id: string) => (/^M(\d+)$/.exec(id) ? Number(id.slice(1)) : null);
+  const runs: Run[] = p.milestones.map((m) => ({
+    from: m.id,
+    to: m.id,
+    n: num(m.id),
+    count: 1,
+    done: m.done,
+    total: m.total,
+    kind: m.done === m.total && m.closed ? 'closed' : m.done === 0 && m.total > 0 ? 'untouched' : null,
+    text: `${m.id} ${m.done} of ${m.total}${m.done === m.total ? (m.closed ? ', closed' : ', not closed') : ''}`,
+  }));
+  const merge = (kind: 'closed' | 'untouched', fromTop: boolean) => {
+    while (runs.length > MILESTONES_SHOWN) {
+      let at = -1;
+      for (let k = 0; k < runs.length - 1; k++) {
+        const i = fromTop ? k : runs.length - 2 - k;
+        const [a, b] = [runs[i], runs[i + 1]];
+        if (a.kind === kind && b.kind === kind && a.n !== null && b.n !== null) {
+          at = i;
+          break;
+        }
+      }
+      if (at < 0) return;
+      const [a, b] = [runs[at], runs[at + 1]];
+      const done = a.done + b.done;
+      const total = a.total + b.total;
+      runs.splice(at, 2, { ...a, to: b.to, count: a.count + b.count, done, total, text: kind === 'closed' ? `${a.from}-${b.to} closed (${done} of ${total})` : `${a.from}-${b.to} ${done} of ${total}` });
+    }
+  };
+  merge('closed', true);
+  merge('untouched', false);
+  // still too long (many milestones partly done, or done and not closed): the first ones (the closed run and the
+  // milestones in work) and the last ones stay, and the middle folds into one entry with its milestone count and ticks
+  if (runs.length > MILESTONES_SHOWN) {
+    const head = Math.floor((MILESTONES_SHOWN - 1) / 2);
+    const tail = MILESTONES_SHOWN - 1 - head;
+    const mid = runs.slice(head, runs.length - tail);
+    const milestones = mid.reduce((n, r) => n + r.count, 0);
+    const done = mid.reduce((n, r) => n + r.done, 0);
+    const total = mid.reduce((n, r) => n + r.total, 0);
+    const first = mid[0];
+    const last = mid[mid.length - 1];
+    runs.splice(head, mid.length, { from: first.from, to: last.to, n: null, count: milestones, done, total, kind: null, text: `${first.from}-${last.to}: ${milestones} milestones, ${done} of ${total}` });
+  }
+  const ms = runs.map((r) => r.text);
+  if (p.finishing) ms.push(`Finishing ${p.finishing.done} of ${p.finishing.total}`);
+  return ms.join(' · ');
+}
+
+/** The mode in words: "new game", "existing game". */
+const modeText = (mode: unknown) => (mode === 'new' ? 'new game' : mode === 'existing' ? 'existing game' : mode ? String(mode) : 'no mode set');
+
+/**
+ * The first line: "Moonlit Orchard · new game · building · M2 The night feels alive · 2 of 4 tasks · plan 5 of 17".
+ */
+export function headLine(s: ReturnType<typeof status>, p: ReturnType<typeof computeProgress> | null) {
+  const parts = [s.title ?? '(untitled)', modeText(s.mode), s.stage ?? 'no stage set'];
+  const c = p?.current;
+  if (c) parts.push(c.id === FINISHING_ID ? 'Finishing' : `${c.id}${c.title ? ` ${clip(c.title, 60)}` : ''}`, `${c.done} of ${c.total} tasks`);
+  else if (p && !p.milestones.length) parts.push('no plan milestones yet');
+  else if (p && p.stage !== 'done' && p.plan.done === p.plan.total) parts.push('every plan task closed');
+  const plan = p?.plan ?? s.plan;
+  if (plan?.total) parts.push(`plan ${plan.done} of ${plan.total}`);
+  return parts.join(' · ');
+}
+
+/**
+ * "style: Moody Dithered Pixel (moody-pixel) · picked in the Style Browser", "style: none recorded (…)" or the record
+ * that does not read, with the command that writes it.
+ */
+export function styleText(read: GameStyleRead) {
+  if (read.state === 'ok') return `style: ${read.style.name} (${read.style.id}) · ${FROM_WORDS[read.style.from]} · pixelriver styles show prints it`;
+  if (read.state === 'invalid') return `style: pixelriver/project.json style does not read (${read.why}): pixelriver styles use <id> writes it again`;
+  return 'style: none recorded (pixelriver styles use <id> records the one the look is made in)';
+}
+
+/** The game's style as project.json records it, or null when project.json does not read. */
+function styleOf(root: string): GameStyleRead | null {
+  try {
+    return readGameStyle(readProject(root));
+  } catch {
+    return null;
+  }
+}
+
+/** "clock: 1:42 of 4:00 used · floor at 2:48", or null with no time budget. */
+function clockLine(b: { elapsed?: number | null; total: number; done?: boolean; floorAt?: unknown } | null | undefined) {
+  if (!b) return null;
+  const used = b.elapsed === null || b.elapsed === undefined ? `${fmtClock(b.total)} budget, not started` : `${fmtClock(b.elapsed)} of ${fmtClock(b.total)} used${b.done ? '' : b.elapsed >= b.total ? ' (past the budget)' : ''}`;
+  return `clock: ${used}${typeof b.floorAt === 'number' && Number.isFinite(b.floorAt) ? ` · floor at ${fmtClock(b.floorAt)}` : ''}`;
+}
+
+/** "hooks active (last 2 min ago)", or the trust hint and the manual fallback. */
+export function hooksText(h: Parameters<typeof hooksLine>[0]) {
+  const line = hooksLine(h);
+  return h && h.ageMin < HOOKS_STALE_MIN ? line : `${line}; without hooks, run pixelriver wiki owners --changed after edits and give subagents pixelriver wiki brief <area>`;
+}
+
+/**
+ * The lanes, one line each under a heading: tests, the look and the owner's verdicts apart, never one combined "done".
+ *   lanes:
+ *     Works: open · no full scenario run recorded yet (pixelriver scenario run)
+ */
+function lanesLines(l: NonNullable<ReturnType<typeof computeLanes>>) {
+  const word = (x: { met: boolean | null }) => (x.met === true ? 'met' : x.met === null ? 'stand-in' : 'open');
+  const rows: Array<[string, { met: boolean | null; text: string }]> = [['Works', l.works], ['Looks', l.looks], ['Owner', l.owner]];
+  return ['lanes:', ...rows.map(([k, x]) => `  ${k}: ${word(x)} · ${x.text}`)];
+}
+
+/** The milestones every task of which is closed and nothing closed (the current one aside). */
+const unclosedOf = (p: ReturnType<typeof computeProgress>) => (p.stage === 'done' ? [] : p.milestones.filter((m: MilestoneRow) => m.done === m.total && !m.closed && (!p.current || m.id !== p.current.id)));
+
+/** "Game Targets: weighted 7.4/10 over 38 accepted; aim importance ≥ 2 at 8.0+: 5 below; 3 unscored; 1 open finding". */
+export function targetsText(t: NonNullable<ReturnType<typeof computeProgress>['targets']>) {
+  if (t.invalid) return 'Game Targets: pixelriver/targets/game-targets.json does not read (pixelriver targets list says why)';
+  const a = t.aim;
+  const aim = a?.set ? `aim importance ≥ ${a.importance} at ${Number(a.min).toFixed(1)}+: ${a.met ? 'met' : `${a.below} below`}` : 'no aim set (pixelriver targets aim)';
+  // the weighted score is over the targets from the picture and spec: the builder's own choices are left out of it
+  const counted = t.counted ?? t.accepted;
+  const left = typeof t.accepted === 'number' && typeof counted === 'number' ? t.accepted - counted : 0;
+  const parts = [`weighted ${Number(t.weighted).toFixed(1)}/10 over ${counted} accepted${left > 0 ? ` (${left} builder's choice${left === 1 ? '' : 's'} left out)` : ''}`, aim];
+  if (t.unscored) parts.push(`${t.unscored} unscored`);
+  if (t.findings) parts.push(`${t.findings} open finding${t.findings === 1 ? '' : 's'}`);
+  // a hero target nobody judged keeps the check open (scene-hero.mts): say which, and what judges it
+  if (t.unjudged?.length) parts.push(`hero techniques unjudged on ${t.unjudged.slice(0, 3).join(', ')}${t.unjudged.length > 3 ? ', …' : ''} (the next target check or a scene round judges them)`);
+  if (t.diminishing && !t.decided) parts.push('diminishing returns: tell the user and ask (pixelriver targets decide)');
+  if (t.decided) parts.push(`decision: ${t.decided}`);
+  return `Game Targets: ${parts.join('; ')}${t.complete ? '; complete' : '; pixelriver targets check'}`;
+}
+
+/**
+ * "Kit: src/playtest (from PixelRiver <version>) lacks three-hold.js, …: pixelriver kit add updates it": the game's playtest kit is
+ * older than this PixelRiver's (kit.mts installedKit), so the helpers the checks cite are missing. A copy outside src/playtest
+ * gets its --dir (a bare kit add would write a second copy). Null when it is current or there is no kit.
+ */
+export function kitLine(root: string) {
+  let kit = null;
+  try {
+    kit = installedKit(root);
+  } catch {
+    kit = null;
+  }
+  if (!kit?.missing.length) return null;
+  return `Kit: ${kit.dir}${kit.cliVersion ? ` (from PixelRiver ${kit.cliVersion})` : ''} lacks ${kit.missing.join(', ')}: ${kitAddCommand(kit.dir)} updates it`;
+}
+
+/** The diagnostic lines of the full status that come from the progress: what stands below the orientation. */
+function progressLines(p: ReturnType<typeof computeProgress>) {
+  const lines: string[] = [];
+  // a yes a cloned or copied project.json names that the user has not given on this machine (machine-record.mts)
+  const notHere = p.stage !== 'done' ? unconfirmedLine(p.notConfirmed) : null;
+  if (notHere) lines.push(notHere);
+  if (p.milestones.length || p.finishing) lines.push(`milestones: ${milestonesText(p)}`);
+  if (p.mismatch) lines.push(`mismatch: ${p.mismatch}`);
+  if (p.unverified?.length) lines.push(unverifiedText(p.unverified));
+  if (p.polish.total || p.gameplay.total) lines.push(`polish: ${p.polish.done}/${p.polish.total}; gameplay checklist: ${p.gameplay.done}/${p.gameplay.total}`);
+  if (p.critic) {
+    const k = p.critic;
+    const low = k.lowest.map((d: { dim: string; score: number }) => `${dimLabel(d.dim)} ${d.score}`).join(', ');
+    lines.push(`critic: round ${k.round}${k.mean !== null ? `, mean ${k.mean}` : ''}, ${k.atBar} of ${k.total} at ${k.bar}+${low ? ` (lowest: ${low})` : ''}; every score: pixelriver critic scores`);
+  }
+  if (p.targets) lines.push(targetsText(p.targets));
+  if (p.look) lines.push(lookText(p.look));
+  if (p.budget?.forced) lines.push(forcedText(p.budget.forced, p.budget, p.criticLast));
+  if (p.review.open.length) lines.push(`review: ${count(p.review.open.length, 'open finding')}: ${p.review.open.join(', ')} (fix each, then pixelriver review log --round <n> --fixed <id> --scenario <name>; pixelriver review status lists them)`);
+  if (p.orchestration.length) lines.push(`orchestration: ${p.orchestration.map(orchestrationText).join('; ')}`);
+  for (const a of p.background) lines.push(`background: ${a.text}`);
+  // the tracks readiness line (tracks.mts); the one-track --staged offer stays on the hook's line, never in status
+  if (p.tracks?.line && !p.tracks.solo) lines.push(p.tracks.line);
+  return lines;
+}
+
+/** `text` cut at each "; " outside brackets and double quotes: the facts of a line that joins them with semicolons. */
+function facts(text: unknown) {
+  const out: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  const s = String(text ?? '');
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"') quoted = !quoted;
+    else if (quoted) continue;
+    else if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && ch === ';' && s[i + 1] === ' ') {
+      out.push(s.slice(start, i));
+      start = i + 2;
+    }
+  }
+  out.push(s.slice(start));
+  return out.map((f) => f.trim()).filter(Boolean);
+}
+
+/**
+ * "wiki health: 0 drift · 2 learnings (+1 this milestone) · 0 inbox", then what is unfiled and, for each count that is
+ * not zero, the command that lists it.
+ */
+export function wikiHealthLine(w: NonNullable<ReturnType<typeof computeProgress>['wiki']>) {
+  const kinds = [w.tuning?.length ? `${w.tuning.length} tuning` : '', w.missingPaths?.length ? count(w.missingPaths.length, 'code path') : ''].filter(Boolean);
+  const parts = [`${w.drift ?? 0} drift${w.drift && kinds.length ? ` (${kinds.join(', ')})` : ''}`];
+  if (typeof w.preCodePages === 'number' && Number.isInteger(w.preCodePages)) parts.push(`${count(w.preCodePages, 'page')} written before code`);
+  parts.push(`${count(w.learnings ?? 0, 'learning')}${Number.isInteger(w.learningsNew) ? ` (+${w.learningsNew} this milestone)` : ''}`);
+  parts.push(`${w.inbox ?? 0} inbox`);
+  if (w.unfiled?.count) parts.push(unfiledSummary(w.unfiled).replace(/^\d+/, (n) => `${n} unfiled`));
+  if (w.drift) parts.push('pixelriver wiki lint names each drift');
+  if (w.inbox) parts.push('pixelriver wiki inbox takes the waiting lines');
+  if (w.unfiled?.count) parts.push('pixelriver wiki unfiled names each');
+  return `wiki health: ${parts.join(' · ')}`;
+}
+
+/**
+ * "host: claude-cli · effort medium (…) · workflows need the user's opt-in · consent none recorded · …": the host,
+ * its effort line and the recorded consent on one line, a fact per ` · `. Null with neither.
+ */
+export function hostLine(p: Pick<ReturnType<typeof computeProgress>, 'host' | 'consent'>) {
+  const parts: string[] = [];
+  if (p.host) parts.push(p.host.host ?? 'unknown', ...facts(p.host.line).map((f) => f.replace(/^workflows: /, 'workflows ')));
+  if (p.consent?.line) parts.push(...facts(p.consent.line).map((f) => f.replace(/^consent: /, 'consent ')));
+  return parts.length ? `host: ${parts.join(' · ')}` : null;
+}
+
+/** "hooks: active (last 2 min ago)", or "hooks: none has run here", the trust hint and the manual fallback. */
+export function hooksStatusLine(h: Parameters<typeof hooksLine>[0]) {
+  const [state, ...hint] = hooksText(h).split(': ');
+  const said = state.replace(/^hooks active/, 'active').replace(/^no PixelRiver hook has run here/, 'none has run here');
+  return `hooks: ${[said, ...facts(hint.join(': '))].join(' · ')}`;
+}
+
+/** The host with the recorded consent, and whether the hooks run here: the last of the diagnostics from the progress. */
+function hostLines(p: ReturnType<typeof computeProgress>): string[] {
+  return [hostLine(p), hooksStatusLine(p.hooks)].filter((l): l is string => Boolean(l));
+}
+
+/**
+ * `pixelriver status --json`: the K4 progress object at the top level, plus the status keys of 0.2.x it does not have (root,
+ * mode, pages, byType, drafts, draftPages, openQuestions, todos, recentLog). `budget` keeps its old shape (budgetReport:
+ * set, caps, clock, floor, …, which budget tests and older readers use) with the K4 budget fields (elapsed, total, left,
+ * floorAt, done, forced) merged in when a budget is set. `plan` is K4's (n/a and left-open tasks count as closed).
+ * @param p null when progress could not be computed: the old data alone
+ */
+export function statusJson(s: ReturnType<typeof status>, p: ReturnType<typeof computeProgress> | null) {
+  if (!p) return { ...s, progress: null };
+  return { ...s, ...p, budget: p.budget ? { ...s.budget, ...p.budget } : s.budget };
+}
+
+/**
+ * The live part of the full status: the dev server probed now, and the resume summary (saved state, current
+ * source, historical evidence). Never throws; `probe` is for tests.
+ */
+export async function liveLines(root: string, { probe }: { probe?: (port: number) => Promise<boolean> } = {}) {
+  let project = null;
+  try {
+    project = readProject(root);
+  } catch {
+    project = null;
+  }
+  const dev = await devServerStatus(root, probe ? { probe } : {}).catch(() => null);
+  let resume = null;
+  try {
+    resume = resumeSummary(root, project);
+  } catch {
+    resume = null;
+  }
+  return { devServer: dev, resume, lines: [devServerLine(dev), resume?.line].filter(Boolean) };
+}
+
+/** The rows that wait on the owner (turns.mts), or [] when they cannot be read. */
+async function turnsOf(root: string, env: Record<string, string | undefined>) {
+  try {
+    return await ownerTurns(root, { env });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether this game's Home page runs (home-link.mts homeAlive, asked of its address): `{ running, port, seenSec }`,
+ * `seenSec` how long ago a tab asked it anything (null: none has). The page modules load only when the PixelRiver home
+ * holds page tickets at all; a status read also tells a running Home that a command ran. Never throws.
+ */
+async function homePageOf(root: string, env: Record<string, string | undefined>, deps: StatusDeps | undefined): Promise<HomePage> {
+  const off: HomePage = { running: false, port: null, seenSec: null };
+  try {
+    const home = pixelriverHome(env);
+    if (!deps?.homeAlive && !existsSync(homePaths(home).pendingDir)) return off;
+    const { homeAlive, touchHome } = await import('../home-link.mts');
+    const alive = await (deps?.homeAlive ?? homeAlive)(home, root);
+    if (!alive?.running) return off;
+    touchHome(root, { home, env });
+    return { running: true, port: alive.port, seenSec: alive.seenSec ?? null };
+  } catch {
+    return off;
+  }
+}
+
+/**
+ * What the full gate owes after quick checks (owed.mts): "owed: 58 scenarios (~6 min) since 14:05 · 3 quick commits",
+ * and once its run is due, the command to start in the background.
+ */
+export function owedLine(o: Owed, now: Date): string {
+  return `${owedText(o, now)}${owedDue(o, now) ? `: start the owed run now, in the background: ${OWED_COMMAND}` : ''}`;
+}
+
+/** "home page: http://127.0.0.1:43117/ · a tab was seen 4 s ago", or null when Home does not run. */
+export function homePageLine(h: HomePage | null | undefined) {
+  if (!h?.running) return null;
+  return `home page: http://127.0.0.1:${h.port}/ · ${h.seenSec === null ? 'no tab has opened it yet' : `a tab was seen ${durationText(h.seenSec)} ago`}`;
+}
+
+/** Whether this game's Home page runs, its port and how long ago a tab asked it anything. */
+type HomePage = { running: boolean; port: number | null | undefined; seenSec: number | null };
+/** Test doubles: the dev-server probe and Home's liveness check. */
+type StatusDeps = { probe?: (port: number) => Promise<boolean>; homeAlive?: (home: string, root: string) => Promise<{ running?: boolean; port?: number | null; seenSec?: number | null } | null> };
+
+/** @param ctx */
+export async function run({ cwd, flags, deps, env = process.env }: CommandContext & { deps?: StatusDeps; env?: Record<string, string | undefined> }) {
+  const wantLine = flags.line === true;
+  const wantList = flags.tasklist === true;
+  if (wantLine && wantList) fail('give one of --line and --tasklist', 2);
+  if (wantLine || wantList) {
+    // the short forms read the plan, the budget and the records, no wiki health or host profile. --line (a status line
+    // calls it often) never reads tasklist, so it skips the evidence check; --tasklist runs it (it lists the captures
+    // under .pixelriver/: about 0.2 s on a game with 2,000 of them)
+    let p;
+    try {
+      p = computeProgress(findProjectRoot(cwd), { review: wantLine });
+    } catch (err) {
+      fail(errText(err).split('\n')[0], 1);
+    }
+    if (wantLine) return { data: { line: p.line }, text: p.line };
+    return { data: { items: p.tasklist }, text: tasklistText(p.tasklist) };
+  }
+  let s;
+  try {
+    s = status(cwd);
+  } catch (err) {
+    fail(errText(err), 1);
+  }
+  // a helper whose transcript ended with its hand-back but whose SubagentStop never came is closed first, so the
+  // background and tracks lines never call a finished helper over its box (as agent list and the Stop hook do)
+  try {
+    const { closeEndedRuns } = await import('../agent-auto.mts');
+    closeEndedRuns(s.root);
+  } catch {
+    // the ledger is best effort
+  }
+  let p = null;
+  let why = null;
+  try {
+    p = computeProgress(s.root, { wiki: true, host: true });
+  } catch (err) {
+    why = errText(err).split('\n')[0];
+  }
+  const historical = historicalEvidence(s.root);
+  const live = await liveLines(s.root, { probe: deps?.probe });
+  const activity = readActivity(s.root); // the main agent's state (.pixelriver/activity.json, written by the hooks)
+  const scenes = scenesOf(s.root);
+  const turns = await turnsOf(s.root, env);
+  const homePage = await homePageOf(s.root, env, deps);
+  const unclosed = p ? unclosedOf(p) : [];
+  const style = p?.style ?? styleOf(findProjectRoot(cwd));
+  // what the full gate owes after quick checks (owed.mts)
+  const owed = readOwed(s.root);
+  // the named sounds the game declares that no run has started yet (a cue no run reached)
+  const sounds = namedSoundsGap(s.root);
+  // orientation first: where the game stands, whose move it is and what the agent does now; then one blank line;
+  // then the diagnostics
+  const lines = [
+    headLine(s, p),
+    ...(p?.next ? [`next: ${clip(p.next, 100)}`] : []),
+    ...(turns.length ? [`${turnsLine(turns)} · pixelriver turn`] : []),
+    ...(activity ? [`activity: ${activityText(activity)}`] : []),
+    ...(owed ? [owedLine(owed, new Date())] : []),
+    ...[clockLine(p?.budget)].filter(Boolean),
+    ...(p?.lanes ? lanesLines(p.lanes) : []),
+    ...(unclosed.length ? [`do now: pixelriver milestone close ${unclosed[0].id} --playable "<what the player can do now>"`] : []),
+    '',
+    ...(style ? [styleText(style)] : []),
+    ...(p ? withScenes(progressLines(p), scenes) : [`progress unavailable: ${why}`]),
+    // the time budget (none set: no lines): elapsed against it, the phase now and the caps
+    ...budgetLines(s.budget),
+    ...[leaseStatusLine(s.root), tiesLine(waitingTies(s.root))].filter(Boolean),
+    `wiki: ${count(s.pages, 'page')} · ${count(s.drafts, 'draft')} · ${count(s.todos, 'unfilled marker')} · ${count(s.openQuestions, 'open question')}`,
+    ...(p?.wiki ? [wikiHealthLine(p.wiki)] : []),
+    ...(p ? hostLines(p) : []),
+    ...[homePageLine(homePage), kitLine(s.root), namedSoundsGapLine(sounds)].filter(Boolean),
+    // evidence whose covered files changed since it was made (ticks, the last critic round, the done audit)
+    ...historicalLines(historical),
+    ...live.lines,
+    'recent log:',
+    ...(s.recentLog.length ? s.recentLog.map((e) => `  ${e}`) : ['  (empty)']),
+  ];
+  return { data: { ...statusJson(s, p), style, ownerTurns: turns, homePage, activity, owed, namedSounds: sounds, historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
+}

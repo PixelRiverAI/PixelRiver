@@ -1,0 +1,27 @@
+{
+  "name": "pad-menu-hold",
+  "proves": "Template example (keep it; point \"dash\" at the game's main-action event): held pad input repeats navigation only. On Settings, d-pad down held for 36 frames (600 ms of game time) moves the highlight from Back three rows (the press, then repeats at 400 and 520 ms) to Sound effects; back on the title (Play highlighted), A held for 60 frames starts exactly one run and the A held across that screen change never dashes until it is released; the next A press dashes once. Runs on the emulated standard pad, not a real controller",
+  "seed": 1,
+  "steps": [
+    { "pad": { "press": ["down"] } },
+    { "pad": { "press": ["a"] } },
+    { "wait": 100 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "settings" }, { "path": "game.menu.selected", "op": "==", "value": "back" }] } },
+    { "pad": { "hold": ["down"], "frames": 36 } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "settings" }, { "path": "game.menu.selected", "op": "==", "value": "sfx" }] } },
+    { "pad": "release" },
+    { "pad": { "press": ["b"] } },
+    { "wait": 100 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.selected", "op": "==", "value": "play" }] } },
+    { "pad": { "hold": ["a"], "frames": 60 } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }], "counters": { "run_start": 1 }, "countersAtMost": { "run_start": 1, "dash": 0 } } },
+    { "pad": "release" },
+    { "pad": { "press": ["a"], "frames": 10 } },
+    { "pad": "disconnect" }
+  ],
+  "expect": {
+    "state": [{ "path": "game.scene", "op": "==", "value": "play" }],
+    "counters": { "run_start": 1, "dash": 1 },
+    "countersAtMost": { "run_start": 1, "dash": 1 }
+  }
+}

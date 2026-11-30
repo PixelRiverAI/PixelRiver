@@ -1,0 +1,66 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "stability",
+  "name": "Stability AI",
+  "homepage": "https://stability.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "label": "API key" }],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["api.stability.ai"],
+    "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
+    "check": { "method": "GET", "url": "https://api.stability.ai/v1/user/balance", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://docs.stability.ai/llms.txt",
+    "docsMcp": "https://docs.stability.ai/mcp",
+    "pricing": "https://platform.stability.ai/pricing"
+  },
+  "capabilities": [
+    {
+      "id": "stability.image-gen",
+      "kind": "image-gen",
+      "provides": ["prop", "texture", "concept-art"],
+      "traits": ["2d"],
+      "surface": "http",
+      "docs": "https://docs.stability.ai/llms.txt",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Stability's terms of service assign outputs to you", "source": "https://stability.ai/terms-of-service" } },
+        "source": "https://stability.ai/terms-of-service",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free-tier", "note": "credits at $0.01 each; Stable Image Core costs 3 credits; 25 free credits (read from a community README and third parties: the official pricing page renders only with JavaScript and could not be read)", "source": "https://platform.stability.ai/pricing" },
+      "notes": "Stable Image Ultra and Core, SD3.5. Cheap bulk props.",
+      "status": "active"
+    },
+    {
+      "id": "stability.image-edit",
+      "kind": "image-edit",
+      "provides": ["background-removal", "upscale", "outpaint", "search-replace", "recolor", "sketch"],
+      "traits": ["2d"],
+      "surface": "http",
+      "docs": "https://docs.stability.ai/llms.txt",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Stability's terms of service assign outputs to you", "source": "https://stability.ai/terms-of-service" } },
+        "source": "https://stability.ai/terms-of-service",
+        "checked": "2026-10-13"
+      },
+      "notes": "Remove background, outpaint, search and replace, upscale, sketch and recolor (feature list from a community MCP README): useful utilities for any art pipeline.",
+      "cost": { "tier": "free-tier", "note": "paid from the same credits as stability.image-gen (the official pricing page renders only with JavaScript and could not be read)", "source": "https://platform.stability.ai/pricing" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://stability.ai/terms-of-service",
+    "https://stability.ai/news/license-update",
+    "https://stability.ai/license",
+    "https://docs.stability.ai/llms.txt",
+    "https://github.com/tadasant/mcp-server-stability-ai",
+    "https://learn.microsoft.com/en-us/connectors/stabilityaiip/"
+  ],
+  "notes": "Bearer key; the env var name is not documented (STABILITY_API_KEY is only a convention). The key check (GET /v1/user/balance) is taken from a third-party connector and a probe that answered 401 without a key. The Stable Audio API exists, but its paths and whether the community license covers API output are not verified, so audio is left out of this card. Self-hosted Stability weights use the community license: free under $1M annual revenue, and SF3D requires a visible Powered by Stability AI notice."
+}

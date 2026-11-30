@@ -1,0 +1,50 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "gimp",
+  "name": "GIMP 3",
+  "homepage": "https://www.gimp.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "man": "https://www.gimp.org/man/gimp.html",
+    "scriptFu": "https://developer.gimp.org/resource/script-fu/scriptfu-tools/",
+    "pythonPlugin": "https://developer.gimp.org/resource/writing-a-plug-in/tutorial-python/"
+  },
+  "capabilities": [
+    {
+      "id": "gimp.cli",
+      "kind": "local-app",
+      "provides": ["texture", "sprite", "icon", "image-convert", "ui-art"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "cli",
+      "docs": "https://www.gimp.org/man/gimp.html",
+      "runtime": "build",
+      "notes": "Python batch: gimp-console-3.2 -i -n -d --batch-interpreter=python-fu-eval -b \"exec(open(r'<job.py>').read())\" --quit. Script-Fu: --batch-interpreter=plug-in-script-fu-eval -b \"(...)\". --batch-interpreter is mandatory (GIMP exits 64 when several interpreters exist, 69 for an invalid one). Always use gimp-console-*: the GUI exe writes to CONOUT$ and bypasses pipes. Start the detected program with pixelriver run --app gimp -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "note": "GPL-3.0, free", "source": "https://www.gimp.org", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["gimp-console", "gimp"],
+    "paths": {
+      "win32": [
+        "%ProgramFiles%\\GIMP 3\\bin\\gimp-console-3.*.exe",
+        "%LOCALAPPDATA%\\Programs\\GIMP 3\\bin\\gimp-console-3.*.exe"
+      ],
+      "darwin": ["/Applications/GIMP.app/Contents/MacOS/gimp-console-3.*", "/Applications/GIMP.app/Contents/MacOS/gimp-3.*"]
+    },
+    "versionArgs": ["--version"],
+    "versionRegex": "GNU Image Manipulation Program\\D*(\\d+)\\.(\\d+)\\.(\\d+)"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://gitlab.gnome.org/GNOME/gimp/-/blob/master/build/windows/installer/gimp-setup.iss",
+    "https://gitlab.gnome.org/GNOME/gimp/-/blob/GIMP_3_2_6/app/meson.build",
+    "https://gitlab.gnome.org/GNOME/gimp/-/blob/GIMP_3_2_6/build/macos/Info.plist",
+    "https://www.gimp.org/man/gimp.html",
+    "https://developer.gimp.org/resource/script-fu/scriptfu-tools/",
+    "https://gitlab.gnome.org/GNOME/gimp/-/blob/GIMP_3_2_6/app/core/gimp-batch.c",
+    "https://developer.gimp.org/resource/writing-a-plug-in/tutorial-python/"
+  ],
+  "notes": "GPL-3.0, free. Windows: Program Files\\GIMP 3\\bin, no App Paths key and not on PATH; 3.2 ships gimp-console-3.2.exe (3.0: gimp-console-3.0.exe). Not on Steam. Linux: gimp and gimp-console on PATH, Flathub org.gimp.GIMP, AppImage."
+}

@@ -1,0 +1,43 @@
+# The plugin as a user gets it from this repository starts on Linux, macOS and Windows, on Node 24 (the oldest Node it
+# supports) and Node 26: every manifest parses and carries one version, `pixelriver --version` says that version,
+# `pixelriver capabilities` runs, and the launcher is executable where the system runs it directly. Runs on every push
+# to main (each release pushes main and its tags together, so a tag trigger would run it twice). No secret.
+name: Install smoke test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: smoke (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: The launcher is executable
+        if: runner.os != 'Windows'
+        run: test -x plugin/bin/pixelriver
+
+      - name: Manifests, version, capabilities, launcher
+        run: node .github/scripts/smoke.mts

@@ -1,0 +1,30 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "zzfx",
+  "name": "ZzFX",
+  "homepage": "https://github.com/KilledByAPixel/ZzFX",
+  "auth": { "kind": "none" },
+  "docs": { "repo": "https://github.com/KilledByAPixel/ZzFX" },
+  "capabilities": [
+    {
+      "id": "zzfx.sfx",
+      "kind": "sfx-gen",
+      "provides": ["sfx"],
+      "traits": ["any", "retro-audio"],
+      "surface": "library",
+      "docs": "https://github.com/KilledByAPixel/ZzFX",
+      "runtime": "browser",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "MIT library", "source": "https://github.com/KilledByAPixel/ZzFX" } },
+        "source": "https://github.com/KilledByAPixel/ZzFX",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://github.com/KilledByAPixel/ZzFX", "checked": "2026-10-13" },
+      "notes": "Tiny procedural SFX (under 1 KB), npm zzfx. Runs in the game at runtime with no key, no files and no license risk: the zero-key default for SFX.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": ["https://github.com/KilledByAPixel/ZzFX"]
+}

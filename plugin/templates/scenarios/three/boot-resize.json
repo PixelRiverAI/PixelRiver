@@ -1,0 +1,21 @@
+{
+  "name": "boot-resize",
+  "proves": "Template example (keep it green; extend it when the game loads models at startup): a resize right after a boot at another size reaches the world: the page boots at phone-portrait, the window becomes desktop with no frame in between, and the renderer's canvas fills the new window (game.view: canvasWidth == width, canvasHeight == height). A game that loads models asynchronously registers its resize listener before loading, keeps the kit ready while models stream in and adds its boot state here (pixelriver-build references/web-setup.md, Async boot)",
+  "seed": 1,
+  "steps": [
+    { "viewport": "phone-portrait" },
+    "reload",
+    { "viewport": { "size": "desktop", "settleMs": 0, "frames": 0 } },
+    { "wait": 300 },
+    { "tick": 2 },
+    { "screenshot": "after-resize" }
+  ],
+  "expect": {
+    "state": [
+      { "path": "game.scene", "op": "==", "value": "title" },
+      { "path": "game.view.width", "op": "==", "value": 1280 },
+      { "path": "game.view.canvasWidth", "op": "==", "path2": "game.view.width" },
+      { "path": "game.view.canvasHeight", "op": "==", "path2": "game.view.height" }
+    ]
+  }
+}

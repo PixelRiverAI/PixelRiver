@@ -1,0 +1,44 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "inkscape",
+  "name": "Inkscape",
+  "homepage": "https://inkscape.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "man": "https://gitlab.com/inkscape/inkscape/-/blob/INKSCAPE_1_4_4/man/inkscape.pod.in",
+    "extensions": "https://inkscape.gitlab.io/extensions/documentation/"
+  },
+  "capabilities": [
+    {
+      "id": "inkscape.cli",
+      "kind": "local-app",
+      "provides": ["vector", "ui-art", "icon", "sprite"],
+      "traits": ["2d", "vector", "ui-heavy"],
+      "surface": "cli",
+      "docs": "https://gitlab.com/inkscape/inkscape/-/blob/INKSCAPE_1_4_4/man/inkscape.pod.in",
+      "runtime": "build",
+      "notes": "SVG to PNG: inkscape --export-type=png --export-filename=<out.png> -w 512 -h 512 <in.svg> (also --export-dpi, --export-area-drawing, --export-id=a;b --export-id-only, --export-plain-svg, --export-overwrite). Actions: inkscape --actions=\"export-id:X;export-id-only;export-filename:x.png;export-do\" <in.svg>; --shell for many commands. -h means export height, not help; the 0.92 flags (-e, -z) are gone. On Windows inkscape.com is the console twin. Start the detected program with pixelriver run --app inkscape -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "note": "GPL-2.0+, free", "source": "https://inkscape.org", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["inkscape"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\Inkscape\\bin\\inkscape.com"],
+      "darwin": ["/Applications/Inkscape.app/Contents/MacOS/inkscape"]
+    },
+    "registry": { "appPaths": ["inkscape.exe"] },
+    "versionArgs": ["--version"],
+    "versionRegex": "^Inkscape (\\d+)\\.(\\d+)(?:\\.(\\d+))?"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://gitlab.com/inkscape/inkscape/-/blob/INKSCAPE_1_4_4/man/inkscape.pod.in",
+    "https://gitlab.com/inkscape/inkscape/-/blob/INKSCAPE_1_4_4/src/CMakeLists.txt",
+    "https://gitlab.com/inkscape/inkscape/-/blob/INKSCAPE_1_4_4/packaging/wix/app_registration.xml",
+    "https://inkscape.gitlab.io/extensions/documentation/"
+  ],
+  "notes": "GPL-2.0+. The MSI writes an App Paths key for inkscape.exe. Linux: Flathub org.inkscape.Inkscape, snap, AppImage."
+}

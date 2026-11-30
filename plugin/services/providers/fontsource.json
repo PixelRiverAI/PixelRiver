@@ -1,0 +1,33 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "fontsource",
+  "name": "Fontsource",
+  "homepage": "https://fontsource.org",
+  "auth": { "kind": "none", "apiHosts": ["api.fontsource.org"], "pathAllow": ["GET /**"] },
+  "docs": {
+    "api": "https://fontsource.org/docs/api/introduction",
+    "repo": "https://github.com/fontsource/fontsource"
+  },
+  "capabilities": [
+    {
+      "id": "fontsource.fonts",
+      "kind": "font-icon",
+      "provides": ["font"],
+      "traits": ["any", "ui-heavy"],
+      "surface": "library",
+      "docs": "https://fontsource.org/docs/api/introduction",
+      "runtime": "browser",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "The project is MIT; each font has its own license, mostly OFL 1.1 or Apache-2.0: read it and ship its license file (OFL.txt)", "source": "https://github.com/fontsource/fontsource" } },
+        "source": "https://github.com/fontsource/fontsource",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://fontsource.org/docs/api/introduction", "checked": "2026-10-13" },
+      "notes": "npm @fontsource/<id>, bundled by Vite: no third-party request at runtime. Catalog API, no key: GET https://api.fontsource.org/v1/fonts (2,500 requests per 10 s). The default for TS + Vite games.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": ["https://fontsource.org/docs/api/introduction", "https://github.com/fontsource/fontsource"]
+}

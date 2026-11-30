@@ -1,0 +1,44 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "playwright-mcp",
+  "name": "Playwright MCP",
+  "homepage": "https://github.com/microsoft/playwright-mcp",
+  "auth": { "kind": "none" },
+  "docs": {
+    "readme": "https://github.com/microsoft/playwright-mcp",
+    "cli": "https://github.com/microsoft/playwright-cli",
+    "clock": "https://playwright.dev/docs/clock",
+    "snapshots": "https://playwright.dev/docs/test-snapshots"
+  },
+  "capabilities": [
+    {
+      "id": "playwright-mcp.browser",
+      "kind": "testing",
+      "provides": ["browser-control", "screenshots", "playtest", "console"],
+      "traits": ["any"],
+      "surface": "mcp-stdio",
+      "docs": "https://github.com/microsoft/playwright-mcp",
+      "runtime": "build",
+      "notes": "npx @playwright/mcp@latest (Apache-2.0): accessibility-snapshot automation, screenshots, --caps=vision coordinate mode, browser_evaluate, console and network. A canvas is invisible to accessibility snapshots: use screenshots plus browser_evaluate on a game test hook (e.g. window.render_game_to_text(), window.advanceTime(ms)). Headed by default: pass --headless in evals. The Playwright CLI with skills (npm @playwright/cli) is often more token-efficient; Playwright Test page.clock controls timers and requestAnimationFrame.",
+      "cost": { "tier": "free", "note": "Apache-2.0, no key", "source": "https://github.com/microsoft/playwright-mcp", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "mcp": {
+    "command": "npx",
+    "args": ["@playwright/mcp@latest"],
+    "transport": "stdio",
+    "auth": "none",
+    "match": ["@playwright/mcp"],
+    "name": "playwright"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/microsoft/playwright-mcp",
+    "https://github.com/microsoft/playwright-cli",
+    "https://playwright.dev/docs/clock",
+    "https://playwright.dev/docs/test-snapshots"
+  ],
+  "notes": "Dev-time only, no key. Registry name io.github.microsoft/playwright-mcp."
+}

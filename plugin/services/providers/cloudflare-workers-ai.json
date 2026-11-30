@@ -1,0 +1,64 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "cloudflare-workers-ai",
+  "name": "Cloudflare Workers AI",
+  "commonAccount": true,
+  "homepage": "https://developers.cloudflare.com/workers-ai/",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "token", "env": "CLOUDFLARE_API_TOKEN", "label": "API token (Workers AI Read and Edit)" }],
+    "headers": { "Authorization": "Bearer {token}" },
+    "apiHosts": ["api.cloudflare.com"],
+    "pathAllow": ["/client/v4/accounts/*/ai/**", "GET /client/v4/user/tokens/verify"],
+    "check": { "method": "GET", "url": "https://api.cloudflare.com/client/v4/user/tokens/verify", "valid": [200], "invalid": [401, 403], "noKeyStatus": [400] }
+  },
+  "docs": {
+    "docsMcp": "https://docs.mcp.cloudflare.com/mcp",
+    "bindings": "https://developers.cloudflare.com/workers-ai/configuration/bindings/",
+    "pricing": "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+    "restApi": "https://developers.cloudflare.com/workers-ai/get-started/rest-api/",
+    "tokenVerify": "https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/"
+  },
+  "capabilities": [
+    {
+      "id": "cloudflare-workers-ai.text",
+      "kind": "text",
+      "provides": ["text", "dialogue", "npc-chat"],
+      "traits": ["any", "narrative"],
+      "surface": "http",
+      "docs": "https://developers.cloudflare.com/workers-ai/configuration/bindings/",
+      "runtime": "server",
+      "cost": { "tier": "free-tier", "note": "10,000 Neurons per day free, then $0.011 per 1,000 Neurons", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/", "checked": "2026-10-13" },
+      "notes": "Open models (Llama, gpt-oss and others). Inside a Worker, use the AI binding (env.AI.run(model, input)): no key in code, the zero-third-party-key default for NPC chat in demos and evals. From the build machine: POST https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run/<model> (the account id goes in the path; it is not a secret: wrangler whoami shows it). Each model has its own license.",
+      "status": "active"
+    },
+    {
+      "id": "cloudflare-workers-ai.decision",
+      "kind": "decision",
+      "provides": ["predicate", "classify", "choose", "score"],
+      "traits": ["any"],
+      "surface": "http",
+      "docs": "https://developers.cloudflare.com/workers-ai/models/clef/",
+      "runtime": "server",
+      "cost": { "tier": "free-tier", "note": "clef $0.240 per 1M input tokens (21,818 Neurons per 1M); Workers AI gives 10,000 Neurons a day at no charge", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/", "checked": "2026-10-15" },
+      "notes": "Clef decision models (@cf/cloudflare/clef, clef-flash, clef-omni) in the System One shape: POST https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run/@cf/cloudflare/clef with {model: clef or clef-flash, state, questions: 1 to 64 entries of type noul, choice or score}; answers come back keyed by question id. Images: up to 4 PNG, JPEG or WebP, base64 only (4 MiB each, 8 MiB in all; remote URLs are rejected). No bake-off judge template ships, because the URL needs your account id. Open weights (Apache-2.0) at https://huggingface.co/Cloudflare/clef.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://developers.cloudflare.com/workers-ai/configuration/bindings/",
+    "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+    "https://developers.cloudflare.com/workers-ai/models/clef/",
+    "https://developers.cloudflare.com/workers-ai/models/clef-flash/",
+    "https://developers.cloudflare.com/workers-ai/models/clef-omni/",
+    "https://developers.cloudflare.com/workers-ai/get-started/rest-api/",
+    "https://developers.cloudflare.com/workers/wrangler/system-environment-variables/",
+    "https://developers.cloudflare.com/api/resources/user/subresources/tokens/methods/verify/",
+    "https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/verify/index.md",
+    "https://developers.cloudflare.com/api/resources/ai/subresources/models/methods/list/",
+    "https://huggingface.co/Cloudflare/clef"
+  ],
+  "notes": "The key check verifies a user API token (GET /client/v4/user/tokens/verify, which answers 400 without a token). Account-owned tokens fail this check (they verify at /client/v4/accounts/<account id>/tokens/verify), so store a user API token here; to check an account-owned token, call GET /client/v4/accounts/<account id>/ai/models/search?search=clef, which needs Workers AI Read and which this card allows. Wrangler reads CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. Deploying Workers is a separate card (cloudflare). Through PixelRiver the card allows only the Workers AI endpoints (/client/v4/accounts/<account id>/ai/...) and the token check, whatever else the token could do."
+}

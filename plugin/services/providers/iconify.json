@@ -1,0 +1,33 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "iconify",
+  "name": "Iconify",
+  "homepage": "https://iconify.design",
+  "auth": { "kind": "none", "apiHosts": ["api.iconify.design"], "pathAllow": ["GET /**"] },
+  "docs": {
+    "queries": "https://iconify.design/docs/api/queries.html",
+    "collections": "https://api.iconify.design/collections?prefixes=game-icons,lucide,pixelarticons,mdi"
+  },
+  "capabilities": [
+    {
+      "id": "iconify.icons",
+      "kind": "font-icon",
+      "provides": ["icon", "ui"],
+      "traits": ["any", "ui-heavy", "2d"],
+      "surface": "http",
+      "docs": "https://iconify.design/docs/api/queries.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "Per icon set: GET /collections returns each set's license (for example game-icons CC-BY-3.0, lucide ISC, pixelarticons MIT); add the credits a set requires", "source": "https://api.iconify.design/collections?prefixes=game-icons,lucide,pixelarticons,mdi" } },
+        "source": "https://api.iconify.design/collections?prefixes=game-icons,lucide,pixelarticons,mdi",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free", "note": "free", "source": "https://iconify.design/docs/api/queries.html", "checked": "2026-10-13" },
+      "notes": "GET https://api.iconify.design/<prefix>/<icon>.svg, /search and /collections (with license data), /last-modified. Fetch at build time and bundle the SVGs; filter sets by license. npm @iconify/json has every set.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": ["https://iconify.design/docs/api/queries.html", "https://api.iconify.design/collections?prefixes=game-icons,lucide,pixelarticons,mdi"]
+}

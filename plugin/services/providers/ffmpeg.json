@@ -1,0 +1,55 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "ffmpeg",
+  "name": "FFmpeg",
+  "homepage": "https://ffmpeg.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "filters": "https://ffmpeg.org/ffmpeg-filters.html",
+    "download": "https://ffmpeg.org/download.html",
+    "legal": "https://ffmpeg.org/legal.html"
+  },
+  "capabilities": [
+    {
+      "id": "ffmpeg.cli",
+      "kind": "local-app",
+      "provides": ["audio-convert", "video", "gif", "image-convert", "sprite-frames", "trailer-video"],
+      "traits": ["any"],
+      "surface": "cli",
+      "docs": "https://ffmpeg.org/ffmpeg-filters.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "LGPL-2.1+ (GPL for GPL builds): the license covers the software, not your output",
+            "source": "https://ffmpeg.org/legal.html"
+          }
+        },
+        "source": "https://ffmpeg.org/legal.html",
+        "checked": "2026-10-13"
+      },
+      "notes": "Always pass -y (or -n) and -nostdin, or ffmpeg can wait on an overwrite prompt: ffmpeg -y -nostdin -hide_banner -loglevel error -i <in> ... <out>. Frames to MP4: -framerate 10 -i f_%03d.png -c:v libx264 -pix_fmt yuv420p out.mp4. GIF: -vf \"split[a][b];[a]palettegen[p];[b][p]paletteuse\". Loudness: -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 44100. Probe: ffprobe -v quiet -of json -show_format -show_streams <file>. Normalize generated audio to ogg plus an m4a or mp3 fallback. Do not bundle ffmpeg in a game or plugin (GPL builds carry redistribution duties).",
+      "cost": { "tier": "free", "note": "LGPL-2.1+ (GPL for GPL builds), no charge", "source": "https://ffmpeg.org/legal.html", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["ffmpeg"],
+    "paths": {
+      "win32": [
+        "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\ffmpeg.exe",
+        "%ProgramData%\\chocolatey\\bin\\ffmpeg.exe",
+        "~\\scoop\\shims\\ffmpeg.exe"
+      ],
+      "darwin": ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"],
+      "linux": ["/snap/bin/ffmpeg"]
+    },
+    "versionArgs": ["-hide_banner", "-version"],
+    "versionRegex": "^ffmpeg version (?:n?(\\d+)\\.(\\d+)(?:\\.(\\d+))?|N-(\\d+)-g([0-9a-f]+))"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": ["https://ffmpeg.org/ffmpeg-filters.html", "https://ffmpeg.org/download.html", "https://ffmpeg.org/legal.html"],
+  "notes": "No installer: winget (Gyan.FFmpeg, BtbN.FFmpeg.GPL), Chocolatey, Scoop, Homebrew or a distro package. A winget package reached only through a PATH entry into %LOCALAPPDATA%\\Microsoft\\WinGet\\Packages is found on PATH. Version: \"ffmpeg version 8.0.1-full_build-www.gyan.dev\" or a nightly \"N-<n>-g<hash>\"."
+}

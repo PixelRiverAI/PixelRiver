@@ -1,0 +1,99 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "ollama",
+  "name": "Ollama (local)",
+  "homepage": "https://ollama.com",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:11434", "localhost:11434"],
+    "denyParams": ["server_url"],
+    "pathAllow": [
+      "GET /api/version",
+      "GET /api/tags",
+      "GET /v1/models/**",
+      "POST /v1/chat/completions",
+      "POST /v1/completions",
+      "POST /v1/embeddings",
+      "POST /v1/responses",
+      "POST /v1/messages",
+      "POST /v1/systemone"
+    ]
+  },
+  "docs": {
+    "api": "https://docs.ollama.com/api",
+    "openai": "https://docs.ollama.com/api/openai-compatibility",
+    "systemone": "https://docs.ollama.com/api/systemone.md",
+    "faq": "https://docs.ollama.com/faq.md",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "ollama.text",
+      "kind": "text",
+      "provides": ["text", "dialogue", "embeddings"],
+      "traits": ["any", "narrative"],
+      "surface": "local-server",
+      "docs": "https://docs.ollama.com/api/openai-compatibility",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "OpenAI-compatible: POST /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/responses; Anthropic-style POST /v1/messages. Images only as base64 data URLs (Ollama does not take image URLs). List models with GET /v1/models or GET /api/tags. No /v1/audio routes.",
+      "cost": { "tier": "free", "note": "MIT license; runs on your machine", "source": "https://github.com/ollama/ollama", "checked": "2026-10-15" },
+      "status": "active"
+    },
+    {
+      "id": "ollama.decision",
+      "kind": "decision",
+      "provides": ["classify", "choose", "score"],
+      "traits": ["any"],
+      "surface": "local-server",
+      "docs": "https://docs.ollama.com/api/systemone.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "Ollama 0.35+: POST /v1/systemone {model, state, questions, images?, keep_alive?} in the System One shape (answers keyed by question id); 1-64 questions; body at most 64 KiB, or 32 MiB with images (base64 only); cloud models are refused. Decision models: nimble, tev1, tev1:0.8b, and Clef (takes images).",
+      "cost": { "tier": "free", "note": "MIT license; runs on your machine", "source": "https://github.com/ollama/ollama", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["ollama"],
+    "paths": {
+      "win32": ["%LOCALAPPDATA%\\Programs\\Ollama\\ollama.exe"],
+      "darwin": ["/usr/local/bin/ollama", "/Applications/Ollama.app/Contents/Resources/ollama"],
+      "linux": ["/usr/bin/ollama", "/usr/local/bin/ollama"]
+    },
+    "probe": { "url": "http://127.0.0.1:11434/api/version", "expect": { "json": { "version": true } } }
+  },
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://docs.ollama.com/api",
+    "https://docs.ollama.com/api/openai-compatibility",
+    "https://docs.ollama.com/api/systemone.md",
+    "https://docs.ollama.com/faq.md",
+    "https://docs.ollama.com/windows.md",
+    "https://docs.ollama.com/macos.md",
+    "https://docs.ollama.com/linux.md",
+    "https://ollama.com/blog/ollama-now-supports-jev-style-decision-models",
+    "https://huggingface.co/ggml-org/OpenJev-GGUF",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Listens on 127.0.0.1:11434 (OLLAMA_HOST changes it; the card covers the default only). Through PixelRiver the card allows the OpenAI-compatible, Anthropic-style and System One inference routes plus GET /api/version and /api/tags; model pull, push, create, copy and delete (/api/pull and the rest) are refused: the user manages models (ollama pull <model>). A signed-in Ollama can also run cloud models, which send the prompt to ollama.com. PixelRiver refuses server_url (a remote MCP server named in the request)."
+}

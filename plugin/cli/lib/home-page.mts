@@ -1,0 +1,438 @@
+// The Home page: one page for a game, in the owner's words. Three parts: Your turn (what waits on the owner), The
+// game now (the look they picked beside today's build, the milestone in work, what done means) and So far (one dated
+// trail). The header says what the agent is doing. `pixelriver home` opens it; a command that adds something for the
+// owner links to it (./home-link.mts).
+//
+// It is page kind `home`: scripted, reopenable, on the game's own port, with a plain address (`rootRedirect`) and an
+// idle lifetime. It is no consent gate: it never shows a key field, never receives the address of a key or approval
+// page, and approves, spends or stores nothing. What it can do is start Play (`open-play`, a checked POST).
+// Everything it shows comes from ./home-data.mts as data; the page draws it with textContent only, and pictures come
+// from its own origin by index (`f/0` the look the owner picked, `f/1` the game now), never by path.
+//
+// A review opens inside the page, at `#/review/<id>` (./review-page.mts and the kinds registered with it: a round of
+// items to mark, ./review-round.mts; a blind pick between candidates, ./review-pick.mts; the Style Browser, ./review-styles.mts). A row of Your turn with such a place has the button that opens it; a review
+// that was sent comes back here and says so in one toast. A review's sends (a note, a mark, the round) are checked
+// POSTs of this page, and its files are served by index after the page's own two.
+import { spawn as nodeSpawn } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { ACTIVITY_FILE } from './activity.mts';
+import { LEDGER_FILE } from './agent-ledger.mts';
+import { TRAIL_SHOWN, homeData } from './home-data.mts';
+import { HOME_IDLE_MS, HOME_KIND, HOME_MAX_MS } from './home-link.mts';
+import { isViteProject } from './kit-driver.mts';
+import { CLI_ROOT } from './paths.mts';
+import { isReviewSession } from './play-review.mts';
+import { PLAY_DIR, readSession, sessionIds, windowVerdicts } from './play.mts';
+import { PROJECT_FILE, findProjectRoot, readProject } from './project.mts';
+import { grantedProject } from './machine-record.mts';
+import { KIT_CSS, KIT_SCRIPT, jsonForScript } from './review-kit.mts';
+import { REVIEW_FILES_FROM, REVIEW_MAX_BODY, reviewData, reviewFiles, reviewScriptArgs, reviewStyles, reviewSubmit } from './review-page.mts';
+import { homeApp } from './home-page.page.mjs';
+import './review-round.mts';
+import './review-pick.mts';
+import './review-styles.mts';
+import { MARK_SVG } from './ui-kit.mts';
+import { homePaths, pixelriverHome } from './services/home.mts';
+import { escapeHtml, htmlPage, registerPageKind } from './services/pages.mts';
+import type { PageKindCtx, PageKindSpec, PagePrepareCtx } from './services/pages.mts';
+import { unattendedReason } from './unattended.mts';
+import { TARGETS_FILE } from './game-targets.mts';
+import { SCENES_FILE } from './scene-store.mts';
+import { BRIEF_FILE, wikiRootFor } from './wiki.mts';
+import { field } from './guards.mts';
+
+export const PAGE_KIND = HOME_KIND;
+/** The CLI entry point `open-play` runs. */
+const CLI_PATH = path.join(CLI_ROOT, 'pixelriver.mjs');
+/** The 3D viewer's module, for the reviews that show a model. */
+const THREE_VIEWER = path.join(CLI_ROOT, 'vendor', 'three-viewer', 'three-viewer.mjs');
+/**
+ * How often an open tab asks for news while it is visible; for how long one answer serves every tab whatever changed;
+ * and for how long it serves while what it mostly follows is unchanged (inputsStamp), so an open tab with nothing new
+ * reads the game a few times a minute rather than on every poll.
+ */
+const POLL_MS = 2000;
+const DATA_TTL_MS = 1500;
+const DATA_MAX_AGE_MS = 10_000;
+/** A Play start that has not ended after this long no longer shows as opening. */
+const LAUNCH_MAX_MS = 5 * 60_000;
+
+/** What a browser without a Home session gets, and what the plain address answers before any browser opened the page. */
+export const NO_SESSION = Object.freeze({
+  title: "Open Home from your agent's link",
+  text: "This browser has no Home session. Use the newest link in your agent's chat. If that does not open either, tell your agent: new Home link.",
+});
+/** What the page says when the game folder cannot be read. */
+export const CANNOT_READ = 'Home cannot read the game folder. Your agent has the detail. Nothing was lost.';
+const NO_SCRIPT = 'This page needs JavaScript. You can also tell your agent your choice in chat.';
+
+// ------------------------------------------------------------------------------------------------------ the CSS
+
+const PAGE_CSS = `<style>
+html,body{height:auto}
+.home{display:flex;flex-direction:column;min-height:100dvh;font-size:var(--fs-ui)}
+.home[hidden]{display:none}
+#review:empty{display:none}
+.home-bar{position:relative;flex:none;background:var(--bar-bg);color:var(--bar-text)}
+.home-bar::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--strip)}
+.home-bar-in,.home-col,.home-foot{width:100%;max-width:var(--page-w);margin:0 auto;padding-left:var(--sp-4);padding-right:var(--sp-4)}
+.home-bar-in{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);min-height:var(--top-h);padding-top:var(--sp-3);padding-bottom:var(--sp-3)}
+.home-id{display:flex;align-items:center;gap:10px;min-width:0}
+.home .home-title{min-width:0;color:var(--bar-strong);font:700 var(--fs-title)/1.2 var(--font-brand);letter-spacing:-.01em;word-spacing:-.2em;overflow-wrap:anywhere}
+.home-pills{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.home-bar .pill{border-color:var(--bar-line);background:var(--bar-fill);color:var(--bar-text)}
+.home-agent{margin-left:auto;min-width:0;color:var(--bar-text);flex-wrap:wrap}
+.home-agent::before{background:var(--bar-live);box-shadow:var(--bar-glow)}
+.home-agent.is-quiet::before{background:var(--bar-text);box-shadow:none}
+.home-agent .code{background:var(--bar-fill);box-shadow:inset 0 0 0 1px var(--bar-line);color:var(--bar-strong)}
+.home-col{flex:1 1 auto;padding-top:var(--sp-5);padding-bottom:var(--sp-7)}
+.home-notices:empty{display:none}
+.home-notices{margin-bottom:var(--sp-5)}
+.home-notices .notice{margin:0 0 var(--sp-3)}
+.home-notices .notice:last-child{margin-bottom:0}
+.home-notices .notice>p{margin:0}
+.home .home-said{margin:0 0 var(--sp-5);max-width:72ch;font-size:var(--fs-read);line-height:1.55;overflow-wrap:anywhere}
+.home-said b{color:var(--muted);font-weight:600}
+.home-sec{margin-top:var(--sp-6)}
+.home-said+.home-sec,.home-notices+.home-sec,.home-col>.home-sec:first-child{margin-top:0}
+.home .home-h{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);font:700 var(--fs-title)/1.25 var(--font-brand);letter-spacing:-.02em;word-spacing:-.2em}
+.home-sec.is-wait .home-h{color:var(--edt)}
+.home-count{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border:1px solid var(--edt-line);border-radius:var(--r-pill);background:linear-gradient(var(--edt-soft),var(--edt-soft)),var(--surface-1);color:var(--edt);font:600 var(--fs-micro)/1 var(--font-ui);font-variant-numeric:tabular-nums}
+.home .home-none{margin-top:var(--sp-2);max-width:72ch;font-size:var(--fs-read);line-height:1.55}
+.home .rows{margin:var(--sp-3) 0 0}
+.rows.turns .row{position:relative;padding-left:19px}
+.rows.turns .row::before{content:"";position:absolute;left:-1px;top:-1px;bottom:-1px;width:3px;background:var(--edt)}
+.rows.turns .row:first-child::before{border-top-left-radius:var(--r-lg)}
+.rows.turns .row:last-child::before{border-bottom-left-radius:var(--r-lg)}
+.rows.turns .row.is-quiet::before{background:var(--line-strong)}
+.row-text{min-width:0}
+.home .row-title,.home .row-detail{overflow-wrap:anywhere}
+.home .row-detail+.row-detail{margin-top:0}
+.home-now{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:var(--sp-5);align-items:start;margin-top:var(--sp-3)}
+.home-now.is-single{grid-template-columns:minmax(0,1fr)}
+.home-card{min-width:0;padding:var(--sp-4);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface-1)}
+.home-look{padding:var(--sp-3)}
+.home-look .cmp{cursor:ew-resize}
+.home-look .cmp.is-alone{cursor:default}
+.home .home-score{margin-top:var(--sp-3);font-size:var(--fs-read);line-height:1.5}
+.home-score .muted{font-size:var(--fs-ui)}
+.home-play{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-4);margin-top:var(--sp-3)}
+.home .home-play p{flex:1 1 200px;min-width:0;color:var(--muted)}
+.home .home-words{max-width:72ch;font-size:var(--fs-read);line-height:1.55}
+.home .home-words+.home-words{margin-top:var(--sp-1)}
+.home-look .home-words{margin-top:var(--sp-3)}
+.home .home-ms{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-1) var(--sp-2);margin-bottom:var(--sp-3);font:700 var(--fs-read)/1.3 var(--font-brand);letter-spacing:-.01em;word-spacing:-.2em}
+.home-ms .home-ms-title{color:var(--live)}
+.home-ms .home-ms-count{display:none;color:var(--muted);font:400 var(--fs-ui)/1.3 var(--font-ui);letter-spacing:0;word-spacing:0;font-variant-numeric:tabular-nums}
+.home-plan .marks li{align-items:start;font-size:var(--fs-ui);line-height:1.45}
+.home-plan .marks svg{margin-top:2px}
+.home-plan .marks .is-now{font-weight:600}
+.home-plan .marks .is-todo{color:var(--muted)}
+.home-plan .marks b{font-weight:600}
+.home .home-line{margin-top:var(--sp-2);color:var(--muted)}
+.home-line b{color:var(--text);font-weight:600}
+.home .home-sub{margin:var(--sp-4) 0 var(--sp-2);padding-top:var(--sp-3);border-top:1px solid var(--line-soft);font:600 var(--fs-micro)/1.2 var(--font-ui);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.home-trail{margin-top:var(--sp-3);padding:var(--sp-1) var(--sp-4)}
+.home .home-trail .rows{margin:0}
+.home-trail .row>span{min-width:0;overflow-wrap:anywhere}
+.home-trail li+li{border-top:1px solid var(--line-soft)}
+.home-trail a.row{border-radius:var(--r-sm)}
+.home-trail a.row>span:last-child{display:grid;place-items:center;color:var(--muted)}
+.home-kind{display:none;color:var(--muted);font-weight:600}
+.home-more{margin-top:var(--sp-2)}
+.home .home-keep{margin-top:var(--sp-6);color:var(--muted)}
+.home-foot{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--sp-3);padding-top:var(--sp-4);padding-bottom:var(--sp-6);border-top:1px solid var(--line-soft);color:var(--faint);font-size:var(--fs-small)}
+.home-foot b{color:var(--muted);font:700 var(--fs-small)/1 var(--font-brand)}
+.home .toasts{position:fixed;top:calc(var(--top-h) + var(--sp-3))}
+.home-noscript{max-width:var(--page-w);margin:var(--sp-6) auto;padding:0 var(--sp-4);font-size:var(--fs-read)}
+@media (max-width:900px){
+.home-now{grid-template-columns:minmax(0,1fr)}
+.home-pills,.home-agent{flex:1 1 100%;margin-left:0}
+.home .toasts{top:auto;bottom:var(--sp-4)}
+}
+@media (max-width:560px){
+.home-col{padding-top:var(--sp-4)}
+.rows.turns .row{padding-left:var(--sp-4)}
+.home-play .btn{width:100%}
+.home-ms .home-ms-title{display:none}
+.home-ms .home-ms-count,.home-kind{display:inline}
+.home-plan .marks.tasks .is-done,.home-plan .marks.tasks .is-todo,.home-plan .home-line{display:none}
+.home-trail{padding:var(--sp-1) var(--sp-3)}
+}
+</style>`;
+
+// ------------------------------------------------------------------------------------------------- the server side
+
+const safe = <T, F>(f: () => T, fallback: F): T | F => {
+  try {
+    return f();
+  } catch {
+    return fallback;
+  }
+};
+
+/** What `homeData` gives, or the game folder that does not read. */
+type HomeValue = { data: Awaited<ReturnType<typeof homeData>>; trouble?: undefined } | { trouble: 'cannot-read'; data?: undefined };
+/**
+ * The data every request of the page shares: the computation in flight (`promise`; `value` null until it is done), or
+ * its answer, done at `at`, for the inputs whose stamp it took before it began.
+ */
+type DataEntry = { promise: Promise<HomeValue>; value: HomeValue | null; at: number; stamp: string };
+/** A press that started Play. */
+type Launch = { at: number; state: 'opening' | 'opened' | 'failed' };
+/** What Home keeps for its life (ctx.state): the data every request shares, and the press that started Play. */
+type HomeState = { data?: DataEntry | null; launch?: Launch | null };
+/** What the page server hands the kind (services/pages.mts servePage). */
+type HomeCtx = PageKindCtx<HomeState>;
+
+/** The game a page is for: the project folder of its `--cwd`, or null when there is none. */
+function gameRoot(ctx: PagePrepareCtx<HomeState> | HomeCtx) {
+  const root = safe(() => findProjectRoot(ctx.cwd ?? process.cwd()), null);
+  return root && existsSync(path.join(root, PROJECT_FILE)) ? root : null;
+}
+
+/** The time the page calls now (`deps.now`: a Date or a function, for a fixed clock). */
+const nowOf = (ctx: HomeCtx) => {
+  const n = ctx.deps?.now;
+  return typeof n === 'function' ? n() : n instanceof Date ? n : new Date();
+};
+
+/**
+ * A cheap stamp of what Home's data mostly follows: the size and times of project.json, plan.md, log.md, activity.json
+ * (every hook event of the agent writes it, so an agent at work moves it all the time), the agent ledger, the PixelRiver
+ * home's pending pages (a key, an approval, the Play window), the brief, the scene and target stores, the play sessions
+ * (the newest ones' folders and session.json: a build the Play window starts, a review round) and the playtest runs
+ * (a new capture), which change with no hook event when the owner works while the agent waits. Equal stamps let an
+ * answer serve until DATA_MAX_AGE_MS; anything else it shows (a file deeper in those folders, the clock's minutes) is at
+ * most that old.
+ */
+function inputsStamp(ctx: HomeCtx, root: string | null) {
+  if (!root) return '';
+  const parts: string[] = [];
+  const stamp = (file: string) => {
+    try {
+      const st = statSync(file);
+      parts.push(`${file}\t${st.size}\t${st.mtimeMs}\t${st.ctimeMs}`);
+    } catch {
+      parts.push(`${file}\t-`);
+    }
+  };
+  stamp(path.join(root, PROJECT_FILE));
+  const wikiRoot = safe(() => wikiRootFor(root, readProject(root)), null);
+  if (wikiRoot) for (const page of ['plan.md', 'log.md']) stamp(path.join(wikiRoot, page));
+  stamp(path.join(root, ACTIVITY_FILE));
+  stamp(path.join(root, LEDGER_FILE));
+  for (const rel of [BRIEF_FILE, SCENES_FILE, TARGETS_FILE, PLAY_DIR]) stamp(path.join(root, rel));
+  // the newest few: Home shows the newest session that is no look review and the newest review, rarely further back
+  for (const id of sessionIds(root).slice(0, 3)) {
+    stamp(path.join(root, PLAY_DIR, id));
+    stamp(path.join(root, PLAY_DIR, id, 'session.json'));
+  }
+  const runs = path.join(root, '.pixelriver', 'playtest');
+  stamp(runs);
+  const newestRun = safe(() => readdirSync(runs).sort().at(-1), undefined);
+  if (newestRun) stamp(path.join(runs, newestRun));
+  const pending = safe(() => homePaths(ctx.home ?? pixelriverHome(ctx.env ?? process.env)).pendingDir, null);
+  // each ticket by itself (its state changes in its own file), but never Home's own: a status line that keeps Home up
+  // rewrites it on every refresh, and it holds nothing Home shows
+  if (pending) for (const name of safe(() => readdirSync(pending).sort(), [])) if (!name.startsWith(`${PAGE_KIND}-`)) stamp(path.join(pending, name));
+  return parts.join('\n');
+}
+
+/** Compute the data for `entry`; kept in it when done, dropped when the game folder does not read (the next request tries again). */
+async function computeData(ctx: HomeCtx, root: string | null, entry: DataEntry): Promise<HomeValue> {
+  try {
+    if (!root) throw new Error('no project');
+    // deps is the tests' seam: the page server's runPage call passes none (commands/page-server.mts:73), a test a
+    // stand-in for homeData; nothing checks it
+    const value = { data: await ((ctx.deps?.homeData as typeof homeData | undefined) ?? homeData)(root, { home: ctx.home, env: ctx.env, now: nowOf(ctx) }) };
+    // kept only while nothing dropped it meanwhile (a review's send: what it wrote may be missing from this answer)
+    if (ctx.state.data === entry) {
+      entry.value = value;
+      entry.at = Date.now();
+    }
+    return value;
+  } catch {
+    if (ctx.state.data === entry) ctx.state.data = null;
+    return { trouble: 'cannot-read' };
+  }
+}
+
+/**
+ * The game's data as the page gets it: `{ data }`, or `{ trouble: 'cannot-read' }` when the game folder does not read.
+ * Every request shares one computation: one in flight is awaited, never started again, and its answer serves every tab
+ * for DATA_TTL_MS, then up to `maxAgeMs` (from when it was done) while the inputs' stamp is unchanged.
+ */
+async function loadData(ctx: HomeCtx, maxAgeMs: number = DATA_MAX_AGE_MS): Promise<HomeValue> {
+  const root = gameRoot(ctx);
+  const hit = ctx.state.data;
+  if (hit) {
+    if (!hit.value) return hit.promise;
+    const age = Date.now() - hit.at;
+    if (age < DATA_TTL_MS) return hit.value;
+    if (age < maxAgeMs && hit.stamp === inputsStamp(ctx, root)) return hit.value;
+  }
+  // the stamp is taken before the reads, so a change while they run makes the next request compute again
+  const entry: DataEntry = { promise: Promise.resolve({ trouble: 'cannot-read' }), value: null, at: 0, stamp: inputsStamp(ctx, root) };
+  // in place before the computation starts, so a request that comes while it runs finds it
+  ctx.state.data = entry;
+  entry.promise = computeData(ctx, root, entry);
+  return entry.promise;
+}
+
+type PictureData = { file: string; at: string; label?: string } | null | undefined;
+
+/** The data without what only the server needs: a picture is named by its index (`f/0`, `f/1`), never by its path. */
+function forBrowser(data: Awaited<ReturnType<typeof homeData>>) {
+  const pic = (p: PictureData) => (p ? Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'file')) : null);
+  return { ...data, game: { ...data.game, target: pic(data.game.target), capture: pic(data.game.capture) } };
+}
+
+/** How a press that started Play goes: `{ state: 'opening'|'failed' }`, or null when none is on its way. */
+function launchOf(ctx: HomeCtx) {
+  const l = ctx.state.launch;
+  if (!l || l.state === 'opened') return null;
+  if (l.state === 'opening' && Date.now() - l.at > LAUNCH_MAX_MS) return null;
+  return { state: l.state };
+}
+
+/** What `api/home` and the page's data block hold (a page drawn anew takes data at most DATA_TTL_MS old). */
+async function payload(ctx: HomeCtx, version: string | null = null, maxAgeMs: number = DATA_MAX_AGE_MS) {
+  const now = nowOf(ctx).toISOString();
+  const got = await loadData(ctx, maxAgeMs);
+  const launch = launchOf(ctx);
+  if (got.trouble) return { trouble: got.trouble, now, launch };
+  if (version && version === got.data.version) return { same: true, now, launch };
+  return { home: forBrowser(got.data), now, launch };
+}
+
+/**
+ * Start Play for the game: `pixelriver play` as a detached child of the page server (never killed by a process id).
+ * A window that waits on a checkpoint question opens on that question again. Refused, with the reason Play gives,
+ * for a hands-off or unattended project and for a game that does not run in the Play window.
+ */
+function openPlay(ctx: HomeCtx): { ok: true; already?: true } | { ok: false; error: string } {
+  const root = gameRoot(ctx);
+  const env = ctx.env ?? process.env;
+  const project = root ? safe(() => readProject(root), null) : null;
+  if (!root || !project) return { ok: false, error: CANNOT_READ };
+  // a hands-off build only where the user gave that yes on this machine (machine-record.mts)
+  if (grantedProject(root, project, { env })?.handsOff === true) return { ok: false, error: 'Play is off in a hands-off build.' };
+  const nobody = unattendedReason(env);
+  if (nobody) return { ok: false, error: `Play is off: an unattended run (${nobody}) has nobody to play the game.` };
+  if (!isViteProject(root)) return { ok: false, error: 'This game does not run in the Play window. Your agent has its address.' };
+  const running = ctx.state.launch;
+  if (running?.state === 'opening' && Date.now() - running.at < LAUNCH_MAX_MS) return { ok: true, already: true };
+  const session = sessionIds(root).map((id) => safe(() => readSession(root, id), null)).find((s) => s && !isReviewSession(s)) ?? null;
+  const cp = session?.checkpoint && typeof field(session.checkpoint, 'area') === 'string' && !safe(() => windowVerdicts(root, session.id), []).length ? session.checkpoint : null;
+  const args = [CLI_PATH, 'play', ...(cp ? ['--checkpoint', cp.area, ...(typeof cp.setup === 'string' && cp.setup ? ['--setup', cp.setup] : [])] : []), '--cwd', root];
+  const launch: Launch = { at: Date.now(), state: 'opening' };
+  let child;
+  try {
+    // deps is the tests' seam: the page server's runPage call passes none (commands/page-server.mts:73), a test a
+    // stand-in for node:child_process spawn; nothing checks it
+    child = ((ctx.deps?.spawn as typeof nodeSpawn | undefined) ?? nodeSpawn)(process.execPath, args, { cwd: root, env, detached: true, stdio: 'ignore', windowsHide: true, shell: false });
+  } catch {
+    return { ok: false, error: 'Home could not start Play. Tell your agent: let me play.' };
+  }
+  ctx.state.launch = launch;
+  ctx.state.data = null;
+  child.once?.('error', () => { launch.state = 'failed'; });
+  child.once?.('exit', (code: number | null) => { launch.state = code === 0 ? 'opened' : 'failed'; });
+  child.unref?.();
+  return { ok: true };
+}
+
+/**
+ * The Home page for a game: the shell, the data and the app. `data` is `{ home | trouble, now, launch }` (what
+ * `api/home` answers); the app draws it.
+ */
+export function renderHomePage({ title, data, token, nonce, pollMs = POLL_MS }: { title: string; data: Record<string, any>; token: string; nonce?: string; pollMs?: number }) {
+  const count = data.home?.turns?.length ?? 0;
+  const body = [
+    KIT_CSS,
+    PAGE_CSS,
+    reviewStyles(),
+    '<div id="app" class="app home"></div>',
+    // a review shows here, in place of the page
+    '<div id="review"></div>',
+    // the mark of the top bar: the app copies it in (it builds its DOM from text, never from markup)
+    `<template id="pr-mark">${MARK_SVG(26)}</template>`,
+    `<form method="post" id="send" hidden><input type="hidden" name="token" value="${escapeHtml(token)}"></form>`,
+    `<noscript><p class="home-noscript">${NO_SCRIPT}</p></noscript>`,
+    // shown when the app cannot start: never a blank tab
+    '<div id="plain" class="plain"><p>Home could not start: reload the page, or tell your agent (the browser console says why).</p></div>',
+    `<script type="application/json" id="pixelriver-data">${jsonForScript({ ...data, title, pollMs, trailShown: TRAIL_SHOWN, cannotRead: CANNOT_READ })}</script>`,
+    // the app gets the review kit, the reviews and the parts they build with, all as source text, under the nonce
+    nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeApp.toString()})(${KIT_SCRIPT}, ${reviewScriptArgs()});</script>` : '',
+  ];
+  return htmlPage({ title: `${count ? `(${count}) ` : ''}${title}`, layout: 'app', body: body.filter(Boolean).join('\n') });
+}
+
+/** The page kind: see the comment at the top of this file. */
+export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
+  scripts: true,
+  reopenable: true,
+  // the game's own port: the plain address a command prints stays the same from one Home to the next
+  stablePort: true,
+  // a picture's address carries when it was written, so a new one is fetched and an old one is kept
+  cacheFiles: true,
+  viewer: true,
+  rootRedirect: true,
+  noSession: NO_SESSION,
+  idleMs: HOME_IDLE_MS,
+  maxMs: HOME_MAX_MS,
+  // a review's note carries its picture
+  maxBodyBytes: REVIEW_MAX_BODY,
+  doneMessage: () => ({ title: 'Home has stopped', text: 'Ask your agent for Home to bring it back.', tone: 'closed' }),
+  prepare(ctx: PagePrepareCtx<HomeState>) {
+    if (!gameRoot(ctx)) throw Object.assign(new Error('Home needs a PixelRiver project (no pixelriver/project.json here)'), { code: 'not-a-project' });
+  },
+  modules: () => ({ 'three-viewer.mjs': THREE_VIEWER }),
+  async files(ctx: HomeCtx) {
+    const root = gameRoot(ctx);
+    if (!root) return [];
+    // the pictures the page was told about: the newest data a request computed, or the computation in flight. A picture,
+    // or each range request of an audio or video review, never starts a computation of its own while one is kept
+    const kept = ctx.state.data;
+    const got = kept ? kept.value ?? (await kept.promise) : await loadData(ctx);
+    // the page's own two pictures, then the reviews' files at the indices their data names
+    const list = safe(() => reviewFiles(root, ctx), []);
+    const own = got.data ? [got.data.game.target, got.data.game.capture] : [];
+    for (let i = 0; i < REVIEW_FILES_FROM; i++) list[i] = own[i] ? path.resolve(root, own[i]!.file) : null;
+    return list;
+  },
+  async api(name: string, query: URLSearchParams, ctx: HomeCtx) {
+    if (name === 'review') {
+      const root = gameRoot(ctx);
+      // a review no kind knows answers `none`: the page goes back to Home
+      return (root && (await reviewData(root, query.get('id') ?? '', { version: query.get('v'), ctx }))) || { none: true };
+    }
+    if (name !== 'home') return undefined;
+    return payload(ctx, query.get('v'));
+  },
+  async render(ctx: HomeCtx) {
+    const root = gameRoot(ctx);
+    // a page drawn anew (a reload) shows what is there now
+    const data = await payload(ctx, null, DATA_TTL_MS);
+    const title = data.home?.title ?? (root ? path.basename(root) : 'Home');
+    // deps is the tests' seam: the page server's runPage call passes none (commands/page-server.mts:73), a test a
+    // number of ms for pollMs; nothing checks it
+    return renderHomePage({ title, data, token: ctx.token, nonce: ctx.nonce, pollMs: ctx.deps?.pollMs as number | undefined });
+  },
+  async onSubmit(form: URLSearchParams, ctx: HomeCtx) {
+    if (form.get('review-kind')) {
+      const root = gameRoot(ctx);
+      if (!root) return { json: { ok: false, error: CANNOT_READ } };
+      const out = await reviewSubmit(form, root, ctx);
+      // what a review's send wrote (a mark, the round) shows in Home's rows with the next answer
+      ctx.state.data = null;
+      return out ?? { json: { ok: false, error: 'Unknown action.' } };
+    }
+    if (form.get('action') === 'open-play') return { json: openPlay(ctx) };
+    return { json: { ok: false, error: 'Unknown action.' } };
+  },
+});
+
+registerPageKind(PAGE_KIND, homePageKind);

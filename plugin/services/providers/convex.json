@@ -1,0 +1,47 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "convex",
+  "name": "Convex",
+  "homepage": "https://www.convex.dev",
+  "auth": { "kind": "cli-login" },
+  "docs": {
+    "mcp": "https://docs.convex.dev/ai/convex-mcp-server",
+    "limits": "https://docs.convex.dev/production/state/limits",
+    "llmsTxt": "https://docs.convex.dev/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "convex.backend",
+      "kind": "backend",
+      "provides": ["database", "leaderboard", "saves", "realtime"],
+      "traits": ["any"],
+      "surface": "mcp-stdio",
+      "docs": "https://docs.convex.dev/ai/convex-mcp-server",
+      "runtime": "server",
+      "cost": {
+        "tier": "free-tier",
+        "note": "Free: 1M function calls, with hard caps",
+        "source": "https://docs.convex.dev/production/state/limits",
+        "checked": "2026-10-13"
+      },
+      "notes": "Reactive TypeScript database plus functions and live queries. Official MCP: npx -y convex@latest mcp start (production is read-only unless --dangerously-enable-production-deployments: keep it off); its status tool shows the deployment. The deployment URL is safe in the game; CONVEX_DEPLOY_KEY is a secret. Good for turn-based and async play and server-validated leaderboards; not 60 Hz netcode.",
+      "status": "active"
+    }
+  ],
+  "mcp": {
+    "command": "npx",
+    "args": ["-y", "convex@latest", "mcp", "start"],
+    "transport": "stdio",
+    "auth": "none",
+    "match": ["convex@latest mcp", "convex mcp"]
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://docs.convex.dev/ai/convex-mcp-server",
+    "https://docs.convex.dev/production/hosting/vercel",
+    "https://docs.convex.dev/production/state/limits",
+    "https://docs.convex.dev/llms.txt"
+  ],
+  "notes": "The MCP runs on the user's Convex CLI login."
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "kokoro-fastapi",
+  "name": "Kokoro-FastAPI (local TTS)",
+  "homepage": "https://github.com/remsky/Kokoro-FastAPI",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:8880", "localhost:8880"],
+    "pathAllow": ["GET /health", "GET /v1/audio/voices", "POST /v1/audio/speech"]
+  },
+  "docs": {
+    "repo": "https://github.com/remsky/Kokoro-FastAPI",
+    "main": "https://raw.githubusercontent.com/remsky/Kokoro-FastAPI/master/api/src/main.py"
+  },
+  "capabilities": [
+    {
+      "id": "kokoro-fastapi.voice-tts",
+      "kind": "voice-tts",
+      "provides": ["voice", "narration"],
+      "traits": ["voice", "narrative"],
+      "surface": "local-server",
+      "docs": "https://github.com/remsky/Kokoro-FastAPI",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "The wrapper and the Kokoro-82M weights are Apache-2.0",
+            "source": "https://github.com/remsky/Kokoro-FastAPI"
+          }
+        },
+        "source": "https://github.com/remsky/Kokoro-FastAPI",
+        "checked": "2026-10-13"
+      },
+      "notes": "OpenAI-compatible POST /v1/audio/speech; GET /v1/audio/voices lists voices. Runs from Docker (ghcr.io/remsky/kokoro-fastapi-cpu, -gpu or -rocm) or natively (macOS: ./start-gpu_mac.sh). Web UI at /web, docs at /docs.",
+      "cost": { "tier": "free", "note": "open source (Apache-2.0); runs on your machine at no charge", "source": "https://github.com/remsky/Kokoro-FastAPI", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "probe": { "url": "http://127.0.0.1:8880/health", "expect": { "json": { "status": "healthy" } } } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/remsky/Kokoro-FastAPI",
+    "https://raw.githubusercontent.com/remsky/Kokoro-FastAPI/master/api/src/main.py"
+  ],
+  "notes": "Port 8880, no auth documented. The probe reads GET /health ({\"status\": \"healthy\"}). Through PixelRiver only speech, voices and health are allowed (no dev, debug or tuning routes)."
+}

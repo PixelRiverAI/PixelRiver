@@ -1,0 +1,1008 @@
+// Provenance: when the agent generates or downloads an asset through a service, PixelRiver records which service,
+// model, plan and license produced it in `pixelriver/provenance/<relpath>.json`. That directory is COMMITTED with the
+// project, so `pixelriver services licenses` gives the same answer on any clone. Two git-ignored locations are read too:
+// `.pixelriver/assets-meta/` (the records of `.pixelriver/` scratch files: drafts, bake-off candidates) and
+// `.pixelriver/images-meta/` (the sidecars `pixelriver image` writes for every image). A record keeps the whole prompt and request body
+// (recordSummary: redacted, base64 as notes, capped). A task-creating call is remembered in the git-ignored
+// `.pixelriver/tasks/` (rememberTask), so the download of its result is recorded with the task's id, model and prompt.
+//
+// The directory is repo-controlled input: nothing is written through a symlink or junction, symlinked
+// directories are not read, and what is written is safe to publish (no URL query strings, optional redactor).
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { isoDateTime } from '../dates.mts';
+import { CliError } from '../output.mts';
+import { generatedBy, isInsideRel } from '../paths.mts';
+import { errorCode, field, isRecord } from '../guards.mts';
+import { ID_RE } from './cards.mts';
+import { moveWithFallback } from './fsutil.mts';
+import { projectPaths } from './home.mts';
+import { assertNoLinkInChain, cliErr, ensureScratch, redactDeep, stripBom, writeJsonAtomic } from './ledger.mts';
+import { makeRedactor } from './redact.mts';
+
+/**
+ * The asset's path relative to the project root, with forward slashes. Relative inputs resolve against the
+ * root (callers holding a cwd-relative path pass `path.resolve(p)`). Containment is lexical: anything that
+ * lands outside the root (`..`, another drive, a UNC path) or is the root itself is refused.
+ * @param [api] path implementation (tests pass `path.win32`)
+ */
+export function assetRelPath(projectRoot: string, assetFile: string, api: typeof path.posix = path): string {
+  if (typeof assetFile !== 'string') throw cliErr('the asset path must be a string', 'provenance-invalid', 'pass the path of the asset file');
+  const root = api.resolve(projectRoot);
+  const rel = api.relative(root, api.resolve(root, assetFile));
+  if (!isInsideRel(rel, api)) {
+    throw cliErr(`"${assetFile}" is outside the project, so no provenance record is written for it`, 'asset-outside-project', 'write generated assets inside the project root (for example public/assets/)');
+  }
+  return rel.split(api.sep).join('/');
+}
+
+/** The project folders a game ships its source assets from (asset pages list their files). */
+export const SHIPPED_SOURCE_DIRS = Object.freeze(['public', 'src/assets']);
+/** Every folder whose files ship: the source folders and the `dist/` build output (the license gate checks all of them). */
+export const SHIPPED_DIRS = Object.freeze([...SHIPPED_SOURCE_DIRS, 'dist']);
+
+/**
+ * True when a project-relative path is under one of `dirs` (case-insensitive, forward or back slashes, an optional
+ * leading `./`).
+ */
+export function isUnderDirs(rel: unknown, dirs: readonly string[] = SHIPPED_DIRS) {
+  if (typeof rel !== 'string') return false;
+  const p = rel.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+  return dirs.some((d) => p.startsWith(`${d}/`));
+}
+
+/** A project-relative (forward-slash) path under the git-ignored `.pixelriver/` scratch folder. */
+export function isScratchAsset(rel: unknown) {
+  return String(rel).split('/')[0].toLowerCase() === '.pixelriver';
+}
+
+/**
+ * The first existing component of `segments` (walked from `root`) that is a symbolic link or junction, as a
+ * forward-slash path relative to `root`; null when none is. Missing components end the walk. A component that
+ * cannot be inspected is an error rather than a pass.
+ */
+export function symlinkInChain(root: string, segments: string[]): string | null {
+  let current = root;
+  const walked: string[] = [];
+  for (const seg of segments) {
+    current = path.join(current, seg);
+    walked.push(seg);
+    let st;
+    try {
+      st = lstatSync(current);
+    } catch (err) {
+      if (errorCode(err) === 'ENOENT' || errorCode(err) === 'ENOTDIR') return null;
+      throw cliErr(`${walked.join('/')} could not be inspected (${errorCode(err) || 'error'})`, 'provenance-unsafe', 'check the permissions of the pixelriver/ directory');
+    }
+    if (st.isSymbolicLink()) return walked.join('/');
+  }
+  return null;
+}
+
+/**
+ * The first link or junction among `.pixelriver/<segments>` (a forward-slash path from the root), or null. `.pixelriver`
+ * itself may be a link (some setups keep it on another drive), so the walk starts below it; with `noLinks` (gateway
+ * mode) `.pixelriver` must not be one either.
+ * @param segments path components below `.pixelriver`
+ */
+function scratchLink(root: string, segments: string[], { noLinks = false }: { noLinks?: boolean } = {}): string | null {
+  if (noLinks) return symlinkInChain(root, ['.pixelriver', ...segments]);
+  const below = symlinkInChain(path.join(root, '.pixelriver'), segments);
+  return below === null ? null : `.pixelriver/${below}`;
+}
+
+/** The first link or junction on the way to a project-relative path (`.pixelriver` itself may be one, as in scratchLink). */
+function linkOnPath(root: string, rel: string) {
+  const segs = rel.split('/');
+  return segs[0] === '.pixelriver' ? scratchLink(root, segs.slice(1)) : symlinkInChain(root, segs);
+}
+
+/**
+ * The first link or junction among the folders that hold the record `writeAssetMeta` writes for `rel` (committed
+ * `pixelriver/provenance/…`, or `.pixelriver/assets-meta/…` for a scratch file), or null.
+ */
+function recordFolderLink(root: string, rel: string, { noLinks = false }: { noLinks?: boolean } = {}) {
+  const dirs = rel.split('/').slice(0, -1);
+  return isScratchAsset(rel) ? scratchLink(root, ['assets-meta', ...dirs], { noLinks }) : symlinkInChain(root, ['pixelriver', 'provenance', ...dirs]);
+}
+
+/** The refusal for a record that would be written through `link`. */
+function recordLinkError(link: string) {
+  const fix = link.startsWith('.pixelriver/') ? `make ${link} an ordinary folder` : `make ${link} an ordinary folder: provenance is committed with the project`;
+  return cliErr(`${link} is a symbolic link or junction, so no provenance record is written through it`, 'provenance-symlink', fix);
+}
+
+const orNull = <T,>(v: T | undefined): T | null => (v === undefined ? null : v);
+
+/**
+ * A request URL without credentials, query string or fragment: committed files must not carry them. `URL`
+ * objects and other non-strings are turned into text first; protocol-relative (`//user:pw@host/…`) URLs
+ * lose their credentials too. Known limitation: a password holding an unencoded `/` or `?` is cut at that
+ * character, so part of it can stay (the call's redactor still masks its own credential's values in the record).
+ */
+function scrubUrl(url: unknown): string | null {
+  if (url === undefined || url === null) return null;
+  let text;
+  try {
+    text = url instanceof URL ? url.href : String(url);
+  } catch {
+    return null; // not printable: record nothing rather than guess
+  }
+  return text.replace(/^((?:[a-z][a-z0-9+.-]*:)?\/\/)[^/?#]*@/i, '$1').replace(/[?#][\s\S]*$/, '');
+}
+
+/**
+ * The palette a cleaned sprite was snapped to, as a record keeps it: `{ source, colours }` (the palette file or page
+ * as a project path, or `inline`, and its colour count), or null for a clean without a snap.
+ */
+function paletteRecord(palette: unknown) {
+  if (!isRecord(palette)) return null;
+  const colours = Number(palette.colours);
+  return { source: typeof palette.source === 'string' ? palette.source.slice(0, 300) : null, colours: Number.isInteger(colours) && colours >= 0 ? colours : null };
+}
+
+/**
+ * The license a record keeps. `plan` (the card entry applied) and `planKnown` (false: the plan was unknown, so the most
+ * restrictive entry was applied) are kept when given, so the license report can tell a guess from the plan's own terms.
+ */
+function licenseRecord(license: unknown) {
+  if (!isRecord(license)) return null;
+  return {
+    commercial: orNull(license.commercial),
+    summary: orNull(license.summary),
+    obligations: Array.isArray(license.obligations) ? license.obligations.filter((o) => typeof o === 'string') : [],
+    source: orNull(license.source),
+    checked: orNull(license.checked),
+    ...(typeof license.plan === 'string' && license.plan ? { plan: license.plan } : {}),
+    ...(typeof license.planKnown === 'boolean' ? { planKnown: license.planKnown } : {}),
+  };
+}
+
+// ------------------------------------------------------------------------------------ request summaries
+
+/** Longest string kept whole in a record's request summary (UTF-8 bytes); a longer one is cut, with a marker. */
+export const MAX_FIELD_BYTES = 64 * 1024;
+/** Largest request summary (serialized JSON bytes); over it only the purpose and the prompt are kept, with a marker. */
+export const MAX_SUMMARY_BYTES = 256 * 1024;
+/** A base64 value longer than this (a whole string, or a data: URL's payload) is recorded as `<base64, N bytes, sha256 HEX>`. */
+const MAX_BASE64_CHARS = 256;
+const MAX_SUMMARY_DEPTH = 32;
+const MAX_KEY_CHARS = 200;
+/** The `sk-` backstop of the redactor, applied to every summary string even when the caller has no redactor. */
+const BACKSTOP = makeRedactor([]).redact;
+/** A base64 data URL up to its comma (bounded parts). */
+const DATA_URL_RE = /^data:([a-z0-9!#$&^_.+-]{1,127}\/[a-z0-9!#$&^_.+-]{1,127})?(?:;[a-z0-9!#$&^_.+-]{1,127}(?:=[^,;]{0,200})?){0,8};base64,/i;
+/** Unbroken base64 or base64url (no whitespace: a long prompt of plain words is never mistaken for one). */
+const BASE64_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
+/** Words joined by `_` or `-`, all in one case (`part_1_part_2…`, `SOME_LONG_NAME`). */
+const WORD_TOKEN_RE = /^(?:[a-z0-9]+(?:[_-][a-z0-9]+)+|[A-Z0-9]+(?:[_-][A-Z0-9]+)+)$/;
+/** A string that is one URL (its query string and credentials are dropped, as from `request.url`). */
+const WHOLE_URL_RE = /^(?:[a-z][a-z0-9+.-]*:)?\/\/\S+$/i;
+/** In summary text: controls except tab and line feed, format characters (bidi, zero-width) and line/paragraph separators. */
+const UNSAFE_TEXT_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu;
+/** In a key: every control, format and separator character (line feeds too). */
+const UNSAFE_KEY_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+/** A text redactor: the caller's, or the `sk-` backstop. */
+type Redact = (text: string) => string;
+/**
+ * An invisible character as a visible `\u{200B}` escape: never deleted (that would rejoin a key split by one). Only a
+ * replace of a one-character pattern (UNSAFE_TEXT_RE, UNSAFE_KEY_RE) calls it, so `c` is never empty.
+ */
+const escapeChar = (c: string) => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}}`;
+
+/**
+ * `<base64, N bytes, sha256 HEX>` (with the media type of a data: URL) for a long base64 value, else null. The hash is
+ * of the decoded bytes, so a record names exactly which file was sent (an image-to-3D call's concept image).
+ */
+function base64Note(s: string): string | null {
+  if (s.length <= MAX_BASE64_CHARS) return null;
+  const m = DATA_URL_RE.exec(s);
+  const payload = m ? s.slice(m[0].length) : s;
+  if (payload.length <= MAX_BASE64_CHARS || !BASE64_RE.test(payload)) return null;
+  // a long snake_case or kebab-case token in one case is words, not encoded bytes (a data: URL is always encoded)
+  if (!m && WORD_TOKEN_RE.test(payload)) return null;
+  const pad = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+  const sha = createHash('sha256').update(Buffer.from(payload, 'base64')).digest('hex');
+  return `<base64${m?.[1] ? ` ${m[1].toLowerCase()}` : ''}, ${Math.floor((payload.length * 3) / 4) - pad} bytes, sha256 ${sha}>`;
+}
+
+/** Text cut to MAX_FIELD_BYTES on a character boundary: `{ truncated: true, bytes, text }`, or the text when it fits. */
+function capText(t: string): string | { truncated: boolean; bytes: number; text: string } {
+  if (t.length * 3 <= MAX_FIELD_BYTES) return t; // a UTF-16 unit is at most 3 UTF-8 bytes
+  const bytes = Buffer.byteLength(t, 'utf8');
+  if (bytes <= MAX_FIELD_BYTES) return t;
+  const buf = Buffer.from(t, 'utf8');
+  let end = MAX_FIELD_BYTES;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--; // never split a character
+  return { truncated: true, bytes, text: buf.subarray(0, end).toString('utf8') };
+}
+
+/**
+ * One summary string as it is recorded: a long base64 value becomes a note (so an upload, or a key hidden in one, never
+ * reaches the record); a lone URL loses its query and credentials; the redactor runs; CR LF becomes LF and other
+ * invisible characters become `\u{…}` escapes; the redactor runs again; then the length cap.
+ */
+function cleanText(s: string, red: Redact) {
+  const note = base64Note(s);
+  if (note) return note;
+  const url = WHOLE_URL_RE.test(s) ? (scrubUrl(s) ?? '') : s;
+  // a key split by invisible characters (zero-width space, soft hyphen) is still a key: when the text without them
+  // holds a secret, the joined text is what gets redacted and recorded
+  // format characters and the invisible fillers and selectors outside them (U+034F, U+115F, U+1160, U+17B4-17B5,
+  // U+180B-180F, U+3164, U+FE00-FE0F, U+FFA0)
+  const joined = url.replace(/[\p{Cf}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u3164\uFE00-\uFE0F\uFFA0]/gu, '');
+  const text = joined !== url && red(joined) !== joined ? red(joined) : url;
+  return capText(red(red(text).replace(/\r\n?/g, '\n').replace(UNSAFE_TEXT_RE, escapeChar)));
+}
+
+function cleanKey(k: string, red: Redact) {
+  const t = red(red(String(k)).replace(UNSAFE_KEY_RE, escapeChar));
+  return t.length > MAX_KEY_CHARS ? `${t.slice(0, MAX_KEY_CHARS)}…` : t;
+}
+
+/**
+ * A request summary as a provenance record keeps it: the whole prompt and body, made safe to commit. Every string
+ * (keys too) passes `redact` (the caller's, built from the secrets it resolved) and the `sk-` backstop; a base64 value
+ * longer than MAX_BASE64_CHARS (an image upload, a b64 field, a data: URL) becomes `<base64[ type], N bytes, sha256 HEX>`; a string
+ * that is a URL loses its query string and credentials; control and invisible characters are escaped (`\u{200B}`;
+ * tab and line feed stay, CR LF becomes LF); a string over MAX_FIELD_BYTES becomes `{ truncated: true, bytes, text }`
+ * (its first 64 KiB); nesting deeper than 32 levels becomes `<too deep>`. A summary still over MAX_SUMMARY_BYTES is
+ * replaced by `{ truncated: true, bytes, purpose?, prompt? }`. Applying it again changes nothing.
+ * @returns null for null or undefined
+ */
+export function recordSummary(value: unknown, { redact }: { redact?: (text: string) => string } = {}): any {
+  if (value === undefined || value === null) return null;
+  const red = (t: string) => BACKSTOP(typeof redact === 'function' ? String(redact(t)) : t);
+  const walk = (v: unknown, depth: number): unknown => {
+    if (typeof v === 'string') return cleanText(v, red);
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    if (typeof v === 'boolean' || v === null) return v;
+    if (typeof v !== 'object') return null;
+    if (ArrayBuffer.isView(v)) return `<binary, ${v.byteLength} bytes>`;
+    if (depth >= MAX_SUMMARY_DEPTH) return '<too deep>';
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
+    const entries = [];
+    for (const [k, x] of Object.entries(v)) {
+      if (x === undefined || typeof x === 'function' || typeof x === 'symbol') continue;
+      entries.push([cleanKey(k, red), walk(x, depth + 1)]);
+    }
+    return Object.fromEntries(entries); // own keys, `__proto__` included
+  };
+  const out = walk(value, 0);
+  let bytes;
+  try {
+    bytes = Buffer.byteLength(JSON.stringify(out) ?? '');
+  } catch {
+    bytes = Infinity;
+  }
+  if (bytes <= MAX_SUMMARY_BYTES) return out;
+  const kept: { truncated: boolean; bytes: number; purpose?: string; prompt?: unknown } = { truncated: true, bytes };
+  if (isRecord(out) && typeof out.purpose === 'string') kept.purpose = out.purpose;
+  const prompt = promptFields(out).find((f) => f.name === 'prompt');
+  if (prompt) kept.prompt = prompt.value;
+  return kept;
+}
+
+const PROMPT_KEYS = ['prompt', 'text', 'input'];
+/** One prompt a request summary holds (promptFields). */
+export type PromptField = { name: string; text: string; value: unknown; truncated?: boolean; bytes?: unknown; task?: string };
+const MAX_TASK_CHAIN = 3;
+/** A prompt value as text: a string, or the text of a `{ truncated, bytes, text }` marker. */
+const textOf = (v: unknown): string | undefined => (typeof v === 'string' ? v : isRecord(v) && v.truncated === true && typeof v.text === 'string' ? v.text : undefined);
+
+/**
+ * The prompts a request summary holds, main prompt first: `{ name, text, value, truncated?, bytes?, task? }`. Looked up
+ * in the summary itself (a `pixelriver image` summary; a legacy summary that is the prompt), its JSON `body` and its `form`
+ * fields, then the request that created the task (`task`, from rememberTask) and that task's own `parent` chain. The
+ * main prompt is a `prompt`, `text` or `input` string (named `prompt`); other string fields whose name holds `prompt`
+ * (`texture_prompt`, `negative_prompt`, …) follow under their own names. `task` names the task a prompt came from.
+ */
+export function promptFields(summary: unknown): PromptField[] {
+  const main: PromptField[] = [];
+  const extra: PromptField[] = [];
+  const seen = new Set();
+  const add = (list: PromptField[], name: string, value: unknown, task: string | undefined) => {
+    const text = textOf(value);
+    if (text === undefined || !text.trim() || seen.has(text)) return;
+    seen.add(text);
+    list.push({ name, text, value, ...(isRecord(value) ? { truncated: true, bytes: value.bytes } : {}), ...(task ? { task } : {}) });
+  };
+  const visit = (s: unknown, task: string | undefined, depth: number): void => {
+    if (textOf(s) !== undefined) return add(main, 'prompt', s, task);
+    if (!isRecord(s) || depth > MAX_TASK_CHAIN) return;
+    const places = [s, s.body, s.form].filter(isRecord);
+    for (const c of places) {
+      const key = PROMPT_KEYS.find((k) => Object.hasOwn(c, k) && textOf(c[k]) !== undefined);
+      if (key) add(main, 'prompt', c[key], task);
+    }
+    for (const c of places) for (const [k, v] of Object.entries(c)) if (!PROMPT_KEYS.includes(k) && /prompt/i.test(k)) add(extra, k, v, task);
+    for (let t = s.task, d = depth + 1; isRecord(t) && d <= MAX_TASK_CHAIN; t = t.parent, d++) visit(t.summary, typeof t.id === 'string' ? t.id : task, d);
+  };
+  visit(summary, undefined, 0);
+  return [...main, ...extra];
+}
+
+// ---------------------------------------------------------------------------------------- task ids
+
+/**
+ * Where a vendor's answer names its task (job) id, in order: Meshy's create answer `result`, Tripo's `data.task_id`, and
+ * the common shapes. A bare `id` (or `data.id`) counts only next to a `status` string (a job object), so a chat answer's
+ * id is not taken for a task.
+ */
+const TASK_ID_PATHS = Object.freeze(['task_id', 'taskId', 'data.task_id', 'data.taskId', 'output.task_id', 'result', 'job_id', 'jobId', 'id', 'data.id']);
+/** Where an answer (and then the request) names the model, in order (Meshy `ai_model`, Tripo `model_version`). */
+const MODEL_PATHS = Object.freeze(['model', 'ai_model', 'model_id', 'model_version', 'data.model', 'data.ai_model', 'data.model_id', 'data.model_version']);
+/** A task id: 8 to 128 characters of letters, digits and `._:-`, with at least one digit (so `"success"` is none). */
+const TASK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
+/** A task id that can name a file (no dot or colon). */
+const TASK_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
+/** A model id: one line, no control or format characters, at most 128 characters (a URL is not a model). */
+const MODEL_RE = /^[^\s\p{Cc}\p{Cf}][^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{0,127}$/u;
+/** Most remembered tasks kept per provider; the oldest are removed. */
+export const MAX_REMEMBERED_TASKS = 200;
+
+/** `a.b` read by own properties of plain objects only. */
+function valueAt(obj: unknown, dotPath: string): unknown {
+  let cur = obj;
+  for (const seg of dotPath.split('.')) {
+    if (!isRecord(cur) || !Object.hasOwn(cur, seg)) return undefined;
+    cur = cur[seg];
+  }
+  return cur;
+}
+
+/**
+ * The task id a parsed answer names (TASK_ID_PATHS), or undefined.
+ */
+export function taskIdOf(json: unknown): string | undefined {
+  for (const p of TASK_ID_PATHS) {
+    const raw = valueAt(json, p);
+    const id = typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? String(raw) : raw;
+    if (typeof id !== 'string' || !TASK_ID_RE.test(id) || !/\d/.test(id)) continue;
+    if (/^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(id)) continue; // a date or a time is no task id
+    if (p === 'id' || p.endsWith('.id')) {
+      const owner = p === 'id' ? json : valueAt(json, p.slice(0, -'.id'.length));
+      if (typeof field(owner, 'status') !== 'string') continue;
+    }
+    return id;
+  }
+  return undefined;
+}
+
+/**
+ * The model a parsed answer or request body names (MODEL_PATHS), or undefined.
+ */
+export function modelOf(json: unknown): string | undefined {
+  for (const p of MODEL_PATHS) {
+    const v = valueAt(json, p);
+    if (typeof v === 'string' && MODEL_RE.test(v.trim()) && !v.includes('://')) return v.trim();
+  }
+  return undefined;
+}
+
+/**
+ * The task ids a URL may name: each path segment (percent-decoded), and the segment without its file extension.
+ */
+export function taskCandidates(url: URL | string): string[] {
+  let pathname;
+  try {
+    pathname = (url instanceof URL ? url : new URL(String(url))).pathname;
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const raw of pathname.split('/')) {
+    let seg;
+    try {
+      seg = decodeURIComponent(raw);
+    } catch {
+      continue;
+    }
+    for (const c of [seg, seg.replace(/\.[A-Za-z0-9]{1,8}$/, '')]) if (TASK_FILE_RE.test(c) && /\d/.test(c) && !out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+const tasksDir = (root: string, provider: string) => path.join(projectPaths(root).scratch, 'tasks', provider);
+
+/**
+ * A remembered task, by the first of `candidates` that is one: `.pixelriver/tasks/<provider>/<id>.json` (never through a link)
+ * whose `id` and `provider` match. Null when none is.
+ */
+export function recallTask(projectRoot: string, provider: string, candidates: string[]): Record<string, any> | null {
+  if (typeof provider !== 'string' || !ID_RE.test(provider)) return null;
+  const root = path.resolve(projectRoot);
+  for (const id of Array.isArray(candidates) ? candidates : []) {
+    if (typeof id !== 'string' || !TASK_FILE_RE.test(id)) continue;
+    try {
+      if (scratchLink(root, ['tasks', provider, `${id}.json`])) continue;
+    } catch {
+      continue;
+    }
+    const data = readObject(path.join(tasksDir(root, provider), `${id}.json`));
+    if (data && data.id === id && data.provider === provider) return data;
+  }
+  return null;
+}
+
+/** The remembered task a request names in a `…task_id` / `…taskId` field (Meshy `preview_task_id`, …), or null. */
+function parentTask(root: string, provider: string, summary: unknown) {
+  for (const c of [summary, field(summary, 'body'), field(summary, 'form')]) {
+    if (!isRecord(c)) continue;
+    for (const [k, v] of Object.entries(c)) {
+      if (!/task_?id$/i.test(k) || typeof v !== 'string') continue;
+      const found = recallTask(root, provider, [v]);
+      if (found) return trimChain(found, 2);
+    }
+  }
+  return null;
+}
+
+/** A task entry with its `parent` chain cut so the whole chain is at most MAX_TASK_CHAIN tasks deep. */
+function trimChain(task: Record<string, unknown>, depth: number): Record<string, unknown> {
+  const { parent, provider: _provider, ...rest } = task;
+  return depth < MAX_TASK_CHAIN && isRecord(parent) ? { ...rest, parent: trimChain(parent, depth + 1) } : rest;
+}
+
+/**
+ * A remembered task as a record's `request.summary.task`: `{ id, capability, model, method, url, summary, at, parent? }`.
+ * @param task recallTask's answer
+ */
+export const taskForRecord = (task: Record<string, any>) => trimChain(task, 1);
+
+/**
+ * Remember a task-creating call in the git-ignored `.pixelriver/tasks/<provider>/<task id>.json`: its capability, model,
+ * method, URL (no query) and request summary (recordSummary, redacted), plus the remembered task its body names in a
+ * `…task_id` field (`parent`, at most 3 deep). A later download whose URL names the task id (`…/tasks/<id>/output/
+ * model.glb`) is recorded with that task's id, model and prompt. Nothing is written through a link. At most
+ * MAX_REMEMBERED_TASKS files per provider are kept. Returns the file, or null for an id that cannot name one.
+ */
+export function rememberTask(projectRoot: string, provider: string, task: { id: string; capability?: string; model?: string; method?: string; url?: string; summary?: unknown }, { redact, now, noLinks = false }: { redact?: (t: string) => string; now?: Date | number | string; noLinks?: boolean } = {}): string | null {
+  if (typeof provider !== 'string' || !ID_RE.test(provider) || !isRecord(task) || typeof task.id !== 'string' || !TASK_FILE_RE.test(task.id)) return null;
+  const root = path.resolve(projectRoot);
+  ensureScratch(root, { noLinks });
+  const link = scratchLink(root, ['tasks', provider, `${task.id}.json`], { noLinks });
+  if (link) throw cliErr(`${link} is a symbolic link or junction, so the task was not remembered through it`, 'provenance-symlink', `make ${link} an ordinary ${link.endsWith('.json') ? 'file' : 'folder'}`);
+  const parent = parentTask(root, provider, task.summary);
+  const entry = {
+    id: task.id,
+    provider,
+    capability: orNull(task.capability),
+    model: orNull(task.model),
+    method: orNull(task.method),
+    url: scrubUrl(task.url),
+    summary: recordSummary(task.summary, { redact }),
+    at: isoDateTime(now === undefined ? new Date() : new Date(now)),
+    ...(parent && parent.id !== task.id ? { parent } : {}),
+  };
+  const dir = tasksDir(root, provider);
+  const file = path.join(dir, `${task.id}.json`);
+  writeJsonAtomic(file, redactDeep(entry, redact), { tmpDir: projectPaths(root).scratch });
+  pruneTasks(dir);
+  return file;
+}
+
+/** Keep the newest MAX_REMEMBERED_TASKS task files of a folder. Best effort. */
+function pruneTasks(dir: string) {
+  let names;
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith('.json'));
+  } catch {
+    return;
+  }
+  if (names.length <= MAX_REMEMBERED_TASKS) return;
+  const aged = names.map((n): [string, number] => {
+    try {
+      return [n, lstatSync(path.join(dir, n)).mtimeMs];
+    } catch {
+      return [n, 0];
+    }
+  });
+  aged.sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
+  for (const [n] of aged.slice(0, names.length - MAX_REMEMBERED_TASKS)) {
+    try {
+      rmSync(path.join(dir, n), { force: true });
+    } catch {
+      // the next call tries again
+    }
+  }
+}
+
+/**
+ * Write `pixelriver/provenance/<posix relpath>.json` for a generated or downloaded asset (the asset file itself
+ * need not exist yet). Facts the caller does not have are recorded as `null`, never guessed.
+ *
+ * The file is committed, so it is kept safe to publish: `request.url` loses any credentials, query string
+ * and fragment; `request.summary` keeps the whole prompt and body as `recordSummary` makes them (redacted with
+ * `opts.redact` and the `sk-` backstop, base64 blobs as notes, invisible characters escaped, 64 KiB per string,
+ * 256 KiB in all, with `truncated: true, bytes: N` markers); and `opts.redact` is a second pass over every string.
+ * The broker must pass `redact` (built from the secrets it resolved).
+ *
+ * Nothing is written through a symlink or junction in `pixelriver/provenance/…` (refused with `provenance-symlink`).
+ * The temp file is created in `.pixelriver/` (the git-ignored scratch dir) and renamed into place, so a crash
+ * never leaves a temp file in the committed directory; only if that rename crosses volumes (EXDEV) is it
+ * staged next to the target under a dot-prefixed name, and removed on failure. The symlink check and the write are separate steps; this guards against a cloned
+ * repo shipping a link, not against a hostile process racing us on the same machine.
+ * @param assetFile absolute, or relative to `projectRoot`
+ * @param meta `palette` (a cleaned sprite's snap, null for none) is
+ *   recorded only when the key is given
+ *   `rename` is a test hook; `noLinks` (gateway mode) also refuses a `.pixelriver` that is a link (the temp file is staged there)
+ * @returns the sidecar path
+ */
+export function writeAssetMeta(projectRoot: string, assetFile: string, meta: {
+    provider?: string; capability?: string; credential?: string; plan?: string;
+    license?: unknown;
+    model?: string; taskId?: string; request?: { method?: string | null; url?: string | null; summary?: unknown }; createdAt?: string; derivedFrom?: unknown;
+    palette?: { source: string; colours: number } | null;
+  }, { redact, now, rename, noLinks = false }: { redact?: (text: string) => string; now?: Date | number | string; rename?: typeof import('node:fs').renameSync; noLinks?: boolean } = {}): string {
+  if (!isRecord(meta) || typeof meta.provider !== 'string' || !meta.provider.trim()) {
+    throw cliErr('a provenance record needs a provider', 'provenance-invalid', 'pass { provider, capability, … } as the third argument');
+  }
+  const root = path.resolve(projectRoot);
+  const rel = assetRelPath(root, assetFile);
+  const { provenanceDir: committedDir, scratchAssetsMetaDir, scratch } = projectPaths(root);
+  // A file under .pixelriver/ (a draft, a bake-off candidate) is never shipped: its record stays in the git-ignored
+  // .pixelriver/assets-meta/ (read by readAllAssetMeta, so `pixelriver provenance derive` can carry it to a shipped copy)
+  // and never lands in the committed pixelriver/provenance/.
+  const scratchAsset = isScratchAsset(rel);
+  const provenanceDir = scratchAsset ? scratchAssetsMetaDir : committedDir;
+  const sidecar = path.join(provenanceDir, ...rel.split('/')) + '.json';
+  if (!isInsideRel(path.relative(provenanceDir, sidecar))) {
+    throw cliErr(`"${assetFile}" would put its provenance record outside pixelriver/provenance`, 'asset-outside-project', 'write generated assets inside the project root');
+  }
+  const link = recordFolderLink(root, rel, { noLinks });
+  if (link) throw recordLinkError(link);
+  const request = isRecord(meta.request) ? { method: orNull(meta.request.method), url: scrubUrl(meta.request.url), summary: recordSummary(meta.request.summary, { redact }) } : null;
+  const record = {
+    asset: rel,
+    provider: meta.provider,
+    capability: orNull(meta.capability),
+    credential: orNull(meta.credential),
+    plan: orNull(meta.plan),
+    license: licenseRecord(meta.license),
+    model: orNull(meta.model),
+    taskId: orNull(meta.taskId),
+    request,
+    createdAt: typeof meta.createdAt === 'string' && meta.createdAt ? meta.createdAt : isoDateTime(now === undefined ? new Date() : new Date(now)),
+    by: generatedBy(),
+    ...(isRecord(meta.derivedFrom) ? { derivedFrom: meta.derivedFrom } : {}),
+    ...(meta.palette !== undefined ? { palette: paletteRecord(meta.palette) } : {}),
+  };
+  ensureScratch(root, { noLinks }); // .pixelriver/ (with its own .gitignore) holds the temp file; pixelriver/provenance gets none
+  if (noLinks) assertNoLinkInChain(root, ['.pixelriver']);
+  writeJsonAtomic(sidecar, redactDeep(record, redact), { tmpDir: scratch, rename });
+  return sidecar;
+}
+
+// ------------------------------------------------------------------------------------- derived files
+
+const MAX_PROCESSING = 300;
+/** Most links a `derivedFrom` chain keeps. */
+export const MAX_DERIVED_CHAIN = 5;
+const oneLine = (v: unknown, max: number) => String(v ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+type DerivedChain = { asset: string; processing: string; derivedFrom?: DerivedChain };
+
+/** A `derivedFrom` chain cut to MAX_DERIVED_CHAIN links (oldest dropped), so a record never grows without bound. */
+function chainOf(derived: unknown, depth = 0): DerivedChain | undefined {
+  if (!isRecord(derived) || depth >= MAX_DERIVED_CHAIN) return undefined;
+  const next = chainOf(derived.derivedFrom, depth + 1);
+  return { asset: String(derived.asset ?? ''), processing: String(derived.processing ?? ''), ...(next ? { derivedFrom: next } : {}) };
+}
+
+/**
+ * The palette field a derived record gets: the one passed, else the destination's own when its record was made from
+ * the same source and the file has not changed since (a `sprite clean` output that `provenance derive` records again),
+ * else the source's. No field when none of them has one.
+ */
+function paletteCarried(root: string, from: string, to: string, palette: unknown, source: Record<string, unknown>) {
+  if (palette !== undefined) return { palette };
+  const own = readAllAssetMeta(root).find((r) => r.asset === to);
+  if (own?.palette !== undefined && own.derivedFrom?.asset === from) {
+    const recordFile = recordFileOf(root, to);
+    try {
+      if (recordFile && lstatSync(path.join(root, ...to.split('/'))).mtimeMs <= lstatSync(recordFile).mtimeMs) return { palette: own.palette };
+    } catch {
+      // unreadable: fall back to the source's palette
+    }
+  }
+  return source.palette !== undefined ? { palette: source.palette } : {};
+}
+
+/**
+ * `pixelriver provenance derive <src> <dst> --processing "<what>"`: a converted, trimmed, resized or copied file gets the
+ * record of the file it was made from (provider, model, plan, license, request), plus `derivedFrom: { asset, processing }`.
+ * The source needs a record (committed, or the git-ignored one a `.pixelriver/` draft has); the destination must exist
+ * inside the project. A destination under `.pixelriver/` keeps its record there too. `palette` records the snap of a cleaned
+ * sprite (`pixelriver sprite clean`; null: cleaned without one); without it the palette carries over (paletteCarried).
+ * @param src absolute, or relative to the project root
+ * @param dst absolute, or relative to the project root
+ */
+export function deriveAssetMeta(projectRoot: string, src: string, dst: string, { processing, palette, redact, now }: { processing?: string; palette?: { source: string; colours: number } | null; redact?: (t: string) => string; now?: Date } = {}): { record: string; asset: string; from: string } {
+  const root = path.resolve(projectRoot);
+  const typed = assetRelPath(root, src);
+  const to = assetRelPath(root, dst);
+  const what = oneLine(processing, MAX_PROCESSING);
+  if (!what) throw cliErr('say what was done to the file: --processing "<converted to webp, trimmed to 512x512, …>"', 'provenance-invalid', 'pass --processing "<what>"');
+  if (typed === to) throw cliErr('the source and the destination are the same file', 'provenance-invalid', 'derive names the file it was made from and the new file');
+  let st;
+  try {
+    st = lstatSync(path.join(root, ...to.split('/')));
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isFile()) throw cliErr(`${to} is not a file in the project (make it first, then record where it came from)`, 'provenance-invalid', 'write the converted or copied file first');
+  const records = readAllAssetMeta(root);
+  // where the file system ignores case (Windows, macOS) a path typed in another case still names the recorded file
+  const foldCase = process.platform === 'win32' || process.platform === 'darwin';
+  const source = records.find((r) => r.asset === typed) ?? (foldCase ? records.find((r) => typeof r.asset === 'string' && r.asset.toLowerCase() === typed.toLowerCase()) : undefined);
+  const from = source ? source.asset : typed;
+  if (foldCase && from.toLowerCase() === to.toLowerCase()) throw cliErr('the source and the destination are the same file', 'provenance-invalid', 'derive names the file it was made from and the new file');
+  if (!source) {
+    throw cliErr(`${from} has no provenance record, so there is nothing to carry over`, 'provenance-missing', 'record the source first: it gets one when pixelriver image or pixelriver http --out writes it; a file made in code or by hand gets one with pixelriver provenance add <file> --source <capability> --how "<recipe>"');
+  }
+  const meta = {
+    provider: typeof source.provider === 'string' && source.provider ? source.provider : 'unknown',
+    capability: source.capability,
+    credential: source.credential,
+    plan: source.plan,
+    license: source.license,
+    model: source.model,
+    taskId: source.taskId,
+    request: isRecord(source.request) ? source.request : undefined,
+    derivedFrom: chainOf({ asset: from, processing: what, derivedFrom: source.derivedFrom }),
+    ...paletteCarried(root, from, to, palette, source),
+  };
+  const record = writeAssetMeta(root, to, meta, { redact, now });
+  return { record, asset: to, from };
+}
+
+/**
+ * `pixelriver provenance add <file…> --source <capability> --how "<recipe>"`: a record for a file PixelRiver did not fetch: made in
+ * code (agent.*), drawn by hand, or a third-party download from a source on a card. The license is the capability's
+ * entry for `plan` (the caller resolves it from the card); `how` goes in the request summary.
+ */
+export function addAssetMeta(projectRoot: string, file: string, { provider, capability, plan, license, how, redact, now }: { provider?: string; capability?: string; plan?: string; license?: unknown; how?: string; redact?: (t: string) => string; now?: Date } = {}) {
+  const root = path.resolve(projectRoot);
+  const rel = assetRelPath(root, file);
+  const what = oneLine(how, 2000);
+  if (!what) throw cliErr('say how the file was made: --how "<drawn in code by src/art/logo.ts, OFL font from …>"', 'provenance-invalid', 'pass --how "<recipe>"');
+  let st;
+  try {
+    st = lstatSync(path.join(root, ...rel.split('/')));
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isFile()) throw cliErr(`${rel} is not a file in the project`, 'provenance-invalid', 'pass the path of an existing file');
+  return writeAssetMeta(root, rel, { provider, capability, plan, license, request: { method: null, url: null, summary: { how: what } } }, { redact, now });
+}
+
+// --------------------------------------------------------------------------------------------- reading
+
+/** Every `*.json` under `dir`, depth first in name order (symlinks are not followed). */
+function jsonFiles(dir: string, out: string[] = []): string[] {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) jsonFiles(full, out);
+    else if (e.isFile() && e.name.endsWith('.json')) out.push(full);
+  }
+  return out;
+}
+
+function readObject(file: string) {
+  try {
+    const data = JSON.parse(stripBom(readFileSync(file, 'utf8')));
+    return isRecord(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One `images-meta` sidecar covers every image of a generation: one meta per output (`legacy: true`: the sidecar shape). */
+function legacyMetas(record: Record<string, unknown>) {
+  const outputs = Array.isArray(record.outputs) ? record.outputs : [];
+  const provider = typeof record.provider === 'string' && record.provider ? record.provider : 'openai';
+  const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+  // the whole prompt, as a record keeps it (64 KiB, then a `truncated` marker)
+  const summary = prompt ? recordSummary(prompt) : null;
+  const metas = [];
+  for (const o of outputs) {
+    if (!isRecord(o) || typeof o.path !== 'string' || !o.path) continue;
+    metas.push({
+      asset: o.path,
+      provider,
+      capability: typeof record.capability === 'string' && record.capability.startsWith(`${provider}.`) ? record.capability : `${provider}.image-gen`,
+      credential: null,
+      plan: null,
+      license: null,
+      model: typeof record.model === 'string' ? record.model : null,
+      taskId: null,
+      request: { method: null, url: null, summary },
+      createdAt: typeof record.created === 'string' ? record.created : null,
+      by: null,
+      legacy: true,
+    });
+  }
+  return metas;
+}
+
+/** True when `pixelriver/` or `pixelriver/provenance/` is a link (or cannot be inspected): the directory is not read. */
+function provenanceRootUnsafe(root: string) {
+  try {
+    return symlinkInChain(root, ['pixelriver', 'provenance']) !== null;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Every provenance record in the project, with this precedence per asset: `pixelriver/provenance/` (committed,
+ * as written by `writeAssetMeta`) > `.pixelriver/assets-meta/` (scratch files) > the `.pixelriver/images-meta/` sidecars of
+ * `pixelriver image`. A record's `asset` is the path of its record file (so a file cannot claim another asset's name).
+ * Sidecars are mapped to the same shape (`provider` `openai`|`codex`, capability `<provider>.image-gen`, `license: null`
+ * because none was recorded, `legacy: true`), one per output; among those the newest wins. A symlinked
+ * `pixelriver/provenance` is not read, and unreadable files are skipped.
+ */
+export function readAllAssetMeta(projectRoot: string): Array<Record<string, any>> {
+  const root = path.resolve(projectRoot);
+  const { provenanceDir, scratchAssetsMetaDir, imagesMetaDir } = projectPaths(root);
+  const out: Array<Record<string, unknown>> = [];
+  const seen = new Set();
+  const dirs: string[] = [];
+  if (!provenanceRootUnsafe(root)) dirs.push(provenanceDir);
+  dirs.push(scratchAssetsMetaDir);
+  for (const dir of dirs) {
+    for (const file of jsonFiles(dir)) {
+      const rec = readObject(file);
+      if (!rec) continue;
+      const asset = path.relative(dir, file).split(path.sep).join('/').replace(/\.json$/, '');
+      if (seen.has(asset)) continue;
+      seen.add(asset);
+      out.push({ ...rec, asset });
+    }
+  }
+  const legacy: Map<string, Record<string, any>> = new Map();
+  for (const file of jsonFiles(imagesMetaDir)) {
+    const rec = readObject(file);
+    if (!rec) continue;
+    for (const meta of legacyMetas(rec)) {
+      if (seen.has(meta.asset)) continue;
+      const prior = legacy.get(meta.asset);
+      if (!prior || String(meta.createdAt ?? '') >= String(prior.createdAt ?? '')) legacy.set(meta.asset, meta);
+    }
+  }
+  return [...out, ...legacy.values()];
+}
+
+// -------------------------------------------------------------------------------------------- move and retire
+
+/** The record file of an asset that `writeAssetMeta` writes (committed, or git-ignored for a .pixelriver/ file), when it exists. */
+function recordFileOf(root: string, rel: string) {
+  const { provenanceDir, scratchAssetsMetaDir } = projectPaths(root);
+  const dirs = rel.split('/').slice(0, -1);
+  const places: Array<[string, () => string | null]> = [
+    [provenanceDir, () => symlinkInChain(root, ['pixelriver', 'provenance', ...dirs])],
+    [scratchAssetsMetaDir, () => scratchLink(root, ['assets-meta', ...dirs])],
+  ];
+  for (const [dir, linkIn] of places) {
+    const file = path.join(dir, ...rel.split('/')) + '.json';
+    if (linkIn()) continue;
+    try {
+      if (lstatSync(file).isFile()) return file;
+    } catch {
+      // not there
+    }
+  }
+  return null;
+}
+
+/**
+ * The provenance record of one asset (committed, or the git-ignored one a `.pixelriver/` draft has), never read through a
+ * link; null when it has none, it is outside the project or the record does not name this asset.
+ * @param assetFile absolute, or relative to the project root
+ */
+export function readAssetMeta(projectRoot: string, assetFile: string): Record<string, any> | null {
+  try {
+    const root = path.resolve(projectRoot);
+    const rel = assetRelPath(root, assetFile);
+    const file = recordFileOf(root, rel);
+    const data = file ? readObject(file) : null;
+    return data && data.asset === rel ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A regular file inside the project, never through a link: its project-relative path. */
+function projectFile(root: string, file: string, what: string) {
+  const rel = assetRelPath(root, file);
+  const link = linkOnPath(root, rel);
+  if (link) throw cliErr(`${link} is a symbolic link or junction, so ${what} does not go through it`, 'provenance-symlink', 'use the real path');
+  let st;
+  try {
+    st = lstatSync(path.join(root, ...rel.split('/')));
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isFile()) throw cliErr(`${rel} is not a file in the project`, 'provenance-invalid', 'pass the path of an existing file');
+  return rel;
+}
+
+/**
+ * Move a file: `moveWithFallback` (retries a lock, then copies when the rename stays refused), and a copy across volumes.
+ * Returns why the source could not be removed after a copy (it is then still there), else null.
+ * @param [opts] test hooks
+ */
+function moveFile(from: string, to: string, { rename, remove }: { rename?: typeof import('node:fs').renameSync; remove?: typeof import('node:fs').rmSync } = {}): string | null {
+  mkdirSync(path.dirname(to), { recursive: true });
+  try {
+    const moved = moveWithFallback(from, to, { ...(rename ? { rename } : {}), ...(remove ? { remove } : {}) });
+    return moved.copied && moved.removeError ? moved.removeError : null;
+  } catch (err) {
+    if (errorCode(err) !== 'EXDEV') throw err;
+    copyFileSync(from, to);
+    try {
+      rmSync(from, { force: true });
+      return null;
+    } catch (rmErr) {
+      return String(errorCode(rmErr) ?? 'error');
+    }
+  }
+}
+
+/** The warning for a file that was copied to its new place but whose original could not be removed. */
+const keptWarning = (rel: string, code: string) => `${rel} was copied, but the original could not be removed (${code}): delete it by hand once no program holds it`;
+
+/**
+ * Re-path (`to`) or drop (`to` null) the `outputs[]` entry naming `from` in each `.pixelriver/images-meta/` sidecar, so
+ * a moved or retired image leaves no record for its old path behind. Nothing is written through a link.
+ * @returns the sidecars changed
+ */
+function repathSidecars(root: string, from: string, to: string | null): string[] {
+  const { imagesMetaDir, scratch } = projectPaths(root);
+  if (scratchLink(root, ['images-meta'])) return [];
+  const names = (o: unknown) => isRecord(o) && typeof o.path === 'string' && o.path.replace(/^\.\//, '') === from;
+  const changed: string[] = [];
+  for (const file of jsonFiles(imagesMetaDir)) {
+    const rec = readObject(file);
+    if (!rec || !Array.isArray(rec.outputs) || !rec.outputs.some(names)) continue;
+    const outputs = to === null ? rec.outputs.filter((o) => !names(o)) : rec.outputs.map((o) => (names(o) ? { ...o, path: to } : o));
+    writeJsonAtomic(file, { ...rec, outputs }, { tmpDir: scratch });
+    changed.push(file);
+  }
+  return changed;
+}
+
+/** A failure part-way through a move or retire, as an error that says what was already done. */
+function moveError(err: unknown, what: string, done: string[]) {
+  if (err instanceof CliError) return err;
+  const code = errorCode(err) || 'error';
+  return cliErr(
+    `${what} failed (${code})${done.length ? `; already done: ${done.join(', ')}` : ''}`,
+    'file-unwritable',
+    'close any program that holds the file (an editor, a dev server, a virus scanner), then run the command again for the rest',
+  );
+}
+
+/**
+ * `pixelriver provenance move <src> <dst>`: move a file and its provenance record together (the record now names the new
+ * path; nothing else in it changes; a `.pixelriver/images-meta/` sidecar output is re-pathed). The destination must not
+ * exist, and the folder its record goes in is checked before anything moves. A move either happens whole or not at all:
+ * when the file could only be copied (the original cannot be removed) the copy is removed and the move fails, and when
+ * the record cannot be written the file is moved back. Returns `{ from, to, record }` (`record`: the new record file,
+ * or null when the file had none).
+ *   `rename` and `remove` are test hooks
+ */
+export function moveAssetMeta(projectRoot: string, src: string, dst: string, { redact, rename, remove }: { redact?: (t: string) => string; rename?: typeof import('node:fs').renameSync; remove?: typeof import('node:fs').rmSync } = {}) {
+  const root = path.resolve(projectRoot);
+  const from = projectFile(root, src, 'the move');
+  const to = assetRelPath(root, dst);
+  if (from === to) throw cliErr('the source and the destination are the same file', 'provenance-invalid', 'name the new path');
+  const toAbs = path.join(root, ...to.split('/'));
+  if (existsSync(toAbs)) {
+    const folder = lstatSync(toAbs).isDirectory();
+    throw cliErr(
+      `${to} already exists${folder ? ' and is a folder' : ''}`,
+      'provenance-invalid',
+      folder ? `name the new file, not its folder: ${to}/${path.posix.basename(from)}` : 'move it to a free path, or retire the old file first (pixelriver provenance retire)',
+    );
+  }
+  const link = linkOnPath(root, to);
+  if (link) throw cliErr(`${to} goes through a symbolic link or junction (${link})`, 'provenance-symlink', 'use the real path');
+  const found = readAllAssetMeta(root).find((r) => r.asset === from) ?? null;
+  const rec = found && !found.legacy ? found : null;
+  if (rec) {
+    const recordLink = recordFolderLink(root, to);
+    if (recordLink) throw recordLinkError(recordLink);
+  }
+  const oldRecord = rec ? recordFileOf(root, from) : null;
+  const fromAbs = path.join(root, ...from.split('/'));
+  let kept;
+  try {
+    kept = moveFile(fromAbs, toAbs, { rename, remove });
+  } catch (err) {
+    throw moveError(err, `moving ${from} to ${to}`, []);
+  }
+  if (kept) {
+    // only a copy was made and the original stays: two files and one record would be no move
+    rmSync(toAbs, { force: true });
+    throw cliErr(
+      `${from} was not moved to ${to}: the original could not be removed (${kept}), so nothing changed`,
+      'file-unwritable',
+      'close any program that holds the file (an editor, a dev server, a virus scanner), then run the command again',
+    );
+  }
+  let record = null;
+  try {
+    if (rec) {
+      const { asset: _asset, by: _by, legacy: _legacy, ...meta } = rec;
+      record = writeAssetMeta(root, to, { ...meta, provider: typeof rec.provider === 'string' && rec.provider ? rec.provider : 'unknown' }, { redact });
+    }
+    repathSidecars(root, from, to);
+  } catch (err) {
+    // the record could not follow: put the file back, so the old record still names it
+    if (record && (!oldRecord || path.resolve(oldRecord) !== path.resolve(record))) rmSync(record, { force: true });
+    const why = field(field(field(err, 'details'), 'error'), 'code') ?? errorCode(err) ?? 'error';
+    const fix = 'close any program that holds the file (an editor, a dev server, a virus scanner), then run the command again';
+    let stays;
+    try {
+      stays = moveFile(toAbs, fromAbs, { rename });
+    } catch {
+      throw cliErr(`recording the move of ${from} to ${to} failed (${why}), and the file could not be moved back: it is at ${to} without its record`, 'file-unwritable', `move ${to} back to ${from} by hand; ${fix}`);
+    }
+    // back in place; a copy that could not be removed is named, so it is not taken for the moved file
+    if (stays) throw cliErr(`recording the move of ${from} to ${to} failed (${why}); ${from} is back in place, but a copy stays at ${to} (${stays})`, 'file-unwritable', `delete ${to} by hand; ${fix}`);
+    throw err;
+  }
+  // oldRecord is set only when rec is, and then writeAssetMeta set record (or the catch above threw)
+  if (oldRecord && path.resolve(oldRecord) !== path.resolve(record!)) rmSync(oldRecord, { force: true });
+  return { from, to, record };
+}
+
+/**
+ * `pixelriver provenance retire <file…>` (and `pixelriver bakeoff retire`): move files out of the game into the git-ignored
+ * `.pixelriver/retired/<time>/<path>`, each with a copy of its provenance record next to it (`<path>.provenance.json`), and
+ * remove the record from pixelriver/provenance (and its output from a `.pixelriver/images-meta/` sidecar), so a replaced
+ * original or a bake-off loser no longer ships or needs an asset page. Nothing is deleted. A file that cannot be moved
+ * stops the run with an error naming the files already retired. Returns `{ dir, files: [{ from, to, record }], warnings }`
+ * (project-relative paths).
+ * @param [opts] `rename` is a test hook
+ */
+export function retireAssets(projectRoot: string, files: string[], { now = new Date(), rename }: { now?: Date; rename?: typeof import('node:fs').renameSync } = {}) {
+  const root = path.resolve(projectRoot);
+  const rels = [...new Set(files.map((f) => projectFile(root, f, 'the retire')))];
+  for (const rel of rels) if (rel.split('/')[0] === '.pixelriver' && rel.split('/')[1] === 'retired') throw cliErr(`${rel} is already retired`, 'provenance-invalid', 'retire files of the game');
+  ensureScratch(root);
+  const link = scratchLink(root, ['retired']);
+  if (link) throw cliErr(`${link} is a symbolic link or junction, so nothing is retired into it`, 'provenance-symlink', `make ${link} an ordinary folder`);
+  const stamp = isoDateTime(now).replace(/[:]/g, '-');
+  let dir = path.join(root, '.pixelriver', 'retired', stamp);
+  for (let n = 2; existsSync(dir); n++) dir = path.join(root, '.pixelriver', 'retired', `${stamp}-${n}`);
+  const records = readAllAssetMeta(root);
+  const out = [];
+  const warnings = [];
+  for (const rel of rels) {
+    const target = path.join(dir, ...rel.split('/'));
+    try {
+      const kept = moveFile(path.join(root, ...rel.split('/')), target, { rename });
+      if (kept) warnings.push(keptWarning(rel, kept));
+      const rec = records.find((r) => r.asset === rel);
+      const recFile = rec && !rec.legacy ? recordFileOf(root, rel) : null;
+      if (rec) writeFileSync(`${target}.provenance.json`, `${JSON.stringify(rec, null, 2)}\n`);
+      if (recFile) rmSync(recFile, { force: true });
+      repathSidecars(root, rel, null);
+      out.push({ from: rel, to: path.relative(root, target).split(path.sep).join('/'), record: Boolean(rec) });
+    } catch (err) {
+      throw moveError(err, `retiring ${rel}`, out.map((f) => `${f.from} retired to ${f.to}`));
+    }
+  }
+  return { dir: path.relative(root, dir).split(path.sep).join('/'), files: out, warnings };
+}

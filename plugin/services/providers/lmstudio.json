@@ -1,0 +1,95 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "lmstudio",
+  "name": "LM Studio (local server)",
+  "homepage": "https://lmstudio.ai",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:1234", "localhost:1234"],
+    "denyParams": ["integrations", "server_url"],
+    "pathAllow": [
+      "GET /api/v1/models",
+      "POST /api/v1/chat",
+      "GET /v1/models/**",
+      "POST /v1/chat/completions",
+      "POST /v1/completions",
+      "POST /v1/embeddings",
+      "POST /v1/responses",
+      "POST /v1/messages",
+      "POST /v1/decisions",
+      "POST /v1/systemone"
+    ]
+  },
+  "docs": {
+    "developer": "https://lmstudio.ai/docs/developer",
+    "openai": "https://lmstudio.ai/docs/developer/openai-compat",
+    "rest": "https://lmstudio.ai/docs/developer/rest",
+    "cli": "https://lmstudio.ai/docs/cli",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "lmstudio.text",
+      "kind": "text",
+      "provides": ["text", "dialogue", "embeddings"],
+      "traits": ["any", "narrative"],
+      "surface": "local-server",
+      "docs": "https://lmstudio.ai/docs/developer/openai-compat",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "OpenAI-compatible: POST /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/responses; native POST /api/v1/chat; GET /api/v1/models lists models with loaded_instances and capabilities (vision). Start the server in the app or with lms server start (the lms CLI ships with the app, which must run once first).",
+      "cost": { "tier": "free-tier", "note": "the app has no listed price; its terms say certain features may be offered for a fee", "source": "https://lmstudio.ai/app-terms", "checked": "2026-10-15" },
+      "status": "active"
+    },
+    {
+      "id": "lmstudio.decision",
+      "kind": "decision",
+      "provides": ["classify", "choose", "score"],
+      "traits": ["any"],
+      "surface": "local-server",
+      "docs": "https://lmstudio.ai/docs/developer/openai-compat/decisions",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "POST /v1/decisions (the OpenAI Decisions shape) and POST /v1/systemone (the System One shape) with any loaded decision model; images as base64.",
+      "cost": { "tier": "free-tier", "note": "the app has no listed price; its terms say certain features may be offered for a fee", "source": "https://lmstudio.ai/app-terms", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["lms"],
+    "probe": { "url": "http://127.0.0.1:1234/api/v1/models", "expect": { "json": { "models": true } } }
+  },
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://lmstudio.ai/docs/developer",
+    "https://lmstudio.ai/docs/developer/openai-compat",
+    "https://lmstudio.ai/docs/developer/rest",
+    "https://lmstudio.ai/docs/developer/rest/list",
+    "https://lmstudio.ai/docs/developer/core/authentication",
+    "https://lmstudio.ai/docs/developer/jev-compat/systemone",
+    "https://lmstudio.ai/docs/developer/openai-compat/decisions",
+    "https://lmstudio.ai/docs/cli",
+    "https://huggingface.co/ggml-org/OpenJev-GGUF",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Port 1234 is the port the docs use (the user can change it). The probe needs the REST API of LM Studio 0.4.0+ (GET /api/v1/models). The optional API token is off by default; with it on, requests get 401, because PixelRiver sends no token to this keyless card. Through PixelRiver the card allows inference and model-list routes only: /api/v1/models/load, /unload and /download are refused. It also refuses integrations (on POST /api/v1/chat they make LM Studio call the MCP servers of the user mcp.json, or any server_url given in the request, outside the agent sandbox) and server_url anywhere."
+}

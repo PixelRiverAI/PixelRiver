@@ -1,0 +1,50 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "swarmui",
+  "name": "SwarmUI (local)",
+  "homepage": "https://github.com/mcmonkeyprojects/SwarmUI",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:7801", "localhost:7801"],
+    "pathAllow": ["GET /Text2Image", "POST /API/GetNewSession", "POST /API/GenerateText2Image", "GET /View/**"]
+  },
+  "docs": {
+    "readme": "https://github.com/mcmonkeyprojects/SwarmUI",
+    "api": "https://github.com/mcmonkeyprojects/SwarmUI/blob/master/docs/API.md"
+  },
+  "capabilities": [
+    {
+      "id": "swarmui.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "texture", "portrait", "item", "concept-art"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "local-server",
+      "docs": "https://github.com/mcmonkeyprojects/SwarmUI/blob/master/docs/API.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the checkpoint you load: every model has its own license (Stability AI's community license, for one, is free only under $1M annual revenue). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "POST /API/GetNewSession {} returns a session_id; then POST /API/GenerateText2Image with it; the reply lists image paths such as View/<user>/raw/<date>/<file>.png, fetched with GET /View/... SwarmUI runs a ComfyUI backend, so custom nodes and extensions can run any code. Model download, extension install and admin routes are refused through PixelRiver.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://github.com/mcmonkeyprojects/SwarmUI", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "probe": { "url": "http://127.0.0.1:7801/Text2Image", "expect": { "status": [200], "text": "SwarmUI" } } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/mcmonkeyprojects/SwarmUI",
+    "https://github.com/mcmonkeyprojects/SwarmUI/blob/master/docs/API.md",
+    "https://github.com/mcmonkeyprojects/SwarmUI/blob/master/src/Pages/Shared/_Layout.cshtml",
+    "https://stability.ai/news/license-update",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Port 7801; first run at http://127.0.0.1:7801/Install. SwarmUI has no GET identity route (and GetNewSession creates a session), so the probe reads the Text2Image page, whose title names SwarmUI. Launchers: launch-windows.bat, launch-linux.sh, launch-macos.sh. With accounts enabled a swarm_token cookie is needed, which this keyless card does not send."
+}

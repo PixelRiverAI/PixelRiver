@@ -1,0 +1,36 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "libresprite",
+  "name": "LibreSprite",
+  "homepage": "https://github.com/LibreSprite/LibreSprite",
+  "auth": { "kind": "none" },
+  "docs": { "repo": "https://github.com/LibreSprite/LibreSprite" },
+  "capabilities": [
+    {
+      "id": "libresprite.cli",
+      "kind": "local-app",
+      "provides": ["sprite", "sprite-sheet", "animation"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "cli",
+      "docs": "https://github.com/LibreSprite/LibreSprite",
+      "runtime": "build",
+      "notes": "Aseprite 1.1-era options: libresprite -b <in.ase> --sheet <out.png> --data <out.json> --format json-array; also --split-layers, --frame-tag, --save-as. Scripting is JavaScript (QuickJS), not Lua: --script <x.js> (no --script-param). No tilemaps or slices; it flattens layer groups in modern .aseprite files. An official MCP server script exists on master only, not in a release. Start the detected program with pixelriver run --app libresprite -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "note": "GPL-2.0, free", "source": "https://github.com/LibreSprite/LibreSprite", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["libresprite"],
+    "paths": { "win32": ["%ProgramFiles%\\LibreSprite\\libresprite.exe"] },
+    "versionArgs": ["--version"],
+    "versionRegex": "^LibreSprite\\s+(\\d+\\.\\d+(?:\\.\\d+)?)"
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/LibreSprite/LibreSprite",
+    "https://github.com/LibreSprite/LibreSprite/blob/v1.3/packaging/windows/WindowsInstaller.iss",
+    "https://github.com/LibreSprite/LibreSprite/blob/master/data/scripts/mcp-server.js"
+  ],
+  "notes": "GPL-2.0, free. Also a portable zip and an AppImage; the flatpak is stale (1.1-dev)."
+}

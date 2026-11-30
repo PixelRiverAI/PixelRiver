@@ -1,0 +1,31 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "ldtk",
+  "name": "LDtk",
+  "homepage": "https://ldtk.io",
+  "auth": { "kind": "none" },
+  "docs": { "schema": "https://ldtk.io/files/JSON_SCHEMA.json", "json": "https://ldtk.io/docs/game-dev/json-overview/" },
+  "capabilities": [
+    {
+      "id": "ldtk.app",
+      "kind": "local-app",
+      "provides": ["level-map", "tilemap", "world-layout"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "app",
+      "docs": "https://ldtk.io/docs/game-dev/json-overview/",
+      "runtime": "build",
+      "notes": "No CLI: the .ldtk JSON is the API (schema at ldtk.io/files/JSON_SCHEMA.json); the agent edits it and the user opens it in LDtk. Auto-layer tiles go stale until LDtk itself re-saves the project. Project customCommands run on save only in a trusted project.",
+      "cost": { "tier": "free", "note": "MIT, free", "source": "https://ldtk.io", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "paths": { "win32": ["%LOCALAPPDATA%\\Programs\\ldtk\\LDtk.exe"], "darwin": ["/Applications/LDtk.app/Contents/MacOS/LDtk"] } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/deepnight/ldtk/blob/master/app/electron-builder.json",
+    "https://ldtk.io/files/JSON_SCHEMA.json",
+    "https://ldtk.io/docs/game-dev/json-overview/"
+  ],
+  "notes": "MIT, free. Windows per-user install under %LOCALAPPDATA%\\Programs\\ldtk (winget deepnight.LDtk); macOS /Applications/LDtk.app; on Linux an AppImage with no fixed folder, which this card does not look for (the user opens it by hand). Not on Steam."
+}

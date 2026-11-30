@@ -1,0 +1,49 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "typesafe-jev",
+  "name": "Jev (TypeSafe System One)",
+  "homepage": "https://typesafe.ai",
+  "auth": {
+    "kind": "api-key",
+    "fields": [
+      { "name": "key", "env": "TYPESAFE_API_KEY", "label": "API key", "keyUrl": "https://console.typesafe.ai/keys" }
+    ],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["api.typesafe.ai"],
+    "check": { "method": "GET", "url": "https://api.typesafe.ai/v1/models", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "llmsTxt": "https://docs.typesafe.ai/llms.txt",
+    "api": "https://docs.typesafe.ai/api",
+    "modelsPage": "https://docs.typesafe.ai/models",
+    "agentSkill": "https://docs.typesafe.ai/agent-skill.md",
+    "limitations": "https://docs.typesafe.ai/model-jaggedness/jev-1.13.md",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "typesafe-jev.decision",
+      "kind": "decision",
+      "provides": ["predicate", "classify", "choose", "score"],
+      "traits": ["any"],
+      "surface": "http",
+      "docs": "https://docs.typesafe.ai/api",
+      "runtime": "build-or-server",
+      "cost": { "tier": "paid", "note": "$0.042 per 1M input tokens; output tokens free; 80 requests/s and 100K tokens/s (can change without notice)", "source": "https://docs.typesafe.ai/models", "checked": "2026-10-13" },
+      "notes": "POST /v1/systemone with {model: jev-latest, state, questions: an object keyed by question id, each with type noul, choice or score, instructions and optional criteria}; answers come back keyed by question id (choice and score carry probabilities and confidence). choice takes up to 255 options, score 2 to 10 levels. Text and JSON input only (64k tokens, state plus the longest question 32k), so it cannot judge image bake-offs and has no judge template. Known limits: reads questions literally, does not count or calculate, handles dates poorly, leans toward the first choice option, and can be steered adversarially. Server-only: never in a game bundle.",
+      "status": "beta"
+    }
+  ],
+  "status": "beta",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://docs.typesafe.ai/models",
+    "https://docs.typesafe.ai/api",
+    "https://docs.typesafe.ai/introduction/quickstart.md",
+    "https://docs.typesafe.ai/sdk/python.md",
+    "https://docs.typesafe.ai/model-jaggedness/jev-1.13.md",
+    "https://docs.typesafe.ai/legal.md",
+    "https://typesafe.ai"
+  ],
+  "notes": "Jev is TypeSafe's System One decision model, in early access (aliases jev-latest and jev-preview both point to jev-1.13.0). Its output terms are in TypeSafe's Master Customer Agreement, which PixelRiver has not reviewed; TypeSafe says it does not train on user data."
+}

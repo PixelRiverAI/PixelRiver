@@ -1,0 +1,81 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "github-pages",
+  "name": "GitHub Pages",
+  "commonAccount": true,
+  "homepage": "https://pages.github.com",
+  "auth": { "kind": "cli-login" },
+  "docs": {
+    "deployAction": "https://github.com/actions/deploy-pages",
+    "limits": "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits",
+    "ghEnv": "https://cli.github.com/manual/gh_help_environment",
+    "mcp": "https://github.com/github/github-mcp-server",
+    "llmsTxt": "https://docs.github.com/llms.txt"
+  },
+  "capabilities": [
+    {
+      "id": "github-pages.deploy",
+      "kind": "deploy",
+      "provides": ["publish", "static-hosting", "html5"],
+      "traits": ["any"],
+      "surface": "cli",
+      "docs": "https://github.com/actions/deploy-pages",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Free, but not for running an online business: a monetized game needs another host",
+            "source": "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits"
+          }
+        },
+        "source": "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "free",
+        "note": "free: sites up to 1 GB, soft limit 100 GB bandwidth a month",
+        "source": "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits",
+        "checked": "2026-10-13"
+      },
+      "notes": "Deploy from Actions: actions/upload-pages-artifact, then actions/deploy-pages@v4. gh (GitHub CLI) manages the repo; GH_TOKEN or GITHUB_TOKEN for CI. Good for jam and open-source games.",
+      "status": "active"
+    },
+    {
+      "id": "github-pages.mcp",
+      "kind": "deploy",
+      "provides": ["publish", "repository"],
+      "traits": ["any"],
+      "surface": "mcp-remote",
+      "docs": "https://github.com/github/github-mcp-server",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Free, but not for running an online business: a monetized game needs another host",
+            "source": "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits"
+          }
+        },
+        "source": "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits",
+        "checked": "2026-10-13"
+      },
+      "notes": "The official GitHub MCP server at https://api.githubcopilot.com/mcp/ (registered as \"github\"). It acts on everything the signed-in account can reach on GitHub, not only Pages: ask the user before connecting it.",
+      "cost": { "tier": "free", "source": "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "bins": ["gh"], "loggedIn": { "command": ["gh", "auth", "status"], "exit0": true } },
+  "mcp": { "url": "https://api.githubcopilot.com/mcp/", "transport": "http", "auth": "oauth", "name": "github" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/actions/deploy-pages",
+    "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits",
+    "https://cli.github.com/manual/gh_help_environment",
+    "https://cli.github.com/manual/gh_auth_status",
+    "https://github.com/github/github-mcp-server",
+    "https://docs.github.com/llms.txt"
+  ],
+  "notes": "With --deep, pixelriver services status runs gh auth status (exit 1 when an account has an authentication problem); it runs without GH_TOKEN, so a token-only login shows as logged out."
+}

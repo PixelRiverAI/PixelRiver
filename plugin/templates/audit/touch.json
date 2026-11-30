@@ -1,0 +1,22 @@
+{
+  "name": "touch",
+  "proves": "Done-audit touch path on the production build at the phone size of the recorded orientation (its \"sizes\"; pixelriver scaffold --orientation sets them): a tap on Play starts a run and shows the touch controls, a drag from the stick zone (the d-pad's right button, or with the direct layout the game's canvas) toward the action button moves, a tap on the touch action button acts, the HUD pause button pauses and a tap on Resume resumes. The touch controls exist only on touch devices, so this runs at phone sizes only (behaviour.json covers desktop). Run: pixelriver playtest script pixelriver/audit/touch.json --prod. One short run (under the example hazards' 2.5 s start grace). Keep the selectors in step with ui/touch.ts and add the game's other touch buttons.",
+  "sizes": "phone-landscape,phone-portrait",
+  "steps": [
+    { "tap": "[data-screen=\"title\"] [data-action=\"play\"]" },
+    { "wait": 500 },
+    { "screenshot": "touch-controls" },
+    { "drag": { "from": ".touch-zone, .touch-dpad-right, html[data-touch-layout=\"direct\"] canvas", "to": ".touch-action", "ms": 300 } },
+    { "wait": 200 },
+    { "screenshot": "touch-moved" },
+    { "tap": ".touch-action" },
+    { "wait": 300 },
+    { "screenshot": "touch-action" },
+    { "tap": "[data-action=\"pause\"]" },
+    { "wait": 400 },
+    { "screenshot": "touch-paused" },
+    { "tap": "[data-screen=\"pause\"] [data-action=\"resume\"]" },
+    { "wait": 400 },
+    { "screenshot": "touch-resumed" }
+  ]
+}

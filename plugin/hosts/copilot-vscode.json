@@ -1,0 +1,29 @@
+{
+  "schema": "pixelriver.host/1",
+  "id": "copilot-vscode",
+  "name": "GitHub Copilot agent mode in VS Code",
+  "family": "copilot",
+  "priority": 86,
+  "detect": [
+    { "env": "AI_AGENT", "match": "^github_copilot_vscode" },
+    { "env": "TERM_PROGRAM", "equals": "vscode", "weak": true, "priority": 10 }
+  ],
+  "version": [{ "env": "TERM_PROGRAM_VERSION", "match": "^(\\d+)\\.(\\d+)\\.(\\d+)" }],
+  "checked": null,
+  "effort": {
+    "change": "the Thinking Effort menu in the chat model picker"
+  },
+  "workflows": "unavailable",
+  "taskList": "manage_todo_list",
+  "rungs": [
+    { "id": "subagents", "tools": ["runSubagent"] },
+    { "id": "sequential" }
+  ],
+  "maxParallelAgents": 4,
+  "preview": "start the dev server as a background task, then show the game in VS Code's Simple Browser (the \"Simple Browser: Show\" command, with the dev URL)",
+  "notes": [
+    "The version is VS Code's own (TERM_PROGRAM_VERSION).",
+    "Plugins need chat.plugins.enabled in VS Code settings."
+  ],
+  "unverified": ["detect", "taskList", "rungs"]
+}

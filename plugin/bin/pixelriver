@@ -1,0 +1,19 @@
+#!/usr/bin/env sh
+# Follow links to this file (a link to it on PATH) so the CLI is found next to the real one.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+if ! command -v node >/dev/null 2>&1; then
+  echo "pixelriver: node was not found on PATH: install Node.js 24 or newer from https://nodejs.org and run again" >&2
+  exit 127
+fi
+# Git Bash and Cygwin: hand node a Windows path (C:/…). Under MSYS_NO_PATHCONV=1 Git Bash stops rewriting arguments,
+# and node would read a /c/… path as a folder on the current drive.
+dir=$(dirname "$self")
+if command -v cygpath >/dev/null 2>&1; then dir=$(cygpath -m "$dir") || exit 1; fi
+exec node "$dir/../cli/pixelriver.mjs" "$@"

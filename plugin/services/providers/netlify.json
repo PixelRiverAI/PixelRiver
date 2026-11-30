@@ -1,0 +1,58 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "netlify",
+  "name": "Netlify",
+  "homepage": "https://www.netlify.com",
+  "auth": { "kind": "cli-login" },
+  "docs": {
+    "deploy": "https://cli.netlify.com/commands/deploy/",
+    "cli": "https://docs.netlify.com/api-and-cli-guides/cli-guides/get-started-with-cli/",
+    "mcp": "https://docs.netlify.com/build/build-with-ai/netlify-mcp-server/",
+    "llmsTxt": "https://docs.netlify.com/llms.txt",
+    "openapi": "https://open-api.netlify.com/swagger.json"
+  },
+  "capabilities": [
+    {
+      "id": "netlify.deploy",
+      "kind": "deploy",
+      "provides": ["publish", "static-hosting", "html5"],
+      "traits": ["any"],
+      "surface": "cli",
+      "docs": "https://cli.netlify.com/commands/deploy/",
+      "runtime": "build",
+      "cost": {
+        "tier": "free-tier",
+        "note": "credit-based: Free 300 credits a month, a production deploy costs 15, bandwidth 20 per GB; at the credit limit all projects pause until the next cycle",
+        "source": "https://www.netlify.com/pricing/",
+        "checked": "2026-10-13"
+      },
+      "notes": "netlify deploy --prod --dir=dist --no-build --json. netlify deploy --allow-anonymous creates a claimable site with no login (claimable for 1 hour): good for previews. CI: NETLIFY_AUTH_TOKEN and NETLIFY_SITE_ID. netlify status --json shows the login. Iterative production deploys use up the credits.",
+      "status": "active"
+    },
+    {
+      "id": "netlify.mcp",
+      "kind": "deploy",
+      "provides": ["publish", "static-hosting"],
+      "traits": ["any"],
+      "surface": "mcp-remote",
+      "docs": "https://docs.netlify.com/build/build-with-ai/netlify-mcp-server/",
+      "runtime": "build",
+      "notes": "The official Netlify MCP at https://netlify-mcp.netlify.app/mcp (OAuth), or npx @netlify/mcp locally.",
+      "cost": { "tier": "free-tier", "source": "https://www.netlify.com/pricing/", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "bins": ["netlify"] },
+  "mcp": { "url": "https://netlify-mcp.netlify.app/mcp", "transport": "http", "auth": "oauth" },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://cli.netlify.com/commands/deploy/",
+    "https://docs.netlify.com/api-and-cli-guides/cli-guides/get-started-with-cli/",
+    "https://docs.netlify.com/build/build-with-ai/netlify-mcp-server/",
+    "https://www.netlify.com/pricing/",
+    "https://docs.netlify.com/manage/accounts-and-billing/billing/resume-paused-projects/",
+    "https://docs.netlify.com/llms.txt"
+  ],
+  "notes": "CLI and MCP only (no API hosts on this card)."
+}

@@ -1,0 +1,176 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "localai",
+  "name": "LocalAI (local server)",
+  "homepage": "https://localai.io",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:8080", "localhost:8080"],
+    "denyParams": ["server_url", "mcp_servers", "mcp_prompt", "mcp_resources"],
+    "pathAllow": [
+      "GET /.well-known/localai.json",
+      "GET /readyz",
+      "GET /healthz",
+      "GET /v1/models",
+      "POST /v1/chat/completions",
+      "POST /v1/completions",
+      "POST /v1/embeddings",
+      "POST /v1/images/generations",
+      "POST /v1/audio/speech",
+      "POST /tts",
+      "GET /v1/audio/voices",
+      "POST /v1/sound-generation",
+      "POST /v1/decisions",
+      "POST /v1/systemone",
+      "POST /v1/systemone/permute",
+      "POST /v1/systemone/separate"
+    ]
+  },
+  "docs": {
+    "cli": "https://localai.io/docs/reference/cli-reference/",
+    "features": "https://localai.io/docs/features/",
+    "images": "https://localai.io/docs/features/image-generation/",
+    "tts": "https://localai.io/docs/features/text-to-audio/",
+    "decisions": "https://localai.io/docs/features/decisions/",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "localai.text",
+      "kind": "text",
+      "provides": ["text", "dialogue", "embeddings"],
+      "traits": ["any", "narrative"],
+      "surface": "local-server",
+      "docs": "https://localai.io/docs/features/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "OpenAI-compatible POST /v1/chat/completions, /v1/completions, /v1/embeddings. Images and audio may be base64 data URLs. The server also downloads http(s) URLs given there; through the PixelRiver gateway a URL to any host other than the card hosts is refused, so send base64. PixelRiver refuses server_url (a remote MCP server named in the request). It also refuses mcp_servers, mcp_prompt and mcp_resources (in metadata they make LocalAI run the MCP servers of the model's configuration, outside the agent's sandbox).",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://localai.io", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "localai.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "texture", "portrait", "item"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "local-server",
+      "docs": "https://localai.io/docs/features/image-generation/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the checkpoint you load: every model has its own license (Stability AI's community license, for one, is free only under $1M annual revenue). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "POST /v1/images/generations with an image model configured (stablediffusion-ggml or diffusers backends). Input images in file, files and ref_images may be base64 or a URL, which LocalAI downloads; through the PixelRiver gateway a URL to any other host is refused, so send them as base64.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://localai.io", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "localai.voice-tts",
+      "kind": "voice-tts",
+      "provides": ["voice", "narration"],
+      "traits": ["voice", "narrative"],
+      "surface": "local-server",
+      "docs": "https://localai.io/docs/features/text-to-audio/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the voice model you load: every model has its own license (Kokoro-82M, for one, is Apache-2.0). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "POST /v1/audio/speech (OpenAI shape) or POST /tts; GET /v1/audio/voices lists voices.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://localai.io", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "localai.music-gen",
+      "kind": "music-gen",
+      "provides": ["music", "sfx"],
+      "traits": ["music-heavy"],
+      "surface": "local-server",
+      "docs": "https://localai.io/docs/features/text-to-audio/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: MusicGen weights, for one, are CC BY-NC 4.0 (non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "POST /v1/sound-generation with an ACE-Step, transformers-musicgen or AudioLDM 2 backend.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://localai.io", "checked": "2026-10-13" },
+      "status": "active"
+    },
+    {
+      "id": "localai.decision",
+      "kind": "decision",
+      "provides": ["classify", "choose", "score"],
+      "traits": ["any"],
+      "surface": "local-server",
+      "docs": "https://localai.io/docs/features/decisions/",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "POST /v1/decisions (OpenAI Decisions shape), /v1/systemone (all questions in one pass), /v1/systemone/permute (re-runs one choice question under n_perm option orders) and /v1/systemone/separate (one pass per question). At most 64 questions; at most 8 PNG or JPEG images as base64 data URLs. The model needs known_usecases: [decisions]. Gallery models nimble-9b-v3-llama-cpp and openjev-llama-cpp are CC BY-NC 4.0.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://localai.io", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["local-ai"],
+    "probe": {
+      "url": "http://127.0.0.1:8080/.well-known/localai.json",
+      "expect": { "json": { "endpoints": true, "capabilities": true } }
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://localai.io/docs/reference/cli-reference/",
+    "https://localai.io/docs/features/",
+    "https://localai.io/docs/features/image-generation/",
+    "https://localai.io/docs/features/text-to-audio/",
+    "https://localai.io/docs/features/decisions/",
+    "https://localai.io/docs/features/gpt-vision/",
+    "https://raw.githubusercontent.com/mudler/LocalAI/master/core/http/routes/health.go",
+    "https://raw.githubusercontent.com/mudler/LocalAI/master/core/http/routes/localai.go",
+    "https://localai.io/docs/features/mcp/",
+    "https://raw.githubusercontent.com/mudler/LocalAI/master/Dockerfile",
+    "https://huggingface.co/ggml-org/OpenJev-GGUF",
+    "https://stability.ai/news/license-update",
+    "https://github.com/remsky/Kokoro-FastAPI",
+    "https://huggingface.co/facebook/musicgen-large",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Listens on :8080 (--address, LOCALAI_ADDRESS), which older llama.cpp builds and many web dev servers also use: the probe reads GET /.well-known/localai.json, whose endpoints and capabilities maps only LocalAI serves (GET /readyz answers 200 when ready, 503 while models preload). --api-keys turns on keys, which this keyless card does not send. Through PixelRiver the card allows inference, voice, image, sound and decision routes only: gallery and model or backend install routes (which download from URLs) are refused."
+}

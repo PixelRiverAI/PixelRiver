@@ -1,0 +1,47 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "photoshop",
+  "name": "Adobe Photoshop",
+  "homepage": "https://www.adobe.com/products/photoshop.html",
+  "auth": { "kind": "none" },
+  "docs": {
+    "scripting": "https://github.com/Adobe-CEP/CEP-Resources/tree/master/Documentation/Product%20specific%20Documentation/Photoshop%20Scripting",
+    "uxp": "https://developer.adobe.com/photoshop/uxp/2022/ps_reference/media/uxpscripting/"
+  },
+  "capabilities": [
+    {
+      "id": "photoshop.app",
+      "kind": "local-app",
+      "provides": ["texture", "sprite", "ui-art", "concept-art", "image-convert"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "app",
+      "docs": "https://github.com/Adobe-CEP/CEP-Resources/tree/master/Documentation/Product%20specific%20Documentation/Photoshop%20Scripting",
+      "runtime": "build",
+      "notes": "No headless mode: Photoshop must be running. Windows COM: PowerShell $ps = New-Object -ComObject Photoshop.Application; $ps.DoJavaScriptFile('<x.jsx>', @(), 1) (or DoJavaScript(code, args, mode); the ProgID is also versioned, e.g. Photoshop.Application.190). macOS AppleScript: tell application id \"com.adobe.Photoshop\" to do javascript file \"<x.jsx>\" with arguments {...}, inside a with timeout block. In the script set app.displayDialogs = DialogModes.NO; DoJavaScript returns strings only, so return JSON. UXP .psjs scripts (Photoshop 23.5+) have no CLI: they run from File > Scripts or an Action. Passing a .jsx as the file argument shows a trusted-source prompt; Photoshop.exe -r is unverified. Community MCP servers exist (alisaitteke/photoshop-mcp over COM/AppleScript, mikechambers/adb-mcp over UXP) but are not wired by this card.",
+      "cost": { "tier": "subscription", "note": "a Photoshop plan: US$22.99/mo (annual, billed monthly)", "source": "https://www.adobe.com/products/photoshop.html", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "paths": {
+      "win32": ["%ProgramFiles%\\Adobe\\Adobe Photoshop *\\Photoshop.exe"],
+      "darwin": [
+        "/Applications/Adobe Photoshop 2026/Adobe Photoshop 2026.app/Contents/MacOS/Adobe Photoshop *",
+        "/Applications/Adobe Photoshop 2025/Adobe Photoshop 2025.app/Contents/MacOS/Adobe Photoshop *"
+      ]
+    },
+    "registry": { "appPaths": ["Photoshop.exe"] }
+  },
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": [
+    "https://community.adobe.com/t5/photoshop-ecosystem-discussions/cannot-quot-open-with-photoshop-2026-quot/m-p/15575317",
+    "https://github.com/Adobe-CEP/CEP-Resources/tree/master/Documentation/Product%20specific%20Documentation/Photoshop%20Scripting",
+    "https://developer.adobe.com/photoshop/uxp/2022/ps_reference/media/uxpscripting/",
+    "https://github.com/loonghao/photoshop-python-api",
+    "https://community.adobe.com/questions-712/script-alert-you-should-only-run-scripts-from-a-trusted-source-1083869",
+    "https://github.com/alisaitteke/photoshop-mcp",
+    "https://github.com/mikechambers/adb-mcp"
+  ],
+  "notes": "Windows installs: Program Files\\Adobe\\Adobe Photoshop <YEAR>\\Photoshop.exe (2026 is v27); the App Paths key points at one of several installed versions. macOS: /Applications/Adobe Photoshop <YEAR>/Adobe Photoshop <YEAR>.app, bundle id com.adobe.Photoshop; detection looks in the 2026 and 2025 folders (the year is in every folder name, and a pattern takes one wildcard); for another year, record the program with pixelriver services app-path, which takes any Adobe Photoshop <YEAR> program file. No Linux build. Creative Cloud subscription."
+}

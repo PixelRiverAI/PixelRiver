@@ -1,0 +1,16 @@
+{
+  "name": "example-win",
+  "proves": "Template example (replace with the game's own): the win objective is reachable",
+  "inject": "near-win",
+  "seed": 1,
+  "steps": [
+    { "act": { "id": "move", "params": { "dir": "right" } } },
+    { "watch": { "objective": "win", "maxFrames": 600 } },
+    { "screenshot": "victory" }
+  ],
+  "expect": {
+    "objectives": ["win"],
+    "events": [{ "name": "pickup" }, { "name": "victory" }],
+    "state": [{ "path": "game.scene", "op": "==", "value": "victory" }]
+  }
+}

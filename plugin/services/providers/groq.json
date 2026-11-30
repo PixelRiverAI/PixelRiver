@@ -1,0 +1,35 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "groq",
+  "name": "Groq",
+  "homepage": "https://console.groq.com",
+  "auth": {
+    "kind": "api-key",
+    "fields": [{ "name": "key", "env": "GROQ_API_KEY", "label": "API key" }],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["api.groq.com"],
+    "check": { "method": "GET", "url": "https://api.groq.com/openai/v1/models", "valid": [200], "invalid": [401, 403] }
+  },
+  "docs": {
+    "api": "https://console.groq.com/docs/api-reference",
+    "models": { "method": "GET", "path": "/openai/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "groq.text",
+      "kind": "text",
+      "provides": ["text", "dialogue"],
+      "traits": ["any", "narrative"],
+      "surface": "http",
+      "docs": "https://console.groq.com/docs/api-reference",
+      "runtime": "build-or-server",
+      "notes": "OpenAI-style chat completions at POST https://api.groq.com/openai/v1/chat/completions; GET /openai/v1/models lists the models.",
+      "cost": { "tier": "free-tier", "note": "a free plan with rate limits; the Developer plan has higher ones", "source": "https://console.groq.com/docs/rate-limits", "checked": "2026-10-15" },
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-15",
+  "sources": ["https://console.groq.com/docs/api-reference"],
+  "notes": "Server-only key. The API also has text-to-speech (POST /openai/v1/audio/speech); it is left out of this card because its output terms were not verified on 2026-10-13."
+}

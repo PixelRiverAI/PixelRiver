@@ -1,0 +1,57 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "krita",
+  "name": "Krita",
+  "homepage": "https://krita.org",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cli": "https://docs.krita.org/en/reference_manual/linux_command_line.html",
+    "python": "https://api.kde.org/legacy/krita/html/classKrita.html",
+    "faq": "https://docs.krita.org/en/KritaFAQ.html"
+  },
+  "capabilities": [
+    {
+      "id": "krita.cli",
+      "kind": "local-app",
+      "provides": ["concept-art", "texture", "ui-art", "sprite", "animation"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "cli",
+      "docs": "https://docs.krita.org/en/reference_manual/linux_command_line.html",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": true,
+            "summary": "GPL-3.0 and free; the artwork you make is yours",
+            "source": "https://docs.krita.org/en/KritaFAQ.html"
+          }
+        },
+        "source": "https://docs.krita.org/en/KritaFAQ.html",
+        "checked": "2026-10-13"
+      },
+      "notes": "Export: krita <in.kra> --export --export-filename <out.png>; frames: krita --export-sequence --export-filename <frame.png> <anim.kra>; new documents: --new-image RGBA,U8,1000,1000 or --template. Python: kritarunner -s <module> -f <function> <args> (PyKrita: Krita.instance().openDocument, Document.exportImage). --export exits 0 even when the write fails: check the file exists. On Windows krita.com is the console twin; krita --version can pop a Qt message box, so this card runs no version command. Start the detected program with pixelriver run --app krita -- <args> (it is often not on PATH).",
+      "cost": { "tier": "free", "source": "https://docs.krita.org/en/KritaFAQ.html", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["krita"],
+    "paths": {
+      "win32": [
+        "%ProgramFiles%\\Krita (x64)\\bin\\krita.com",
+        "%ProgramFiles(x86)%\\Steam\\steamapps\\common\\Krita\\krita\\bin\\krita.exe"
+      ],
+      "darwin": ["/Applications/krita.app/Contents/MacOS/krita"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://docs.krita.org/en/reference_manual/linux_command_line.html",
+    "https://invent.kde.org/graphics/krita",
+    "https://api.kde.org/legacy/krita/html/classKrita.html",
+    "https://krita.org/en/download/",
+    "https://docs.krita.org/en/KritaFAQ.html"
+  ],
+  "notes": "Windows: Program Files\\Krita (x64)\\bin (krita.exe plus the console krita.com); Steam app 280680 (default Steam library assumed). 5.3.x and 6.0.x (Qt6) both exist. Linux: Flathub org.kde.krita or an AppImage. Live-control MCPs need a running Krita and a pykrita bridge."
+}

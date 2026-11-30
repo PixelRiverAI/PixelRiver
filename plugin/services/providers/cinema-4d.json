@@ -1,0 +1,40 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "cinema-4d",
+  "name": "Maxon Cinema 4D",
+  "homepage": "https://www.maxon.net/en/cinema-4d",
+  "auth": { "kind": "none" },
+  "docs": {
+    "c4dpy": "https://developers.maxon.net/docs/py/2025_0_0/manuals/manual_py_c4dpy.html",
+    "commandline": "https://help.maxon.net/c4d/2026/en-us/Content/html/52193.html"
+  },
+  "capabilities": [
+    {
+      "id": "cinema-4d.cli",
+      "kind": "local-app",
+      "provides": ["3d-model", "animation", "render", "texture-bake"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "cli",
+      "docs": "https://developers.maxon.net/docs/py/2025_0_0/manuals/manual_py_c4dpy.html",
+      "runtime": "build",
+      "notes": "Headless Python: c4dpy <script.py>; its first run asks for a Maxon login: the user signs in, never PixelRiver or the agent (no credentials on the command line). Version: c4dpy -c \"import c4d;print(c4d.GetC4DVersion())\" (c4dpy -V prints the Python version). Render: Commandline.exe -nogui -render <f.c4d> -frame 0 100 -oimage <out> -oformat PNG (render farms need Command Line licenses). Start the detected program with pixelriver run --app cinema-4d -- <args> (it is often not on PATH).",
+      "cost": { "tier": "subscription", "note": "subscription through the Maxon App", "source": "https://www.maxon.net/en/cinema-4d", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "paths": {
+      "win32": ["%ProgramFiles%\\Maxon Cinema 4D *\\c4dpy.exe"],
+      "darwin": ["/Applications/Maxon Cinema 4D */c4dpy.app/Contents/MacOS/c4dpy"],
+      "linux": ["/opt/maxon/cinema4dr*/bin/Commandline"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://developers.maxon.net/docs/py/2025_0_0/manuals/manual_py_c4dpy.html",
+    "https://help.maxon.net/c4d/2026/en-us/Content/html/52193.html",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Maxon/Cinema4D/2026"
+  ],
+  "notes": "Subscription through the Maxon App. Linux has the Commandline render node only."
+}

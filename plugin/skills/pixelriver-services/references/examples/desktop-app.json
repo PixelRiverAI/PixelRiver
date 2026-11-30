@@ -1,0 +1,66 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "example-voxel-studio",
+  "name": "Example Voxel Studio",
+  "homepage": "https://voxelstudio.example",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cli": "https://docs.voxelstudio.example/command-line",
+    "scripting": "https://docs.voxelstudio.example/scripting"
+  },
+  "capabilities": [
+    {
+      "id": "example-voxel-studio.cli",
+      "kind": "local-app",
+      "provides": ["3d-model", "voxel", "model-export", "sprite-render"],
+      "traits": ["3d", "3d-lowpoly"],
+      "surface": "cli",
+      "docs": "https://docs.voxelstudio.example/command-line",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Paid app; the models you make are yours" } },
+        "source": "https://voxelstudio.example/eula",
+        "checked": "2026-10-14"
+      },
+      "cost": { "note": "$15 once; the trial cannot export", "source": "https://voxelstudio.example/buy", "checked": "2026-10-14" },
+      "notes": "Headless export: voxelstudio --batch <in.vox> --export <out.glb> [--scale N] [--merge-layers]; scripts: voxelstudio --batch --script <x.lua> --script-arg k=v (exit code 1 on a script error). Isometric sprite renders: --render <out.png> --camera iso --size 256. Start the detected program with pixelriver run --app example-voxel-studio -- <args> (it is often not on PATH).",
+      "status": "active"
+    },
+    {
+      "id": "example-voxel-studio.app",
+      "kind": "local-app",
+      "provides": ["3d-model", "voxel"],
+      "traits": ["3d"],
+      "surface": "app",
+      "docs": "https://docs.voxelstudio.example/",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Paid app; the models you make are yours" } },
+        "source": "https://voxelstudio.example/eula",
+        "checked": "2026-10-14"
+      },
+      "notes": "The editor: pixelriver run --app example-voxel-studio -- <file.vox> opens a file for the user to edit by hand.",
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["voxelstudio"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\Voxel Studio\\voxelstudio.exe", "%LOCALAPPDATA%\\Programs\\Voxel Studio *\\voxelstudio.exe"],
+      "darwin": ["/Applications/Voxel Studio.app/Contents/MacOS/voxelstudio"],
+      "linux": ["/usr/bin/voxelstudio", "~/.local/bin/voxelstudio"]
+    },
+    "registry": { "appPaths": ["voxelstudio.exe"] },
+    "versionArgs": ["--version"],
+    "versionRegex": "^Voxel Studio (\\d+)\\.(\\d+)\\.(\\d+)"
+  },
+  "status": "active",
+  "checked": "2026-10-14",
+  "sources": [
+    "https://docs.voxelstudio.example/command-line",
+    "https://docs.voxelstudio.example/scripting",
+    "https://voxelstudio.example/eula",
+    "https://voxelstudio.example/buy"
+  ],
+  "notes": "Fictional app (.example domains): the shape of a desktop-app card written by an agent. Detection fields (bins, paths, registry, version) are covered by the approval: nothing runs until the user approves the card. Never add this card; copy its shape."
+}

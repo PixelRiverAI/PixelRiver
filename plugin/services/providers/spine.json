@@ -1,0 +1,42 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "spine",
+  "name": "Spine (Esoteric Software)",
+  "homepage": "https://esotericsoftware.com",
+  "auth": { "kind": "none" },
+  "docs": {
+    "cli": "https://esotericsoftware.com/spine-command-line-interface",
+    "exportScript": "https://github.com/EsotericSoftware/spine-runtimes/blob/master/examples/export/export.sh"
+  },
+  "capabilities": [
+    {
+      "id": "spine.cli",
+      "kind": "local-app",
+      "provides": ["skeletal-animation", "atlas", "sprite-sheet"],
+      "traits": ["2d"],
+      "surface": "cli",
+      "docs": "https://esotericsoftware.com/spine-command-line-interface",
+      "runtime": "build",
+      "cost": {
+        "tier": "paid",
+        "note": "Essential $69 or Professional $379; the trial cannot export or pack",
+        "source": "https://esotericsoftware.com/spine-purchase",
+        "checked": "2026-10-13"
+      },
+      "notes": "Export: Spine.com -u 4.2.xx -i <p.spine> -o <out> -e <export.json> (or -e json+pack); pack: -i <images> -o <out> -p <pack.json>. Image and video export need GL. On Windows Spine.com is the console twin and waits for exit. Start the detected program with pixelriver run --app spine -- <args> (it is often not on PATH).",
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["Spine"],
+    "paths": { "win32": ["%ProgramFiles%\\Spine\\Spine.com"], "darwin": ["/Applications/Spine.app/Contents/MacOS/Spine"] }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://esotericsoftware.com/spine-command-line-interface",
+    "https://github.com/EsotericSoftware/spine-runtimes/blob/master/examples/export/export.sh",
+    "https://esotericsoftware.com/spine-purchase"
+  ],
+  "notes": "Linux: Spine.sh in the folder the user chose. No version command (its output format is unverified)."
+}

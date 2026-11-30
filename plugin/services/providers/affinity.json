@@ -1,0 +1,50 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "affinity",
+  "name": "Affinity (by Canva)",
+  "homepage": "https://www.affinity.studio",
+  "auth": { "kind": "none" },
+  "docs": {
+    "sdk": "https://sdk.affinity.studio/latest/js/",
+    "scripting": "https://www.affinity.studio/blog/affinity-automation-scripting-claude",
+    "connector": "https://claude.com/connectors/affinity-106b90"
+  },
+  "capabilities": [
+    {
+      "id": "affinity.app",
+      "kind": "local-app",
+      "provides": ["vector", "ui-art", "texture", "concept-art", "sprite"],
+      "traits": ["2d", "vector", "ui-heavy"],
+      "surface": "app",
+      "docs": "https://sdk.affinity.studio/latest/js/",
+      "runtime": "build",
+      "cost": {
+        "tier": "free",
+        "note": "free with a Canva account; AI features need Canva Pro",
+        "source": "https://tidbits.com/2025/10/31/canvas-affinity-combines-photo-designer-and-publisher-into-one-free-app/",
+        "checked": "2026-10-13"
+      },
+      "notes": "No CLI, AppleScript dictionary or headless mode: the app must be open and logged in. Built-in MCP server (3.2+): enable Settings > Model Context Protocol and restart; it serves SSE at http://localhost:6767/sse with tools such as execute_script (JavaScript), render_spread and SDK docs search. pixelriver services connect does not register SSE servers (claude mcp add --transport sse affinity http://localhost:6767/sse is unverified). 3.3 Scripting Studio: JavaScript SDK.",
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "paths": {
+      "win32": ["%ProgramFiles%\\WindowsApps\\Canva.Affinity_*\\App\\Affinity.exe"],
+      "darwin": ["/Applications/Affinity.app/Contents/MacOS/Affinity"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://tidbits.com/2025/10/31/canvas-affinity-combines-photo-designer-and-publisher-into-one-free-app/",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/c/Canva/Affinity/3.3.1.4940",
+    "https://formulae.brew.sh/api/cask/affinity.json",
+    "https://www.cgchannel.com/?p=175651",
+    "https://claude.com/connectors/affinity-106b90",
+    "https://github.com/rabidgremlin/affinity-scripting",
+    "https://sdk.affinity.studio/latest/js/",
+    "https://www.affinity.studio/blog/affinity-automation-scripting-claude"
+  ],
+  "notes": "The unified free app replaced Designer 2 / Photo 2 on 2025-10-30 (3.3.1). Windows: MSIX only (winget Canva.Affinity, family Canva.Affinity_8a0j1tnjnt4a4; Get-AppxPackage Canva.Affinity finds it); the exe name is reader-reported and WindowsApps may not be listable. macOS bundle id com.canva.affinity. No Linux build."
+}

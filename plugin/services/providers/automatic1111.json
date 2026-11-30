@@ -1,0 +1,61 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "automatic1111",
+  "name": "AUTOMATIC1111 / Forge WebUI API (local)",
+  "homepage": "https://github.com/AUTOMATIC1111/stable-diffusion-webui",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:7860", "localhost:7860"],
+    "pathAllow": [
+      "GET /sdapi/v1/sd-models",
+      "GET /sdapi/v1/samplers",
+      "GET /sdapi/v1/progress",
+      "POST /sdapi/v1/txt2img",
+      "POST /sdapi/v1/img2img"
+    ]
+  },
+  "docs": {
+    "api": "https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API",
+    "args": "https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/Command-Line-Arguments-and-Settings",
+    "forge": "https://github.com/lllyasviel/stable-diffusion-webui-forge",
+    "models": { "method": "GET", "path": "/sdapi/v1/sd-models" }
+  },
+  "capabilities": [
+    {
+      "id": "automatic1111.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "texture", "portrait", "item", "concept-art"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "local-server",
+      "docs": "https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the checkpoint you load: every model has its own license (Stability AI's community license, for one, is free only under $1M annual revenue). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "Start with COMMANDLINE_ARGS=--api (--nowebui for the API only); docs at http://127.0.0.1:7860/docs. POST /sdapi/v1/txt2img and /sdapi/v1/img2img return images[] as base64; GET /sdapi/v1/sd-models lists checkpoints, /sdapi/v1/progress shows the current job. Warning: input images given as http(s) URLs are downloaded by default (Settings: \"Allow http:// and https:// URLs for input images in API\"), and extensions can run any code; send base64 images only. PixelRiver refuses POST /sdapi/v1/options (it persists settings) and every other route.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://github.com/AUTOMATIC1111/stable-diffusion-webui", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": { "probe": { "url": "http://127.0.0.1:7860/sdapi/v1/sd-models", "expect": { "json": { "0.model_name": true } } } },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API",
+    "https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/Command-Line-Arguments-and-Settings",
+    "https://github.com/lllyasviel/stable-diffusion-webui-forge",
+    "https://github.com/AUTOMATIC1111/stable-diffusion-webui/blob/master/modules/api/api.py",
+    "https://github.com/AUTOMATIC1111/stable-diffusion-webui/blob/master/modules/api/models.py",
+    "https://github.com/AUTOMATIC1111/stable-diffusion-webui/blob/master/modules/shared_options.py",
+    "https://stability.ai/news/license-update",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Port 7860 is shared with every Gradio app (the oobabooga UI, ACE-Step): the probe recognizes this API by the model list of GET /sdapi/v1/sd-models (404 without --api). The A1111 API wiki is unmaintained since 2023-09-09; Forge is based on WebUI 1.10.1 and keeps the API. --api-auth user:pass is not supported by this keyless card."
+}

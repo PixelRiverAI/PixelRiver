@@ -1,0 +1,72 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "example-sprites",
+  "name": "Example Sprites",
+  "homepage": "https://sprites.example",
+  "auth": {
+    "kind": "api-key",
+    "fields": [
+      { "name": "key", "env": "EXAMPLE_SPRITES_API_KEY", "label": "API key", "keyUrl": "https://sprites.example/account/api-keys" }
+    ],
+    "headers": { "Authorization": "Bearer {key}" },
+    "apiHosts": ["api.sprites.example"],
+    "downloadHosts": ["files.sprites.example"],
+    "denyParams": ["webhook", "webhook_url", "callback_url"],
+    "pathAllow": ["GET /v1/me", "GET /v1/models", "POST /v1/generations", "GET /v1/generations/*"],
+    "check": { "method": "GET", "url": "https://api.sprites.example/v1/me", "valid": [200], "invalid": [401, 403] },
+    "balance": {
+      "method": "GET",
+      "url": "https://api.sprites.example/v1/me",
+      "valid": [200],
+      "invalid": [401, 403],
+      "extract": { "credits": "credits_remaining", "plan": "plan" }
+    }
+  },
+  "plans": [
+    { "id": "free", "label": "Free (50 credits a month)" },
+    { "id": "pro", "label": "Pro" }
+  ],
+  "docs": {
+    "llmsTxt": "https://docs.sprites.example/llms.txt",
+    "openapi": "https://api.sprites.example/openapi.json",
+    "pricing": "https://sprites.example/pricing",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "example-sprites.image-gen",
+      "kind": "image-gen",
+      "provides": ["sprite", "pixel-art", "tileset"],
+      "traits": ["2d", "pixel-art"],
+      "surface": "http",
+      "docs": "https://docs.sprites.example/generations",
+      "runtime": "build",
+      "request": { "method": "POST", "path": "/v1/generations" },
+      "license": {
+        "byPlan": {
+          "free": {
+            "commercial": false,
+            "summary": "Free plan: personal projects only, credit required",
+            "obligations": ["Sprites made with Example Sprites (free plan)"]
+          },
+          "pro": { "commercial": true, "summary": "Pro: you own the outputs" }
+        },
+        "source": "https://sprites.example/terms",
+        "checked": "2026-10-14"
+      },
+      "cost": { "note": "1 credit per 64x64 sprite, 4 per 256x256; Free 50 credits a month", "source": "https://sprites.example/pricing", "checked": "2026-10-14" },
+      "notes": "POST https://api.sprites.example/v1/generations {model, prompt, size, transparent} answers {id, status}; poll GET https://api.sprites.example/v1/generations/<id> (pixelriver http --until status=succeeded --fail-on status=failed) until status is succeeded or failed; result.url is on files.sprites.example and expires after 1 hour, so download it at once with --out. List models with GET https://api.sprites.example/v1/models; never use a model name from memory. Webhooks are refused by this card: poll instead.",
+      "status": "active"
+    }
+  ],
+  "status": "active",
+  "checked": "2026-10-14",
+  "sources": [
+    "https://docs.sprites.example/llms.txt",
+    "https://api.sprites.example/openapi.json",
+    "https://docs.sprites.example/generations",
+    "https://sprites.example/pricing",
+    "https://sprites.example/terms"
+  ],
+  "notes": "Fictional vendor (.example domains): the shape of an API-key card written by an agent. Never add this card; copy its shape."
+}

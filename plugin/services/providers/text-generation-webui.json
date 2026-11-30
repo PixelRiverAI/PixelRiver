@@ -1,0 +1,65 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "text-generation-webui",
+  "name": "text-generation-webui (oobabooga, local API)",
+  "homepage": "https://github.com/oobabooga/text-generation-webui",
+  "auth": {
+    "kind": "none",
+    "apiHosts": ["127.0.0.1:5000", "localhost:5000"],
+    "pathAllow": [
+      "GET /v1/models/**",
+      "GET /v1/internal/model/info",
+      "POST /v1/chat/completions",
+      "POST /v1/completions",
+      "POST /v1/embeddings",
+      "POST /v1/messages",
+      "POST /v1/internal/token-count",
+      "POST /v1/internal/encode",
+      "POST /v1/internal/decode"
+    ]
+  },
+  "docs": {
+    "openai": "https://github.com/oobabooga/text-generation-webui/wiki/12-%E2%80%90-OpenAI-API",
+    "models": { "method": "GET", "path": "/v1/models" }
+  },
+  "capabilities": [
+    {
+      "id": "text-generation-webui.text",
+      "kind": "text",
+      "provides": ["text", "dialogue", "embeddings"],
+      "traits": ["any", "narrative"],
+      "surface": "local-server",
+      "docs": "https://github.com/oobabooga/text-generation-webui/wiki/12-%E2%80%90-OpenAI-API",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Depends on the model you load: every model has its own license (OpenJev, for one, is CC BY-NC 4.0, non-commercial). Check it before you ship",
+            "source": "https://huggingface.co/docs/hub/repositories-licenses"
+          }
+        },
+        "source": "https://huggingface.co/docs/hub/repositories-licenses"
+      },
+      "notes": "Start with --api (API on port 5000, --api-port changes it; full docs at http://127.0.0.1:5000/docs). OpenAI-compatible POST /v1/chat/completions, /v1/completions, /v1/embeddings; GET /v1/models lists the loaded model first; GET /v1/internal/model/info gives model_name and lora_names. Model load and unload and LoRA routes are refused through PixelRiver.",
+      "cost": { "tier": "free", "note": "open source; runs on your machine at no charge", "source": "https://github.com/oobabooga/text-generation-webui", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "probe": {
+      "url": "http://127.0.0.1:5000/v1/internal/model/info",
+      "expect": { "json": { "model_name": true, "lora_names": true } }
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://github.com/oobabooga/text-generation-webui/wiki/12-%E2%80%90-OpenAI-API",
+    "https://github.com/oobabooga/text-generation-webui/blob/main/modules/api/script.py",
+    "https://support.apple.com/en-us/103229",
+    "https://huggingface.co/ggml-org/OpenJev-GGUF",
+    "https://huggingface.co/docs/hub/repositories-licenses"
+  ],
+  "notes": "Port 5000 is also the macOS AirPlay Receiver, which can answer the probe with a refusal (shown as asking for a key). --api-key sets a key, which this keyless card does not send. The web UI (Gradio, port 7860) is not used."
+}

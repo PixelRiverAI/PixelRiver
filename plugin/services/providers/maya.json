@@ -1,0 +1,55 @@
+{
+  "schema": "pixelriver.provider/1",
+  "id": "maya",
+  "name": "Autodesk Maya",
+  "homepage": "https://www.autodesk.com/products/maya",
+  "auth": { "kind": "none" },
+  "docs": {
+    "mayapy": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Scripting/files/GUID-D457D6A0-1E7F-4ED2-B0B4-8B57153B563B.htm",
+    "paths": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Scripting/files/GUID-D64ACA64-2566-42B3-BE0F-BCE843A1702F.htm",
+    "commandPort": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Tech-Docs/CommandsPython/commandPort.html"
+  },
+  "capabilities": [
+    {
+      "id": "maya.cli",
+      "kind": "local-app",
+      "provides": ["3d-model", "rig", "animation", "lod", "texture-bake", "model-export", "render"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "cli",
+      "docs": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Scripting/files/GUID-D457D6A0-1E7F-4ED2-B0B4-8B57153B563B.htm",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Maya Indie is for creators under $100K annual revenue; above that the game needs a full Maya subscription. Check the terms of the edition you hold",
+            "source": "https://www.autodesk.com/products/maya"
+          }
+        },
+        "source": "https://www.autodesk.com/products/maya",
+        "checked": "2026-10-13"
+      },
+      "notes": "mayapy <script.py>: the script calls maya.standalone.initialize() and uninitialize() (UI commands are unavailable; never call initialize() inside the GUI; mayapy starts slowly). Batch: mayabatch -file <x.mb> -command \"python(\\\"...\\\")\". Render: Render -r arnold ... (Arnold command-line renders are watermarked without batch licenses). Live: cmds.commandPort(name=\":4434\", sourceType=\"python\") (no auth, 4096-character buffer). Maya LT was discontinued. Start the detected program with pixelriver run --app maya -- <args> (it is often not on PATH).",
+      "cost": { "tier": "subscription", "note": "subscription; Maya Indie is for under $100K revenue", "source": "https://www.autodesk.com/products/maya", "checked": "2026-10-13" },
+      "status": "active"
+    }
+  ],
+  "detect": {
+    "bins": ["mayapy"],
+    "paths": {
+      "win32": ["%ProgramFiles%\\Autodesk\\Maya*\\bin\\mayapy.exe"],
+      "darwin": ["/Applications/Autodesk/maya*/Maya.app/Contents/bin/mayapy"],
+      "linux": ["/usr/autodesk/maya*/bin/mayapy"]
+    }
+  },
+  "status": "active",
+  "checked": "2026-10-13",
+  "sources": [
+    "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Scripting/files/GUID-D457D6A0-1E7F-4ED2-B0B4-8B57153B563B.htm",
+    "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Scripting/files/GUID-D64ACA64-2566-42B3-BE0F-BCE843A1702F.htm",
+    "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Tech-Docs/CommandsPython/commandPort.html",
+    "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Tech-Docs/CommandsPython/about.html",
+    "https://help.autodesk.com/cloudhelp/2023/ENU/Maya-Rendering/files/GUID-EB558BC0-5C2B-439C-9B00-F97BCB9688E4.htm"
+  ],
+  "notes": "Subscription; Maya Indie is for under $100K revenue. Installs side by side as Maya<year> (the folder gives the version; 2027 is current). No official Autodesk Maya MCP; community ones use command ports."
+}
