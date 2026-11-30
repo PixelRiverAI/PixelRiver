@@ -3,6 +3,10 @@
 Notable changes to PixelRiver, newest first. Versions follow the `version` in the plugin manifests; hosts cache a
 plugin by its version, so every release bumps it.
 
+## 0.10.1
+
+- **README banner.** The README opens with the PixelRiver banner: the logo and the pixel-river wordmark.
+
 ## 0.10.0
 
 The first public release.

@@ -1,4 +1,4 @@
-# PixelRiver 0.10.0: install, test and first game
+# PixelRiver 0.10.1: install, test and first game
 
 > Copyright (c) 2026 Pixel River Inc. Source-available under the [PixelRiver License](../LICENSE) 1.1.
 >
@@ -274,10 +274,10 @@ Configure Skills.
 ## 3. Install from a release zip (offline)
 
 Use the zip when you have no GitHub access from the machine, or want exactly one release. Download
-`pixelriver-plugin-0.10.0.zip` from the GitHub release at https://github.com/PixelRiverAI/PixelRiver/releases. Then extract it into
+`pixelriver-plugin-0.10.1.zip` from the GitHub release at https://github.com/PixelRiverAI/PixelRiver/releases. Then extract it into
 a folder you keep: the plugin runs from there. The commands below call that folder `<folder>`.
 
-The zip already contains a folder named `pixelriver-plugin-0.10.0`.
+The zip already contains a folder named `pixelriver-plugin-0.10.1`.
 
 The folder holds this README, the LICENSE, `TRADEMARKS.md`, `LICENSE-FAQ.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
 `plugin/` (the plugin itself), and the marketplace files for Claude Code (`.claude-plugin/`), Codex (`.agents/`) and
@@ -286,19 +286,19 @@ Copilot (`.github/plugin/`). The third-party components PixelRiver includes, wit
 
 ### Windows
 
-Extract it into `C:\Tools`, so `<folder>` is `C:\Tools\pixelriver-plugin-0.10.0`:
+Extract it into `C:\Tools`, so `<folder>` is `C:\Tools\pixelriver-plugin-0.10.1`:
 - **Explorer:** right-click the zip, choose **Extract All**, and type `C:\Tools` as the destination.
 - **PowerShell:** go to the folder that holds the zip (for example `cd $HOME\Downloads`), then run
-  `Expand-Archive .\pixelriver-plugin-0.10.0.zip -DestinationPath C:\Tools`. Add `-Force` to replace an earlier copy.
+  `Expand-Archive .\pixelriver-plugin-0.10.1.zip -DestinationPath C:\Tools`. Add `-Force` to replace an earlier copy.
 
-Check that `C:\Tools\pixelriver-plugin-0.10.0\README.md` exists. If you see
-`C:\Tools\pixelriver-plugin-0.10.0\pixelriver-plugin-0.10.0`, delete `C:\Tools\pixelriver-plugin-0.10.0` and extract
+Check that `C:\Tools\pixelriver-plugin-0.10.1\README.md` exists. If you see
+`C:\Tools\pixelriver-plugin-0.10.1\pixelriver-plugin-0.10.1`, delete `C:\Tools\pixelriver-plugin-0.10.1` and extract
 again with `C:\Tools` as the destination.
 
 ### macOS and Linux
 
-Extract it into, for example, `~/Tools`, so `<folder>` is `~/Tools/pixelriver-plugin-0.10.0`. If your unzip tool
-drops file permissions, run `chmod +x ~/Tools/pixelriver-plugin-0.10.0/plugin/bin/pixelriver` once.
+Extract it into, for example, `~/Tools`, so `<folder>` is `~/Tools/pixelriver-plugin-0.10.1`. If your unzip tool
+drops file permissions, run `chmod +x ~/Tools/pixelriver-plugin-0.10.1/plugin/bin/pixelriver` once.
 
 ### Install from the folder
 
@@ -343,7 +343,7 @@ With a zip install, the same checks work before the agent has run anything: use
 `node "<folder>/plugin/cli/pixelriver.mjs"` in place of `node "$HOME/.pixelriver/bin/pixelriver.mjs"`. In Claude Code,
 `claude plugin validate "<folder>/plugin"` checks the plugin's manifest.
 
-- `--version` should print `0.10.0`.
+- `--version` should print `0.10.1`.
 - `capabilities` lists your image options and whether Playwright and Chromium are available.
   - On Windows, if Codex's Windows sandbox isn't turned on, the codex line says so ("found, but Codex's Windows
     sandbox is off").
@@ -941,7 +941,7 @@ Run these inside a game folder. In your own terminal, type them in the long form
 6. **Codex images.** If PixelRiver made images through Codex, delete `~/.codex/generated_images` if you don't
    need them.
 7. **The plugin folder.** A zip install: finally, delete the folder you extracted
-   (`C:\Tools\pixelriver-plugin-0.10.0` or `~/Tools/pixelriver-plugin-0.10.0`). An install from GitHub has no
+   (`C:\Tools\pixelriver-plugin-0.10.1` or `~/Tools/pixelriver-plugin-0.10.1`). An install from GitHub has no
    folder of yours to delete.
 
 Questions and bug reports: open an issue at https://github.com/PixelRiverAI/PixelRiver/issues. The repository takes issues, not pull

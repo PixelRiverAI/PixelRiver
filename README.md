@@ -1,5 +1,7 @@
 # PixelRiver
 
+<p align="center"><img src="docs/img/readme-banner.webp" width="100%" alt="The PixelRiver logo beside the name PixelRiver in white blocks on a pixel-art river."></p>
+
 PixelRiver is a plugin for AI coding agents that makes games with them: it interviews you, sets the look with target
 images you pick, builds milestone by milestone, and playtests every build.
 
