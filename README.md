@@ -116,7 +116,7 @@ The [guide](docs/guide.md) also covers the zip install, the first game, costs an
    a key, with licenses, spend and blind bake-offs tracked ([Services](#services)).
 
 You get three local pages: Home (`pixelriver home`: what waits on you, the look beside the newest build, the Style
-Browser), the Play window (`pixelriver play`) and the Connect page where you paste a key.
+Browser, the game's wiki with your edit requests to the agent), the Play window (`pixelriver play`) and the Connect page where you paste a key.
 
 <img src="docs/img/pixelriver-at-a-glance.svg" alt="PixelRiver at a glance: you, your AI agent and your game on one line. You get three local pages: Home, Play and Connect. The agent gets skills, the CLI and checks. The game gets a starter, the playtest kit in dev builds only, and its wiki. Under all three sit the style atlas and the services, used without the agent seeing a key.">
 
@@ -193,7 +193,7 @@ game's `.claude/settings.json` after you agree).
 
 - `pixelriver/`: **committed**. `project.json` and the wiki (`pixelriver/wiki/game.md` is the front door).
 - `.pixelriver/`: **local only** (it ignores itself in git). Playtest captures, unchosen image drafts, image
-  provenance, helper notes, hook records, the commit gate's records and caches.
+  provenance, helper notes, your wiki edit requests, hook records, the commit gate's records and caches.
 
 It also adds a short PixelRiver block to the game's `AGENTS.md` (and `CLAUDE.md` if one exists), so later sessions
 keep using the wiki. The first `pixelriver init` in a project prints a three-line license note. New games get
@@ -277,6 +277,7 @@ pixelriver project set <key>=<value>       update pixelriver/project.json (title
 pixelriver capabilities [--host]           image options and Playwright; the host line (effort, workflows, rung, task list)
 pixelriver budget                          the time budget: minutes used and left, phase, quality floor, caps
 pixelriver scaffold <stack>                copy a starter game (phaser, three, canvas, babylon) with the playtest kit
+pixelriver editor | editor knobs <file>    what the game declares to the editor (the Play window's Tweaks); a file of plain constants made live knobs
 pixelriver playtest <url|dir>              build, serve, play headless → .pixelriver/playtest/<ts>/report.json + PNGs
 pixelriver playtest install-browser        install the Chromium build the game's own Playwright needs (never a bare npx install)
 pixelriver scenario run --all [--commit]   the commit gate: every committed scenario on a fresh seeded game
@@ -285,6 +286,7 @@ pixelriver critic packet | review packet   the capture set for a critic round; t
 pixelriver audit ready                     before the done audit: the blockers already known
 pixelriver milestone close M<n>            close a milestone once its tasks are ticked and a playtest is newer than the code
 pixelriver wiki lint|tick|owners|brief|learn|request|note   keep the wiki true; tick with evidence; brief a helper
+pixelriver wiki edits [wait|reply] | wiki open   your edit requests from the wiki in Home; a link to a wiki page
 pixelriver image "<prompt>" --out f.png    target frames and assets (--purpose target|asset, --ref, --batch; .gif, .svg, --markup)
 pixelriver styles list|show|guess|use|browse|picks|wait   the style atlas: styles you can make now, one in full, a shortlist for a picture, the game's own style, the Style Browser
 pixelriver targets review|wait|show        the look review: a round of target images in the game's Home page

@@ -50,7 +50,7 @@ startLoop({ update: (dtMs) => game.update(dtMs / 1000), render: () => game.draw(
 ## 2. Declare: `definePlaytest`
 
 The PixelRiver Editor (knobs, entity types with handles, readouts, panels, in-game menus, shipped settings and builders:
-`defineKnobs` / `defineEditor`) is in [pixelriver-editor.md](pixelriver-editor.md). Actions declared here become its buttons when they have a `label` (and `group`).
+`defineKnobs` / `defineEditor`) is in [pixelriver-editor.md](pixelriver-editor.md): from the first playable commit the feel values are knobs and each placed kind an entity type with its items (its §1). Actions declared here become its buttons when they have a `label` (and `group`): give every action a scenario uses one.
 
 ```ts
 definePlaytest({
@@ -98,6 +98,7 @@ definePlaytest({
 | `watch({event?, objective?, maxFrames})` | Step until the event fires or the objective is done; `{hit, frames, clock, firedEvent?}`; `hit:false` is normal (in a scenario: counted as hit when the event fired earlier in the run, after the last watch on it) |
 | `act(id, params)` / `inject(name)` | Run a declared action / setup scenario; unknown or illegal ones are refused with what exists |
 | `stage(spec)` | The game's `stage` hook places a framing's cast from plain JSON (a `{"stage": {...}}` step); refused when the game registers none |
+| `sound(set?)` | The game's own mute through its `sound` hook (`definePlaytest({ sound: { muted(), mute(on) } })`): `{ ok, muted }`, `sound({ muted: true })` sets it; refused when the game registers none. The Play window's Mute and the game's follow each other through it |
 | `snapshot(name)` / `restore(name)` | Game blob + clock, counters, errors, events and RNG cursor |
 | `random()`, `reset(seed)`, `emit(name, data)`, `events(sinceSeq)` | Seeded RNG, reseed + reset hook, record / read events (512-entry ring) |
 | `hitches({since?, clear?})` | The hitch ring: real wall ms of every animation frame (boot too) and of each step and paint a `tick` or `watch` runs on a paused clock; the latest 32 frame times and 32 hitches (50 ms or more), each with its kit frame, steps, step and paint ms and the events fired in it; wall time inside `window.__playtest` calls is the driver's and is taken off the next frame |
@@ -173,9 +174,10 @@ build input, so a steps file never forces a rebuild, but the root stays the game
 | `{"screenshot": "name"}` or `{"screenshot": {"name", "settleMs"}}` | PNG; waits `settleMs` wall time first (default 250; a paused clock stays paused, a running one plays it) so DOM overlays finish; after `resume` the clock is paused for the readback itself |
 | `{"state": true}`, `{"state": "game.score"}` | Record state (or one value) |
 | `{"expect": {...}}` | Check here (same arms as a scenario's `expect`) |
+| `{"editor": {"knob": "tuning.player.speed", "value": 600}}`, `{"editor": {"entity": <id> \| {"type", "nth"?}, "set": {…}}}`, `{"editor": {"create": "<type>", "at": {"x", "y"}}}`, `{"editor": {"remove": <entity>}}`, `{"editor": {"item": "<id>", "on": <entity>, "params"?}}`, `{"editor": {"action": "<id>", "params"?}}` | One editor operation, as the play window does it (`window.__playtest.editor`); a refusal (unknown knob, out of limits, an item not legal, no such entity) fails the step. A setup like `inject` and `stage`: play reaches the change after it ([pixelriver-editor.md](pixelriver-editor.md) §10) |
 
 Under `--prod` the kit steps (pause, resume, tick, dilate, act, bot, inject, watch, snapshot, restore, state,
-expect) are refused, and `keys`, `drag`, `pad`, `pointer` and `frames` run on wall time (1/60 s a frame; a
+expect, stage, editor) are refused, and `keys`, `drag`, `pad`, `pointer` and `frames` run on wall time (1/60 s a frame; a
 drag slower than planned says so: software rendering delivers pointer moves about once a frame).
 
 `pixelriver playtest .` also runs two smoke paths beside the keys, each on a fresh page: a stub pad at desktop
@@ -337,11 +339,11 @@ owner agreed hold as the game changes.
   Targets: `1-3`, `<= 1.5 s`, `>= 70%`, `2 s ± 0.5`, `< 400 ms`. An unknown metric word is a note,
   never an error. Events lost to the kit's ring or the log cap make the rows that read them
   unmeasured (tick in shorter chunks or emit fewer events). A `gap` row leaves out the pairs a setup
-  made: an `inject` or `stage` step between its two events, or its first event fired by the setup
+  made: an `inject`, `stage` or `editor` step between its two events, or its first event fired by the setup
   itself (or in the 5 updates after it). A setup beside the exit is no level's length, while a death
   the scenario walks into after an inject beside a pit is measured. A `rate` or `count` row reads
   the whole run, so one with a ceiling (`<=`, `<`, a range) leaves out every run of a set-up scenario
-  (an `inject` or a `stage` step): a regression that falls on purpose is no first-timer's fall rate.
+  (an `inject`, `stage` or `editor` step): a regression that falls on purpose is no first-timer's fall rate.
   One with only a floor (`>=`, `>`) keeps them: the combat an inject reaches counts toward `rate hit`.
   A ceiling row whose kept runs hold none of the event, while set-up runs do, is unmeasured, not a miss. A metric that ends with
   `in <scenario>[,<scenario>…]` is measured on those scenarios alone, every pair counted (quote a name

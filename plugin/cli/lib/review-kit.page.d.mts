@@ -125,7 +125,10 @@ export interface KitCompareFrame {
   set(percent: number): void;
   get(): number;
 }
-/** A view of `router`: false when it has nothing to show for those params. */
+/**
+ * A view of `router`: false when it has nothing to show for those params (a `:name` part's segment, a last `*name`
+ * part's remaining segments joined with `/`) and the path shown.
+ */
 export type KitRouteView = (params: Readonly<Record<string, string>>, path: string) => unknown;
 /** The hash router `router` returns. */
 export interface KitRouter {

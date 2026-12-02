@@ -42,8 +42,8 @@ never downgrade TypeScript.
       background; the greys #1a1a1a, #1e1e1e, #2a2a2a, #2c2c2c, #3c3c3c, #4a4a4a, #6a6a6a, #8a8a8a, #9b9b9b,
       #b0b0b0, #bdbdbd, #d4d4d4, #e0e0e0, #ececec, #f2f2f2, #ffffff (`PALETTE` and the `:root` fallbacks in
       `src/ui/ui.css`); the `system-ui` font stacks (`FONTS`); the "restyle me" `GAME.tagline`; and this
-      README's own template text (the intro, `## Make it this game's`, `## Where the game goes`): rewrite it for
-      the game.
+      README's own template text (the intro, `## Make it this game's`, `## Where the game goes`,
+      `## The editor surface`): rewrite it for the game.
 - [ ] Title treatment: `GAME.title`, `GAME.tagline` (temporary by default), and the title backdrop
       (`src/scenes/TitleScene.ts`).
 - [ ] `CREDITS` in `src/core/constants.ts`: the Credits screen (Title, then Credits) lists the people who made the
@@ -63,19 +63,43 @@ never downgrade TypeScript.
 - [ ] Mute: a brief that bans muting sets `ALLOW_MUTE = false` in `src/core/constants.ts` (the Settings switch,
       the M key and its hint, the pad Select button and the saved flag all go); then drop the `muted` taps from
       `pixelriver/audit/behaviour.json`.
+      The same mute is the game's `sound` hook in `definePlaytest` (`src/main.ts`): the playtest window's Mute button and
+      the game's own mute follow each other. Keep it if you replace the mute.
 - [ ] Replace the example core loop **entirely** (`src/scenes/PlayScene.ts`, `src/scenes/art.ts`):
-      rules, shapes, names, tuning.
+      rules, shapes, names, tuning, and its editor surface with the game's (see The editor surface).
 
 ## Where the game goes
 
 | File | What to do |
 |---|---|
-| `src/scenes/PlayScene.ts` | **The example core loop (disc, pickups, hazards, dash). Replace it.** Keep `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `snapshot()`, `input.endFrame()` after each simulated frame, the camera/shake/hit-stop calls in `update()`. |
+| `src/scenes/PlayScene.ts` | **The example core loop (disc, pickups, hazards, dash). Replace it.** Keep `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `snapshot()`, `input.endFrame()` after each simulated frame, the camera/shake/hit-stop calls in `update()`, and a `declareEditor()` for the game's own entity types. |
 | `src/scenes/art.ts` | Code-drawn greybox textures (drawn at `TEX`x and shown with `fitSprite()`), the arena backdrop. Redraw to the art direction or load files in `BootScene.preload()` (put them in `public/`). |
 | `src/scenes/TitleScene.ts` | Attract-mode backdrop behind the title screen. |
 | `src/scenes/view.ts` | High-DPI rendering: the canvas is sized in device pixels and the camera zooms (`renderZoom()`), so scenes work in game units (`viewSize()`) and stay sharp on phones. Call `fitCamera()` / `onResize()` in new scenes; give text `resolution: renderZoom()`. |
-| `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `AUDIO`, `TUNING`: every look, sound and tuning value. |
+| `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `AUDIO`, `TUNING` (live knobs; `src/core/tuning.json` holds the kept changes): every look, sound and tuning value. |
 | `src/main.ts` | Phaser config, the flow adapter (title/start/pause/snapshot), title-screen control hints (keys, pad and touch for every row), the touch layout (`stick`, `dpad`, or `direct` for a game played by touching it, with no stick) and its 1-3 action buttons. |
+
+## The editor surface
+
+The game is built with the PixelRiver Editor from its first commit: `pixelriver play` opens it in the playtest window,
+whose **Tweaks** tab edits it live.
+
+- **Tune**: every `TUNING` value (`src/core/constants.ts`) is a knob in `defineKnobs`, with limits, a step and a unit.
+  **Keep changes** writes `src/core/tuning.json`, which `saved` lays over the defaults (production too), and sends the
+  agent a note. Read a knob where it is used (`TUNING.player.maxSpeed`, or `P.maxSpeed` after
+  `const P = TUNING.player`), never copied into a const at startup, or a change never shows.
+- **Scene** and **Play | Edit**: `declareEditor()` in `src/scenes/PlayScene.ts` declares the player and the pickups as
+  entity types (`defineEditor({ view, types, entities })`). Edit pauses the game; a click picks a thing, the gizmo moves
+  it, the palette adds pickups, and its menu holds its items: Collect on a pickup, Take a hit on the player.
+- **Live**: the readouts (fps and the player's speed, with graphs) and the labelled test actions of `definePlaytest` in
+  `src/main.ts` (Start run, Win, Lose, Restart) as buttons.
+
+`pixelriver/scenarios/editor-surface.json` drives the same surface with `"editor"` steps. Replace the example's
+declarations as you replace the loop, never drop them: each feel value of the wiki a knob, each kind of thing that is
+placed an entity type with its items (declared in the edit that adds it), the numbers worth watching readouts, every
+test action a scenario uses labelled. It is all development-only: `declareEditor()` returns at once outside
+`EDITOR_BUILD`, so the production bundle drops it, and a production `defineKnobs` returns the plain values. The whole
+API, and shipping a Settings menu or a level builder with `ship: true`: `pixelriver guide pixelriver-editor`.
 
 ## Modules (keep)
 

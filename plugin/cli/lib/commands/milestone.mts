@@ -1,9 +1,13 @@
-// `pixelriver milestone close M<n> --playable "<what the player can do now>" [--skip-playtest "<why>"] [--skip-target-check "<why>"] [--skip-hitch "<why>"]`
+// `pixelriver milestone close M<n> --playable "<what the player can do now>" [--skip-playtest "<why>"] [--skip-target-check "<why>"] [--skip-hitch "<why>"] [--skip-editor "<why>"]`
 // A milestone close is a command, not prose: it refuses while M<n> has open tasks, Game Targets are owed (target images
 // with no list; outside a budget, M<n>'s targets unscored: milestoneTargetsOwed) or no production playtest is newer
-// than the last game change, or (a WebGL game) no green `pixelriver perf hitch` report is; then it rewrites plan.md's Current milestone, game.md's Current status, logs "M<n> done",
-// rebuilds the indexes, lints (with the rule modules, as pixelriver wiki lint), and prints the gate-commit command and the
-// one line for the owner: the progress line, the wiki health line and, where readings exist, the Claude usage.
+// than the last game change, or (a WebGL game) no green `pixelriver perf hitch` report is, or (M1 of a game with the
+// playtest kit) the game declares nothing to the PixelRiver Editor or holds a feel row's value as a plain constant (M1's
+// floor: the core feel values are knobs); then it rewrites plan.md's Current milestone, game.md's Current status, logs
+// "M<n> done", rebuilds the indexes, lints (with the rule modules, as pixelriver wiki lint), and prints what the game
+// declares to the editor (with lint's editor findings as warnings), the gate-commit command and the one line for the
+// owner: the progress line, what the play window's Tweaks tab holds, the wiki health line and, where readings exist, the
+// Claude usage.
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeText } from '../frontmatter.mts';
@@ -12,7 +16,11 @@ import { count, fail, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
 import { findProjectRoot, readProject } from '../project.mts';
 import { SCENARIOS_DIR } from '../kit.mts';
-import { HEADING_RE, appendLog, buildIndexes, fenceBlanked, lintWiki, readWikiPage, wikiRootFor } from '../wiki.mts';
+import { HEADING_RE, appendLog, buildIndexes, fenceBlanked, lintContext, lintWiki, projectHasCode, readWikiPage, wikiRootFor } from '../wiki.mts';
+import { editorSurface, surfaceText } from '../editor-surface.mts';
+import type { EditorSurface } from '../editor-surface.mts';
+import { EDITOR_GUIDE, plainFeelRows } from '../lint-editor.mts';
+import type { PlainFeelRow } from '../lint-editor.mts';
 import { FINISHING_ID, clip, computeProgress, loggedClosed, planOutline } from '../progress.mts';
 import { requestStamp } from '../wiki-request.mts';
 import { usageText } from '../wiki-records.mts';
@@ -66,12 +74,103 @@ export function partialChangeNote(change: ReturnType<typeof newestGameChange>) {
   return `partial: the last game change (${change.file}) was read from the first ${MAX_GAME_ENTRIES} files and folders of index.html, src/ and public/ only, so a newer change may exist that the playtest and hitch checks did not see`;
 }
 
+/** What an empty editor surface costs the owner (the close's refusal and warning say it). */
+export const EDITOR_EMPTY_TEXT = 'the game declares nothing to the PixelRiver Editor (src/ has no defineKnobs or defineEditor, and no test action has a label), so the play window shows the owner an empty Tweaks tab and no Play | Edit';
+/** What to declare, and the command that turns a tuning file of plain constants into live knobs. */
+export const EDITOR_TODO_TEXT = `declare the feel values (design/feel.md ## Tuning, design/controls.md) as knobs in defineKnobs, each kind of thing the game places as an entity type with its items in defineEditor, the numbers worth watching as readouts and a label on the test actions (${EDITOR_GUIDE}); a tuning file of plain "export const" values: pixelriver editor knobs <file> --write turns it into live knobs`;
+/**
+ * What a game with the kit gets when src/ holds none of its own code (only the kit copy: the code is elsewhere). The
+ * static read sees src/ only, so it cannot tell what the game declares: no refusal and no blocker.
+ */
+export const EDITOR_UNREAD_TEXT = 'src/ holds no game code to read (only the playtest kit), so what the game declares to the PixelRiver Editor cannot be told here (pixelriver editor reads src/ only; the play window\'s Tweaks tab shows what the running game declares)';
+
+/**
+ * What the game declares to the PixelRiver Editor (editor-surface.mts), read once per close: null for a game without
+ * the playtest kit (Babylon Lite, a non-Vite game: no editor, so nothing is owed) or with no code in src/ yet. A surface
+ * that read no file (`files` 0: src/ holds only the kit copy) tells nothing: EDITOR_UNREAD_TEXT.
+ */
+export function editorAtClose(root: string): EditorSurface | null {
+  if (!projectHasCode(root)) return null;
+  const s = editorSurface(root);
+  return s.kit ? s : null;
+}
+
+/**
+ * The `pixelriver editor knobs <file> --write` commands for the files the plain rows are defined in, at most two: a
+ * file that already names defineKnobs is left out (editor knobs refuses one).
+ */
+export function knobsCommands(root: string, rows: readonly PlainFeelRow[]) {
+  const files = [...new Set(rows.map((r) => r.at.replace(/:\d+$/, '')))];
+  const convertible = files.filter((f) => {
+    try {
+      return !/\bdefineKnobs\b/.test(readFileSync(path.join(root, ...f.split('/')), 'utf8'));
+    } catch {
+      return false;
+    }
+  });
+  return convertible.slice(0, 2).map((f) => `pixelriver editor knobs ${f} --write`);
+}
+
+/**
+ * The feel rows whose values src/ holds as plain constants (lint-editor.mts plainFeelRows), named with where each is
+ * defined, and the fix: the `editor knobs` commands (knobsCommands), else declaring them by hand.
+ */
+export function feelNotKnobText(rows: readonly PlainFeelRow[], commands: readonly string[]) {
+  const one = rows.length === 1;
+  const list = rows.slice(0, 6).map((r) => `${r.name} (${r.at})`).join(', ') + (rows.length > 6 ? `, … ${rows.length - 6} more` : '');
+  const pages = [...new Set(rows.map((r) => r.page))].join(' and ');
+  const convert = commands.length ? `${commands.join(', then ')} turns ${commands.length === 1 ? 'that file' : 'those files'} into live knobs (or declare ${one ? 'it' : 'them'} in defineKnobs, read where ${one ? 'it is' : 'they are'} used: ${EDITOR_GUIDE})` : `declare ${one ? 'it' : 'them'} in defineKnobs with a file sink and read ${one ? 'it' : 'each'} where it is used (${EDITOR_GUIDE})`;
+  return `${count(rows.length, 'feel value')} of ${pages} ${one ? 'is a plain constant' : 'are plain constants'}, not knobs: ${list}: the owner cannot tune ${one ? 'it' : 'them'} in the play window's Tune tab; ${convert}; a value that must stay a constant: "not a knob: <why>" on its row`;
+}
+
+/**
+ * The surface as --json gives it: its line (EDITOR_UNREAD_TEXT when it read no file), its counts and lists (the knob
+ * schemas' line spans left out), and `extra`.
+ */
+export function editorData<T extends object>(s: EditorSurface, extra: T) {
+  const { spans: _spans, ...rest } = s;
+  return { line: s.files ? surfaceText(s) : EDITOR_UNREAD_TEXT, ...rest, ...extra };
+}
+
+/** A type's name as words for the owner: "enemyBat" as "enemy bat". */
+function kindWords(name: string) {
+  return name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[-_\s]+/g, ' ').trim().toLowerCase();
+}
+
+/** A type's name as a plural for the owner: "pickup" as "pickups", "enemyBat" as "enemy bats", "body" as "bodies". */
+function kindsWord(name: string) {
+  const words = kindWords(name);
+  if (/[^aeiou]y$/.test(words)) return `${words.slice(0, -1)}ies`;
+  if (/(?:s|x|z|ch|sh)$/.test(words)) return `${words}es`;
+  return `${words}s`;
+}
+
+/**
+ * The owner line's sentence of what the play window holds for them, from the surface: "In the play window, Tweaks
+ * tunes 24 values and Play | Edit (F8) moves the player and places pickups." A type the owner never adds (`create:
+ * false`, the player) is moved; the others are placed. Null when nothing is declared that the owner would use.
+ */
+export function tweaksSentence(s: EditorSurface) {
+  if (s.empty) return null;
+  const live = [s.actions ? count(s.actions, 'Live button') : '', s.readouts ? count(s.readouts, 'readout') : '', s.panels ? count(s.panels, 'panel') : ''].filter(Boolean);
+  const listed = (list: string[]) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0] ?? '');
+  const shown = (list: string[]) => (list.length > 3 ? [...list.slice(0, 3), count(list.length - 3, 'more kind')] : list);
+  const tweaks = s.knobs ? `Tweaks tunes ${count(s.knobs, 'value')}` : live.length ? `Tweaks has ${listed(live)}` : '';
+  const named = s.types.filter((t) => t.name !== '…');
+  const moved = named.filter((t) => !t.create).map((t) => `the ${kindWords(t.name)}`);
+  const placed = named.filter((t) => t.create).map((t) => kindsWord(t.name));
+  const verbs = [moved.length ? `moves ${listed(shown(moved))}` : '', placed.length ? `places ${listed(shown(placed))}` : ''].filter(Boolean);
+  const edit = !s.entities ? '' : verbs.length ? `Play | Edit (F8) ${verbs.join(' and ')}` : 'Play | Edit (F8) moves what is on the stage';
+  const parts = [tweaks, edit].filter(Boolean);
+  return parts.length ? `In the play window, ${parts.join(' and ')}.` : null;
+}
+
 const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 /** "M3", "m3" or "3" as 3; a usage error otherwise. */
 export function milestoneNumber(raw: unknown) {
   const m = /^m?(\d{1,2})$/i.exec(String(raw ?? '').trim());
-  if (!m) usage('Usage: pixelriver milestone close M<n> --playable "<what the player can do now>" [--skip-playtest "<why>"] [--skip-target-check "<why>"] [--skip-hitch "<why>"]');
+  if (!m) usage('Usage: pixelriver milestone close M<n> --playable "<what the player can do now>" [--skip-playtest "<why>"] [--skip-target-check "<why>"] [--skip-hitch "<why>"] [--skip-editor "<why>"]');
   return Number(m[1]);
 }
 
@@ -214,6 +313,8 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   if (skipTargets !== undefined && skipTargets.length < 3) usage('--skip-target-check needs the reason in words');
   const skipHitch = str(flags, 'skip-hitch');
   if (skipHitch !== undefined && skipHitch.length < 3) usage('--skip-hitch needs the reason in words (a machine with no GPU, a game that draws no WebGL)');
+  const skipEditor = str(flags, 'skip-editor');
+  if (skipEditor !== undefined && skipEditor.length < 3) usage('--skip-editor needs the reason in words (why the first playable build declares nothing to the PixelRiver Editor)');
   const root = findProjectRoot(cwd);
   let project;
   try {
@@ -237,6 +338,21 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   // the asset pipeline starts before content is built on stand-ins (asset-pipeline.mts)
   const pipeline = assetPipeline(root, project, { wikiRoot });
   if (pipeline.missing.length && !pipeline.later) fail(pipelineText(pipeline, `M${n} not closed`), 1);
+  // a game with the playtest kit is built with the editor from its first playable commit (pixelriver-build
+  // references/pixelriver-editor.md): M1 is refused while it declares nothing or a feel row's value is a plain constant
+  // (M1's floor: the core feel values are knobs), later closes warn. An onboarded game is warned only (lint-editor.mts
+  // keeps its findings warnings too). A surface that read no file (src/ holds only the kit copy) cannot tell: a note.
+  // Read before the playtest, which must see the code that declares it
+  const editor = editorAtClose(root);
+  const editorKnown = editor && editor.files > 0 ? editor : null;
+  const editorEmpty = editorKnown?.empty === true;
+  const plainFeel = editorKnown && !editorEmpty ? plainFeelRows(root, lintContext(wikiRoot, { root, project: null, pages: [] }).readPage, editorKnown) : [];
+  const editorOwed = n === 1 && project.mode !== 'existing' && (editorEmpty || plainFeel.length > 0);
+  const convert = plainFeel.length ? knobsCommands(root, plainFeel) : [];
+  if (editorOwed && skipEditor === undefined) {
+    const why = editorEmpty ? `${EDITOR_EMPTY_TEXT}: ${EDITOR_TODO_TEXT}` : `M1's floor is the core feel values as knobs, and ${feelNotKnobText(plainFeel, convert)}`;
+    fail(`M1 not closed: ${why}; then close again; to close it anyway: --skip-editor "<why>" (logged)`, 1);
+  }
   const change = (deps?.newestGameChange ?? newestGameChange)(root);
   const partialChange = partialChangeNote(change);
   const played = newestProductionPlaytest(root);
@@ -256,16 +372,20 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   const planWritten = rewritePage(wikiRoot, 'plan.md', /^current milestone\b/i, [currentAfterClose(outline, n, stamp)]);
   const game = readWikiPage(wikiRoot, 'game.md');
   const gameWritten = rewritePage(wikiRoot, 'game.md', /^current status\b/i, statusAfterClose(game, { n, playable, outline, stage: project.stage }));
-  const skipped = [skip !== undefined ? `closed without a production playtest: ${skip}` : '', owed ? `closed without its Game Targets (${owed.code}): ${skipTargets}` : '', hitch ? `closed without a green hitch report (${hitch.code}): ${skipHitch}` : ''].filter(Boolean).join('; ');
+  const skipped = [skip !== undefined ? `closed without a production playtest: ${skip}` : '', owed ? `closed without its Game Targets (${owed.code}): ${skipTargets}` : '', hitch ? `closed without a green hitch report (${hitch.code}): ${skipHitch}` : '', editorOwed ? `closed ${editorEmpty ? 'without an editor surface' : 'with feel values as plain constants, not knobs'}: ${skipEditor}` : ''].filter(Boolean).join('; ');
   const logged = wasLogged ? null : appendLog(wikiRoot, `M${n} done: ${playable.replace(/[.\s]+$/, '')}${skipped ? ` (${skipped})` : ''}`, { kind: 'Update' });
   buildIndexes(wikiRoot);
   let lintSummary = null;
+  // lint's editor findings the close does not say itself (it says editor-empty and feel-not-knob): a type with no items,
+  // a content roster with no entity type; "warning:" lines at every close, never a refusal
+  let editorLint: Issue[] = [];
   try {
-    // lintWiki, as pixelriver wiki lint runs it: with the rule modules (plan, drift, budget, inputs, assets)
+    // lintWiki, as pixelriver wiki lint runs it: with the rule modules (plan, drift, budget, inputs, assets, editor)
     const r = await lintWiki(wikiRoot);
     // milestone-uncommitted for M<n> is the commit this close prints next, not a warning to count
     const owedNow = (f: Issue) => f.rule === 'milestone-uncommitted' && f.message.startsWith(`M${n} `);
     lintSummary = { errors: r.errors.length, warnings: r.warnings.filter((f: Issue) => !owedNow(f)).length };
+    editorLint = [...r.errors, ...r.warnings].filter((f: Issue) => f.rule === 'editor-no-types' || f.rule === 'editor-items-missing');
   } catch {
     lintSummary = null;
   }
@@ -287,7 +407,9 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   }
   // the owner hears the wiki's health at each close and, where the status line recorded readings, the Claude
   // usage so far; a forced stage's text in p.line ends with "say keep going to use the time"
-  const owner = `M${n}${m.title ? ` ${m.title}` : ''} is done: ${playable.replace(/[.\s]+$/, '')}.${p ? ` Now: ${p.line}.` : ''}${p?.wiki?.line ? ` ${capitalize(p.wiki.line)}.` : ''}${usageNow ? ` Claude usage: ${usageNow}.` : ''}${played?.shot ? ` Screenshot: ${played.shot}` : ''}`;
+  // and what the play window holds for them (the editor surface), in one sentence
+  const tweaks = editorKnown ? tweaksSentence(editorKnown) : null;
+  const owner = `M${n}${m.title ? ` ${m.title}` : ''} is done: ${playable.replace(/[.\s]+$/, '')}.${tweaks ? ` ${tweaks}` : ''}${p ? ` Now: ${p.line}.` : ''}${p?.wiki?.line ? ` ${capitalize(p.wiki.line)}.` : ''}${usageNow ? ` Claude usage: ${usageNow}.` : ''}${played?.shot ? ` Screenshot: ${played.shot}` : ''}`;
   const rel = toPosix(path.relative(root, wikiRoot)) || '.';
   // a scoped expert pass linked to M<n> that is still open: a warning, never a refusal
   let sceneWarnings: string[] = [];
@@ -302,13 +424,17 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
     gameWritten ? `${rel}/game.md: Current status rewritten from --playable` : `${rel}/game.md has no ## Current status section: add one`,
     logged ? `${rel}/log.md: ${logged.entry}` : `${rel}/log.md already says M${n} done: nothing logged again`,
     lintSummary ? `lint: ${count(lintSummary.errors, 'error')}, ${count(lintSummary.warnings, 'warning')} (pixelriver wiki lint lists them)` : 'lint: could not run (pixelriver wiki lint)',
+    ...(editorKnown ? [`editor: ${surfaceText(editorKnown)}`] : editor ? [`note: ${EDITOR_UNREAD_TEXT}`] : []),
+    ...(editorEmpty ? [`warning: ${EDITOR_EMPTY_TEXT}${editorOwed ? ` (M1 closed with --skip-editor: ${skipEditor})` : ''}: ${EDITOR_TODO_TEXT}`] : []),
+    ...(plainFeel.length ? [`warning: ${feelNotKnobText(plainFeel, convert)}${editorOwed ? ` (M1 closed with --skip-editor: ${skipEditor})` : ''}`] : []),
+    ...editorLint.map((f) => `warning: ${f.path}${f.line ? `:${f.line}` : ''}: ${f.message}`),
     ...sceneWarnings.map((w) => `warning: ${w}`),
     ...(partialChange ? [`warning: ${partialChange}`] : []),
     `commit it: ${gate}`,
     `tell the owner: ${owner}`,
   ];
   return {
-    data: { milestone: `M${n}`, title: m.title, closed: true, playtest: played, skipPlaytest: skip ?? null, targetsOwed: owed ?? null, skipTargetCheck: owed ? skipTargets : null, hitch: hitch ? { owed: hitch.code, skipped: skipHitch } : isWebglGame(project) ? { green: latestHitch(root)?.file ?? null } : null, planWritten, gameWritten, logged: logged?.entry ?? null, lint: lintSummary, gate, owner, progress: p, wiki: p?.wiki?.line ?? null, usage: usageNow, sceneWarnings, gameChange: change ? { file: change.file, partial: change.partial === true } : null },
+    data: { milestone: `M${n}`, title: m.title, closed: true, playtest: played, skipPlaytest: skip ?? null, targetsOwed: owed ?? null, skipTargetCheck: owed ? skipTargets : null, hitch: hitch ? { owed: hitch.code, skipped: skipHitch } : isWebglGame(project) ? { green: latestHitch(root)?.file ?? null } : null, planWritten, gameWritten, logged: logged?.entry ?? null, lint: lintSummary, editor: editor ? editorData(editor, { known: editorKnown !== null, skipped: editorOwed ? skipEditor ?? null : null, plainFeel, lint: editorLint.map((f) => ({ rule: f.rule, path: f.path, line: f.line ?? null, message: f.message })), owner: tweaks }) : null, gate, owner, progress: p, wiki: p?.wiki?.line ?? null, usage: usageNow, sceneWarnings, gameChange: change ? { file: change.file, partial: change.partial === true } : null },
     text: lines.join('\n'),
   };
 }

@@ -311,6 +311,7 @@ const STANDARD_DEFS: StandardDef[] = [
   ['tech/verification.md', 'Verification', 'Verification', 'How to run and check the game: playtest commands, playtest state, declared objectives, scenarios.', ['tech', 'verification', 'playtest', 'testing', 'scenarios'], [
     ['Playtest commands', 'exact commands (pixelriver scenario run --quick --commit between milestone closes, --all at milestone close and Finishing, --changed to pay what is owed; pixelriver playtest script, pixelriver playtest <dir>).'],
     ['Playtest state', 'definePlaytest state() fields and entity ids, and what they mean.'],
+    ['Editor', 'what the game declares to the PixelRiver Editor, as pixelriver editor prints it: knob sets (every feel row names a knob), entity types with their items, readouts, labelled test actions, and the scenario whose editor steps act on play.'],
     ['Declared objectives', 'one row per objective id: describe, and the Asked-for item it proves.'],
     ['Scenarios', 'one row per pixelriver/scenarios/*.json: what it proves, its inject setup, last result.'],
     ['Setup scenarios', 'declared inject names (stages, bosses, endings) and dev-only deep links.'],

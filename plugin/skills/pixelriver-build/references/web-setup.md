@@ -92,7 +92,9 @@ milestone closes, in `src/core/constants.ts` and around it:
   rule below it; the starter declares them there already (`--t-*`, `--space-*`, `--d-*`, `--ease-*`) with neutral
   values, so give them the game's (`pixelriver-polish` references/ui-system.md).
 - `CREDITS` (`{ role, names }` rows): the people and tools to credit. The Credits screen (Title, then Credits) ends with the
-  PixelRiver badge under Tools, dark or light to match the Credits panel it sits on: keep it, and never move it to the title screen.
+  PixelRiver badge under Tools, dark or light to match the Credits panel it sits on: keep it last, and never move it to the title screen.
+  Production builds hold no kit and name PixelRiver only in that credit: name keys, globals, CSS classes and folders
+  after the game.
 - Favicon, `theme-color` and background in `index.html`, then delete its "Template defaults"
   comment (`pixelriver ship-check` template-defaults fails on any of the four; a palette that really is
   #1e1e1e: `pixelriver project set ship.templateColors="<why>"`).
@@ -112,6 +114,12 @@ milestone closes, in `src/core/constants.ts` and around it:
   on `design/concept.md` `## Tone`, prompts as the key and the verb, the game-over line naming what
   ended the run (`pixelriver-polish` references/words.md).
 - The example core loop replaced entirely: rules, shapes or models, names, tuning.
+- Its editor surface made the game's (phaser, three, canvas; [pixelriver-editor.md](pixelriver-editor.md) §1): the
+  `TUNING` knob set becomes the game's feel values (each `design/feel.md` and `design/controls.md` row names its
+  knob), the example `pickup` entity type becomes the game's placed kinds, each with its items, the readouts and labelled
+  test actions follow its rules and verbs, and `pixelriver/scenarios/editor-surface.json` drives the game's own. Replace them, never delete them: milestone close
+  refuses M1 with nothing declared. The Settings screen stays the starter's (`ship: true` knobs only for a kit-drawn
+  one: §9 there).
 
 ## 3. What the template gives you
 

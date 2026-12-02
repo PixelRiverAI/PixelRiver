@@ -59,6 +59,10 @@ own win flag can lie; compiling is not working; one still proves neither motion 
   works). Menus need more than "A starts, the stick moves": focus lost then A, held directions
   (navigation repeats, A never does), a reconnect mid-menu, a held A across a screen change, every
   slider and switch (the starters' `pad-menu-*` scenarios).
+- **The editor surface** (a game with the kit; pixelriver-editor.md §1): `pixelriver editor` lists what is
+  declared, which is rung 2. A committed scenario with `editor` steps (a knob set, a thing moved or added, an item
+  run, then play reaching the change: pixelriver-editor.md §10) makes it rung 4, its captures rung 5. A declaration
+  no scenario drives is unproven in the running game.
 - **A scenario never proves its own outcome:** `inject` and `act` only set the starting point; it
   reaches its `expect` through `keys`, input-mapped actions, the bot, or `watch` over real play.
 
@@ -81,6 +85,7 @@ Pause menu opens on Esc and freezes enemies — rung 5 — shot-3.png shows the 
 Boss has three phases (Asked for) — rung 5 — scenario boss-three-phases PASS (phases 2 and 3 at frames 412/980); its phase-3 capture shows the red form
 Gamepad jump and pause — rung 5 — scenario pad-controls PASS on the emulated standard pad (pad a → player.vy < 0; pad start → state.paused=true); pad-controls-paused.png; real controller: not tested
 Menus keep their place on a pad — rung 5 — scenarios pad-menu-focus, pad-menu-hold, pad-menu-reconnect PASS (emulated standard pad: blur then A opens the highlighted Settings); real controller: not tested
+Editor: hop knob, pads in Edit mode with their Sink item — rung 5 — scenario editor-pads PASS (knob tuning.hop.time set to 240 ms, a pad moved under the frog sinks); editor-pads-sunk.png shows it
 Volume slider persists — rung 4 — storage key set after the change; reload not captured
 Jump and hit sounds — rung 4 — audio.soundStarts 0 → 6 after Space and a hit; quality unverified by ear
 Music mood fits the brief (user judgment) — awaiting your judgment — matches audio/direction.md: 110 BPM, square lead

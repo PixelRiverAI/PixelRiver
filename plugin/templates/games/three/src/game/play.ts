@@ -8,6 +8,11 @@
 // from core/juice.ts, sounds from core/audio.ts, random() (never Math.random) for anything that
 // changes the game, fxRand for cosmetic randomness (bursts, bob) and emit() for every game event a
 // scenario should see.
+// The PixelRiver Editor (dev builds): every number comes from the live TUNING knobs (core/constants.ts), read where it
+// is used, and a run declares its editor surface (declareEditor below: pickups as an entity type the owner picks, moves,
+// adds, deletes and Collects in the playtest window's Play | Edit, plus readouts). Keep that shape when you replace
+// the loop: each kind of thing the game places (enemies, crates, platforms) becomes an entity type with its items, in
+// the same edit that adds it.
 
 import * as THREE from 'three';
 import { PALETTE, TUNING } from '../core/constants';
@@ -15,15 +20,18 @@ import { flow, type RunResult } from '../core/flow';
 import { input } from '../core/input';
 import { play } from '../core/audio';
 import { approach, clamp, ease, frozen, fxRand, hitStop, lerp, rand, shake, Tweens } from '../core/juice';
-import { makeFloorRing, makePickup, makeGlow, makeHazard, makePlayer, type PlayerModel } from './models';
+import { makeFloorRing, makePickup, makeGlow, makeHazard, makePlayer, sizeHazard, sizePickup, sizePlayer, type PlayerModel } from './models';
 import { underTouch } from '../ui/touch';
 import type { World } from './world';
-import { emit, random } from '../playtest/index.js';
+import { defineEditor, EDITOR_BUILD, emit, random, removeEditor } from '../playtest/index.js';
 
+// aliases of the live knob groups (never of a value: P.maxSpeed is read where it is used)
 const P = TUNING.player;
 const G = TUNING.pickups;
 const H = TUNING.hazards;
 const F = TUNING.feel;
+/** The run's editor declaration (removeEditor when the run ends). */
+const EDITOR = 'play';
 
 interface Run {
   score: number;
@@ -39,16 +47,23 @@ interface Run {
   streakTimer: number;
   bestStreak: number;
   over: boolean;
+  /** Seconds from the end of the run to its end card (TUNING.feel.endDelayMs, 0 included: the card shows at once). */
   endIn: number;
+  /** The end card was asked for: true once, so the countdown never asks twice. */
+  ended: boolean;
   won: boolean;
 }
 
 interface Pickup {
+  /** Stable for the pickup's life: the editor names it by this. */
+  id: number;
   mesh: THREE.Mesh;
   glow: THREE.Mesh;
   x: number;
   z: number;
   t: number;
+  /** The spawn pop, 0 to 1 (its size is TUNING.pickups.radius times this). */
+  grow: number;
 }
 
 interface Hazard {
@@ -95,6 +110,7 @@ const freshRun = (): Run => ({
   bestStreak: 0,
   over: false,
   endIn: 0,
+  ended: false,
   won: false,
 });
 
@@ -116,6 +132,7 @@ export class Play {
   private readonly light: THREE.PointLight | null;
   private readonly tweens = new Tweens();
   private active = false;
+  private nextPickupId = 1;
 
   constructor(private readonly world: World) {
     this.player = makePlayer();
@@ -130,7 +147,7 @@ export class Play {
    * main.ts links their programs at boot, so the first mine or burst never freezes a frame. Add every new effect here.
    */
   effects(): THREE.Object3D[] {
-    return [makePickup(), makeGlow(PALETTE.pickup), makeHazard(), makeFloorRing(PALETTE.danger, 0.45, 0.7)];
+    return [makePickup(), makeGlow(PALETTE.pickup, 1), makeHazard(), makeFloorRing(PALETTE.danger, 0.45, 0.7)];
   }
 
   /** Start a fresh run. */
@@ -149,10 +166,12 @@ export class Play {
     this.pushHud();
     const how = input.touch ? 'Tap Dash to dodge' : input.lastSource === 'gamepad' ? 'Ⓐ to dash' : 'Space to dash';
     flow.banner(`Collect ${G.toWin}! ${how}`, 2400);
+    this.declareEditor();
   }
 
   /** Remove every entity (back to title). */
   clear(): void {
+    removeEditor(EDITOR);
     for (const g of [...this.pickups]) this.removePickup(g);
     for (const h of this.hazards) this.root.remove(h.mesh);
     for (const w of this.warnings) this.disposeRing(w.ring);
@@ -200,9 +219,13 @@ export class Play {
     this.updateHazards(dt);
     this.updatePickups(dt);
     if (!run.over) this.movePlayer(dt);
-    else if (run.endIn > 0) {
+    else if (!run.ended) {
+      // the end card's countdown, once: a delay of 0 shows the card on this step (a guard on endIn > 0 never would)
       run.endIn -= dt;
       if (run.endIn <= 0) {
+        run.ended = true;
+        // the run is over: the window stops listing its pickups and readouts
+        removeEditor(EDITOR);
         if (run.won) flow.victory(this.result());
         else flow.gameOver(this.result());
       }
@@ -225,6 +248,111 @@ export class Play {
       dashReady: r.dashCooldown <= 0,
       over: r.over,
     };
+  }
+
+  /** A run is on and not over yet (the test actions' and the Collect item's legal()). */
+  get live(): boolean {
+    return this.active && !this.run.over;
+  }
+
+  /** Test action: end the run now, won (every pickup collected) or lost (every life gone); the end card follows. */
+  endNow(won: boolean): void {
+    if (!this.live) return;
+    const run = this.run;
+    if (won) {
+      run.pickups = G.toWin;
+      this.pushHud();
+      this.win();
+    } else {
+      run.lives = 0;
+      this.pushHud();
+      this.die();
+    }
+  }
+
+  /**
+   * Put the knobs and the pickups' places back on the meshes without advancing time. The editor calls it after a change
+   * while the game is paused (Edit mode), so a moved pickup or a new radius shows at once.
+   */
+  refresh(): void {
+    sizePlayer(this.player);
+    for (const g of this.pickups) this.placePickup(g);
+    for (const h of this.hazards) {
+      sizeHazard(h.mesh);
+      h.mesh.position.y = H.radius;
+    }
+  }
+
+  /**
+   * The run's editor surface (dev builds: the playtest window's Tweaks tab and Play | Edit). Pickups are an entity type
+   * on the floor plane seen through the camera (gameplay y is world z): the owner picks, moves, adds and deletes them,
+   * and Collect (the type's item, in its object menu) collects one where it stands. Readouts: fps and the ball's speed.
+   * Declared when a run starts, removed when it ends (the window never lists what is gone). Inside if (EDITOR_BUILD),
+   * so none of it reaches a production bundle.
+   */
+  private declareEditor(): void {
+    if (EDITOR_BUILD) {
+      defineEditor({
+        name: EDITOR,
+        // the pickups' mid-height, so their outlines sit on what the player sees
+        view: { kind: '3d-plane', camera: () => this.world.camera, plane: 'xz', offset: 0.9 },
+        types: {
+          pickup: {
+            label: 'Pickup',
+            hint: 'Collected on touch: points, and the next one appears',
+            color: PALETTE.pickup,
+            icon: '◆',
+            shape: 'circle',
+            transform: { move: true },
+            items: [
+              {
+                id: 'collect',
+                label: 'Collect',
+                hint: 'Collect it where it stands, as if the ball touched it: points, the streak, the sound and the next pickup.',
+                legal: () => (this.live ? true : 'Not now: the run is over.'),
+                apply: (id) => {
+                  const g = this.pickupById(id);
+                  if (g) this.collect(g);
+                },
+              },
+            ],
+            create: (at) => this.spawnPickup({ x: at.x, z: at.y }, false).id,
+          },
+        },
+        entities: {
+          list: () => this.pickups.map((g) => ({ id: g.id, type: 'pickup', x: g.x, y: g.z, w: G.radius * 2.4, h: G.radius * 2.4 })),
+          set: (id, patch) => {
+            const g = this.pickupById(id);
+            if (!g) throw new Error(`no pickup ${id}`);
+            const at = this.inArena(patch.x ?? g.x, patch.y ?? g.z);
+            g.x = at.x;
+            g.z = at.z;
+            this.placePickup(g);
+          },
+          remove: (id) => {
+            const g = this.pickupById(id);
+            if (g) this.removePickup(g);
+          },
+        },
+        readouts: {
+          fps: { get: () => Math.round(this.world.fps), label: 'FPS', unit: 'fps', graph: true, min: 0 },
+          speed: { get: () => Math.round(Math.hypot(this.vel.x, this.vel.z) * 10) / 10, label: 'Ball speed', unit: 'u/s', graph: true, min: 0 },
+        },
+        refresh: () => this.refresh(),
+      });
+    }
+  }
+
+  /** A pickup by the id the editor's list gave it. */
+  private pickupById(id: string | number): Pickup | undefined {
+    return this.pickups.find((g) => String(g.id) === String(id));
+  }
+
+  /** A place kept inside the arena, as the spawner keeps it (the editor's moves and adds). */
+  private inArena(x: number, z: number): { x: number; z: number } {
+    const { x: hx, z: hz } = this.world.half;
+    const m = G.radius;
+    return { x: clamp(x, -hx + m, hx - m), z: clamp(z, -hz + m, hz - m) };
   }
 
   private ramp(): number {
@@ -277,6 +405,7 @@ export class Play {
     this.pos.x = clamp(this.pos.x + this.vel.x * dt, -hx + P.radius, hx - P.radius);
     this.pos.z = clamp(this.pos.z + this.vel.z * dt, -hz + P.radius, hz - P.radius);
     const g = this.player.group;
+    sizePlayer(this.player);
     g.position.set(this.pos.x, 0, this.pos.z);
     this.light?.position.set(this.pos.x, P.radius * 2, this.pos.z);
     const speed = Math.hypot(this.vel.x, this.vel.z);
@@ -294,7 +423,7 @@ export class Play {
     if (!run.over) {
       run.spawnIn -= dt;
       if (run.spawnIn <= 0) {
-        run.spawnIn = lerp(H.spawnEvery[0], H.spawnEvery[1], this.ramp());
+        run.spawnIn = lerp(H.spawnEvery.start, H.spawnEvery.end, this.ramp());
         const side = Math.floor(random() * 4);
         const x = side === 0 ? -hx : side === 1 ? hx : rand(-hx + 1, hx - 1);
         const z = side === 2 ? -hz : side === 3 ? hz : rand(-hz + 1, hz - 1);
@@ -317,6 +446,7 @@ export class Play {
     for (const h of [...this.hazards]) {
       h.x += h.vx * dt;
       h.z += h.vz * dt;
+      sizeHazard(h.mesh);
       h.mesh.position.set(h.x, H.radius, h.z);
       h.mesh.rotation.x += h.vz * dt / H.radius;
       h.mesh.rotation.z -= h.vx * dt / H.radius;
@@ -331,7 +461,7 @@ export class Play {
     const x = edgeX <= -hx ? -hx - out : edgeX >= hx ? hx + out : edgeX;
     const z = edgeZ <= -hz ? -hz - out : edgeZ >= hz ? hz + out : edgeZ;
     const aim = Math.atan2(this.pos.z - z, this.pos.x - x) + (random() - 0.5) * 2 * H.aimJitter;
-    const speed = lerp(H.speed[0], H.speed[1], this.ramp());
+    const speed = lerp(H.speed.start, H.speed.end, this.ramp());
     const mesh = makeHazard();
     mesh.position.set(x, H.radius, z);
     this.root.add(mesh);
@@ -354,11 +484,13 @@ export class Play {
     this.pushHud();
   }
 
-  private spawnPickup(at?: { x: number; z: number }): void {
+  /** A new pickup: at a random free place, or at `at` (kept in the arena); `pop` grows it in (the editor's adds do not). */
+  private spawnPickup(at?: { x: number; z: number }, pop = true): Pickup {
     const { x: hx, z: hz } = this.world.half;
     const m = G.edgeMargin;
-    let x = at?.x ?? 0;
-    let z = at?.z ?? 0;
+    const placed = at ? this.inArena(at.x, at.z) : null;
+    let x = placed?.x ?? 0;
+    let z = placed?.z ?? 0;
     for (let i = 0; i < 30 && !at; i++) {
       x = rand(-hx + m, hx - m);
       z = rand(-hz + m + 1, hz - m);
@@ -368,29 +500,35 @@ export class Play {
       if (Math.hypot(x - this.pos.x, z - this.pos.z) >= G.minPlayerDistance) break;
     }
     const mesh = makePickup();
-    mesh.position.set(x, 0.9, z);
-    mesh.scale.setScalar(0.001);
-    const glow = makeGlow(PALETTE.pickup);
-    glow.position.set(x, 0.02, z);
-    glow.scale.setScalar(0.001);
+    const glow = makeGlow(PALETTE.pickup, 1);
     this.root.add(mesh, glow);
-    const pickup: Pickup = { mesh, glow, x, z, t: fxRand(0, Math.PI * 2) };
+    const pickup: Pickup = { id: this.nextPickupId++, mesh, glow, x, z, t: fxRand(0, Math.PI * 2), grow: pop ? 0.001 : 1 };
     this.pickups.push(pickup);
-    this.tweens.add({
-      duration: 0.32,
-      ease: 'outBack',
-      onUpdate: (k) => {
-        mesh.scale.set(k, k * 1.4, k);
-        glow.scale.setScalar(Math.max(0.001, k));
-      },
-    });
+    this.placePickup(pickup);
+    if (pop) {
+      this.tweens.add({
+        duration: 0.32,
+        ease: 'outBack',
+        onUpdate: (k) => {
+          pickup.grow = Math.max(0.001, k);
+        },
+      });
+    }
+    return pickup;
+  }
+
+  /** A pickup's meshes where it is, at the size the knob says: every step, and after an edit while paused. */
+  private placePickup(g: Pickup): void {
+    g.mesh.position.set(g.x, 0.9 + Math.sin(g.t * 3) * 0.15, g.z);
+    g.glow.position.set(g.x, 0.02, g.z);
+    sizePickup(g.mesh, g.grow, g.glow);
   }
 
   private updatePickups(dt: number): void {
     for (const g of [...this.pickups]) {
       g.t += dt;
       g.mesh.rotation.y += dt * 2.2;
-      g.mesh.position.y = 0.9 + Math.sin(g.t * 3) * 0.15;
+      this.placePickup(g);
       (g.glow.material as THREE.MeshBasicMaterial).opacity = 0.45 + 0.15 * Math.sin(g.t * 3);
       if (!this.run.over && Math.hypot(g.x - this.pos.x, g.z - this.pos.z) < G.radius + P.radius + 0.2) this.collect(g);
     }
@@ -413,7 +551,8 @@ export class Play {
     const mult = Math.min(run.streak, 5);
     const pts = G.points * mult;
     run.score += pts;
-    emit('pickup', { pickups: run.pickups, score: run.score });
+    // where it was taken: a scenario proves a pickup the editor moved is collected at its new place
+    emit('pickup', { pickups: run.pickups, score: run.score, x: Math.round(g.x * 100) / 100, z: Math.round(g.z * 100) / 100 });
     play('pickup', 1 + (Math.min(run.streak, 8) - 1) * 0.06);
     shake.add(F.traumaPickup);
     this.world.particles.burst(g.x, 0.9, { count: 16, color: [PALETTE.pickup, PALETTE.pickupLight], speed: [2, 6], life: [0.3, 0.7], size: [0.06, 0.14], plane: 'xz', up: [2, 6], gravity: -14, drag: 2 }, g.z);

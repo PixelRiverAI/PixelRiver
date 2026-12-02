@@ -31,7 +31,7 @@ TODO(pixelriver): what the player is working toward minute by minute: a new goal
 
 ## Difficulty curve
 
-TODO(pixelriver): how challenge rises and where it breathes (e.g. "new enemy type every 2 waves; wave 5 is a breather; boss at wave 10"), with the knobs that change (spawn rate, enemy HP, speed). Difficulty is measured, not felt: set a target clumsy-bot outcome per band (early bands the bot usually clears, middle 30-60% wins, late 10-30%; for endless play, time or score bands), run bot sweeps on several seeds at each content milestone, tune to the band and write the numbers below. "n/a: <reason>" only for a game with no failure.
+TODO(pixelriver): how challenge rises and where it breathes (e.g. "new enemy type every 2 waves; wave 5 is a breather; boss at wave 10"), with the knobs that change (spawn rate, enemy HP, speed: knobs in defineKnobs, so the owner tunes them in the play window's Tune tab; named as their feel rows name them: the knob's key path or constant name). Difficulty is measured, not felt: set a target clumsy-bot outcome per band (early bands the bot usually clears, middle 30-60% wins, late 10-30%; for endless play, time or score bands), run bot sweeps on several seeds at each content milestone, tune to the band and write the numbers below. "n/a: <reason>" only for a game with no failure.
 
 | Band | Target clumsy-bot outcome | Measured | Knobs |
 |---|---|---|---|

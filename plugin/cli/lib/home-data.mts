@@ -15,6 +15,7 @@ import path from 'node:path';
 import { durationText, ownerActivity, readActivity } from './activity.mts';
 import { fmtClock } from './budget.mts';
 import { field, isRecord } from './guards.mts';
+import { listensFor } from './listening.mts';
 import { memoText } from './file-memo.mts';
 import { isViteProject } from './kit-driver.mts';
 import { isInsideRel } from './paths.mts';
@@ -327,7 +328,11 @@ export async function homeData(root: string, { home, env = process.env, now = ne
   const stage = stageOf(typeof project.stage === 'string' ? project.stage : null, plan);
   const turns = await ownerTurns(root, { home, env, now });
   const activity = stage.id === 'done' ? null : safe(() => readActivity(root, { now }));
-  const said = ownerActivity(activity);
+  // a turn that ended while a pixelriver turn wait listens (listening.mts) is no silence: the agent waits for the owner
+  const heard = ownerActivity(activity);
+  const said = heard && (heard.state === 'quiet' || (heard.state === 'waiting' && !activity?.wait)) && safe(() => listensFor(root, 'all', now), false)
+    ? { state: 'waiting' as const, text: 'Your agent is listening for you', quiet: false }
+    : heard;
   // ownerActivity gives null for a null activity, so `said` proves the activity is there
   const agent = said
     ? {

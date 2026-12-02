@@ -28,7 +28,7 @@ Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none
 If the `pixelriver` skill has not already done it: `pixelriver detect --json`, then
 `pixelriver init --mode existing --title "<the game's name>"` with the name from the README, package.json
 or project file (`--engine <name>` when one engine is clear). Init adds the PixelRiver block to
-`AGENTS.md`, and to `CLAUDE.md` if one exists; mention that in the report. Then
+`AGENTS.md`, and to `CLAUDE.md` if one exists. Then
 `pixelriver capabilities --host --tools <your tool names, comma-separated> --json` (the host profile).
 
 ## 2. Survey: evidence, not guesses
@@ -48,13 +48,15 @@ Work through all of it; skim large files, read the important ones:
 ## 3. Run it and look
 
 - **Web projects:** install dependencies if `node_modules` is missing, then `pixelriver playtest .`
-  (it builds the production bundle, serves it and cleans up; add `--keys "Enter,Space,ArrowRight"`
-  or whatever starts and plays this game). No build script, or you need its dev server:
+  (the production build, served and cleaned up; add `--keys "Enter,Space,ArrowRight"`
+  or what starts and plays it). No build script, or you need its dev server:
   `pixelriver playtest --cmd "<its dev command> -- --port <N>" --port <N> .` with N random in 5200-5899
   (stop any server you start yourself). Read `report.json` and **open every screenshot**. Build
   failures, console errors, a blank canvas or dead input are health facts.
 - **Other engines:** run the engine's own headless check or build if its CLI is available;
   otherwise record "not run: <reason>". Never ask the user to run it.
+- **The editor** (with the playtest kit): `pixelriver editor`. Nothing declared, or plain-constant tuning, is a gap
+  and a next step (`pixelriver editor knobs <file>`, entity types: `pixelriver-build` references/pixelriver-editor.md §1).
 
 ## 4. Write the wiki from evidence
 
@@ -112,7 +114,7 @@ clause below) and, when they started without it, the starter, all from the host 
 - **What it is** (one or two sentences, the engine/stack) and **how to run it** (commands that
   worked).
 - **Health:** build result, console/page errors, what the screenshots show (paths), tests.
-- **Notable gaps:** e.g. no audio, placeholder art, no title or pause screen, bugs, TODOs.
+- **Notable gaps:** e.g. no audio, placeholder art, no title or pause screen, no editor surface, bugs, TODOs.
 - **What PixelRiver set up:** the wiki (page count), `.pixelriver/` (local only), the agents block.
 - **Services:** what is usable already, in one line (section 5).
 - **3-5 ranked suggestions**, one line each with why: severe bugs first, then the polish with the

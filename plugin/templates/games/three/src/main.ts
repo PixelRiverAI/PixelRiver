@@ -7,7 +7,7 @@
 // Boot links every shader program before the title (warmUp: the boot screen's loader shows meanwhile), so neither the
 // title, Play nor the first explosion freezes on a shader compile; game.gl in the playtest state proves it.
 
-import { GAME } from './core/constants';
+import { ALLOW_MUTE, GAME, TUNING } from './core/constants';
 import { initAudio, musicState, play as playSound, sfxPlayed, SOUNDS } from './core/audio';
 import { input } from './core/input';
 import { initView, onViewChange } from './core/scale';
@@ -102,6 +102,8 @@ startLoop({
     } else {
       play.update(dt);
     }
+    // read live: the playtest window's Tune tab may change the knob at any moment
+    shake.maxOffset = TUNING.feel.shakeOffset;
     shake.update(dt);
   },
   render: () => {
@@ -143,6 +145,9 @@ const holds = createHolds();
 
 // Dev-only test surface. Replace the example's actions, objectives and scenarios with the game's:
 // one objective per win condition / Asked-for outcome, one scenario per stage, boss and ending.
+// An action with a label and a group is also a button in the playtest window (Tweaks, Live): give every test action an
+// agent writes for a scenario one, and a legal() where it only makes sense in play. The run's own editor surface (the
+// pickups, readouts) is declared in game/play.ts; the tuning knobs are TUNING in core/constants.ts.
 definePlaytest({
   state: () => ({
     scene: flow.screen,
@@ -161,8 +166,23 @@ definePlaytest({
     gl: { ...gl.state(), warmMs: warm?.ms ?? null, lights: warm?.lights ?? null },
     holds: holds.state(),
   }),
+  // the game's own mute (the M key, the Settings switch, the save): the playtest window's Mute and this one follow each
+  // other; a kit copy older than the sound hook refuses the key (pixelriver kit add refreshes it)
+  ...(ALLOW_MUTE ? { sound: { muted: () => store.data.settings.muted, mute: (on: boolean) => flow.setMuted(on) } } : {}),
   actions: {
-    start: { legal: () => flow.screen === 'title', apply: () => flow.start() },
+    start: { label: 'Start run', group: 'Test', hint: 'From the title: a fresh run', legal: () => flow.screen === 'title', apply: () => flow.start() },
+    win: { label: 'Win now', group: 'Test', hint: 'Count every pickup in: the victory card follows', legal: () => flow.screen === 'play' && play.live, apply: () => play.endNow(true) },
+    lose: { label: 'Lose now', group: 'Test', hint: 'Lose every life: the game-over card follows', legal: () => flow.screen === 'play' && play.live, apply: () => play.endNow(false) },
+    restart: {
+      label: 'Restart run',
+      group: 'Test',
+      hint: 'A fresh run, as Pause then Restart (from play, pause or an end card)',
+      legal: () => ['play', 'pause', 'gameover', 'victory'].includes(flow.screen),
+      apply: () => {
+        if (flow.screen === 'play') flow.pause();
+        flow.restart();
+      },
+    },
     // Keyboard focus to the page, off every button (as after a click on the game): keys steps then reach the page.
     focusBody: { apply: () => ui.focusBody() },
     // Dev-only: every declared sound (SOUNDS) once through play(), for audio coverage. Run it after a real key or

@@ -7,7 +7,9 @@
 // Keep the wiring: flow.hud() for the HUD, flow.gameOver()/flow.victory() to end the run,
 // snapshot() for the playtest state, input.endFrame() after each simulated frame, shake/hit-stop
 // from core/juice.ts, sounds from core/audio.ts, random() (never Math.random) for anything that
-// changes the game, and emit() for every game event a scenario should see.
+// changes the game, and emit() for every game event a scenario should see. Keep the editor surface too, made the
+// game's: every number read live from TUNING (knobs), and each kind of placed thing an entity type with its items
+// (the pickups here: the editor hooks below, declared by main.ts's defineEditor).
 
 import { FONTS, PALETTE, TUNING, VIEW } from '../core/constants';
 import { flow, type RunResult } from '../core/flow';
@@ -48,6 +50,21 @@ interface Piece {
   pop: number;
 }
 
+interface Pickup extends Piece {
+  /** Stable for the pickup's life: the editor's handle on it (entities in main.ts). */
+  id: number;
+}
+
+/** A pickup as the editor lists it: the cell's centre in board units (x column, y row: a cell is 1 across). */
+export interface PickupBox {
+  id: number;
+  type: 'pickup';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 interface Chaser extends Piece {
   sleep: number;
   next: Dir | null;
@@ -69,14 +86,17 @@ interface Run {
   hits: number;
   over: boolean;
   won: boolean;
+  /** Seconds from the end of the run to its end card (TUNING.feel.endDelayMs, 0 included: the card shows at once). */
   endIn: number;
+  /** The end card (or the demo's next board) was asked for: true once, so the countdown never asks twice. */
+  ended: boolean;
 }
 
 const G = TUNING.pickups;
 const H = TUNING.chasers;
 const F = TUNING.feel;
 
-const freshRun = (): Run => ({ score: 0, pickups: 0, lives: TUNING.lives, turn: 0, hits: 0, over: false, won: false, endIn: 0 });
+const freshRun = (): Run => ({ score: 0, pickups: 0, lives: TUNING.lives, turn: 0, hits: 0, over: false, won: false, endIn: 0, ended: false });
 const piece = (c: number, r: number): Piece => ({ c, r, x: c, y: r, fx: c, fy: r, t: 1, pop: 0 });
 
 export class Board {
@@ -85,7 +105,8 @@ export class Board {
   private demo = true;
   private run = freshRun();
   private player: Piece & { face: Dir; squash: number; dead: boolean } = { ...piece(0, 0), face: DIRS.right, squash: 0, dead: false };
-  private pickups: Piece[] = [];
+  private pickups: Pickup[] = [];
+  private nextId = 1;
   private chasers: Chaser[] = [];
   private floaters: Floater[] = [];
   private readonly particles = new Particles(300);
@@ -99,7 +120,7 @@ export class Board {
   /** Start a run (`demo` = the self-playing title backdrop: no sound, HUD or flow calls). */
   reset(demo: boolean): void {
     this.demo = demo;
-    const [cols, rows] = getView().portrait ? TUNING.board.portrait : TUNING.board.landscape;
+    const { cols, rows } = getView().portrait ? TUNING.board.portrait : TUNING.board.landscape;
     this.cols = cols;
     this.rows = rows;
     this.run = freshRun();
@@ -146,9 +167,11 @@ export class Board {
     this.animate(dt);
     const run = this.run;
     if (run.over) {
-      if (run.endIn > 0) {
+      // the end card's countdown, once: a delay of 0 shows the card on this step (a guard on endIn > 0 never would)
+      if (!run.ended) {
         run.endIn -= dt;
         if (run.endIn <= 0) {
+          run.ended = true;
           if (this.demo) this.reset(true);
           else if (run.won) flow.victory(this.result());
           else flow.gameOver(this.result());
@@ -186,8 +209,105 @@ export class Board {
       h.sleep = 99;
       h.next = null;
     }
-    this.pickups = [{ ...piece(c, p.r), pop: 1 }];
+    this.pickups = [this.newPickup(c, p.r, 1)];
     this.pushHud();
+  }
+
+  /** Test actions (Win and Lose in Live): end the run now, as the last pickup or the last hit would. */
+  finish(won: boolean): void {
+    if (this.demo || this.run.over) return;
+    if (won) {
+      this.win();
+      return;
+    }
+    this.run.lives = 0;
+    this.pushHud();
+    this.die();
+  }
+
+  // --- the PixelRiver Editor (main.ts declares these hooks in defineEditor while a run is on) --------------------
+
+  /** True from the last hit or the last pickup on: no more turns, the end card follows. */
+  get over(): boolean {
+    return this.run.over;
+  }
+
+  /** Pickups collected this run (a readout in the editor's Live tab). */
+  get collected(): number {
+    return this.run.pickups;
+  }
+
+  /** The pickups for the editor's entities.list(): ids, and cell centres in board units. */
+  pickupBoxes(): PickupBox[] {
+    return this.pickups.map((g) => ({ id: g.id, type: 'pickup', x: g.c, y: g.r, w: 0.8, h: 0.8 }));
+  }
+
+  /** The centres a pickup may take (the editor's move limits): the board's cells. */
+  cellBounds(): { x0: number; y0: number; x1: number; y1: number } {
+    return { x0: 0, y0: 0, x1: this.cols - 1, y1: this.rows - 1 };
+  }
+
+  /** Editor: the pickup to the free cell nearest `to` (a coordinate left out stays), at once (no slide), so the paused board draws it there. */
+  movePickup(id: number, to: { x?: number; y?: number }): void {
+    const g = this.pickupById(id);
+    const { c, r } = this.freeCell(to.x ?? g.c, to.y ?? g.r, g);
+    Object.assign(g, piece(c, r), { pop: 1 });
+  }
+
+  /** Editor: a new pickup on the free cell at (x, y); returns its id. On the player's cell, the next turn collects it. */
+  addPickup(x: number, y: number): number {
+    const { c, r } = this.freeCell(x, y, null);
+    const g = this.newPickup(c, r, 1);
+    this.pickups.push(g);
+    return g.id;
+  }
+
+  /** Editor: take a pickup off the board (no score, no new one). */
+  removePickup(id: number): void {
+    const g = this.pickupById(id);
+    this.pickups = this.pickups.filter((x) => x !== g);
+  }
+
+  /** The pickup's Collect item: the player gets it where it lies, as a step onto it would (score, sound, a new one). */
+  collectPickup(id: number): void {
+    const g = this.pickupById(id);
+    this.collectAt(g.c, g.r);
+  }
+
+  /** Is the Collect item possible now: true, or why not. */
+  collectLegal(): true | string {
+    return this.demo || this.run.over ? 'Not now: the run is over.' : true;
+  }
+
+  /** Editor view: a board point (x column, y row; a cell's centre is a whole number) in page pixels. */
+  toPage(x: number, y: number): { x: number; y: number } {
+    const { cell, ox, oy } = this.layout();
+    const v = getView();
+    return { x: (ox + (x + 0.5) * cell) * v.scale + v.left, y: (oy + (y + 0.5) * cell) * v.scale + v.top };
+  }
+
+  /** Editor view: page pixels to a board point (toPage's inverse). */
+  fromPage(px: number, py: number): { x: number; y: number } {
+    const { cell, ox, oy } = this.layout();
+    const p = toLogical(px, py);
+    return { x: (p.x - ox) / cell - 0.5, y: (p.y - oy) / cell - 0.5 };
+  }
+
+  private pickupById(id: number): Pickup {
+    if (this.demo || this.run.over) throw new Error('the run is over: pickups change only during a run');
+    const g = this.pickups.find((x) => x.id === id);
+    if (!g) throw new Error(`no pickup ${id} on the board`);
+    return g;
+  }
+
+  /** The cell nearest (x, y) on the board, refused when a chaser or another pickup holds it. */
+  private freeCell(x: number, y: number, self: Pickup | null): { c: number; r: number } {
+    if (this.demo || this.run.over) throw new Error('the run is over: pickups change only during a run');
+    const c = Math.min(this.cols - 1, Math.max(0, Math.round(x)));
+    const r = Math.min(this.rows - 1, Math.max(0, Math.round(y)));
+    if (this.chasers.some((h) => h.c === c && h.r === r)) throw new Error(`cell ${c},${r} holds a chaser`);
+    if (this.pickups.some((g) => g !== self && g.c === c && g.r === r)) throw new Error(`cell ${c},${r} holds another pickup`);
+    return { c, r };
   }
 
   /** Click or tap on the board: step toward that cell (on the player: wait). */
@@ -250,6 +370,8 @@ export class Board {
     if (move === 'wait') {
       p.squash = 0.6;
       if (!this.demo) play('blip', 0.8);
+      // a pickup put under the player (the editor's Scene tab, Edit mode) is collected by the next turn
+      this.collectAt(p.c, p.r);
     } else {
       p.face = move;
       const c = p.c + move.dc;
@@ -463,7 +585,11 @@ export class Board {
     }
     if (!free.length) return;
     const spot = free[Math.floor(random() * free.length)];
-    this.pickups.push(piece(spot.c, spot.r));
+    this.pickups.push(this.newPickup(spot.c, spot.r));
+  }
+
+  private newPickup(c: number, r: number, pop = 0): Pickup {
+    return { ...piece(c, r), pop, id: this.nextId++ };
   }
 
   private farthestFree(): { c: number; r: number } {

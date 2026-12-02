@@ -36,7 +36,11 @@ var (`echo $OPENAI_API_KEY`, `env`, `printenv`). Keys only through `pixelriver h
 URL) / `pixelriver run`, never in game code, a build or a command line.
 
 Game code: the playtest kit (`window.__playtest`), or Babylon Lite's `window.__pixelriver` hook, exists
-only in dev builds; shipped builds name PixelRiver only in the credit: the badge, its alt text "Made with PixelRiver" and
+only in dev builds. The kit also carries the PixelRiver Editor: the feel values are knobs (`defineKnobs`, read where
+they are used) and each placed kind of thing an entity type with its items (`defineEditor`), development-only unless
+`ship: true`, so the owner can tune and place things in the play window from the first playable commit
+(`pixelriver editor` prints what the game declares; `pixelriver-build` references/pixelriver-editor.md). Shipped
+builds name PixelRiver only in the credit: the badge, its alt text "Made with PixelRiver" and
 the link to https://pixelriver.ai. It belongs on the credits page, never the title screen;
 `pixelriver ship-check` reports `credit-missing` without it.
 

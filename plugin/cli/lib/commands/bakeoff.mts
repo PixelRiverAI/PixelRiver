@@ -15,6 +15,7 @@ import { pixelriverHome } from '../services/home.mts';
 import { commandBackend, envBackend, osBackend } from '../services/keystore.mts';
 import { parseDuration, visibleText } from '../services/pages.mts';
 import { AUDIO_KINDS, REVIEWERS, addCandidate, checkReviewable, currentBakeoff, dropBakeoff, newBakeoff, pickBakeoff, requireProject as requireProjectRoot, reviewBakeoff, runnerLive, showBakeoff } from '../services/bakeoff.mts';
+import type { PictureNote, ReviewRecord } from '../services/bakeoff.mts';
 import type { CommandContext, CommandResult } from './index.mts';
 
 /** Flags that never take a value (registered in commands/index.mts). */
@@ -112,7 +113,9 @@ function renderShow(s: ReturnType<typeof showBakeoff>) {
   for (const r of s.reviews) {
     const agent = r.agent?.pick ? `agent ${plain(r.agent.judge?.id)} picks ${r.agent.pick} (${r.agent.pickLabel})${r.agent.tie ? ', a tie' : ''}` : r.agent ? `no agent verdict (${count(r.agent.failures?.length ?? 0, 'judge')} failed)` : '';
     const state = r.status === 'judging' ? `judging (${r.running ? `running, pid ${r.runner?.pid ?? '?'}` : 'stopped: review again to restart it'})` : r.status;
-    lines.push(`review ${r.id ?? '-'} · ${state} · reviewer ${r.reviewer?.resolved ?? '-'}${r.blind ? ` · ${Object.entries(r.blind).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}${agent ? ` · ${agent}` : ''}${r.human ? ` · user picks ${r.human.pick ?? 'tie'}` : ''}`);
+    const notes = notesOf(r);
+    lines.push(`review ${r.id ?? '-'} · ${state} · reviewer ${r.reviewer?.resolved ?? '-'}${r.blind ? ` · ${Object.entries(r.blind).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}${agent ? ` · ${agent}` : ''}${r.human ? ` · user picks ${r.human.pick ?? 'tie'}` : ''}${notes.length ? ` with ${count(notes.length, 'note')} on pictures` : ''}`);
+    for (const n of notes) lines.push(`  note on ${plain(n.file, 80)} (${plain(n.picture, 40)}): "${plain(n.text, 100)}"`);
   }
   if (s.decision) lines.push(`decision: ${s.decision.label} (${plain(s.decision.source, 80)}), decided by ${plain(byWord(s.decision.decidedBy), 60)}${s.decision.tie ? ', a tie' : ''}${s.decision.page ? ` · ${s.decision.page}` : ''}`);
   return lines.join('\n');
@@ -130,6 +133,12 @@ const settledText = (d: Decision) => {
   }
   return '';
 };
+
+/** The user's notes on pictures a review keeps (bakeoff.json `human.notes`, from a pick or a tie sent from the Home page). */
+const notesOf = (review: Partial<Pick<ReviewRecord, 'human'>> | null | undefined): PictureNote[] => (Array.isArray(review?.human?.notes) ? review.human.notes.filter(isRecord) : []);
+/** Those notes as lines under `lead`: the candidate (blind letter and label), the picture, its file and where it came from, then the user's words. */
+const notesText = (notes: PictureNote[], lead: string) =>
+  (notes.length ? `\n${lead}\n${notes.map((n) => `  ${plain(n.blind, 4)} (${plain(n.label, 40)}), ${plain(n.picture, 40)}: ${plain(n.file, 80)}, from ${plain(n.from, 200)}: "${plain(n.text, 2000)}"`).join('\n')}` : '');
 
 const decisionText = (aspect: string, d: Decision) =>
   `${aspect}: ${d.label} (${plain(d.source, 80)}) wins; decided by ${plain(byWord(d.decidedBy), 60)}${settledText(d)}.${d.page ? ` Decision page: ${d.page}.` : ''}${d.assetPage ? ` Asset page: ${d.assetPage} (draft: list the shipped files and fill its Integration from the running game; pixelriver wiki lint requires it before done).` : ''}${d.warning ? ` warning: ${plain(d.warning)}` : ''}`;
@@ -246,10 +255,17 @@ async function wait(ctx: BakeoffContext) {
     const { b, latest } = look();
     const status = b?.data.status ?? null;
     const decision = b?.data.decision ?? null;
-    if (decision) return { data: { aspect, state: 'done', decision, via: decision.via ?? null, status }, text: decisionText(aspect, decision), exitCode: 0 };
+    if (decision) {
+      // the user's notes on pictures sent with the pick are kept in the review it decided
+      const notes = notesOf(b?.data.reviews.find((r) => r.id === decision.review));
+      const noted = notes.length ? { notes } : {};
+      return { data: { aspect, state: 'done', decision, via: decision.via ?? null, status, ...noted }, text: `${decisionText(aspect, decision)}${notesText(notes, "the user's notes on the pictures (act on each for that file):")}`, exitCode: 0 };
+    }
     if (latest?.status === 'tie') {
       const fix = `make two candidates closer to the look than the ones the judges split on (pixelriver bakeoff add ${aspect} …), then pixelriver bakeoff review ${aspect} again`;
-      return { data: { aspect, state: 'tie', decision: null, status, fix }, text: `${aspect}: the user found it too close to call and handed it back; nothing was recorded and who made which stays hidden from them. Next: ${fix} (or, when the user names one in chat: pixelriver bakeoff pick ${aspect} <label>).`, exitCode: 0 };
+      const notes = notesOf(latest);
+      const noted = notes.length ? { notes } : {};
+      return { data: { aspect, state: 'tie', decision: null, status, fix, ...noted }, text: `${aspect}: the user found it too close to call and handed it back; nothing was recorded and who made which stays hidden from them. Next: ${fix} (or, when the user names one in chat: pixelriver bakeoff pick ${aspect} <label>).${notesText(notes, "the user's notes on the pictures (what the next candidates should change):")}`, exitCode: 0 };
     }
     if (latest?.status === 'failed') {
       const why = failureText(latest.agent?.failures);

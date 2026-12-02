@@ -95,11 +95,15 @@ export const modelKit = function modelKit(K, nonce, urlOf) {
     });
   }
 
-  // previews (a file list's rows, a review's strip): one at a time, 160 px, cached for the page's life
+  // previews (a file list's rows, a review's strip): one at a time, 160 px, cached for the page's life with the facts
+  // of the model they show (its triangles and size), which a page can show beside a preview (thumbStats)
   const thumbs = new Map();
+  const thumbFacts = new Map();
   const thumbQueue = [];
   let thumbBusy = false;
   let thumbKit = null;
+  /** Counts stopThumbs: a preview begun before a stop makes no renderer, marks nothing and fills nothing after it. */
+  let thumbGen = 0;
   function fillThumb(el, p) {
     const t = thumbs.get(p);
     fill(el, t && t !== 'failed' ? h('img', { src: t, alt: '' }) : ic('cube', 18));
@@ -110,13 +114,15 @@ export const modelKit = function modelKit(K, nonce, urlOf) {
     thumbQueue.push(f);
     pumpThumbs();
   }
-  async function pumpThumbs() {
-    if (thumbBusy) return;
-    const f = thumbQueue.shift();
-    if (!f) return;
-    thumbBusy = true;
+  /**
+   * Make the preview of `f`, begun in stop generation `gen`: true once made, false when the viewer could not open the
+   * model, null when the previews were stopped while it was made (its model is given back unrendered).
+   */
+  async function makeThumb(f, gen) {
+    let obj = null;
     try {
       const T = await loadThree();
+      if (gen !== thumbGen) return null;
       if (!thumbKit) {
         const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
         renderer.setPixelRatio(1);
@@ -125,31 +131,61 @@ export const modelKit = function modelKit(K, nonce, urlOf) {
         renderer.toneMapping = T.ACESFilmicToneMapping;
         thumbKit = { renderer, scene: studioScene(T, renderer), camera: new T.PerspectiveCamera(32, 1, 0.01, 1000) };
       }
+      const kit = thumbKit;
       const gltf = await loadGltf(T, f);
-      const obj = gltf.scene;
-      thumbKit.scene.add(obj);
+      obj = gltf.scene;
+      if (gen !== thumbGen) return null;
+      kit.scene.add(obj);
       try {
-        frameModel(T, thumbKit.camera, null, obj);
-        thumbKit.renderer.render(thumbKit.scene, thumbKit.camera);
-        thumbs.set(f.path, thumbKit.renderer.domElement.toDataURL('image/png'));
+        const size = frameModel(T, kit.camera, null, obj);
+        kit.renderer.render(kit.scene, kit.camera);
+        thumbs.set(f.path, kit.renderer.domElement.toDataURL('image/png'));
+        thumbFacts.set(f.path, modelStats(obj, gltf, size));
       } finally {
-        thumbKit.scene.remove(obj);
-        disposeModel(obj);
+        kit.scene.remove(obj);
       }
+      return true;
     } catch {
-      thumbs.set(f.path, 'failed');
+      return gen === thumbGen ? false : null;
+    } finally {
+      if (obj) disposeModel(obj);
     }
+  }
+  async function pumpThumbs() {
+    if (thumbBusy) return;
+    const f = thumbQueue.shift();
+    if (!f) return;
+    thumbBusy = true;
+    const made = await makeThumb(f, thumbGen);
+    // stopped while it was made (the page that wanted it closed): it stays unmade, never failed, so it is made when it
+    // is asked for again; the pump is free already, and what is queued now is the next page's
+    if (made === null) return;
+    if (!made) thumbs.set(f.path, 'failed');
     thumbBusy = false;
-    for (const el of document.querySelectorAll('[data-model]')) if (el.getAttribute('data-model') === f.path) fillThumb(el, f.path);
+    // each preview of it is filled, and told (a page that shows its facts beside it reads them then)
+    for (const el of document.querySelectorAll('[data-model]')) {
+      if (el.getAttribute('data-model') !== f.path) continue;
+      fillThumb(el, f.path);
+      el.dispatchEvent(new Event('pixelriver-still'));
+    }
     pumpThumbs();
+  }
+  /** The facts of a model whose preview is made (its triangles and size), else null. */
+  function thumbStats(p) {
+    return thumbFacts.get(p) || null;
   }
   /** Forget the previews that wait to be made: the list they were for is gone. */
   function dropThumbs() {
     thumbQueue.length = 0;
   }
-  /** Stop making previews and give their renderer back. */
+  /**
+   * Stop making previews and give their renderer back: one being made is dropped unmarked (wantThumb makes it again),
+   * and a later wantThumb starts afresh.
+   */
   function stopThumbs() {
+    thumbGen += 1;
     thumbQueue.length = 0;
+    thumbBusy = false;
     if (thumbKit) {
       if (thumbKit.scene.environment) thumbKit.scene.environment.dispose();
       thumbKit.renderer.dispose();
@@ -157,7 +193,7 @@ export const modelKit = function modelKit(K, nonce, urlOf) {
       thumbKit = null;
     }
   }
-  return { loadThree, cssVar, studioScene, loadGltf, frameModel, modelStats, disposeModel, fillThumb, wantThumb, dropThumbs, stopThumbs };
+  return { loadThree, cssVar, studioScene, loadGltf, frameModel, modelStats, disposeModel, fillThumb, wantThumb, thumbStats, dropThumbs, stopThumbs };
 };
 
 /**
@@ -180,6 +216,34 @@ export const reviewMedia = function reviewMedia(K, M, host) {
   const KIND_ICON = { image: 'image', animation: 'frames', model: 'cube', audio: 'wave', video: 'film', font: 'file', text: 'file', palette: 'grid' };
   const kindOf = (im) => (im && im.kind) || 'image';
   const clock = K.clock;
+  /**
+   * The times of a sound `d` seconds long, said one way wherever they are named (its view's time, range and ruler, its
+   * facts, a question about a part of it), by its length: under a second in milliseconds ("70 ms"), under 2 s in
+   * seconds with hundredths ("1.25 s"), under 10 s with tenths ("3.4 s"), else as a clock ("1:04"). `at(t)` is a
+   * moment's number, `text(t)` it with its unit, `span(t0, t1)` a range: its two ends never read alike, it takes as
+   * many more places as it needs (at most three) for that.
+   */
+  function soundTimes(d) {
+    const ms = d > 0 && d < 1;
+    const secs = d >= 1 && d < 10;
+    const dp0 = secs ? (d < 2 ? 2 : 1) : 0;
+    const unit = ms ? ' ms' : secs ? ' s' : '';
+    const num = (t, dp) => {
+      const v = Math.max(0, Number(t) || 0);
+      return ms ? (v * 1000).toFixed(dp) : secs ? v.toFixed(dp) : clock(v, dp);
+    };
+    return {
+      unit,
+      at: (t) => num(t, dp0),
+      text: (t) => num(t, dp0) + unit,
+      span(t0, t1) {
+        if (!(t1 > t0)) return num(t0, dp0) + unit;
+        let dp = dp0;
+        while (dp < dp0 + 3 && num(t0, dp) === num(t1, dp)) dp += 1;
+        return num(t0, dp) + '–' + num(t1, dp) + unit;
+      },
+    };
+  }
   const sizeText = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
   /** A canvas as a PNG data URL, or null (a lost or tainted canvas). */
   const pngOf = (c) => {
@@ -652,7 +716,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
   function modelView(im) {
     const el = h('div', { class: 'rv-view-in rv-3d', 'data-noswipe': '' }, h('div', { class: 'empty' }, h('span', { class: 'spin' }), 'Opening the model…'));
     const ctl = h('div', { class: 'rv-ctl-in' }, h('span', { class: 'rv-time', text: 'Opening…' }));
-    const st = { alive: true, renderer: null, scene: null, camera: null, controls: null, obj: null, mixer: null, action: null, clip: null, raf: 0, ro: null, stats: null, envs: [], home: null };
+    // failed: the viewer or the model could not be opened (state() says so, so a caller waiting for it stops waiting)
+    const st = { alive: true, failed: false, renderer: null, scene: null, camera: null, controls: null, obj: null, mixer: null, action: null, clip: null, raf: 0, ro: null, stats: null, envs: [], home: null };
     const r1 = (v) => Math.round(v * 10) / 10;
     function viewNow() {
       const off = st.camera.position.clone().sub(st.controls.target);
@@ -664,6 +729,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       try {
         T = await loadThree();
       } catch (err) {
+        st.failed = true;
         if (st.alive) fill(el, failNote(err.message));
         return;
       }
@@ -705,6 +771,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         loader.setMeshoptDecoder(T.MeshoptDecoder);
         gltf = await loader.loadAsync(imageUrl(im.n));
       } catch (err) {
+        st.failed = true;
         if (!st.alive) return;
         const draco = /draco/i.test(String(err && err.message));
         fill(el, failNote(draco ? 'This model uses Draco compression, which the viewer cannot open yet. You can still note it.' : `The viewer could not open this model (${err && err.message ? err.message : 'unknown error'}). You can still note it.`));
@@ -718,6 +785,9 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       st.obj = gltf.scene;
       scene.add(gltf.scene);
       renderer.domElement.className = 'v3d-canvas';
+      // the canvas fills its view at any pixel ratio: a canvas keeps its drawing buffer's size (the view's size times the
+      // ratio) as its own unless told otherwise, and on a HiDPI screen it would show the model too large and cut off
+      Object.assign(renderer.domElement.style, { display: 'block', width: '100%', height: '100%' });
       const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
       fill(el, renderer.domElement, h('div', { class: 'v3d-hint' }, touch ? 'Drag to turn · pinch to zoom · two fingers to pan' : 'Drag to turn · scroll to zoom · right-drag to pan'));
       const size = () => {
@@ -829,7 +899,14 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         st.applyView(st.pending);
         st.pending = null;
       }
-    })();
+    })().catch((err) => {
+      // anything else that stops it opening (no WebGL here: the renderer cannot be made) is said in its place, as a
+      // model that does not load is, and state() says it failed, so a caller waiting for it stops waiting
+      st.failed = true;
+      if (!st.alive) return;
+      fill(el, failNote(`The viewer could not open this model (${err && err.message ? String(err.message).replace(/\.$/, '') : 'unknown error'}). You can still note it.`));
+      fill(ctl);
+    });
     function stop() {
       st.alive = false;
       cancelAnimationFrame(st.raf);
@@ -858,7 +935,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         }
         st.applyView(at);
       },
-      state: () => (st.stats ? { view: viewNow(), loaded: true, triangles: st.stats.triangles, clip: st.clip ? st.clip.name : null } : { loaded: false }),
+      state: () => (st.stats ? { view: viewNow(), loaded: true, triangles: st.stats.triangles, clip: st.clip ? st.clip.name : null } : { loaded: false, failed: st.failed }),
       snap() {
         if (!st.renderer || !st.obj) return null;
         st.controls.update();
@@ -898,6 +975,42 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     function paint(c, W, H, { snapshot = false } = {}) {
       const d = dur();
       K.paintWave(c, W, H, { cols: st.cols, duration: d, at: d ? (audio.currentTime || 0) / d : 0, sel: st.sel, snapshot });
+      if (d) ruler(c, W, H, d, snapshot);
+    }
+    /** Ruler steps in seconds: a tick every 1, 2, 5, 10… ms up to every 10 min. */
+    const STEPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+    /**
+     * The ruler under the waveform, drawn again in the sound's own times (the view's time and range say them so): a
+     * 70 ms sound ticks every 10 ms ("0 … 70 ms"), never "0:00.0" alone. At most 8 ticks, and no closer than 64 px.
+     */
+    function ruler(c, W, H, d, snapshot) {
+      const g = c.getContext('2d');
+      const dpr = snapshot ? SNAP_SCALE : Math.min(window.devicePixelRatio || 1, 2);
+      const band = RULER * dpr;
+      const top = H - band;
+      // the stage's own colours (night in a night view), else the page's
+      const css = getComputedStyle(wave.isConnected ? wave : document.body);
+      const v = (name) => css.getPropertyValue(name).trim() || getComputedStyle(document.body).getPropertyValue(name).trim();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      if (snapshot) {
+        g.fillStyle = v('--surface-1');
+        g.fillRect(0, top, W, band);
+      } else g.clearRect(0, top, W, band);
+      const most = Math.max(1, Math.min(8, Math.floor(W / dpr / 64)));
+      const step = STEPS.find((s) => d / s <= most) || 600;
+      const T = soundTimes(d);
+      g.fillStyle = v('--muted');
+      g.font = `${11 * dpr}px ui-sans-serif, system-ui, sans-serif`;
+      g.textBaseline = 'middle';
+      const n = Math.floor(d / step + 1e-6);
+      for (let i = 0; i <= n; i++) {
+        const t = i * step;
+        const x = (t / d) * W;
+        g.fillRect(x, top, Math.max(1, dpr), 5 * dpr);
+        g.textAlign = i === 0 ? 'left' : x > W - 30 * dpr ? 'right' : 'center';
+        // the unit once, on the last tick: "0  10  20 … 70 ms"
+        g.fillText(T.at(t) + (i === n ? T.unit : ''), clamp(x, 2 * dpr, W - 2 * dpr), top + band / 2 + 2 * dpr);
+      }
     }
     function draw() {
       const W = Math.max(1, Math.round(wave.clientWidth * Math.min(window.devicePixelRatio || 1, 2)));
@@ -908,8 +1021,10 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       }
       paint(wave, W, H);
       const d = dur();
-      timeOut.textContent = `${clock(audio.currentTime || 0)} / ${d ? clock(d) : '…'}`;
-      selOut.textContent = st.sel ? `Range ${clock(st.sel[0])}–${clock(st.sel[1])}` : 'Drag on the waveform to select a range';
+      // in the sound's own times, as its ruler: "12 / 70 ms", "Range 10–14 ms", "0.20 / 1.00 s", never "0:00.1–0:00.2"
+      const T = soundTimes(d);
+      timeOut.textContent = `${T.at(audio.currentTime || 0)} / ${d ? T.text(d) : '…'}`;
+      selOut.textContent = st.sel ? `Range ${T.span(st.sel[0], st.sel[1])}` : 'Drag on the waveform to select a range';
       selOut.classList.toggle('idle', !st.sel);
       clearBtn.hidden = !st.sel;
     }
@@ -931,7 +1046,12 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       audio.play().catch(() => {});
     }
     function setSel(sel) {
-      st.sel = sel && sel[1] - sel[0] >= 0.02 ? sel : null;
+      // a range is kept once it can be seen: 4 px of the waveform (a drag's least), or 1% of the sound; a sound effect
+      // of 0.06 s is mostly ranges under 20 ms
+      const d = dur();
+      const span = sel ? sel[1] - sel[0] : 0;
+      const px = d > 0 ? (span / d) * wave.clientWidth : 0;
+      st.sel = span > 0 && (span >= 0.02 || px >= 3.5 || (d > 0 && span >= d * 0.01)) ? sel : null;
       audio.loop = st.loop && !st.sel;
       draw();
     }
@@ -1100,7 +1220,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         if (vid.readyState >= 1) vid.currentTime = at.time;
         else vid.addEventListener('loadedmetadata', () => { vid.currentTime = at.time; }, { once: true });
       },
-      state: () => ({ loaded: vid.readyState >= 2, time: vid.currentTime, duration: vid.duration, paused: vid.paused }),
+      state: () => ({ loaded: vid.readyState >= 2, failed: Boolean(vid.error), time: vid.currentTime, duration: vid.duration, paused: vid.paused }),
       snap() {
         if (vid.readyState < 2 || !vid.videoWidth) return null;
         vid.pause();
@@ -1126,7 +1246,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
   function fontView(im) {
     const sheet = h('div', { class: 'rv-font' }, h('div', { class: 'empty' }, h('span', { class: 'spin' }), 'Loading the font…'));
     const el = h('div', { class: 'rv-view-in rv-doc-wrap' }, sheet);
-    const st = { family: null, alive: true };
+    const st = { family: null, alive: true, failed: false };
     loadFont(im).then((fam) => {
       if (!st.alive) return;
       st.family = fam;
@@ -1139,12 +1259,13 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         h('section', { class: 'rf-row' }, h('span', { class: 'eyebrow', text: 'In a game, light and dark' }),
           h('div', { class: 'rf-panels' }, ['light', 'dark'].map((tone) => h('div', { class: `rf-panel ${tone}` }, FONT_SAMPLE.game.map(([label, text, px]) => h('div', { class: 'rf-game' }, h('span', { class: 'rf-label', text: label }), sample('rf-line', text, px))))))));
     }).catch((err) => {
+      st.failed = true;
       if (st.alive) fill(sheet, failNote(`This font could not be loaded (${err && err.message ? err.message : 'the browser refused it'}). You can still note it.`));
     });
     return {
       n: im.n, kind: 'font', el, ctl: null,
       stop() { st.alive = false; },
-      state: () => ({ loaded: Boolean(st.family), family: st.family }),
+      state: () => ({ loaded: Boolean(st.family), failed: st.failed, family: st.family }),
       async snap() {
         if (!st.family) return null;
         const W = 1400;
@@ -1467,5 +1588,5 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     if (k === 'palette') return h('span', { class: 'rthumb-pal' }, (im.palette || []).slice(0, 24).map((c) => h('i', { style: `background:${c.hex}` })));
     return h('span', { class: 'rthumb-ico' }, ic('file', 22));
   }
-  return { VIEWS, KIND_WORD, KIND_ICON, kindOf, pngOf, thumbEl, paintWaveThumb, hasWave: (n) => Boolean(waves[n]) };
+  return { VIEWS, KIND_WORD, KIND_ICON, kindOf, pngOf, thumbEl, paintWaveThumb, hasWave: (n) => Boolean(waves[n]), soundTimes };
 };

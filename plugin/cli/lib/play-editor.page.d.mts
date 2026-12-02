@@ -62,6 +62,8 @@ export interface EditorHost {
   panelFiles: unknown;
   files: () => Promise<unknown[]>;
   fileUrl: (f: { path: string }) => string;
+  /** Show one of the build's files (by its path in the build) in the window's Files tab, where it can be opened and noted. */
+  showFile?: (path: string) => void;
   onTabs: () => void;
   onNew?: () => void;
   canFill?: () => boolean;

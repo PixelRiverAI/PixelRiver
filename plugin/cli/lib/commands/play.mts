@@ -7,12 +7,17 @@
 // (the M1 core-loop checkpoint): `wait` hands over and records the verdict (verdicts.mts), `reply checkpoint --say` shows
 // the agent's words under it, and a 20-second gamepad check in the window comes back as `device:` evidence. Where an
 // object's menu shows in Edit mode is the owner's choice in the window: `notes` names it, and `wait` says it once.
+// Opening the window also says what the game shares with the PixelRiver Editor (editorWords): what to tell the user
+// about Tweaks, or, for a game with the kit that declares nothing, that the owner sees an empty Tweaks tab and what to
+// declare.
 import path from 'node:path';
 import { isViteProject } from '../kit-driver.mts';
-import { isBabylonLiteGame } from '../kit.mts';
+import { installedKit, isBabylonLiteGame, kitAddCommand } from '../kit.mts';
+import { editorSurface, surfaceText } from '../editor-surface.mts';
+import { EDITOR_GUIDE } from '../lint-editor.mts';
 import { CliError, count, usage } from '../output.mts';
 import { errorMessage, field } from '../guards.mts';
-import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { rmSync, statSync } from 'node:fs';
 import {
   answerText, buildFiles, buildForPlay, checkpointFor, createSession, currentBuildDir, listNotes, PLAY_DIR, pruneOtherBuilds, markDelivered, markDeviceDelivered, markPlayPrefTold, markVerdictRecorded, newAnswers, nextStepsText, noteLabel, notePoints, noteStatus,
   noteText, objectMenuWords, projectObjectMenu, projectPageName, quoted, readNote, readPlayPrefs, readSession, REPLY_STATUSES, SESSION_ID_RE, sessionIds, undeliveredDevices, undeliveredNotes, undeliveredVerdicts, updateSession, writeReply, writeVerdictReply,
@@ -29,6 +34,7 @@ import { projectRootOf } from '../services/extend.mts';
 import { pixelriverHome } from '../services/home.mts';
 import { openBrowser, parseDuration, readTicketResult, startDetachedPage, ticketFile, updateTicket, visibleText } from '../services/pages.mts';
 import { isoDateTime } from '../dates.mts';
+import { startListening } from '../listening.mts';
 import type { CommandContext } from './index.mts';
 
 type PlayContext = CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> };
@@ -156,34 +162,25 @@ function ownerObjectMenu(root: string) {
   return { own: own.value, told: own.told, def: def ?? 'auto' };
 }
 
-/** Does the game declare anything for the live editor (defineKnobs / defineEditor in its src/)? A quick bounded scan. */
-export function usesLiveEditor(root: string) {
-  const seen = { files: 0 };
-  const visit = (dir: string, depth: number): boolean => {
-    if (depth > 8 || seen.files > 3000) return false;
-    let names = [];
-    try {
-      names = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return false;
-    }
-    for (const d of names) {
-      if (d.name === 'node_modules' || d.name === 'playtest' || d.name.startsWith('.')) continue;
-      const full = path.join(dir, d.name);
-      if (d.isDirectory()) {
-        if (visit(full, depth + 1)) return true;
-      } else if (/\.(m?[jt]sx?)$/.test(d.name)) {
-        seen.files += 1;
-        try {
-          if (statSync(full).size < 512 * 1024 && /\bdefine(Knobs|Editor)\s*\(/.test(readFileSync(full, 'utf8'))) return true;
-        } catch {
-          // unreadable: skip it
-        }
-      }
-    }
-    return false;
+/**
+ * What `pixelriver play` says about the PixelRiver Editor (editor-surface.mts reads what src/ declares): `tell`, words
+ * for the user when the game shares something with the window's Tweaks tab; `note`, a line for the agent when a game
+ * with the kit declares nothing (the owner sees an empty Tweaks tab whose button asks the agent for it) or its kit is
+ * older than the editor, or when src/ holds none of the game's code (the read sees src/ only, so it cannot tell).
+ * Neither for a game without the kit (Babylon Lite, a non-kit game): it has no editor.
+ */
+export function editorWords(root: string): { tell: string | null; note: string | null; surface: string | null } {
+  const s = editorSurface(root);
+  if (!s.kit || isBabylonLiteGame(root)) return { tell: null, note: null, surface: null };
+  if (!s.files) return { tell: null, note: 'Note: src/ holds no game code to read (only the playtest kit), so PixelRiver cannot tell what this game declares to the PixelRiver Editor; the window\'s Tweaks tab shows what it does.', surface: null };
+  if (!s.empty) return { tell: ' This game has Tweaks: that tab of the side panel tunes it while they play (F8 edits the stage), and Keep changes writes them to the game\'s files and sends them to you as a note.', note: null, surface: surfaceText(s) };
+  const kit = installedKit(root);
+  const old = kit && kit.missing.includes('editor-core.js') ? `Its playtest kit (${kit.dir}) is older than the editor: update it with ${kitAddCommand(kit.dir)} first. ` : '';
+  return {
+    tell: null,
+    note: `Note: this game declares nothing to the PixelRiver Editor (no knobs, entity types, readouts or labelled actions), so the owner sees an empty Tweaks tab whose button asks you for it. ${old}Declare its surface: the feel values (design/feel.md ## Tuning, design/controls.md) as knobs in defineKnobs, read where they are used and kept in a file; each kind of placed thing as an entity type with its items in defineEditor({ view, types, entities }); readouts for the numbers worth watching; and a label and group on the test actions, so they are Live buttons (${EDITOR_GUIDE}).`,
+    surface: surfaceText(s),
   };
-  return visit(path.join(root, 'src'), 0);
 }
 
 async function open(ctx: PlayContext) {
@@ -240,10 +237,11 @@ async function open(ctx: PlayContext) {
   const home = pixelriverHome(env);
   let build;
   let page;
+  // after a forced build (Reload with fixes, --rebuild) the build cache's entry for the same inputs is older than what
+  // the window last played: reusing it would bring the old game back
+  const forced = ctx.flags.rebuild === true || field(newest?.build, 'cacheStale') === true;
   try {
-    // after a forced build (Reload with fixes, --rebuild) the build cache's entry for the same inputs is older than what
-    // the window last played: reusing it would bring the old game back
-    build = await (deps.build ?? buildForPlay)(root, session.id, { env, reuse: ctx.flags.rebuild !== true && field(newest?.build, 'cacheStale') !== true });
+    build = await (deps.build ?? buildForPlay)(root, session.id, { env, reuse: !forced });
     page = await (deps.startPage ?? startDetachedPage)({ home, kind: PAGE_KIND, name: pageName(root), args: ['--session', session.id], payload: { session: session.id }, cwd: root, env, timeoutMs });
   } catch (err) {
     // a fresh session that never got a window goes, so the open window's session stays the newest (wait, notes, stop)
@@ -260,17 +258,19 @@ async function open(ctx: PlayContext) {
       'Tell the user: play the part that is ready for a few minutes, then answer the question at the top of the window\'s Notes (what is missing in their own words, then Fun / Partly / Not yet); "Not now" is fine too.',
     ]
     : [];
+  const editor = editorWords(root);
   const text = [
-    `Playtest window: build ${build.n} of ${title} (session ${session.id}${continuing ? `, continued with its ${carried} ${carried === 1 ? 'note' : 'notes'} (--new starts a fresh session)` : ''}; ${build.reused ? 'reused the build: src/, public/ and the root config are unchanged; --rebuild builds anew after a change elsewhere' : `built in ${Math.round(build.ms / 1000)} s`}).`,
+    `Playtest window: build ${build.n} of ${title} (session ${session.id}${continuing ? `, continued with its ${carried} ${carried === 1 ? 'note' : 'notes'} (--new starts a fresh session)` : ''}; ${build.unchanged ? `nothing changed since build ${build.n} was made, so the window plays it${forced ? '' : '; --rebuild builds anew after a change outside src/, public/ and the root config'}` : build.reused ? 'reused the build: src/, public/ and the root config are unchanged; --rebuild builds anew after a change elsewhere' : `built in ${Math.round(build.ms / 1000)} s`}).`,
     `Window: ${page.url} (${opened}; it stays open ${timeoutMs < 3600000 ? `${Math.max(1, Math.round(timeoutMs / 60000))} min` : `${Math.round(timeoutMs / 3600000 * 10) / 10} h`} and can be opened again with the same link)`,
     ...cp,
     ...(noKit ? [noKit] : []),
+    ...(editor.note ? [editor.note] : []),
     ...unread.map(([id, k]) => `Note: ${k} ${k === 1 ? 'note' : 'notes'} of the earlier session ${id} never reached you: get ${k === 1 ? 'it' : 'them'} with pixelriver play wait --session ${id} (it prints them and marks them read; answer in chat, that window is closed).`),
     'Then: pixelriver play wait (blocks until the player sends notes and prints them; in Claude Code run it in the background, and run it again after each answer). Act on each note at once while they keep playing, then pixelriver play reply <n> --status fixed --say "<what changed>". The player presses "Reload with fixes" when they want your changes: never reload, rebuild or close the window for them.',
-    `Tell the user in a line or two: play as usual, press F2 (or Note) when something is off or great, mark the frame, write a note and send it; F4 is full screen.${usesLiveEditor(root) ? ' This game has Tweaks: that tab of the side panel tunes it while they play (F8 edits the stage), and Keep changes writes them to the game\'s files and sends them to you as a note.' : ''} END your message with the link alone on its last line, in bold, nothing after it:`,
+    `Tell the user in a line or two: play as usual, press F2 (or Note) when something is off or great, mark the frame, write a note and send it; F4 is full screen.${editor.tell ?? ''} END your message with the link alone on its last line, in bold, nothing after it:`,
     `**[Open the playtest window](${page.url})**`,
   ].join('\n');
-  const data = { session: session.id, url: page.url, build, browser: browser.ok ? 'opened' : browser.skipped ? 'skipped' : 'failed', next: 'pixelriver play wait', ...(checkpoint ? { checkpoint } : {}) };
+  const data = { session: session.id, url: page.url, build, browser: browser.ok ? 'opened' : browser.skipped ? 'skipped' : 'failed', next: 'pixelriver play wait', editor: editor.surface, ...(checkpoint ? { checkpoint } : {}) };
   return { data, text };
 }
 
@@ -283,9 +283,21 @@ async function wait(ctx: PlayContext) {
   // a look review hands over whole rounds (pixelriver targets wait)
   if (isReviewSession(readSession(root, id))) return waitForReview(root, id, { home, timeoutMs: ctx.flags.timeout === undefined ? WAIT_TIMEOUT_MS : parseDuration(ctx.flags.timeout) });
   const deadline = Date.now() + (ctx.flags.timeout === undefined ? WAIT_TIMEOUT_MS : parseDuration(ctx.flags.timeout));
+  // the window says the agent listens while this runs (listening.mts), and the Stop hook lets a turn end
+  const listen = startListening(root, 'play wait', ['play']);
+  try {
+    return await waitForNotes(root, id, home, deadline, listen.beat);
+  } finally {
+    listen.stop();
+  }
+}
+
+/** `wait`'s loop: the first verdict, pad check or notes of the session, its window's end, or the deadline. */
+async function waitForNotes(root: string, id: string, home: string, deadline: number, beat: () => void) {
   let lastPoll = Date.now();
   let wokeAt = null;
   for (;;) {
+    beat();
     if (Date.now() - lastPoll > SLEPT_GAP_MS) wokeAt = Date.now();
     lastPoll = Date.now();
     // the checkpoint's verdict first (recorded here, as pixelriver wiki verdict records one), then pad checks, then notes

@@ -1,0 +1,160 @@
+// Who listens for the owner right now. A `pixelriver play wait`, `pixelriver turn wait` or `pixelriver wiki edits wait`
+// keeps a file in .pixelriver/listening/ while it waits (`<pid>-<random>.json`: { pid, command, covers, since }),
+// touches it every LISTEN_BEAT_MS and removes it when it ends. A file not touched for LISTEN_STALE_MS belongs to a wait
+// that was killed (a stopped background task, a closed terminal) and counts for nothing. `covers` is what the wait
+// hands over: 'all' (`turn wait`), or the kinds it waits on ('play' for `play wait`, 'wiki' for `wiki edits wait`, the
+// kind `turn wait --only` names). Readers: the Play window (whether the agent listens for notes), the Stop hook (a
+// turn does not end while Play or Home is open and nothing listens) and `pixelriver watch` (a note nothing listens
+// for). Also here: whether a tab of the game's Home page is open, from
+// .pixelriver/home-tab.json, which the Home page touches when a tab asks it anything (markHomeTab), so a reader makes
+// no request. Small files only; never throws.
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { isRecord } from './guards.mts';
+import { linkBelowScratch } from './paths.mts';
+import { ensureScratch } from './services/ledger.mts';
+
+export const LISTEN_DIR = path.join('.pixelriver', 'listening');
+/** How often a wait touches its file. */
+export const LISTEN_BEAT_MS = 5_000;
+/** A file not touched for this long is a wait that is gone. */
+export const LISTEN_STALE_MS = 20_000;
+/** A gone wait's file older than this is removed by the next wait that starts. */
+const LISTEN_PRUNE_MS = 60 * 60_000;
+/** The Home page touches this when a tab asks it anything (at most every HOME_TAB_BEAT_MS). */
+export const HOME_TAB_FILE = path.join('.pixelriver', 'home-tab.json');
+const HOME_TAB_BEAT_MS = 30_000;
+/** A tab counts as open when it asked Home anything this recently (a hidden tab asks once a minute). */
+export const TAB_SEEN_MS = 150_000;
+
+/** A wait that listens, as its file says: `covers` is 'all' or the kinds of row it hands over. */
+export type Listener = { pid: number | null; command: string; covers: 'all' | string[]; since: string | null };
+
+/**
+ * Start listening: write this wait's file now; `beat()` (called on every poll) touches it at most every LISTEN_BEAT_MS;
+ * `stop()` removes it. A file that cannot be written (a read-only project, a link in the way) only means nobody sees
+ * this wait.
+ */
+export function startListening(root: string, command: string, covers: 'all' | string[], { beatMs = LISTEN_BEAT_MS }: { beatMs?: number } = {}) {
+  const dir = path.join(root, LISTEN_DIR);
+  const file = path.join(dir, `${process.pid}-${randomBytes(4).toString('hex')}.json`);
+  let last = 0;
+  let written = false;
+  try {
+    if (!linkBelowScratch(file)) {
+      ensureScratch(root, { noLinks: true });
+      mkdirSync(dir, { recursive: true });
+      prune(dir);
+      writeFileSync(file, `${JSON.stringify({ pid: process.pid, command, covers, since: new Date().toISOString() })}\n`);
+      written = true;
+      last = Date.now();
+    }
+  } catch {
+    written = false;
+  }
+  return {
+    beat() {
+      if (!written || Date.now() - last < beatMs) return;
+      last = Date.now();
+      try {
+        const t = new Date();
+        utimesSync(file, t, t);
+      } catch {
+        written = false; // removed under it: nobody sees this wait from now on
+      }
+    },
+    stop() {
+      if (!written) return;
+      written = false;
+      try {
+        rmSync(file, { force: true });
+      } catch {
+        // left for the next wait's prune
+      }
+    },
+  };
+}
+
+/** Remove the files of waits gone for a long time. */
+function prune(dir: string) {
+  for (const name of safeList(dir)) {
+    try {
+      if (Date.now() - statSync(path.join(dir, name)).mtimeMs > LISTEN_PRUNE_MS) rmSync(path.join(dir, name), { force: true });
+    } catch {
+      // gone meanwhile
+    }
+  }
+}
+
+function safeList(dir: string) {
+  try {
+    return readdirSync(dir).filter((n) => n.endsWith('.json'));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The waits that listen now: every file touched within LISTEN_STALE_MS. A file being written that does not parse yet
+ * counts as a wait that covers everything: a moment's half file is no reason to say nobody listens.
+ */
+export function listeners(root: string, now = new Date()): Listener[] {
+  const dir = path.join(root, LISTEN_DIR);
+  const out: Listener[] = [];
+  for (const name of safeList(dir)) {
+    const file = path.join(dir, name);
+    let mtime: number;
+    try {
+      mtime = statSync(file).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (now.getTime() - mtime > LISTEN_STALE_MS) continue;
+    let raw: unknown = null;
+    try {
+      raw = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      raw = null;
+    }
+    const rec = isRecord(raw) ? raw : {};
+    const covers = rec.covers === 'all' || !Array.isArray(rec.covers) ? 'all' : rec.covers.filter((k): k is string => typeof k === 'string');
+    out.push({ pid: typeof rec.pid === 'number' ? rec.pid : null, command: typeof rec.command === 'string' ? rec.command : 'a wait', covers, since: typeof rec.since === 'string' ? rec.since : null });
+  }
+  return out;
+}
+
+/**
+ * A tab of the game's Home page asked it something: touch HOME_TAB_FILE, at most every HOME_TAB_BEAT_MS. A file that
+ * cannot be written only means a reader thinks no tab is open.
+ */
+export function markHomeTab(root: string, now = new Date()) {
+  const file = path.join(root, HOME_TAB_FILE);
+  try {
+    if (now.getTime() - statSync(file).mtimeMs < HOME_TAB_BEAT_MS) return;
+  } catch {
+    // none yet
+  }
+  try {
+    if (linkBelowScratch(file)) return;
+    ensureScratch(root, { noLinks: true });
+    writeFileSync(file, `${JSON.stringify({ at: now.toISOString() })}\n`);
+    utimesSync(file, now, now);
+  } catch {
+    // a read-only project: nobody learns of the tab
+  }
+}
+
+/** Is a tab of the game's Home page open: did one ask it anything in the last TAB_SEEN_MS? */
+export function homeTabOpen(root: string, now = new Date()) {
+  try {
+    return now.getTime() - statSync(path.join(root, HOME_TAB_FILE)).mtimeMs <= TAB_SEEN_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** Does any wait listening now hand over this kind of row ('play': the Play window's notes; 'all': everything Home holds)? */
+export function listensFor(root: string, kind: string, now = new Date()) {
+  return listeners(root, now).some((l) => l.covers === 'all' || (kind !== 'all' && l.covers.includes(kind)));
+}

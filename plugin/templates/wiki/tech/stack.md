@@ -34,7 +34,7 @@ TODO(pixelriver): platform, engine/framework, language and versions (e.g. "web; 
 
 ## Conventions
 
-TODO(pixelriver): code style, naming, where constants and tuning values live, asset folder layout, dev-only code (the playtest kit in `src/playtest/` is dev-only; gameplay randomness goes through its `random()`, game timers through `now()`), and rules learned the hard way (link /learnings.md).
+TODO(pixelriver): code style, naming, where the knob sets live (tuning values are knobs in `defineKnobs` with a file sink, read where they are used; pixelriver-build references/pixelriver-editor.md §1) and where other constants live, asset folder layout, dev-only code (the playtest kit in `src/playtest/` is dev-only, `defineEditor` sits inside `if (EDITOR_BUILD)`; gameplay randomness goes through its `random()`, game timers through `now()`), and rules learned the hard way (link /learnings.md).
 
 ## Open questions
 

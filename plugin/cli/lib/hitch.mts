@@ -16,7 +16,7 @@ import { launchWebgl, makeRunDir } from './playtest.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import { findProjectRoot } from './project.mts';
 import { toPosix } from './paths.mts';
-import { isViteProject, kitUrl, resolveKitTarget, runStep } from './kit-driver.mts';
+import { editorStepRun, isViteProject, kitUrl, resolveKitTarget, runStep } from './kit-driver.mts';
 import { GL_PROBE_SCRIPT, PAD_INIT_SCRIPT, probeRenderer, rendererLine, watchPage } from './page-watch.mts';
 import { loadScenarios, selectScenarioNames, targetRecord } from './scenarios.mts';
 import { describeStep, fileSafeName } from './scenario-spec.mts';
@@ -945,10 +945,12 @@ export async function playRealTime(page: Page, spec: RealTimeSpec, { play, outDi
         r = { ok: true };
       } else if (step.kind === 'act') r = await hitchCall(page, 'act', [step.id, step.params]);
       else if (step.kind === 'bot') r = await hitchCall(page, 'bot', [step.id, step.params ?? {}]);
-      else if (['inject', 'snapshot', 'restore', 'stage'].includes(step.kind)) {
-        // an inject, restore or stage mid-play is a load: its programs and frames are the setup's, until it settles
-        const t0 = step.kind === 'snapshot' ? null : await page.evaluate((n) => window.__pixelriverHitch.mark(n), `pixelriver:${step.kind}:${step.name ?? 'cast'}`);
-        r = await hitchCall(page, step.kind, [step.kind === 'stage' ? step.spec : step.name], 30_000);
+      else if (['inject', 'snapshot', 'restore', 'stage', 'editor'].includes(step.kind)) {
+        // an inject, restore, stage or editor change mid-play is a load: its programs and frames are the setup's, until
+        // it settles (an editor step goes to window.__playtest.editor, as the scenario runner sends it)
+        const label = step.kind === 'editor' ? step.op : step.name ?? 'cast';
+        const t0 = step.kind === 'snapshot' ? null : await page.evaluate((n) => window.__pixelriverHitch.mark(n), `pixelriver:${step.kind}:${label}`);
+        r = step.kind === 'editor' ? await editorStepRun(page, step, 30_000) : await hitchCall(page, step.kind, [step.kind === 'stage' ? step.spec : step.name], 30_000);
         await hitchCall(page, 'resume').catch(() => null);
         if (t0 !== null) {
           const t1 = await waitSettled(page, t0, 30_000, 1000);

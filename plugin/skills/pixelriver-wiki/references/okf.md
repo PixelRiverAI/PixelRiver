@@ -115,14 +115,15 @@ Keyboard, mouse, gamepad and touch are the PixelRiver web default; phones play i
 
 ## Feel parameters
 
-| Parameter | Value | Unit | Notes |
+| Knob | Value | Unit | Notes |
 |---|---|---|---|
 | HOP_DURATION_MS | 180 | ms | ease-out; squash 0.85 on landing for 80 ms |
 | LEAP_CHARGE_MS | 400 | ms | releases early = normal hop |
 | INPUT_BUFFER_MS | 120 | ms | a hop pressed mid-air fires on landing |
 | PAD_SINK_DELAY | 1.5 | s | flashes from 1.0 s |
 
-Each row is the constant of that name in `src/config/feel.ts` (`HOP_DURATION_MS = 180`); lint compares them.
+Each row names a knob of the `defineKnobs` set in `src/config/feel.ts` (`HOP_DURATION_MS: { value: 180, min: 100,
+max: 400, unit: 'ms' }`), tuned live in the play window's Tune; lint compares them.
 
 ## Open questions
 
@@ -183,15 +184,26 @@ Finishing, the rest warnings). Managed blocks, `TODO(pixelriver)` lines and depr
 | Rule | Fix |
 |---|---|
 | `code-path-missing` | A path under a project folder (`src/world/boneyard.ts`) that does not exist: write the file's real path; before the code exists write "Not built yet (planned: M<n>)" and name no files. A path its clause says is gone ("was deleted", "removed in M3", "retired", "formerly", "`a.ts` renamed to") is history and not checked |
-| `tuning-drift` | A feel-table row (a table with a Value column under a Feel / Tuning heading, or a Parameter column) gives `NAME` another value than `NAME = v` / `NAME: v` in src/: write what the game uses. `A / B` rows and `X2 / X3` shorthands are read; ms vs s and % vs fraction count as equal |
+| `tuning-drift` | A feel-table row (a table with a Value column under a Feel / Tuning heading, or a Parameter or Knob column) gives `NAME` another value than `NAME = v` / `NAME: v` / a knob's `NAME: { value: v }` in src/: write what the game uses. `A / B` rows and `X2 / X3` shorthands are read; ms vs s and % vs fraction count as equal |
 | `decision-superseded` | A decision with `superseded_by:`, named by another's `supersedes:`, or saying "Superseded … by" about itself (not "[Old](…) is superseded by this decision"), is not `status: deprecated`: deprecate it and set `superseded_by:`; when only part was replaced, rewrite it to what still holds |
 | `asset-file-missing` | An asset page's `pixelriver_files` lists files no longer in the project: `pixelriver wiki sync` drops those whose record is gone too (after `pixelriver provenance retire`); restore the others or delete their records |
-| `tuning-unnamed` | Feel rows naming no constant src/ defines: name the code constant as the row, or the row after the constant |
+| `tuning-unnamed` | Feel rows naming no constant or knob src/ defines: name the knob (its constant name or key path) as the row, or the row after the knob |
 | `fact-duplicated` | One constant given a value on two pages: keep it on its home page (design/controls.md for controls) and link there; a value cell that only links gives no value |
 | `rule-override` | Pixel-art trait: tech/stack.md, art/direction.md or a decision drops whole-number scaling ("fractional", "scaled to fit", "replaces the whole-number rule") without a footnote citing the user: restore the rule |
 | `entity-stale` | A world/ or design/mechanics/ page last committed before the first src/ commit while a milestone is done: check it against the code and commit it |
 | `learnings-empty` | Two milestones done and no `### <area>: <title>` entry in learnings.md: record the gotchas |
 | `wiki-size` | Before any code, over about 100 KB of wiki markdown for a first playthrough of 10 min or less: write what the build needs now |
+
+The PixelRiver Editor (`cli/lib/lint-editor.mts`; a game with the playtest kit, from M1's close: warnings while building,
+errors at Finishing, an onboarded game warnings; `pixelriver editor` prints what src/ declares;
+pixelriver-build references/pixelriver-editor.md §1).
+
+| Rule | Fix |
+|---|---|
+| `editor-empty` | src/ declares nothing to the editor (no `defineKnobs`, no `defineEditor`): the play window shows a notice in Tweaks and no Play \| Edit. Declare the feel values as knobs, each placed kind as an entity type with its items, readouts and labelled test actions |
+| `feel-not-knob` | A row of design/feel.md or design/controls.md names a constant defined outside every `defineKnobs` schema: make it a knob, read where it is used (a plain tuning file: `pixelriver editor knobs <file> --write`), or write "not a knob: <why>" on the row |
+| `editor-no-types` | The content roster lists kinds but src/ declares no entity type: declare each placed kind in `defineEditor({ view, types, entities })`; a game with nothing placed writes `entity types: n/a: <why>` on tech/verification.md |
+| `editor-items-missing` | An entity type without `items`: give it the verbs the owner would use on one (at most six), or `items: []` for none |
 
 The owner's words and what agents read (`cli/lib/lint-knowledge.mts`; warnings while building, errors at Finishing, the two size rules always warnings). The hooks copy the
 owner's answers and the messages that relay their words into `pixelriver/sources/brief.md` ("Answer <time>", "Relayed

@@ -47,7 +47,7 @@ never downgrade TypeScript.
       #8a8a8a, #9b9b9b, #b0b0b0, #bdbdbd, #c8c8c8, #d0d0d0, #d4d4d4, #e0e0e0, #ececec, #f2f2f2, #ffffff
       (`PALETTE` and the `:root` fallbacks in `src/ui/ui.css`); the `system-ui` font stacks (`FONTS`); the
       "restyle me" `GAME.tagline`; and this README's own template text (the intro, `## Make it this game's`,
-      `## Where the game goes`): rewrite it for the game.
+      `## Where the game goes`, `## The editor surface`): rewrite it for the game.
 - [ ] Title treatment: `GAME.title`, `GAME.tagline` (temporary by default), and the title backdrop
       (`src/game/title.ts`).
 - [ ] `CREDITS` in `src/core/constants.ts`: the Credits screen (Title, then Credits) lists the people who made the
@@ -67,8 +67,10 @@ never downgrade TypeScript.
 - [ ] Mute: a brief that bans muting sets `ALLOW_MUTE = false` in `src/core/constants.ts` (the Settings switch,
       the M key and its hint, the pad Select button and the saved flag all go); then drop the `muted` taps from
       `pixelriver/audit/behaviour.json`.
+      The same mute is the game's `sound` hook in `definePlaytest` (`src/main.ts`): the playtest window's Mute button and
+      the game's own mute follow each other. Keep it if you replace the mute.
 - [ ] Replace the example core loop **entirely** (`src/game/play.ts`, `src/game/models.ts`): rules,
-      models, names, tuning, camera (`WORLD`).
+      models, names, tuning, camera (`WORLD`), and its editor surface with the game's (see The editor surface).
 
 ## Where the game goes
 
@@ -78,10 +80,35 @@ never downgrade TypeScript.
 | `src/game/models.ts` | Code-made greybox meshes and materials. Rebuild to the art direction; load glTF/textures from `public/` if the game has files. |
 | `src/game/world.ts` | Renderer (pixel ratio up to 2), lights, fog, arena, the camera that fits the arena on any screen shape (`WORLD.fit*`), screenshake, the instanced particle renderer, `pick()` (pointer → floor point) and `floatText()`. |
 | `src/game/title.ts` | Attract-mode backdrop behind the title screen. |
-| `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `WORLD`, `AUDIO`, `TUNING`: every look, sound and tuning value. |
+| `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `WORLD`, `AUDIO`, `TUNING`: every look, sound and tuning value (`TUNING` as live knobs, saved to `src/core/tuning.json`). |
 | `src/main.ts` | The render loop, the flow adapter (title/start/pause/snapshot), title-screen control hints (keys, pad and touch for every row), the touch layout (`stick`, `dpad`, or `direct` for a game played by touching it, with no stick) and its 1-3 action buttons. |
 
 Coordinates: x right, z toward the camera (screen down), y up; `input.axis().y` maps to +z.
+
+## The editor surface
+
+`pixelriver play` opens the game in the playtest window, whose Tweaks tab (Tune, Scene, Live, Panels) and Play | Edit
+show what the game declares to the PixelRiver Editor. The starter declares a small surface from its first playable
+commit, as an example to copy and replace:
+
+- **Tune**: `TUNING` (`src/core/constants.ts`) is `defineKnobs(...)`: each feel value with its limits, step and unit,
+  in groups. Keep changes writes `src/core/tuning.json`, which `saved` lays over the defaults (production too). Read a
+  value where it is used (`TUNING.player.maxSpeed`), never copied into a const at startup; `const P = TUNING.player`
+  (a group) is fine. The meshes are unit-sized and scaled from the radii every frame (`src/game/models.ts`).
+- **Scene and Play | Edit**: while a run is on, `declareEditor()` in `src/game/play.ts` declares the pickups as an
+  entity type on the floor plane (`view` `3d-plane`, `plane: 'xz'`): pick, move, add and delete them, and Collect one
+  from its menu. `removeEditor('play')` drops it when the run ends.
+- **Live**: two readouts (fps, ball speed) and the labelled test actions of `definePlaytest` in `src/main.ts` (Start
+  run, Win now, Lose now, Restart run).
+- `pixelriver/scenarios/editor-surface.json` drives it with `editor` steps and proves each acts on play.
+
+Replace it as you replace the example: the game's feel values (the wiki's `design/feel.md` and `design/controls.md`
+rows) as knobs, each kind of placed thing (enemies, crates, platforms) as an entity type with its items in the edit that
+adds it, the numbers worth watching as readouts, a label and group on every test action. All of it stays dev-only
+(`defineEditor` inside `if (EDITOR_BUILD)`; in production `defineKnobs` returns the plain values). The Settings screen
+stays the starter's own (themed, pad-navigable, saved by `core/save.ts`); `ship: true` is for a game that wants the
+editor to draw and store its Settings or a level builder in the production game (the guide, §9). The guide:
+`pixelriver guide pixelriver-editor`.
 
 ## Modules (keep)
 
@@ -111,8 +138,8 @@ Coordinates: x right, z toward the camera (screen down), y up; `input.axis().y` 
   `music.play('title' | 'play')` for `AUDIO.songs`, `loadSound()` / `playBuffer()` for files. `sfxPlayed` counts
   sounds per name for the playtest state. `window.__gameSfx` (starts per name) and `window.__gameSounds` (the
   declared `SOUNDS`) keep the same record in every build.
-- `core/juice.ts` — trauma screenshake (scaled by the reduced-shake setting; `world.ts` sets the
-  offset in world units), `hitStop(ms)`, `Particles.burst()` (use `plane: 'xz'` and negative
+- `core/juice.ts` — trauma screenshake (scaled by the reduced-shake setting; `main.ts` sets the
+  offset in world units from `TUNING.feel.shakeOffset` every step), `hitStop(ms)`, `Particles.burst()` (use `plane: 'xz'` and negative
   gravity in 3D), `Tweens`, easing, `approach` / `damp`.
 - `core/input.ts` — actions over keyboard, mouse, touch and gamepad: `input.axis()`, `input.isDown(a)`,
   `input.pressed(a)`, `input.pointer`. Rebind keys in `BINDINGS` and pad buttons in `PAD_BUTTONS` (every action

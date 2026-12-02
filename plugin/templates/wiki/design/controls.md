@@ -32,11 +32,11 @@ TODO(pixelriver): one line, `Orientation: landscape`, `portrait` or `any`, chose
 
 ## Feel parameters
 
-| Parameter | Value | Unit | Notes |
+| Knob | Value | Unit | Notes |
 |---|---|---|---|
 | TODO(pixelriver): one row per tunable (max speed, acceleration, deceleration, jump height, gravity, coyote time, jump buffer, dash cooldown, fire rate, aim assist…) | | | |
 
-TODO(pixelriver): give numbers, not adjectives (e.g. "coyote time 100 ms", "max speed 320 px/s"); each Parameter is the UPPER_SNAKE constant name the code uses (COYOTE_TIME_MS, MAX_SPEED), so lint compares the row with the code (tuning-drift, tuning-unnamed).
+TODO(pixelriver): give numbers, not adjectives (e.g. "coyote time 100 ms", "max speed 320 px/s"); each row names its knob, the constant name or key path the code uses (COYOTE_TIME_MS, player.maxSpeed), whose value lives in `defineKnobs` so the owner tunes it live in the play window's Tune (pixelriver-build references/pixelriver-editor.md §1). Lint compares the row with the value the game runs (the one Keep changes kept in the knob set's file, else the default in code: tuning-drift, tuning-unnamed) and warns on a plain constant (feel-not-knob); a value that must stay a constant says "not a knob: <why>" in its Notes.
 
 ## Open questions
 

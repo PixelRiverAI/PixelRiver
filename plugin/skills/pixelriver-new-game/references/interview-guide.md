@@ -136,6 +136,8 @@ frame question in chat, and its last line is the same link line again:
 >   for every action; mute in settings.
 > - **Stack**: web, Phaser + Vite + TypeScript (fast 2D sprites and tweening), portrait on phones
 >   (the pond is a tall view); keyboard and mouse, gamepad and touch all play it.
+> - **Editor**: in the play window you tune the hop, leap and sink times live, place and edit pads and mailboxes
+>   with Play | Edit (each with its own menu: sink a pad, light a mailbox), and Keep changes writes them into the game.
 > - **Milestones** (times from the start): core loop by 1:00 → art trial → routes and finale →
 >   screens & audio by 2:30 → polish by 3:00 → Finishing (target checks, critic rounds, review, done audit) by 4:00.
 >
@@ -146,6 +148,10 @@ frame question in chat, and its last line is the same link line again:
 Under a `bakeoff` sourcing default or a `human` or `both` reviewer, the read-back adds one line on
 what gets no bake-off: "No bake-off for the HUD and the frog: code-drawn is the clear fit for flat
 shapes; the pads and the storm sky get one."
+
+The Editor line holds for a stack with the playtest kit (phaser, three, canvas). Without the playtest kit (a Babylon
+Lite game, a non-web engine) the Editor line says there is none yet, and promises nothing: "**Editor**: none yet for
+this stack (Babylon Lite has no playtest kit binding), so the feel values are tuned in code."
 
 **The round comes back** (the background `wait`, grouped by image; abridged):
 
@@ -272,20 +278,27 @@ text 20 px (labels) and 32 px (counters), 24 px safe margin.
 - [ ] Hop / charge-leap with the feel values in /design/controls.md — accept: tap moves one pad in 180 ms with squash on landing; holding 400 ms leaps two pads
 - [ ] Sinking pads and falling in — accept: a pad sinks 1.5 s after landing, flashing from 1.0 s; falling in costs a life and respawns on the last safe pad
 - [ ] Deliveries and route end — accept: landing on a lit mailbox pad delivers (counter decrements with a pop); route clears at 0 letters left
+- [ ] The editor: the hop and sink values as knobs, pads as an entity type with their items, the route's test actions and numbers — accept: the core feel values are knobs in Tune (a changed hop time plays at once); in Edit mode a pad moves and its Sink item sinks it; Start route, Clear route and Fall in are Live buttons and letters left and lives are readouts; a committed editor scenario passes
 
 ### M2: Art trial (look unproven)
 - [ ] Frog (idle, hop, leap, splash), one pad family and the HUD drawn in code as the /art/direction.md Look breakdown decided — accept: a capture of each frog state and a gameplay screenshot match target frame 1 on palette, silhouette, contrast and UI legibility (flat fill, 2 px outline); what still differs is on the frog's Look breakdown entry
 
 ### M3: Three routes and the heron finale (by 2:30)
-- [ ] Gusts (route 3) push the leap downwind — accept: a route-3 screenshot shows a gust bending a hop; the clumsy bot meets one by 2:30 of play
+- [ ] Gusts (route 3) push the leap downwind — accept: a route-3 screenshot shows a gust bending a hop; the clumsy bot meets one by 2:30 of play; a gust zone is editable in Edit mode with its items (its strength a prop, Calm as an item)
 - [ ] Stamp medals per route by time left — accept: the route-clear screen shows the medal earned (1-3 stamps) and "2 s faster for gold"
 ```
 
 Under a budget each milestone heading carries its target time from `pixelriver budget` (M1 by 25% of the
 budget, content by 62.5%, the critic pass by 87.5%). Every task's text names only what its accept
 checks ("Sinking pads and falling in", not "Sinking pads with ripples and a sound" when the accept
-checks neither). The template's `## Finishing` section follows the last milestone unchanged; no
-milestone repeats its critic, review, audit or final-note tasks.
+checks neither). With the playtest kit, M1 has the editor task (the core feel values are knobs in Tune, the first
+placed kind is editable in Edit mode with its items, the test actions are Live buttons and the key numbers are
+readouts; a game with nothing placed writes "entity types: n/a: <why>" on `tech/verification.md` instead of the
+second), each milestone that adds a placed kind accepts it as "editable in Edit mode with its items", and the polish
+milestone may add more readouts and panels (`pixelriver-build` references/pixelriver-editor.md §1). Each content
+milestone has a task to sweep the clumsy bot over several seeds and tune to its `## Difficulty curve` band ("a mostly
+random bot cleared every level first try" is a failure). The template's `## Finishing` section follows the last
+milestone unchanged; no milestone repeats its critic, review, audit or final-note tasks.
 
 ## 5. Content roster, goals and gameplay checklist (excerpt of `design/progression.md`)
 

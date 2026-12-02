@@ -594,11 +594,12 @@ export function learningsFor(projectRoot: string, { files = [], area = null, cac
 
 /**
  * Every constant defined under src/, read as lint's tuning rules read it (lint-drift.mts codeConstants, with the
- * object-key names the index's feel rows give): name → [{ file, raw, num, value, line }].
+ * object-key names the index's feel rows give): name → [{ file, raw, num, value, line, saved }] (`saved`: a value kept in a
+ * knob file sink's JSON, which the game runs over the code default, so drift is judged against it).
  */
 export function srcConstants(projectRoot: string, { keys = null }: { keys?: Iterable<string> | null } = {}) {
   const out = new Map();
-  for (const [name, defs] of srcDefinitions(projectRoot, { keys })) out.set(name, defs.map((d) => ({ file: d.file, raw: d.raw, num: d.value, value: d.value, line: d.line })));
+  for (const [name, defs] of srcDefinitions(projectRoot, { keys })) out.set(name, defs.map((d) => ({ file: d.file, raw: d.raw, num: d.value, value: d.value, line: d.line, ...(d.saved ? { saved: true } : {}) })));
   return out;
 }
 
@@ -606,7 +607,7 @@ export function srcConstants(projectRoot: string, { keys = null }: { keys?: Iter
  * Feel rows whose value differs from every definition of the constant in src/ (a row with no single number, or a
  * constant with no numeric definition, is never drift): lint's tuning-drift, through the same engine (feelChecks).
  */
-export function tuningDrift(index: OwnerIndex, code: Map<string, Array<{ file: string; raw: string; value: number | null; line: number }>>) {
+export function tuningDrift(index: OwnerIndex, code: Map<string, Array<{ file: string; raw: string; value: number | null; line: number; saved?: boolean }>>) {
   const out = [];
   for (const f of feelChecks(index, code)) {
     if (!f.check.drift) continue;

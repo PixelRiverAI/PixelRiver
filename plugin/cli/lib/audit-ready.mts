@@ -8,17 +8,23 @@
 //     evidence-picture-stale: a showcase or store shot of an older build); an item marked "(as of <sha>)" is history
 //     (lint keeps it a warning even at done), never a blocker;
 //   - check 2: the audio coverage over the runs is short on the current source: a shipped file never started or started
-//     only on an older build, a named sound never played or played only on older sources.
+//     only on an older build, a named sound never played or played only on older sources;
+//   - check 15: a game with the playtest kit and code declares nothing to the PixelRiver Editor (no knobs, entity types,
+//     readouts or labelled actions: editor-surface.mts), so the owner's play window shows an empty Tweaks tab: the one
+//     part of check 15 that blocks (its partial gaps are record failures). An onboarded game (mode "existing") gets a
+//     note, as lint-editor.mts keeps its findings warnings; so does a game whose src/ holds only the kit copy (the static
+//     read sees src/ only, so it cannot tell); a game without the kit has no editor (check 15 is n/a).
 // Read-only: it runs no browser and writes nothing.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { hitchName, latestHitch, newestGameChange, scenarioList } from './hitch-report.mts';
 import { coverageByBuild, coverageFails, coverageHeadline, loadReports, scanReports } from './audio-coverage.mts';
 import { shortTime } from './evidence.mts';
-import { lint, wikiRootFor } from './wiki.mts';
+import { lint, projectHasCode, wikiRootFor } from './wiki.mts';
 import { readProject } from './project.mts';
 import { CliError, count } from './output.mts';
-import { isWebglGame } from './commands/milestone.mts';
+import { EDITOR_EMPTY_TEXT, EDITOR_TODO_TEXT, EDITOR_UNREAD_TEXT, isWebglGame } from './commands/milestone.mts';
+import { editorSurface } from './editor-surface.mts';
 
 /** A blocker: the done-audit check it fails (number and name), what PixelRiver knows, and what to do first. */
 export type AuditBlocker = { check: number; name: string; what: string; fix: string };
@@ -26,7 +32,7 @@ export type AuditBlocker = { check: number; name: string; what: string; fix: str
 export type AuditReadiness = { ready: boolean; blockers: AuditBlocker[]; notes: string[] };
 
 /** The done-audit checks this reads (their numbers and names as references/done-audit.md and the workflow give them). */
-const CHECK = Object.freeze({ sounds: [2, 'Every sound plays, at sane levels'], asked: [7, 'Asked for and the hook'], ship: [8, 'Ship checks'] } as const);
+const CHECK = Object.freeze({ sounds: [2, 'Every sound plays, at sane levels'], asked: [7, 'Asked for and the hook'], ship: [8, 'Ship checks'], editor: [15, 'The editor'] } as const);
 
 /** The words milestone close logs for a milestone closed with --skip-hitch (commands/milestone.mts). */
 const SKIP_HITCH_LOGGED = 'closed without a green hitch report';
@@ -94,12 +100,21 @@ export function auditReadiness(root: string): AuditReadiness {
     const c = coverageByBuild({ root, reports });
     if (coverageFails(c)) block('sounds', `audio coverage (${count(reports.length, 'report')}): ${coverageHeadline(c)}`, 'reach the missing sounds on the current source with a tour (pixelriver playtest script <steps.json> --preview --audio-coverage), then pixelriver audio coverage --write');
   }
+
+  // check 15: what the game declares to the PixelRiver Editor (a static read of src/, the kit copy left out)
+  if (projectHasCode(root)) {
+    const surface = editorSurface(root);
+    if (!surface.kit) notes.push('no playtest kit here ("playtest kit: n/a"): the game has no editor, so check 15 (the editor) is n/a');
+    else if (!surface.files) notes.push(`${EDITOR_UNREAD_TEXT}: check 15 (the editor) is the auditor's to judge`);
+    else if (surface.empty && project?.mode === 'existing') notes.push(`${EDITOR_EMPTY_TEXT} (an onboarded game: the audit reports it under check 15, lint warns)`);
+    else if (surface.empty) block('editor', EDITOR_EMPTY_TEXT, `${EDITOR_TODO_TEXT}; commit a scenario with "editor" steps that drives them (a knob set, an entity moved or added, an item run), then pixelriver audit ready again`);
+  }
   return { ready: blockers.length === 0, blockers, notes };
 }
 
 /** The readiness as text: the verdict line, a line per blocker, the notes, and what to do next. */
 export function formatAuditReadiness(r: AuditReadiness): string {
-  const lines = [r.ready ? 'audit ready: yes: no done-audit blocker PixelRiver knows of (hitch report green and current, cited pictures current, every sound started on the current source)' : `audit ready: NO: ${count(r.blockers.length, 'blocker')} the auditor would fail the audit on, already known`];
+  const lines = [r.ready ? 'audit ready: yes: no done-audit blocker PixelRiver knows of (hitch report green and current, cited pictures current, every sound started on the current source, something declared to the editor or no playtest kit)' : `audit ready: NO: ${count(r.blockers.length, 'blocker')} the auditor would fail the audit on, already known`];
   for (const b of r.blockers) lines.push(`- check ${b.check} (${b.name}): ${b.what}: ${b.fix}`);
   for (const n of r.notes) lines.push(`note: ${n}`);
   if (!r.ready) lines.push('next: fix these first, then pixelriver audit ready again; an auditor started now spends its box failing them');

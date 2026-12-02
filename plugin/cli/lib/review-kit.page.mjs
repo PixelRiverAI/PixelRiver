@@ -552,15 +552,17 @@ export const reviewKit = function reviewKit(ICON) {
     return { cols, peak, duration: buffer.duration };
   }
   /**
-   * Draw a waveform on a canvas of `W` by `H` pixels, in the page's own colours: the columns (`cols`, from `waveCols`),
-   * the part played so far (`at`, 0 to 1), a selected range (`sel`: [from, to] in seconds, with `duration`), the
-   * playhead, and a time ruler under it with a tick every 1, 2, 5, 10… s so there are about 8. `snapshot` draws a
-   * picture of it for a note: a ground under it, no playhead, and a larger ruler (it is shown smaller than drawn).
+   * Draw a waveform on a canvas of `W` by `H` pixels, in the colours where the canvas sits (a night stage's on a light
+   * page; a canvas outside the page, a snapshot's, takes the page's): the columns (`cols`, from `waveCols`), the part
+   * played so far (`at`, 0 to 1), a selected range (`sel`: [from, to] in seconds, with `duration`), the playhead, and a
+   * time ruler under it with a tick every 1, 2, 5, 10… s so there are about 8. `snapshot` draws a picture of it for a
+   * note: a ground under it, no playhead, and a larger ruler (it is shown smaller than drawn).
    */
   function paintWave(canvas, W, H, { cols = null, duration = 0, at = 0, sel = null, snapshot = false } = {}) {
     const RULER = 26;
     const g = canvas.getContext('2d');
-    const css = getComputedStyle(document.body);
+    // a canvas outside the document has no style of its own
+    const css = getComputedStyle(canvas.isConnected ? canvas : document.body);
     const v = (name) => css.getPropertyValue(name).trim();
     const played = v('--accent-text');
     const dpr = snapshot ? 1.7 : Math.min(window.devicePixelRatio || 1, 2);
@@ -684,14 +686,20 @@ export const reviewKit = function reviewKit(ICON) {
 
   // ------------------------------------------------------------------------------------------- routes
   /**
-   * A hash router. `routes` maps a pattern (`/`, `/review/:id`) to a view: `view(params, path)` shows it, and returns
-   * false when it has nothing to show for those params. The address `#/review/night-orchard` runs the view of the
-   * pattern it fits; an address that fits none, or whose view returned false, becomes `fallback` (in place: no history
-   * entry). `start()` shows the address the page was opened with, `go(path)` moves to another, `current()` is the path
-   * shown.
+   * A hash router. `routes` maps a pattern (`/`, `/review/:id`, `/wiki/*path`) to a view: `view(params, path)` shows
+   * it, and returns false when it has nothing to show for those params. A `:name` part takes one segment; a last
+   * `*name` part takes every segment left, none included, as the decoded segments joined with `/`. The address
+   * `#/review/night-orchard` runs the view of the pattern it fits (in the table's order); an address that fits none,
+   * or whose view returned false, becomes `fallback` (in place: no history entry). `start()` shows the address the
+   * page was opened with, `go(path)` moves to another, `current()` is the path shown.
    */
   function router(routes, { fallback = '/' } = {}) {
-    const table = Object.keys(routes).map((pattern) => ({ parts: pattern.split('/').filter(Boolean), view: routes[pattern] }));
+    const table = Object.keys(routes).map((pattern) => {
+      const parts = pattern.split('/').filter(Boolean);
+      const last = parts[parts.length - 1];
+      const rest = last && last[0] === '*' ? last.slice(1) : null;
+      return { parts: rest === null ? parts : parts.slice(0, -1), rest, view: routes[pattern] };
+    });
     const read = () => {
       const raw = (window.location.hash || '#/').slice(1);
       return raw.startsWith('/') ? raw : '/' + raw;
@@ -704,9 +712,11 @@ export const reviewKit = function reviewKit(ICON) {
         return null;
       }
       for (const r of table) {
-        if (r.parts.length !== segs.length) continue;
+        if (r.rest === null ? r.parts.length !== segs.length : segs.length < r.parts.length) continue;
         const params = {};
-        if (r.parts.every((p, i) => (p[0] === ':' ? ((params[p.slice(1)] = segs[i]), true) : p === segs[i]))) return { view: r.view, params };
+        if (!r.parts.every((p, i) => (p[0] === ':' ? ((params[p.slice(1)] = segs[i]), true) : p === segs[i]))) continue;
+        if (r.rest !== null) params[r.rest] = segs.slice(r.parts.length).join('/');
+        return { view: r.view, params };
       }
       return null;
     };

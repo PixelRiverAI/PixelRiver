@@ -5,7 +5,9 @@
 // to move, rotate and resize in the gameplay plane, also through a 3D camera), renderControl lets the game draw its own
 // widgets into the window. Changes since the build loaded go to each item's sinks (a JSON file, the agent, a game
 // handler, the clipboard) with Keep changes, in one step; file writes and the agent's note go through the window's
-// server (action "editor"). What was kept can be read again afterwards, per destination.
+// server (action "editor"). What was kept can be read again afterwards, per destination. A loaded game with the kit
+// that declares nothing the panel shows (or whose kit is older than the editor) keeps a Tweaks tab with a notice: what
+// Tune, Play | Edit and Live would give the owner, and one button that sends the agent a ready note (action "note").
 //
 // In Edit mode a click on an object opens its menu: the items its type declared (describe().types[].items, run with
 // runItem), its props, then what every object gets (Note about this, Duplicate, Reset, Copy changes, Delete). The menu
@@ -324,6 +326,16 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 /* empty states: one line, plus a prompt for the agent where there is nothing at all */
 .eempty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:30px 20px;text-align:center;color:var(--muted)}
 .eempty p{max-width:260px;font-size:var(--fs-small)}
+/* Tweaks for a game with the kit that shares nothing (or whose kit is older than the editor): what the tab would hold,
+   and the one button that asks the agent for it */
+.eblank{gap:10px;padding:34px 22px}
+.eblank .card-ico{width:44px;height:44px;border-radius:var(--r-lg);background:var(--accent-soft);color:var(--accent-text)}
+.eblank b{max-width:280px;color:var(--text);font-size:var(--fs-read);font-weight:600;line-height:1.35;text-wrap:balance}
+.eblank p{max-width:300px;line-height:1.5;text-wrap:pretty}
+.eblank code{font-family:var(--mono);font-size:var(--fs-small);color:var(--text)}
+.eblank .btn{margin-top:4px}
+.eblank .btn[aria-disabled="true"]{cursor:default}
+.eblank .eblank-sent{max-width:280px}
 /* the object menu (Edit mode, a click on an object). Three drawings of the same rows: the card beside the object and
    the quick bar over it (both on the stage, in the window's theme), and the object's section at the top of the Scene
    tab (.einsp.om-obj). Then the Menu control's popover, which says where a click shows it. */

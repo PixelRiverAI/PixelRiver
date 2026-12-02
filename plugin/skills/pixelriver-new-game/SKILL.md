@@ -240,8 +240,11 @@ Record the answers as `pixelriver-services` setup step 5 says (`pixelriver proje
      only your files. Otherwise too, stage only your own files (same policy as
      `pixelriver-build`, Commits). If the commit fails (e.g. no git identity), skip it and say so;
    - end with the read-back: pitch, loop, scope, time budget and playtime, the content roster with
-     counts, the feel contract rows, palette, audio, stack and orientation, milestones; under a `bakeoff` sourcing mode or
-     a `human` or `both` reviewer, one line on which aspects get no bake-off and why; after an MCP
+     counts, the feel contract rows, palette, audio, stack and orientation, milestones, one line on the editor: with
+     the playtest kit (phaser, three, canvas) what it lets the owner do (tune feel values live in the play window,
+     place and edit things with Play | Edit, Keep changes writes them into the game), else that there is none yet;
+     under a `bakeoff` sourcing mode or a `human` or `both` reviewer, one line on which aspects get no bake-off and
+     why; after an MCP
      connection, one line: its tools load only in a new session (start one and say "continue":
      the `pixelriver` skill resumes the plan), else work needing it waits. At most 3
      questions with defaults: "Does this match? Yes, or tell me what to change." and, numbered
@@ -293,8 +296,8 @@ Record the answers as `pixelriver-services` setup step 5 says (`pixelriver proje
    claim, and `generated` on every page you write: references/interview-guide.md §8, every time.
 3. **Decisions.** `pixelriver wiki new decisions/<slug>.md --type Decision --title "<decision>" --description "<one sentence>"`
    for the stack, the shape of work, the visual target and a title you coined (interview-guide.md §7), linked from the page each changes.
-   **Entities**: `pixelriver wiki new world/enemies/<slug>.md --type Enemy --title "<name>" --description "<one sentence>"`
-   (characters, enemies, levels, mechanics, items), linked from `game.md` or `design/progression.md`.
+   **Entities**: `pixelriver wiki new` pages (`pixelriver-wiki`) for the characters, enemies, levels, mechanics and
+   items, linked from `game.md` or `design/progression.md`.
 4. **`pixelriver/wiki/plan.md`** (next section). Keep `pixelriver/project.json` current with
    `pixelriver project set title="…"`, `engine=…`, `stack=…`.
 
@@ -309,40 +312,34 @@ Record the answers as `pixelriver-services` setup step 5 says (`pixelriver proje
   only the user can make are marked "(user judgment)": checked against the written spec and listed
   as awaiting their judgment; they never block done.
 - Typical shape, adapted to the game: **M1 core loop playable** (verbs with the feel values from
-  `design/controls.md`, win/lose, restart) → **art trial** when the look is unproven or an aspect
-  is a bake-off (first task: the bake-offs `art/direction.md` `## Look breakdown` calls for, in the
-  game; then the riskiest asset families at game scale, compared with the target frame before
-  producing the rest; count the assets first: `pixelriver-target-art` art-trial.md §8) →
-  **content**: every roster kind in `design/progression.md` to its count, each accepted when seen
-  in play, within the target playtime → **screens and audio** (title, menus, pause, settings, game
-  over/victory; a sound per action, music per scene, mute) → **polish: turn it to 11** (mandatory
-  for one-shots, vertical slices and "polished" requests; one consolidated task per system from
-  `pixelriver-polish`, tracked in `polish/juice.md`). The plan template ends with the fixed
-  `## Finishing` section (critic rounds, the fun pass's top change, correctness review, asset pass
-  and `pixelriver playtest --sizes auto`, ship checks, done audit, final note): keep it as it is and never
-  repeat its tasks inside a milestone.
+  `design/controls.md`, win/lose, restart; with the kit, accept "the core feel values are knobs in Tune, the first
+  placed kind is editable in Edit mode with its items, the test actions are Live buttons and the key numbers are
+  readouts") → **art trial** when the look is unproven or an aspect is a bake-off (first task: the bake-offs
+  `art/direction.md` `## Look breakdown` calls for, in the game; then the riskiest asset families at game scale,
+  compared with the target frame before producing the rest; count the assets first: `pixelriver-target-art`
+  art-trial.md §8) → **content**: every roster kind in `design/progression.md` to its count, each accepted when seen
+  in play (a placed kind also "editable in Edit mode with its items"), within the target playtime → **screens and
+  audio** (title, menus, pause, settings, game over/victory; a sound per action, music per scene, mute) → **polish:
+  turn it to 11** (one consolidated task per system from `pixelriver-polish`, tracked in `polish/juice.md`; it may
+  add more readouts and panels). The plan template ends with the fixed `## Finishing` section (critic rounds, the fun
+  pass's top change, correctness review, asset pass and `pixelriver playtest --sizes auto`, ship checks, done audit,
+  final note): keep it as it is and never repeat its tasks inside a milestone.
 - **Difficulty is a measured curve.** `design/progression.md` `## Difficulty curve` sets a target
   clumsy-bot outcome per level band (`pixelriver-polish`), and each content milestone has a task to sweep
-  the bot over several seeds and tune to the band ("a mostly random bot cleared every level first
-  try" is a failure).
+  the bot over several seeds and tune to the band.
 - As many tasks as the game needs, no more. Finite means complete at its tier, not minimal: the
   roster of the tier `pixelriver budget` names (no budget: the genre-standard set, 1-3 hours of
   building). Ideas beyond it go under Open questions. A small game is typically 3-5 milestones and
   at most about 15-20 tasks: merge stages, never drop them (never drop the polish milestone),
   and make M1 the whole loop playable end to end (`pixelriver-build`, Ship first).
-- **Under a budget, milestones carry their target times** from `pixelriver budget`'s schedule
-  (`### M1: A route plays (by 1:00)`). Size the content milestones to fit; the polish milestone is
-  one pass.
+- **Under a budget**, milestones carry their target times; size the content milestones
+  to fit, the polish milestone is one pass.
 
 ## Then build
 
-- If they asked for a game, go straight into `pixelriver-build` after their reply to the read-back,
-  without asking permission again. Only a design or plan: stop after the summary.
-- **A milestone is not a stopping point. End your turn only when Finishing (`pixelriver-build`) is
-  complete or you asked a question that genuinely blocks the work.**
-- **You are not done until the game reaches what the interview described**: every plan task
-  checked with evidence at its rung (`pixelriver-verify`; "(user judgment)" ones listed), no
-  placeholder art, `pixelriver wiki lint` at 0 errors, no draft or unfilled pages, a final report.
+- If they asked for a game, load `pixelriver-build` and go straight into it after their reply to the read-back,
+  without asking permission again: its done rule holds, and a milestone is not a stopping point. Only a design or
+  plan: stop after the summary.
 
 ## One-shot requests ("just build it")
 

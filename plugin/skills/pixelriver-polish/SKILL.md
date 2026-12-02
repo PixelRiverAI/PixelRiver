@@ -93,8 +93,8 @@ relevant items into each feature's acceptance criteria.
 
 Proven values and code patterns (shake, hit-stop, platformer and top-down feel, camera, easing,
 Web Audio SFX synthesis, music loops, mix and mute, transitions, pooling):
-[references/recipes.md](references/recipes.md). Tune numbers in one constants module and record
-them in `design/controls.md`. In a pixel-art game every effect stays on the pixel grid: shake in
+[references/recipes.md](references/recipes.md). Tune numbers as knobs (`defineKnobs`), recorded
+in `design/controls.md`. In a pixel-art game every effect stays on the pixel grid: shake in
 whole pixels without rotation, squash and hit poses as frames, flashes and particles from the
 palette, never blur (`pixelriver-target-art` references/pixel-art.md, Juice on a pixel grid).
 

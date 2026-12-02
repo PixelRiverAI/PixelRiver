@@ -282,9 +282,18 @@ export const editorApp = function editorApp(K, host) {
   let valTimer = 0;
   /** No game is attached: the window is loading one, or still waiting for its playtest kit. */
   let loading = true;
+  /** The attached game's playtest kit said it is ready (a kit still starting has not loaded the game yet). */
+  let kitReady = false;
   function attach() {
     loading = false;
     reset();
+    kitReady = false;
+    try {
+      const k = host.kitApi();
+      kitReady = Boolean(k && k.state().ready);
+    } catch {
+      // a kit that threw is not ready
+    }
     if (!ed()) {
       render();
       return;
@@ -380,7 +389,7 @@ export const editorApp = function editorApp(K, host) {
     E.rev = d.rev;
     if (E.sel && !call(() => e.entity(E.sel))) E.sel = null;
     const subs = subTabs();
-    if (!subs.some((s) => s[0] === E.sub)) E.sub = subs.length ? subs[0][0] : 'tune';
+    if (!subs.some((s) => s[0] === E.sub)) E.sub = subs.length ? subs[0][0] : BLANK_TAB;
     E.snap.move.auto = null;
     // the game switched to a mode without things on the stage (or without the type being placed)
     if (E.place && !d.types.some((t) => t.type === E.place)) startPlace(null);
@@ -465,16 +474,33 @@ export const editorApp = function editorApp(K, host) {
     if (gamePanels().length || panelFiles.length) out.push('panels');
     return out.map((id) => [id, ...TAB_INFO[id]]);
   }
+  /** The one tab under Tweaks while the game has the kit but nothing to show there (blankKind). */
+  const BLANK_TAB = 'empty';
+  /**
+   * Why a loaded game with the playtest kit has nothing under Tweaks: 'none' (its kit has the editor, but the game
+   * places no knob in the panel, has no things on the stage or saves, no buttons, readouts, panels or panel files) or
+   * 'old' (its kit is older than the editor: no describe()). null while the game loads, without a kit, or once it
+   * shares something.
+   */
+  function blankKind() {
+    if (loading || !kitReady) return null;
+    if (!ed()) return host.kitApi() ? 'old' : null;
+    return E.d && !subTabs().length ? 'none' : null;
+  }
   /**
    * The tabs under the window's Tweaks tab: { id, icon, label, title, badge, tone }. Tune and Scene count the changes
-   * that are not kept yet (amber); Panels shows a red dot when a panel has problems. None while the game declares
-   * nothing: the window then has no Tweaks tab.
+   * that are not kept yet (amber); Panels shows a red dot when a panel has problems. A loaded game with the kit that
+   * shares nothing has one tab (BLANK_TAB), which says what Tweaks would hold and asks the agent for it; a game without
+   * the kit has none: the window then has no Tweaks tab.
    */
   function tabs() {
     // between two loads of the game the tabs stay as they were: the window keeps its Tweaks tab
     if (loading) return lastTabs;
     const subs = subTabs();
-    if (!subs.length) return (lastTabs = []);
+    if (!subs.length) {
+      const why = blankKind();
+      return (lastTabs = why ? [{ id: BLANK_TAB, label: 'Tweaks', icon: 'wand', title: why === 'old' ? 'Tweaks: this game\'s playtest kit is older than the editor' : 'Tweaks: this game shares nothing to tune or edit yet', badge: 0, tone: 'edt' }] : []);
+    }
     // every changed knob, also those only the game shows (changed from its own menus): the bar counts them too
     const kc = knobs().filter(isChanged).length;
     const ec = subs.some((s) => s[0] === 'scene') ? entityChanges().length + E.ran.length : 0;
@@ -483,7 +509,7 @@ export const editorApp = function editorApp(K, host) {
     return lastTabs;
   }
   /** The tab the editor shows now (the window keeps its row in step); null while it has none. */
-  const current = () => (subTabs().length || (loading && lastTabs.length) ? E.sub : null);
+  const current = () => (subTabs().length || (loading && lastTabs.length) ? E.sub : blankKind() ? BLANK_TAB : null);
   /** The window picked one of the editor's tabs (`fresh`: coming from Notes or Files). */
   function show(id, fresh = false) {
     const changed = E.sub !== id || Boolean(E.view);
@@ -505,7 +531,9 @@ export const editorApp = function editorApp(K, host) {
     body.replaceWith(fresh);
     body = fresh;
     if (!E.d || !subs.length) {
-      renderEmpty();
+      const why = blankKind();
+      if (why) renderBlank(why);
+      else renderEmpty();
       renderBar();
       host.onTabs();
       return;
@@ -538,6 +566,71 @@ export const editorApp = function editorApp(K, host) {
   /** Between two loads of the game (a restart, a new build) the pane has nothing to show yet. */
   function renderEmpty() {
     fill(body, h('div', { class: 'eempty' }, h('span', { class: 'spin' }), h('p', { text: 'The game is still loading.' })));
+  }
+  /**
+   * The note Tweaks sends the agent for a game that shares nothing ('none') or whose kit is older than the editor
+   * ('old'): the owner's request in words the agent can act on. It goes the way every note goes (action "note").
+   */
+  const BLANK_NOTE = {
+    none: {
+      name: 'Add the PixelRiver Editor to this game',
+      text: `The Tweaks tab of the playtest window is empty: this game shares nothing with the PixelRiver Editor yet. Please add it: the feel values as knobs (defineKnobs, read where they are used and kept in a file) so I can tune them in Tune; each kind of thing placed in a level as an entity type with its items (defineEditor with view, types and entities) so I can place and change them with Play | Edit (${KEY_EDIT}); readouts for the numbers worth watching; and a label and group on the test actions, so they are Live buttons. See pixelriver guide pixelriver-editor.`,
+    },
+    old: {
+      name: 'Update the playtest kit for the PixelRiver Editor',
+      text: 'The Tweaks tab of the playtest window says this game\'s playtest kit is older than the PixelRiver Editor. Please update it with pixelriver kit add, then add the editor: the feel values as knobs, each kind of thing placed in a level as an entity type with its items, readouts for the numbers worth watching, and a label and group on the test actions. See pixelriver guide pixelriver-editor.',
+    },
+  };
+  /**
+   * The ask of the blank Tweaks tab: in flight (`busy`), its error, and what was sent ({ kind, n }). Kept across loads
+   * of the game (a reload is no reason to ask again), never across windows.
+   */
+  const blank = { busy: false, error: null, sent: null };
+  /**
+   * Tweaks for a loaded game with the kit that shares nothing (`why` 'none'), or whose kit is older than the editor
+   * ('old'): what the tab would hold, in plain words, and one button that asks the agent for it with a ready note.
+   */
+  function renderBlank(why) {
+    const old = why === 'old';
+    const sent = blank.sent && blank.sent.kind === why ? blank.sent : null;
+    const gets = `Tune changes the game's feel while you play, Play | Edit (${KEY_EDIT}) places and moves things on the stage, and Live has buttons to try moments and numbers to watch.`;
+    const say = old
+      ? [h('b', { id: 'eblank-title', text: 'This game\'s playtest kit is older than Tweaks' }), h('p', null, 'Your agent can update it with ', h('code', { text: 'pixelriver kit add' }), `. Then ${gets}`)]
+      : [h('b', { id: 'eblank-title', text: 'This game shares nothing to tune or edit yet' }), h('p', { text: `Once your agent adds the PixelRiver Editor, ${gets}` })];
+    const btn = sent
+      ? h('button', { class: 'btn btn-sm done', type: 'button', 'data-fk': 'eblank-ask', 'aria-disabled': 'true' }, ic('check', 14), sent.n ? `Asked in note ${sent.n}` : 'Asked')
+      : h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'eblank-ask', 'aria-disabled': blank.busy ? 'true' : null, on: { click: () => askForEditor(why) } },
+        blank.busy ? h('span', { class: 'spin' }) : ic('send', 14), blank.busy ? 'Sending…' : old ? 'Ask your agent to update it' : 'Ask your agent to add it');
+    fill(body, h('div', { class: 'eempty eblank', role: 'group', 'aria-labelledby': 'eblank-title' },
+      h('span', { class: 'card-ico', 'aria-hidden': 'true' }, ic('wand', 20)),
+      say,
+      btn,
+      sent ? h('p', { class: 'eblank-sent', role: 'status', text: 'Your agent\'s answer shows in Notes. This tab fills in as soon as the game shares something.' }) : null,
+      blank.error ? h('p', { class: 'eerr', role: 'alert', text: blank.error }) : null));
+  }
+  /** Send the blank tab's ready note (BLANK_NOTE[why]) through the window's note path, once. */
+  async function askForEditor(why) {
+    if (blank.busy || (blank.sent && blank.sent.kind === why)) return;
+    blank.busy = true;
+    blank.error = null;
+    K.keepFocus(pane, render);
+    const form = new URLSearchParams();
+    form.set('token', host.token);
+    form.set('action', 'note');
+    form.set('name', BLANK_NOTE[why].name);
+    form.set('items', JSON.stringify([{ tags: [], text: BLANK_NOTE[why].text }]));
+    form.set('context', JSON.stringify({ kind: 'editor' }));
+    const r = await host.post(form);
+    blank.busy = false;
+    if (!r.ok) blank.error = `Not sent: ${r.error}`;
+    else {
+      const note = r.json.note || null;
+      blank.sent = { kind: why, n: note ? note.n : null };
+      if (note) host.addNote(note);
+      host.toast.show({ text: `Sent to your agent: note ${note ? note.n : ''}`.trim(), sub: `"${BLANK_NOTE[why].name}". Keep playing: replies show in Notes.`, icon: 'check' });
+    }
+    // the game may have shared something meanwhile: render draws what holds now
+    K.keepFocus(pane, render);
   }
 
   // --------------------------------------------------------------------------- the controls (every value type)
@@ -994,8 +1087,12 @@ export const editorApp = function editorApp(K, host) {
       sel.append(h('option', { value: '', disabled: true, text: `Could not list the build's files: ${String(err && err.message ? err.message : err).slice(0, 120)}` }));
     });
     sel.addEventListener('change', () => io.commit(sel.value));
+    // the file this object (or setting) uses, in the Files tab: open it there, note it, see where it came from
+    const find = host.showFile ? h('button', { class: 'btn btn-sm btn-ghost btn-icon', type: 'button', title: 'Show this file in Files', 'aria-label': `Show ${spec.label || spec.key || 'this file'} in Files`, 'data-fk': 'show-file', on: { click: () => { if (cur) host.showFile(cur); } } }, ic('search', 14)) : null;
     show();
-    return { el: h('div', { class: 'easset' }, prev, sel, play), set(v) { cur = String(v ?? ''); sel.value = cur; show(); }, destroy() { if (audio) audio.pause(); } };
+    const showFind = () => { if (find) find.hidden = !cur; };
+    showFind();
+    return { el: h('div', { class: 'easset' }, prev, sel, play, find), set(v) { cur = String(v ?? ''); sel.value = cur; show(); showFind(); }, destroy() { if (audio) audio.pause(); } };
   }
   function ctlStruct(vt, value, io, spec) {
     let cur = { ...(value || {}) };
@@ -4902,6 +4999,6 @@ export const editorApp = function editorApp(K, host) {
     /** The owner's choice or the project's default changed (host.prefs()): the Menu control and an open menu follow. */
     prefsChanged,
     /** For checks and tests. */
-    state: () => ({ sub: E.sub, view: E.view, edit: E.edit, tool: E.tool, space: E.space, snap: JSON.parse(JSON.stringify(E.snap)), sel: E.sel, place: E.place, undo: E.undo.length, redo: E.redo.length, changes: E.d ? changeCount() : 0, rev: E.rev, layout: JSON.parse(JSON.stringify(LY)), menu: E.menu ? E.menu.id : null, menuOn: stageUi ? (stageUi.box.classList.contains('dock') ? `${stageUi.kind}, docked` : stageUi.kind) : null, menuPlace: E.d ? placeNow().place : null, setting: settingNow(), ran: E.ran.length }),
+    state: () => ({ sub: E.sub, view: E.view, edit: E.edit, tool: E.tool, space: E.space, snap: JSON.parse(JSON.stringify(E.snap)), sel: E.sel, place: E.place, undo: E.undo.length, redo: E.redo.length, changes: E.d ? changeCount() : 0, rev: E.rev, layout: JSON.parse(JSON.stringify(LY)), menu: E.menu ? E.menu.id : null, menuOn: stageUi ? (stageUi.box.classList.contains('dock') ? `${stageUi.kind}, docked` : stageUi.kind) : null, menuPlace: E.d ? placeNow().place : null, setting: settingNow(), ran: E.ran.length, blank: blankKind(), asked: blank.sent ? { ...blank.sent } : null }),
   };
 };

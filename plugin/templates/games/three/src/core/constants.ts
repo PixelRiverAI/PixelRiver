@@ -3,6 +3,10 @@
 // TEMPLATE DEFAULTS ARE DELIBERATELY PLAIN (neutral greys, system font, stock beeps, a temporary
 // tagline) so an unstyled game is obvious. Make it this game's: palette and fonts from the art
 // direction, HUD fields from the UI flow, sounds and songs from the audio direction.
+// The tuning numbers (TUNING, at the end) are live knobs of the PixelRiver Editor: see there.
+
+import { defineKnobs } from '../playtest/index.js';
+import saved from './tuning.json' with { type: 'json' };
 
 export const GAME = {
   title: "__TITLE__",
@@ -229,38 +233,78 @@ export const AUDIO = {
   },
 } satisfies { sfx: Record<string, SoundLayer[]>; songs: Record<string, SongPreset> };
 
-/** Example core loop numbers (replace with the game's own). Distances in world units, times in seconds. */
-export const TUNING = {
-  player: {
-    radius: 0.55,
-    maxSpeed: 9.5,
-    accelTime: 0.09,
-    decelTime: 0.07,
-    dashSpeed: 25,
-    dashTime: 0.16,
-    dashCooldown: 0.7,
-    iframes: 1.2,
-    knockback: 12,
+/**
+ * Example core loop numbers (replace them with the game's own), declared as live knobs: the playtest window's Tweaks
+ * tab (Tune) edits them while the game runs, Keep changes writes the new values to src/core/tuning.json, and `saved`
+ * lays that file over these defaults, in production builds too (where defineKnobs returns the plain values). Read each
+ * value where it is used, every time (TUNING.player.maxSpeed): never copy one into a const at startup. Aliasing a
+ * group (play.ts: const P = TUNING.player) is fine. Every feel value the wiki names (design/feel.md, design/controls.md)
+ * belongs here, with limits, a step and a unit; a value read only when a run starts says so in its hint. Meshes are
+ * sized from the radii every frame (models.ts), so those show at once, paused too. Distances in world units (u), times
+ * in seconds.
+ */
+export const TUNING = defineKnobs(
+  {
+    player: {
+      $label: 'Ball',
+      radius: { value: 0.55, min: 0.25, max: 1.2, step: 0.05, unit: 'u', whilePaused: true, hint: 'Its size on screen and in every hit test' },
+      maxSpeed: { value: 9.5, min: 2, max: 20, step: 0.5, unit: 'u/s', label: 'Top speed' },
+      accelTime: { value: 0.09, min: 0, max: 0.6, step: 0.01, unit: 's', label: 'Time to top speed', hint: '0 is instant' },
+      decelTime: { value: 0.07, min: 0, max: 0.6, step: 0.01, unit: 's', label: 'Time to stop', hint: '0 is instant' },
+      dashSpeed: { value: 25, min: 10, max: 50, step: 1, unit: 'u/s' },
+      dashTime: { value: 0.16, min: 0.05, max: 0.5, step: 0.01, unit: 's', label: 'Dash length' },
+      dashCooldown: { value: 0.7, min: 0, max: 3, step: 0.05, unit: 's' },
+      iframes: { value: 1.2, min: 0, max: 3, step: 0.1, unit: 's', label: 'Invulnerable after a hit' },
+      knockback: { value: 12, min: 0, max: 30, step: 1, unit: 'u/s', hint: 'The speed a hit throws the ball away at' },
+    },
+    lives: { value: 3, type: 'int', min: 1, max: 9, hint: 'From the next run' },
+    pickups: {
+      $label: 'Pickups',
+      radius: { value: 0.45, min: 0.2, max: 1.2, step: 0.05, unit: 'u', whilePaused: true },
+      onField: { value: 3, type: 'int', min: 1, max: 8, label: 'On the field', hint: 'From the next run' },
+      toWin: { value: 20, type: 'int', min: 1, max: 99, label: 'To win' },
+      edgeMargin: { value: 1.6, min: 0.5, max: 4, step: 0.1, unit: 'u', hint: 'How far from the rim a new pickup appears' },
+      minPlayerDistance: { value: 4, min: 0, max: 10, step: 0.5, unit: 'u', label: 'Away from the ball', hint: 'A new pickup appears at least this far from the ball' },
+      points: { value: 10, type: 'int', min: 1, max: 100 },
+      streakWindow: { value: 2, min: 0.5, max: 6, step: 0.1, unit: 's', hint: 'The next pickup within this time multiplies the points (up to x5)' },
+    },
+    hazards: {
+      $label: 'Mines',
+      radius: { value: 0.55, min: 0.25, max: 1.5, step: 0.05, unit: 'u', whilePaused: true },
+      graceSeconds: { value: 2.5, min: 0, max: 10, step: 0.5, unit: 's', label: 'First mine after', hint: 'From the next run' },
+      // the ramp: from start to end over rampSeconds after the first mine
+      spawnEvery: {
+        $label: 'Spawn interval',
+        start: { value: 1.7, min: 0.2, max: 5, step: 0.05, unit: 's' },
+        end: { value: 0.6, min: 0.2, max: 5, step: 0.05, unit: 's', hint: 'Once the ramp is over' },
+      },
+      speed: {
+        $label: 'Mine speed',
+        start: { value: 4, min: 1, max: 20, step: 0.5, unit: 'u/s' },
+        end: { value: 7.5, min: 1, max: 20, step: 0.5, unit: 'u/s', hint: 'Once the ramp is over' },
+      },
+      rampSeconds: { value: 75, min: 5, max: 300, step: 5, unit: 's', label: 'Ramp length', hint: 'From the first mine until the spawn interval and the speed reach their end values' },
+      aimJitter: { value: 0.12, min: 0, max: 1, step: 0.01, unit: 'rad', hint: 'How far a mine may aim off the ball' },
+      warningTime: { value: 0.6, min: 0.1, max: 2, step: 0.05, unit: 's', hint: 'The warning ring before a mine rolls in' },
+    },
+    feel: {
+      $label: 'Feel',
+      hitStopMs: { value: 90, type: 'int', min: 0, max: 300, step: 5, unit: 'ms', label: 'Hit-stop' },
+      deathStopMs: { value: 160, type: 'int', min: 0, max: 500, step: 10, unit: 'ms', label: 'Hit-stop on death' },
+      traumaPickup: { value: 0.06, min: 0, max: 1, step: 0.01, label: 'Shake on pickup' },
+      traumaHit: { value: 0.45, min: 0, max: 1, step: 0.01, label: 'Shake on hit' },
+      traumaDeath: { value: 0.8, min: 0, max: 1, step: 0.01, label: 'Shake on death' },
+      shakeOffset: { value: 0.45, min: 0, max: 2, step: 0.05, unit: 'u', label: 'Max shake offset' },
+      endDelayMs: { value: 900, type: 'int', min: 0, max: 3000, step: 50, unit: 'ms', label: 'End card delay', hint: 'From the last pickup or hit to the end card' },
+    },
   },
-  lives: 3,
-  pickups: { radius: 0.45, onField: 3, toWin: 20, edgeMargin: 1.6, minPlayerDistance: 4, points: 10, streakWindow: 2 },
-  hazards: {
-    radius: 0.55,
-    graceSeconds: 2.5,
-    spawnEvery: [1.7, 0.6] as const,
-    speed: [4, 7.5] as const,
-    rampSeconds: 75,
-    aimJitter: 0.12,
-    warningTime: 0.6,
+  {
+    name: 'tuning',
+    label: 'Tuning',
+    saved,
+    source: 'src/core/constants.ts',
+    sinks: [{ to: 'file', path: 'src/core/tuning.json' }, { to: 'agent' }],
+    // the game applies these as it runs (Edit mode pauses it: the window offers Step); the radii show while paused
+    whilePaused: false,
   },
-  feel: {
-    hitStopMs: 90,
-    deathStopMs: 160,
-    traumaPickup: 0.06,
-    traumaHit: 0.45,
-    traumaDeath: 0.8,
-    /** Max camera shake offset in world units. */
-    shakeOffset: 0.45,
-    endDelayMs: 900,
-  },
-} as const;
+);

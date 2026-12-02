@@ -20,10 +20,10 @@
 // approve, a question card: `answer:approve`, `answer:question`, in this session or another one), or its turn ended
 // waiting for a reply in chat (`answer`, with the question it ended on). A turn that ended while the agent's own gate
 // (its session's: activity.mts ownGate) runs in the background is no answer row: `gate` says what runs instead.
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { durationText, questionText, readActivity, waitWhat } from './activity.mts';
+import { gameHash } from './game-hash.mts';
 import { field, isRecord } from './guards.mts';
 import { count } from './output.mts';
 import { pixelriverHome } from './services/home.mts';
@@ -40,16 +40,7 @@ const CLOSED_SHOWN_MS = 30 * 60_000;
 /** The kinds of row, in the order `--only` lists them. */
 export const TURN_KINDS = Object.freeze(['mark', 'pick', 'styles', 'play', 'key', 'approve', 'decide', 'answer']);
 
-/**
- * This game's page-name hash: the eight hex digits play.mts projectPageName ends a page name with (`game-<hash>`,
- * `home-<hash>`). A Connect ticket carries it as `payload.game`, so a key or approval page counts for the game it was
- * opened from. It is no secret: a hash of the game folder's path.
- */
-export function gameHash(root: string) {
-  const resolved = path.resolve(root);
-  const key = process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
-  return createHash('sha256').update(key).digest('hex').slice(0, 8);
-}
+export { gameHash };
 
 const words = (slug: unknown) => String(slug ?? '').replace(/[-_]+/g, ' ').trim();
 /** Text from a card, a ticket or a session as part of one line: control, format and line-separator characters become a space. */
@@ -473,6 +464,21 @@ export async function turnsWatch(root: string, { home, env = process.env, now = 
   rows.sort((a, b) => Number(b.blocking) - Number(a.blocking) || at(a) - at(b));
   // the gate this agent waits on: its own session's, never another session's run under this session's rows
   return { rows, play, ...(activity?.gate && activity.ownGate ? { gate: activity.gate } : {}) };
+}
+
+/**
+ * The game's open Play window, as turnsWatch tells it (`{ session, stamp, waiting }`: `waiting` counts what the
+ * owner sent there that no wait has handed over), or null, without reading anything else: no play ticket in the
+ * PixelRiver home, and nothing loads.
+ */
+export async function openPlayWindow(root: string, { home, env = process.env, now = new Date() }: { home?: string; env?: Record<string, string | undefined>; now?: Date } = {}) {
+  const dir = safe(() => home ?? pixelriverHome(env));
+  if (!dir || !existsSync(path.join(dir, 'pending', `${PLAY_KIND}-game-${gameHash(root)}.json`))) return null;
+  try {
+    return (await playRow(root, dir, now))?.watch ?? null;
+  } catch {
+    return null; // a store that does not read: no window is known
+  }
 }
 
 /**

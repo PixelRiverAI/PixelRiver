@@ -605,7 +605,7 @@ export function lint(root: string, { strict = false, now = new Date(), templates
 // notes, never a crash: the other rules still run.
 
 /** The areas of the rule modules `pixelriver wiki lint` loads: cli/lib/lint-<area>.mts. */
-export const LINT_MODULES = Object.freeze(['plan', 'drift', 'budget', 'inputs', 'assets', 'feel', 'owner', 'targets', 'knowledge', 'verify']);
+export const LINT_MODULES = Object.freeze(['plan', 'drift', 'budget', 'inputs', 'assets', 'feel', 'owner', 'targets', 'knowledge', 'verify', 'editor']);
 
 export type LintModule = { area: string, file: string, lintRules?: (ctx: LintContext) => any, note?: string };
 export type LintContext = { root: string, wikiDir: string, project: Record<string, any>|null, finishing: boolean, now: Date,
@@ -2589,11 +2589,10 @@ const RANGE_DOTS_RE = /[\w./@-]*\d+\.\.[^\s`'"(),;/]*?\d+\.[a-z][a-z0-9]{0,7}/g;
 let expandedFor: string | null = null;
 let expandedText = '';
 /**
- * The asset pages' text with placeholders that hold spaces (`<card id>`) read as `*` and file ranges written out, so a
- * page that lists `sky-2.png` … `sky-5.png` names sky-3.png and sky-4.png too.
+ * The files the ranges of an asset page's text write out: `sky-2.png` … `sky-5.png` gives sky-2.png to sky-5.png,
+ * `h2..h6.png` h2.png to h6.png (each with the path written before it).
  */
-function expandAssetText(text: string) {
-  if (expandedFor === text) return expandedText;
+export function assetRangeNames(text: string): string[] {
   const extra: string[] = [];
   const add = (head: string, from: number, to: number, width: number, ext: string) => {
     if (!(to > from) || to - from > 200) return;
@@ -2605,6 +2604,16 @@ function expandAssetText(text: string) {
     add(head1, Number(a), Number(b), a.length > 1 && a.startsWith('0') ? a.length : 0, ext1);
   }
   for (const m of text.matchAll(RANGE_DOTS_RE)) for (const file of rangeFiles(m[0]) ?? []) extra.push(file);
+  return extra;
+}
+
+/**
+ * The asset pages' text with placeholders that hold spaces (`<card id>`) read as `*` and file ranges written out, so a
+ * page that lists `sky-2.png` … `sky-5.png` names sky-3.png and sky-4.png too.
+ */
+function expandAssetText(text: string) {
+  if (expandedFor === text) return expandedText;
+  const extra = assetRangeNames(text);
   expandedText = `${text.replace(/<[^<>/\n]{1,40}>/g, '*')}${extra.length ? `\n${extra.join('\n')}` : ''}`;
   expandedFor = text;
   return expandedText;

@@ -3,6 +3,10 @@
 // TEMPLATE DEFAULTS ARE DELIBERATELY PLAIN (neutral greys, system font, stock beeps, a temporary
 // tagline) so an unstyled game is obvious. Make it this game's: palette and fonts from the art
 // direction, HUD fields from the UI flow, sounds and songs from the audio direction.
+// The tuning numbers (TUNING, at the end) are live knobs of the PixelRiver Editor: the playtest window tunes them.
+
+import { defineKnobs } from '../playtest/index.js';
+import saved from './tuning.json' with { type: 'json' };
 
 export const GAME = {
   title: "__TITLE__",
@@ -224,36 +228,70 @@ export const AUDIO = {
   },
 } satisfies { sfx: Record<string, SoundLayer[]>; songs: Record<string, SongPreset> };
 
-/** Example core loop numbers (replace with the game's own). Distances in game units, times in seconds. */
-export const TUNING = {
-  player: {
-    radius: 22,
-    maxSpeed: 430,
-    accelTime: 0.09,
-    decelTime: 0.07,
-    dashSpeed: 1150,
-    dashTime: 0.16,
-    dashCooldown: 0.7,
-    iframes: 1.2,
-    knockback: 520,
+/**
+ * Example core loop numbers (replace with the game's own), as live knobs of the PixelRiver Editor: the playtest
+ * window's Tweaks tab (Tune) edits them while the game runs, and Keep changes writes them to src/core/tuning.json,
+ * which `saved` lays over these defaults (in production too). Each feel value of the wiki (design/feel.md,
+ * design/controls.md) is a knob here, with limits, a step and a unit. Read them where they are used
+ * (TUNING.player.maxSpeed, or an alias of a group: const P = TUNING.player), never copied into a const at startup, or
+ * a change never shows. A production build gets the plain values (no editor). Distances in game units, times in
+ * seconds.
+ */
+export const TUNING = defineKnobs(
+  {
+    player: {
+      $label: 'Player',
+      radius: { value: 22, min: 8, max: 60, step: 1, unit: 'u', hint: 'Its body takes a change at the next run; its texture is drawn at boot, so reload to see it' },
+      maxSpeed: { value: 430, min: 0, max: 1500, step: 10, unit: 'u/s', label: 'Top speed' },
+      accelTime: { value: 0.09, min: 0.01, max: 1, step: 0.01, unit: 's', label: 'Time to top speed' },
+      decelTime: { value: 0.07, min: 0.01, max: 1, step: 0.01, unit: 's', label: 'Time to stop' },
+      dashSpeed: { value: 1150, min: 0, max: 3000, step: 10, unit: 'u/s' },
+      dashTime: { value: 0.16, min: 0.02, max: 1, step: 0.01, unit: 's' },
+      dashCooldown: { value: 0.7, min: 0.05, max: 5, step: 0.05, unit: 's' },
+      iframes: { value: 1.2, min: 0, max: 5, step: 0.1, unit: 's', label: 'Invulnerable after a hit' },
+      knockback: { value: 520, min: 0, max: 2000, step: 10, unit: 'u/s' },
+    },
+    lives: { value: 3, type: 'int', min: 1, max: 9, hint: 'Takes effect at the next run' },
+    pickups: {
+      $label: 'Pickups',
+      radius: { value: 16, min: 6, max: 48, step: 1, unit: 'u', hint: 'Its body takes a change at the next spawn; its texture is drawn at boot, so reload to see it' },
+      onField: { value: 3, type: 'int', min: 1, max: 12, label: 'On the field', hint: 'Takes effect at the next run' },
+      toWin: { value: 20, type: 'int', min: 1, max: 200, label: 'To win' },
+      edgeMargin: { value: 70, min: 0, max: 300, step: 5, unit: 'u' },
+      hudMargin: { value: 90, min: 0, max: 300, step: 5, unit: 'u', label: 'HUD margin' },
+      minPlayerDistance: { value: 170, min: 0, max: 600, step: 10, unit: 'u', label: 'Spawn away from the player' },
+      points: { value: 10, type: 'int', min: 0, max: 1000 },
+      streakWindow: { value: 2, min: 0, max: 10, step: 0.1, unit: 's' },
+    },
+    hazards: {
+      $label: 'Hazards',
+      radius: { value: 20, min: 6, max: 60, step: 1, unit: 'u', hint: 'Its body takes a change at the next spawn; its texture is drawn at boot, so reload to see it' },
+      graceSeconds: { value: 2.5, min: 0, max: 30, step: 0.5, unit: 's', label: 'Grace at the start', hint: 'Takes effect at the next run' },
+      spawnEveryStart: { value: 1.7, min: 0.1, max: 10, step: 0.05, unit: 's', label: 'Spawn every, at first' },
+      spawnEveryEnd: { value: 0.6, min: 0.1, max: 10, step: 0.05, unit: 's', label: 'Spawn every, after the ramp' },
+      speedStart: { value: 170, min: 0, max: 1500, step: 10, unit: 'u/s', label: 'Speed, at first' },
+      speedEnd: { value: 340, min: 0, max: 1500, step: 10, unit: 'u/s', label: 'Speed, after the ramp' },
+      rampSeconds: { value: 75, min: 1, max: 600, step: 5, unit: 's', label: 'Ramp length' },
+      aimJitter: { value: 0.12, min: 0, max: 1.5, step: 0.01, unit: 'rad' },
+      warningTime: { value: 0.6, min: 0, max: 3, step: 0.05, unit: 's' },
+    },
+    feel: {
+      $label: 'Feel',
+      hitStopMs: { value: 90, min: 0, max: 500, step: 5, unit: 'ms', label: 'Hit-stop' },
+      deathStopMs: { value: 160, min: 0, max: 1000, step: 10, unit: 'ms', label: 'Death hit-stop' },
+      traumaPickup: { value: 0.06, min: 0, max: 1, step: 0.01, label: 'Shake on a pickup' },
+      traumaHit: { value: 0.45, min: 0, max: 1, step: 0.05, label: 'Shake on a hit' },
+      traumaDeath: { value: 0.8, min: 0, max: 1, step: 0.05, label: 'Shake on death' },
+      endDelayMs: { value: 900, min: 0, max: 5000, step: 50, unit: 'ms', label: 'End card delay' },
+    },
   },
-  lives: 3,
-  pickups: { radius: 16, onField: 3, toWin: 20, edgeMargin: 70, hudMargin: 90, minPlayerDistance: 170, points: 10, streakWindow: 2 },
-  hazards: {
-    radius: 20,
-    graceSeconds: 2.5,
-    spawnEvery: [1.7, 0.6] as const,
-    speed: [170, 340] as const,
-    rampSeconds: 75,
-    aimJitter: 0.12,
-    warningTime: 0.6,
+  {
+    name: 'tuning',
+    label: 'Tuning',
+    hint: 'Applied as the game runs: resume or Step to see a change made while paused',
+    saved,
+    source: 'src/core/constants.ts',
+    whilePaused: false,
+    sinks: [{ to: 'file', path: 'src/core/tuning.json' }, { to: 'agent' }],
   },
-  feel: {
-    hitStopMs: 90,
-    deathStopMs: 160,
-    traumaPickup: 0.06,
-    traumaHit: 0.45,
-    traumaDeath: 0.8,
-    endDelayMs: 900,
-  },
-} as const;
+);

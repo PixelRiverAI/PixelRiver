@@ -1,0 +1,42 @@
+{
+  "name": "editor-surface",
+  "proves": "Template example (keep it; point it at the game's own knobs, entity types, items and test actions as they replace these): the editor surface acts on play: the player's top speed set through the editor changes how far held keys move it (0: not at all; doubled: twice the 63 units of the default in 12 frames), a pickup placed through the editor is collected only once it is moved onto the player, where it was put, the pickup's Collect and the player's Take a hit items score and hurt as a touch and a hazard do, and the labelled test actions Lose, Restart and Win end and restart runs: with the tuning.feel.endDelayMs knob at its minimum, 0, Win's victory card shows within 2 steps (at the default 900 ms it takes 54)",
+  "inject": "play",
+  "seed": 1,
+  "steps": [
+    { "tick": 1 },
+    { "editor": { "remove": { "type": "pickup" } } },
+    { "editor": { "remove": { "type": "pickup" } } },
+    { "editor": { "remove": { "type": "pickup" } } },
+    { "editor": { "entity": { "type": "player" }, "set": { "x": 60, "y": 150 } } },
+    { "editor": { "knob": "tuning.player.maxSpeed", "value": 0 } },
+    { "keys": { "down": ["ArrowRight"], "frames": 12 } },
+    { "expect": { "state": [{ "path": "game.player.x", "op": "==", "value": 60 }] } },
+    { "editor": { "knob": "tuning.player.maxSpeed", "value": 860 } },
+    { "keys": { "down": ["ArrowRight"], "frames": 12 } },
+    { "expect": { "state": [{ "path": "game.player.x", "op": "==", "value": 186, "tolerance": 3 }] } },
+    { "editor": { "entity": { "type": "player" }, "set": { "x": 120, "y": 220 } } },
+    { "editor": { "create": "pickup", "at": { "x": 240, "y": 60 } } },
+    { "tick": 5 },
+    { "expect": { "state": [{ "path": "game.pickups", "op": "==", "value": 0 }], "countersAtMost": { "pickup": 0 } } },
+    { "editor": { "entity": { "type": "pickup" }, "set": { "x": 120, "y": 220 } } },
+    { "tick": 2 },
+    { "expect": { "events": [{ "name": "pickup", "data": { "pickups": 1, "x": 120, "y": 220 } }], "countersAtMost": { "pickup": 1 } } },
+    { "editor": { "item": "collect", "on": { "type": "pickup" } } },
+    { "expect": { "state": [{ "path": "game.pickups", "op": "==", "value": 2 }, { "path": "game.score", "op": "==", "value": 30 }], "counters": { "pickup": 2 } } },
+    { "editor": { "item": "hit", "on": "player" } },
+    { "expect": { "state": [{ "path": "game.lives", "op": "==", "value": 2 }], "counters": { "hit": 1 } } },
+    { "act": "lose" },
+    { "watch": { "event": "game_over", "maxFrames": 180 } },
+    { "act": "restart" },
+    { "tick": 1 },
+    { "editor": { "knob": "tuning.feel.endDelayMs", "value": 0 } },
+    { "act": "win" },
+    { "tick": 2 }
+  ],
+  "expect": {
+    "events": [{ "name": "game_over" }, { "name": "victory" }],
+    "counters": { "run_start": 2, "pickup": 2, "hit": 1 },
+    "state": [{ "path": "game.scene", "op": "==", "value": "victory" }]
+  }
+}

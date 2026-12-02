@@ -53,7 +53,13 @@ export type AgentVerdict = Awaited<ReturnType<typeof runAgentJudge>>;
 /** A verdict some judge gave (not the one that records only failures). */
 type Judged = Exclude<AgentVerdict, { judge: null }>;
 type Settled = ReturnType<typeof settledOf>;
-export type PickEntry = { pick: string | null; label?: string; reason?: string; at?: string; via?: string; tie?: boolean; userWords?: string };
+/**
+ * A note the user left in the Home page on one candidate's picture or clip (pictureNotes): its blind letter and real
+ * label, the picture in words ("the asset alone 2", "in the game 1", "clip 1"), its blind copy in the review's packet,
+ * the candidate's file in the bake-off and where the agent added it from, and the user's words.
+ */
+export type PictureNote = { blind: string; label: string; picture: string; file: string; path: string; from: string; text: string };
+export type PickEntry = { pick: string | null; label?: string; reason?: string; at?: string; via?: string; tie?: boolean; userWords?: string; notes?: PictureNote[] };
 export type Reviewer = { requested: string; resolved: 'agent' | 'human' | 'both'; from: string; why: string };
 type Reservation = { id?: unknown; at?: unknown; runner?: unknown; replaced?: boolean };
 export type ReviewRecord = {
@@ -107,6 +113,9 @@ export const DEFAULT_CRITERIA = Object.freeze(['matches the art direction', 'rea
 export const AUDIO_CRITERIA = Object.freeze(['matches the audio direction', 'sounds clean and fits in play', 'fits the target sound']);
 export const REVIEWERS: readonly unknown[] = Object.freeze(['auto', 'agent', 'human', 'both']);
 export const MAX_REASON = 1000;
+/** The most notes on pictures one pick sent from the Home page carries, and the most characters of one. */
+export const MAX_PICK_NOTES = 24;
+export const MAX_PICK_NOTE = 2000;
 
 /** Lowercase only, so a label can never look like a blind label (A, B, …). */
 const LABEL_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -1103,11 +1112,14 @@ function tableLines(headers: string[], rows: string[][], { once = [] }: { once?:
  * ("The user said:"), and always in one pair of quotes: its own when the whole of it is one quoted span, else a pair
  * around it, with the double quotes inside it as single ones.
  */
-function quotedReason(reason: unknown) {
-  const said = md(reason, MAX_REASON);
+function quotedReason(reason: unknown, max = MAX_REASON) {
+  const said = md(reason, max);
   const words = said.replace(/^the\s+(?:user|owner)\s+said\s*[:,]?\s*/i, '') || said;
   return /^(?:"[^"]*"|“[^“”"]*”)$/.test(words) ? words : `"${words.replace(/["“”]/g, "'")}"`;
 }
+
+/** A note the user left on one picture, as a list item of the decision page: whose picture, which one and its file, their words. */
+const noteLine = (n: PictureNote) => `- ${md(n.blind, 4)} (${md(n.label, 40)}), ${md(n.picture, 40)}, from ${md(n.from, 200)}: ${quotedReason(n.text, MAX_PICK_NOTE)}`;
 
 function decisionBody({ title, b, review, label, decidedBy, via, settled = null, date, assetRel = null }: { title: string; b: Live; review: Partial<ReviewRecord> | null | undefined; label: string; decidedBy: string; via: string; settled?: Settled; date: string; assetRel?: string | null }) {
   const d = b.data;
@@ -1130,13 +1142,15 @@ function decisionBody({ title, b, review, label, decidedBy, via, settled = null,
   if (candidates.same.Source !== undefined) L.push(`- Source of every candidate: ${candidates.same.Source}`);
   if (candidates.same.License !== undefined) L.push(`- License of every candidate: ${candidates.same.License}`);
   if (!listed) L.push('', ...candidates.lines);
-  // the winner first, then who chose it; the user's own words are quoted here and nowhere else on the page
+  // the winner first, then who chose it; the user's reason is quoted here and nowhere else on the page (their notes on
+  // single pictures follow it)
   const byUser = USER_DECIDERS.includes(decidedBy);
   const said = byUser && human?.reason ? `: ${quotedReason(human.reason)}` : '.';
   // cand!: recordDecision, the only caller (through writeDecisionPage), throws when no candidate has this label
   L.push('', '## Decision', '', `**${md(cand!.label, 40)}** won (made by ${md(cand!.source, 120)}), ${byUser ? 'picked' : 'decided'} by ${explain(decidedBy)}${said}`, '', `Decided on ${date}. ${recordedSentence(via, decidedBy)}`);
   for (const line of tieLines({ agent: agent?.pick ? agent : null, settled, labels: review?.blind?.labels })) L.push('', line);
   if (!byUser && human?.reason) L.push('', `The user${human.tie ? ' called it a tie' : ''}: ${quotedReason(human.reason)}`);
+  if (human?.notes?.length) L.push('', "The user's notes on the pictures:", '', ...human.notes.map(noteLine));
   if (review?.decide?.reason) L.push('', `The agent's reason: ${md(review.decide.reason, MAX_REASON)}`);
   // Verdicts: what the judges said. A pick with no judge has nothing to add to the Decision, so the section is left out.
   const V = [];
@@ -1321,12 +1335,58 @@ function handedOver({ project, why, env }: { project: Project | null; why?: unkn
 }
 
 /**
+ * The user's notes on pictures sent with a pick from the Home page, checked against the review they were left in.
+ * `raw` is the JSON list the page sends, `[{ l, name, text }]`: each names a picture (or a clip) by its blind letter
+ * and the blind name of its copy in the review's packet (`file-2.png`: the candidate's second file, `evidence-1.png`:
+ * its first in-game screenshot). A note with no words is left out. A list that cannot be read, holds more than
+ * MAX_PICK_NOTES, or names a letter or a file the review does not have refuses the whole send, in the owner's words.
+ */
+function pictureNotes(raw: unknown, b: Live, review: ReviewRecord): { ok: true; notes: PictureNote[] } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, notes: [] };
+  const refuse = (why: string) => ({ ok: false as const, error: `Not sent: ${why}. Your pick and your notes are still here.` });
+  let list: unknown = null;
+  try {
+    list = typeof raw === 'string' ? JSON.parse(raw) : null;
+  } catch {
+    // not JSON: refused below, as a list that is no list
+  }
+  if (!Array.isArray(list) || !list.every(isRecord)) return refuse('your notes on the pictures could not be read');
+  if (list.length > MAX_PICK_NOTES) return refuse(`a pick takes at most ${MAX_PICK_NOTES} notes on pictures`);
+  const labels = review.blind?.labels ?? {};
+  const packet = review.packet?.candidates ?? {};
+  const notes: PictureNote[] = [];
+  // bakeoff.json as written (not validated on read): a packet list's entries are strings, else they name nothing
+  const strings = (v: unknown) => (Array.isArray(v) ? v : []).map((rel) => (typeof rel === 'string' ? rel : ''));
+  for (const n of list) {
+    const l = n.l;
+    if (typeof l !== 'string' || !Object.hasOwn(labels, l) || !Object.hasOwn(packet, l)) return refuse('a note names a candidate this pick does not have');
+    const cand = b.data.candidates.find((c) => c.label === labels[l]);
+    // the packet's copies of a candidate's files and screenshots, in the order buildPacket made them from its records
+    const copies = [
+      ...strings(packet[l]?.files).map((rel, i) => ({ rel, rec: cand?.files[i], words: `the asset alone ${i + 1}` })),
+      ...strings(packet[l]?.evidence).map((rel, i) => ({ rel, rec: cand?.evidence[i], words: `in the game ${i + 1}` })),
+    ];
+    const hit = copies.find((x) => x.rel && typeof n.name === 'string' && path.posix.basename(x.rel) === n.name);
+    if (!hit?.rec) return refuse(`a note names a picture candidate ${l} does not have`);
+    const text = clean(n.text, MAX_PICK_NOTE);
+    if (!text) continue;
+    // a sound is a clip, numbered as the page numbers them: among the candidate's sounds, its files first
+    const sounds = copies.filter((x) => pageFileType(x.rel)?.media === 'audio');
+    const picture = sounds.includes(hit) ? `clip ${sounds.indexOf(hit) + 1}` : hit.words;
+    notes.push({ blind: l, label: labels[l], picture, file: hit.rel, path: hit.rec.path, from: hit.rec.from, text });
+  }
+  return { ok: true, notes };
+}
+
+/**
  * The pick the user sent from the Home page for the review `review` (its id), recorded under the bake-off's lock:
  * `pick` is a blind label, or `tie` next to an agent verdict (the user hands it back: nothing is chosen, the review
  * and the bake-off become `tie`, and who made which stays hidden). A blind label records the decision (project.json,
  * the wiki decision page, bakeoff.json) as `human`, or `both:agreed` / `both:overridden` next to an agent verdict.
+ * `notes`: the user's notes on pictures (see pictureNotes), kept with the pick or the tie as `human.notes`; a list
+ * that does not check out records nothing.
  */
-export function pickInHome({ projectRoot, aspect, review: id, pick, reason, home, env = process.env, now = new Date() }: { projectRoot: string; aspect: string; review: string; pick: unknown; reason?: unknown; home?: string | null; env?: Env; now?: Date }): { ok: true; state: 'decided' | 'tie'; decision: object | null } | { ok: false; gone: boolean; error: string } {
+export function pickInHome({ projectRoot, aspect, review: id, pick, reason, notes, home, env = process.env, now = new Date() }: { projectRoot: string; aspect: string; review: string; pick: unknown; reason?: unknown; notes?: unknown; home?: string | null; env?: Env; now?: Date }): { ok: true; state: 'decided' | 'tie'; decision: object | null } | { ok: false; gone: boolean; error: string } {
   const root = requireProject(projectRoot);
   const homeDir = home ?? pixelriverHome(env);
   return lockCurrent(root, aspect, (b) => {
@@ -1335,10 +1395,13 @@ export function pickInHome({ projectRoot, aspect, review: id, pick, reason, home
       const why = b.data.status === 'decided' ? 'This pick is already decided.' : review?.status === 'tie' ? 'This pick was handed back to your agent.' : 'These candidates were replaced. Your agent will ask again.';
       return { ok: false, gone: true, error: why };
     }
+    const checked = pictureNotes(notes, b, review);
+    if (!checked.ok) return { ok: false, gone: false, error: checked.error };
+    const noted = checked.notes.length ? { notes: checked.notes } : {};
     const why = clean(reason ?? '', MAX_REASON);
     const at = isoDateTime(now);
     if (pick === 'tie' && review.agent?.pick) {
-      review.human = { pick: null, tie: true, reason: why, at, via: 'page' };
+      review.human = { pick: null, tie: true, reason: why, at, via: 'page', ...noted };
       review.status = 'tie';
       b.data.status = 'tie';
       save(b, homeDir);
@@ -1346,7 +1409,7 @@ export function pickInHome({ projectRoot, aspect, review: id, pick, reason, home
     }
     // review.blind!: the find above took only a review whose blind.labels is an object
     if (typeof pick !== 'string' || !Object.hasOwn(review.blind!.labels, pick)) return { ok: false, gone: false, error: 'Pick a candidate first.' };
-    review.human = { pick, label: review.blind!.labels[pick], reason: why, at, via: 'page' };
+    review.human = { pick, label: review.blind!.labels[pick], reason: why, at, via: 'page', ...noted };
     const decidedBy = review.agent?.pick ? (review.agent.pick === pick ? 'both:agreed' : 'both:overridden') : 'human';
     const decision = recordDecision({ root, home: homeDir, b, review, label: review.blind!.labels[pick], decidedBy, via: 'page', now });
     return { ok: true, state: 'decided', decision };

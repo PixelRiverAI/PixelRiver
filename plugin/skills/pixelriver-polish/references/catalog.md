@@ -143,6 +143,9 @@ from the code.
 - [ ] Accessibility toggles: reduce screenshake/flashes, and others from section 19 that apply.
 - [ ] Settings persist (localStorage under a key named after the game) and are reachable from title and pause.
 - Avoid: settings that only exist on the title screen, changes that need a reload.
+- Build on the starter's own Settings screen (themed, pad-navigable, stored by `save.ts`); a kit-drawn menu of
+  `ship: true` knobs only when the game wants the kit to draw and store its Settings (pixelriver-build
+  references/pixelriver-editor.md §9).
 
 ## 13. Transitions and key beats
 

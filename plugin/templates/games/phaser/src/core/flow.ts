@@ -252,6 +252,18 @@ class Flow {
     }
   }
 
+  /**
+   * Mute or unmute as the M key and the Settings switch do: saved, the switch and a notice. The playtest window's Mute
+   * calls it too (the sound hook in main.ts), so the window and the game share one mute.
+   */
+  setMuted(on: boolean): void {
+    if (!ALLOW_MUTE || store.data.settings.muted === on) return;
+    const s = { ...store.data.settings, muted: on };
+    this.applySettings(s, true);
+    this.ui?.setSettings(s);
+    this.ui?.notice(s.muted ? 'Sound off' : 'Sound on');
+  }
+
   private applySettings(s: Settings, persist: boolean): void {
     store.data.settings = { ...s };
     setVolumes(s);
@@ -263,10 +275,7 @@ class Flow {
     if (p.handled) return;
     const has = (a: Action): boolean => p.actions.includes(a);
     if (ALLOW_MUTE && has('mute') && this.screen !== 'boot') {
-      const s = { ...store.data.settings, muted: !store.data.settings.muted };
-      this.applySettings(s, true);
-      this.ui?.setSettings(s);
-      this.ui?.notice(s.muted ? 'Sound off' : 'Sound on');
+      this.setMuted(!store.data.settings.muted);
       p.handled = true;
       return;
     }

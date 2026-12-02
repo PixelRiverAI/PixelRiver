@@ -2,7 +2,12 @@
 // Every tuning number, color, font, UI shape, HUD field and sound preset in one place.
 // TEMPLATE DEFAULTS ARE DELIBERATELY PLAIN (neutral greys, system font, stock beeps, a temporary
 // tagline) so an unstyled game is obvious. Make it this game's: palette and fonts from the art
-// direction, HUD fields from the UI flow, sounds and songs from the audio direction.
+// direction, HUD fields from the UI flow, sounds and songs from the audio direction. TUNING (at the end) is the
+// game's knob set: live in the playtest window's Tune tab.
+
+import { defineKnobs } from '../playtest/index.js';
+// What the Tune tab's Keep changes wrote ({ "tuning": { ... } }): laid over TUNING's defaults, in production too.
+import saved from './tuning.json' with { type: 'json' };
 
 export const GAME = {
   title: "__TITLE__",
@@ -228,30 +233,64 @@ export const AUDIO = {
   },
 } satisfies { sfx: Record<string, SoundLayer[]>; songs: Record<string, SongPreset> };
 
-/** Example core loop numbers (replace with the game's own). Times in seconds. */
-export const TUNING = {
+/**
+ * The example core loop's numbers (replace them with the game's own), declared as knobs of the PixelRiver Editor: in a
+ * dev build the playtest window's Tune tab edits them live (Keep changes writes src/core/tuning.json, which `saved` lays
+ * over these defaults in every build, and tells the agent); a production build gets the plain values. Read them where
+ * they are used, every time (`TUNING.pickups.points`; an alias of a group such as `const G = TUNING.pickups` is fine),
+ * never copied into a const at startup. Every value tuned by feel is a knob here, with limits and a unit. Times in
+ * seconds unless the name says ms.
+ */
+export const TUNING = defineKnobs({
   board: {
-    /** [columns, rows] chosen at the start of a run from the screen orientation. */
-    landscape: [11, 7] as const,
-    portrait: [7, 11] as const,
+    $label: 'Board',
+    $hint: 'Cells across and down, picked by the screen orientation at the start of a run: a new size shows from the next run (Restart in Live)',
+    landscape: {
+      $label: 'Landscape',
+      cols: { value: 11, type: 'int', min: 5, max: 21, label: 'Columns' },
+      rows: { value: 7, type: 'int', min: 5, max: 21, label: 'Rows' },
+    },
+    portrait: {
+      $label: 'Portrait',
+      cols: { value: 7, type: 'int', min: 5, max: 21, label: 'Columns' },
+      rows: { value: 11, type: 'int', min: 5, max: 21, label: 'Rows' },
+    },
   },
-  lives: 3,
-  pickups: { onBoard: 3, toWin: 15, points: 10 },
-  chasers: { start: 2, max: 4, addEvery: 5, sleepTurns: 2 },
-  /** Piece slide time per turn; input during it is queued (one move). */
-  moveTime: 0.12,
-  /** Holding a direction repeats moves after repeatDelay, every repeatEvery. */
-  repeatDelay: 0.24,
-  repeatEvery: 0.14,
-  /** Title-screen demo: seconds per AI move. */
-  demoStep: 0.42,
+  lives: { value: 3, type: 'int', min: 1, max: 9, label: 'Lives', hint: 'Hits a run takes; from the next run' },
+  pickups: {
+    $label: 'Pickups',
+    onBoard: { value: 3, type: 'int', min: 1, max: 8, label: 'On the board', hint: 'At once; from the next run' },
+    toWin: { value: 15, type: 'int', min: 1, max: 99, label: 'To win' },
+    points: { value: 10, type: 'int', min: 0, max: 100, step: 5, label: 'Points', hint: 'Score per pickup' },
+  },
+  chasers: {
+    $label: 'Chasers',
+    start: { value: 2, type: 'int', min: 0, max: 8, label: 'At the start', hint: 'From the next run' },
+    max: { value: 4, type: 'int', min: 0, max: 12, label: 'Most' },
+    addEvery: { value: 5, type: 'int', min: 1, max: 20, label: 'Another every', unit: 'pickups' },
+    sleepTurns: { value: 2, type: 'int', min: 0, max: 9, label: 'Asleep for', unit: 'turns', hint: 'After a spawn or a hit' },
+  },
+  moveTime: { value: 0.12, min: 0.02, max: 0.5, step: 0.01, unit: 's', label: 'Move time', hint: 'Piece slide per turn; input during it is queued (one move)' },
+  repeatDelay: { value: 0.24, min: 0.05, max: 1, step: 0.01, unit: 's', label: 'Repeat delay', hint: 'A held direction repeats after this' },
+  repeatEvery: { value: 0.14, min: 0.04, max: 0.6, step: 0.01, unit: 's', label: 'Repeat every' },
+  demoStep: { value: 0.42, min: 0.1, max: 2, step: 0.02, unit: 's', label: 'Title demo step', hint: 'Seconds per move of the self-playing title board' },
   feel: {
-    hitStopMs: 90,
-    deathStopMs: 160,
-    traumaBump: 0.05,
-    traumaPickup: 0.08,
-    traumaHit: 0.5,
-    traumaDeath: 0.8,
-    endDelayMs: 900,
+    $label: 'Feel',
+    hitStopMs: { value: 90, type: 'int', min: 0, max: 400, step: 5, unit: 'ms', label: 'Hit stop' },
+    deathStopMs: { value: 160, type: 'int', min: 0, max: 600, step: 10, unit: 'ms', label: 'Death stop' },
+    traumaBump: { value: 0.05, min: 0, max: 1, step: 0.01, label: 'Shake: wall bump' },
+    traumaPickup: { value: 0.08, min: 0, max: 1, step: 0.01, label: 'Shake: pickup' },
+    traumaHit: { value: 0.5, min: 0, max: 1, step: 0.01, label: 'Shake: hit' },
+    traumaDeath: { value: 0.8, min: 0, max: 1, step: 0.01, label: 'Shake: death' },
+    endDelayMs: { value: 900, type: 'int', min: 0, max: 3000, step: 50, unit: 'ms', label: 'End card delay', hint: 'From the last hit or pickup to the end card' },
   },
-} as const;
+}, {
+  name: 'tuning',
+  label: 'Tuning',
+  hint: 'The example loop: a change shows on the next turn (Step, or play), the board size, lives, pickups on the board and chasers at the start on the next run',
+  // turn-based: what a knob changes shows as the game runs, not while Edit mode holds it paused
+  whilePaused: false,
+  saved,
+  source: 'src/core/constants.ts',
+  sinks: [{ to: 'file', path: 'src/core/tuning.json' }, { to: 'agent' }],
+});

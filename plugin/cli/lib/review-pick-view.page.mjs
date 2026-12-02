@@ -133,7 +133,8 @@ export const pickView = function pickView(X) {
     const HAS_FILES = C.some((c) => c.files.length);
 
     // -------------------------------------------------------------------------------------------- state
-    const S = { pick: null, chips: [], note: '', seen: {} };
+    /** `notes`: the owner's notes on single pictures or clips, by noteKey (`A/file-2.png`), sent with the pick. */
+    const S = { pick: null, chips: [], note: '', seen: {}, notes: {} };
     /** A send is under way: the play controls are off and Send waits (see send). */
     let sending = false;
     /** Why the last send did not arrive (said in the send sheet and at the Send button), or null. */
@@ -150,11 +151,19 @@ export const pickView = function pickView(X) {
       if (Array.isArray(raw.chips)) S.chips = [...new Set(raw.chips.filter((i) => Number.isInteger(i) && i >= 0 && i < D.criteria.length))];
       if (typeof raw.note === 'string') S.note = raw.note.slice(0, L.reason);
       if (raw.seen && typeof raw.seen === 'object') for (const k of Object.keys(raw.seen)) if (BY.has(k) && raw.seen[k] === true) S.seen[k] = true;
+      // a note is kept only on a picture of these candidates (a letter and a blind file name this pick has)
+      if (raw.notes && typeof raw.notes === 'object') {
+        for (const [k, t] of Object.entries(raw.notes)) {
+          const c = BY.get(k.slice(0, k.indexOf('/')));
+          const m = c ? c.media.find((x) => noteKey(c, x) === k) : null;
+          if (noteable(m) && typeof t === 'string' && t.trim() && Object.keys(S.notes).length < L.notes) S.notes[k] = t.slice(0, L.noteText);
+        }
+      }
     }
     let saveTimer = 0;
     function saveNow() {
       clearTimeout(saveTimer);
-      store.set(KEY, { v: 1, pick: S.pick, chips: S.chips, note: S.note, seen: S.seen });
+      store.set(KEY, { v: 1, pick: S.pick, chips: S.chips, note: S.note, seen: S.seen, notes: S.notes });
       store.set(VIEWKEY, { mode: UI.mode, view: UI.view, target: UI.target, judge: UI.judge, focus: UI.focus });
     }
     const save = () => {
@@ -198,6 +207,18 @@ export const pickView = function pickView(X) {
       if (files) out.push(`${files} ${plural(files, 'file')}`);
       return out.join(' · ') || 'no files';
     }
+    /** A note's key: the candidate's blind letter and the blind name of the picture's (or clip's) copy, `A/file-2.png`. */
+    const noteKey = (c, m) => c.l + '/' + m.name;
+    /** What takes a note: a picture, a video or a sound a candidate shows here (a model or another file is not shown). */
+    const noteable = (m) => Boolean(m && m.src && (m.type === 'image' || m.type === 'video' || m.type === 'audio'));
+    /** A picture in words, numbered as its blind file is ("The asset 2": file-2.png; "In the game 1"); a sound as the clip switch numbers it. */
+    function picWords(c, m) {
+      if (m.type === 'audio') return `Clip ${c.clips.indexOf(m) + 1}`;
+      const n = (/-(\d+)\.[a-z0-9]+$/i.exec(m.name) || [])[1];
+      return (m.role === 'file' ? 'The asset' : 'In the game') + (n ? ' ' + n : '');
+    }
+    /** The notes as a send carries them: `{ l, name, text }`, the picture named by its blind letter and file name. */
+    const noteList = () => Object.keys(S.notes).map((k) => ({ l: k.slice(0, k.indexOf('/')), name: k.slice(k.indexOf('/') + 1), text: S.notes[k].trim() })).filter((n) => n.text);
 
     // -------------------------------------------------------------------------------- the app's skeleton
     const app = shell;
@@ -213,6 +234,7 @@ export const pickView = function pickView(X) {
     const insp = h('aside', { class: 'insp shell-panel rv-panel pk-panel', 'aria-label': 'The brief and the details' });
     const cf = X.addSheet(h('dialog', { class: 'sheet sheet-md pk-sheet', 'aria-labelledby': 'cf-title' }));
     const peek = X.addSheet(h('dialog', { class: 'sheet sheet-md pk-sheet', 'aria-label': 'Picture' }));
+    const noteSheet = X.addSheet(h('dialog', { class: 'sheet sheet-md pk-sheet', 'aria-labelledby': 'pn-title' }));
     const sendBtn = h('button', { class: 'btn', type: 'button', 'data-fk': 'send-pick', disabled: true, on: { click: () => openConfirm() } });
     const unsent = h('div', { class: 'rv-unsent', role: 'alert', hidden: true });
     host.actions.insertBefore(sendBtn, X.el.unsent);
@@ -601,9 +623,9 @@ export const pickView = function pickView(X) {
     const TGT_PAD = 16;
     const TGT_HEAD = 36;
     const COARSE = window.matchMedia('(pointer: coarse)').matches;
-    /** The height of the bar under a pane `w` wide: its label, its Pick button and its pills wrap onto up to three lines, the judge's pill on one more. */
+    /** The height of the bar under a pane `w` wide: its label, its Pick and Note buttons and its pills wrap onto up to three lines, the judge's pill on one more. */
     function barHeight(w) {
-      const need = 30 + 96 + (C.some((c) => c.shots.length > 1 || c.files.length > 1) ? 78 : 0) + (C.some((c) => !c.clear) ? 124 : 0);
+      const need = 30 + 96 + (C.some((c) => c.shots.concat(c.files).some(noteable)) ? 112 : 0) + (C.some((c) => c.shots.length > 1 || c.files.length > 1) ? 78 : 0) + (C.some((c) => !c.clear) ? 124 : 0);
       // the judge's pill has a line of its own under every candidate, so the bars stay level
       const lines = clamp(Math.ceil(need / w), 1, 3) + (AG && UI.judge ? 1 : 0);
       return 12 + lines * (COARSE ? 44 : 32) + (lines - 1) * 6;
@@ -735,8 +757,10 @@ export const pickView = function pickView(X) {
     function fillPane(p) {
       const it = p.it;
       const md = p.md;
+      const nm = md && !it.target && noteable(md.m) ? md.m : null;
       fill(p.tags, it.target ? h('span', { class: 'tag' }, 'Target') : null,
-        md && md.fallback ? h('span', { class: 'tag' }, ic(md.set === 'files' ? 'image' : 'game', 13), md.set === 'files' ? 'No in-game shot: the asset alone' : 'Only an in-game shot') : null);
+        md && md.fallback ? h('span', { class: 'tag' }, ic(md.set === 'files' ? 'image' : 'game', 13), md.set === 'files' ? 'No in-game shot: the asset alone' : 'Only an in-game shot') : null,
+        nm && S.notes[noteKey(it, nm)] ? h('span', { class: 'tag pn-tag' }, ic('pen', 12), 'Your note') : null);
       if (it.target) {
         fill(p.bar, h('span', { class: 'bar-sub', text: 'The look to match' }));
         return;
@@ -748,6 +772,7 @@ export const pickView = function pickView(X) {
           `${md.k + 1}/${md.n}`,
           h('button', { class: 'tbtn', type: 'button', 'aria-label': 'Next picture', on: { click: () => stepMedia(it, md.set, 1) } }, ic('right', 14))));
       }
+      if (nm) kids.push(noteBtn(it, nm));
       if (!it.clear) kids.push(licPill());
       if (AG && UI.judge && rankOf(it.l) >= 0) kids.push(h('span', { class: 'bar-break' }), judgePill(it));
       fill(p.bar, ...kids);
@@ -763,6 +788,13 @@ export const pickView = function pickView(X) {
       const on = S.pick === it.key;
       return h('button', { class: 'btn pk-pick', type: 'button', disabled: X.frozen(), 'aria-pressed': String(on), 'data-fk': 'pick-' + it.key, title: on ? 'Your pick: press again to undo' : `Pick ${it.l} (W)`, on: { click: (ev) => { ev.stopPropagation(); setPick(it.key); } } },
         ic(on ? 'check' : 'crown', 15), h('span', { text: on ? `${it.l} picked` : `Pick ${it.l}` }));
+    }
+    /** The button under a picture (on a sound's card: for the clip shown) that leaves a note on it, or edits its note. */
+    function noteBtn(c, m) {
+      const has = Boolean(S.notes[noteKey(c, m)]);
+      const what = `${c.name}, ${picWords(c, m).toLowerCase()} (${m.name})`;
+      return h('button', { class: 'btn btn-sm pk-note' + (has ? ' has-note' : ''), type: 'button', 'data-fk': 'pnote-' + c.key, 'aria-label': `${has ? 'Edit note' : 'Note'} on ${what}`, title: `${has ? 'Edit your note' : 'Leave a note'} on ${what} (N)`, on: { click: (ev) => { ev.stopPropagation(); openNote(c, m); } } },
+        ic('pen', 14), h('span', { text: has ? 'Edit note' : 'Note' }), has ? h('span', { class: 'pn-dot', 'aria-hidden': 'true' }) : null);
     }
     function renderStage() {
       if (AUDIO) {
@@ -931,7 +963,7 @@ export const pickView = function pickView(X) {
       const el = h('div', { class: 'snd' + (playing ? ' playing' : '') + (queued ? ' queued' : '') + (S.pick === c.key ? ' is-win' : '') + (UI.focus === c.key ? ' focus' : ''), role: 'group', 'aria-label': c.name, on: { click: () => setFocus(c.key) } },
         h('div', { class: 'snd-top' }, h('span', { class: 'num lg', text: c.l }), h('span', { class: 'snd-name', text: c.name }), k <= 9 ? kbd(String(k)) : null, h('span', { class: 'grow' }), time),
         h('div', { class: 'snd-mid' }, playBtn, h('div', { class: 'wave' }, canvas)),
-        h('div', { class: 'snd-foot' }, pickBtn(c), !c.clear ? licPill() : null, AG && UI.judge && rankOf(c.l) >= 0 ? judgePill(c) : null, h('span', { class: 'grow' }),
+        h('div', { class: 'snd-foot' }, pickBtn(c), m ? noteBtn(c, m) : null, !c.clear ? licPill() : null, AG && UI.judge && rankOf(c.l) >= 0 ? judgePill(c) : null, h('span', { class: 'grow' }),
           c.clips.length > 1 ? clipSwitch(c) : null, !m ? h('span', { class: 'bar-sub', text: 'No sound file to play' }) : null));
       cards.set(c.key, { el, canvas, time });
       if (m) loadWave(m);
@@ -1089,7 +1121,74 @@ export const pickView = function pickView(X) {
           : h('div', { class: 'callout c-warn' }, ic('alert', 16), h('div', null, h('b', { text: 'Not cleared for commercial games on your plan.' }), ' The details are shown after you send.'))),
         AUDIO ? clipsField(c) : null,
         mediaField(c),
+        notesField(c),
         AG && UI.judge && AG.scores[c.l] ? scoresField(c) : null);
+    }
+    /** The owner's notes on this candidate's pictures (or clips): each with its picture's words, Edit and Remove. */
+    function notesField(c) {
+      const mine = c.media.filter((m) => noteable(m) && S.notes[noteKey(c, m)]);
+      if (!mine.length) return null;
+      return h('div', { class: 'field', role: 'group', 'aria-label': `Your notes on ${c.name}` }, h('div', { class: 'field-label' }, 'Your notes', h('span', { class: 'hint', text: String(mine.length) })),
+        mine.map((m) => h('div', { class: 'pn-row', 'data-note': noteKey(c, m) },
+          h('div', { class: 'pn-head' }, h('b', { text: picWords(c, m) }), h('span', { class: 'mono', text: m.name }), h('span', { class: 'grow' }),
+            h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': `pn-edit-${noteKey(c, m)}`, 'aria-label': `Edit the note on ${picWords(c, m).toLowerCase()}`, on: { click: () => openNote(c, m) } }, 'Edit'),
+            h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': `pn-del-${noteKey(c, m)}`, 'aria-label': `Remove the note on ${picWords(c, m).toLowerCase()}`, on: { click: () => setNote(c, m, '') } }, 'Remove')),
+          h('p', { class: 'pn-text', text: S.notes[noteKey(c, m)] }))));
+    }
+    /** The note sheet on one candidate's picture or clip: the picture itself, its blind name, the owner's words, Save and (once it has one) Remove. */
+    function openNote(c, m) {
+      if (!c || !noteable(m) || sending) return;
+      const had = S.notes[noteKey(c, m)] || '';
+      endHold();
+      if (!had && Object.keys(S.notes).length >= L.notes) {
+        toast({ text: `A pick takes at most ${L.notes} notes`, sub: 'Remove one to leave another.', icon: 'alert' });
+        return;
+      }
+      const words = picWords(c, m);
+      const ta = h('textarea', { class: 'ta', id: 'pn-text', 'data-fk': 'pnote-text', maxlength: L.noteText, rows: 4, placeholder: 'What should change here, or what works', value: had });
+      const keep = () => setNote(c, m, ta.value);
+      ta.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+          ev.preventDefault();
+          keep();
+        }
+      });
+      const ratio = Math.round(clamp(m.w && m.h ? m.w / m.h : 1.5, 0.5, 2.4) * 1000) / 1000;
+      const look = m.type === 'audio'
+        ? h('div', { class: 'cf-sound' }, ic('wave', 22), h('span', { class: 'mono', text: m.name }))
+        : h('div', { class: 'cf-hero pn-pic' + (m.role === 'file' ? ' alone' : ''), style: `aspect-ratio:${ratio};width:min(100%,${Math.round(260 * ratio)}px)` },
+          m.type === 'image' ? h('img', { src: m.src, alt: `${c.name}, ${words.toLowerCase()}`, draggable: 'false' }) : h('video', { src: m.src, autoplay: true, loop: true, playsinline: true, muted: true }));
+      fill(noteSheet,
+        K.sheetHead({ id: 'pn-title', title: `Note on ${c.l} · ${words}`, sub: m.name, close: () => noteSheet.close(), fk: 'pnote-x' }),
+        h('div', { class: 'sheet-body' }, look,
+          h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'pn-text', text: 'Your note' }), ta),
+          h('p', { class: 'cf-line' }, ic('send', 16), h('span', { text: `Your agent gets it with your pick, with the ${m.type === 'audio' ? 'clip' : 'picture'} it is on: ${c.l}, ${words.toLowerCase()}.` }))),
+        h('div', { class: 'sheet-foot' }, h('span', { class: 'grow' }),
+          h('button', { class: 'btn', type: 'button', 'data-fk': 'pnote-cancel', on: { click: () => noteSheet.close() } }, 'Cancel'),
+          had ? h('button', { class: 'btn', type: 'button', 'data-fk': 'pnote-remove', on: { click: () => setNote(c, m, '') } }, ic('trash', 15), 'Remove note') : null,
+          h('button', { class: 'btn btn-primary', type: 'button', 'data-fk': 'pnote-save', title: 'Save note (Ctrl+Enter)', on: { click: keep } }, ic('check', 15), 'Save note')));
+      if (!noteSheet.open) noteSheet.showModal();
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
+    /** Keep `text` as the note on a picture (none: the note goes), in this browser at once, and say so. */
+    function setNote(c, m, text) {
+      const k = noteKey(c, m);
+      const was = S.notes[k] || '';
+      const had = Boolean(was);
+      const t = String(text).slice(0, L.noteText);
+      if (t.trim()) S.notes[k] = t;
+      else delete S.notes[k];
+      // the panel goes to that candidate, which lists its notes
+      UI.focus = c.key;
+      UI.lastCand = c.key;
+      saveNow();
+      if (noteSheet.open) noteSheet.close();
+      renderAll();
+      const where = `${c.l}, ${picWords(c, m).toLowerCase()}`;
+      say(t.trim() ? `Note saved on ${where}` : had ? `Note removed from ${where}` : 'No note saved');
+      // a note removed can be put back while its toast shows
+      if (had && !t.trim()) toast({ text: `Note removed from ${where}`, icon: 'trash', actions: [{ label: 'Undo', run: () => setNote(c, m, was) }] });
     }
     function stepCand(d) {
       const k = Math.max(0, C.findIndex((c) => c.key === UI.focus));
@@ -1099,7 +1198,9 @@ export const pickView = function pickView(X) {
     }
     function thumbBtn(m, opts) {
       const img = m.type === 'image' ? h('img', { src: m.src, alt: '', draggable: 'false', decoding: 'async' }) : ic(m.type === 'video' ? 'film' : 'file', 20);
-      return h('button', { class: 'mthumb' + (opts.alone ? ' alone' : '') + (opts.wide ? ' wide' : ''), type: 'button', 'aria-current': opts.current ? 'true' : null, 'aria-label': opts.label, title: opts.label, 'data-fk': opts.fk, on: { click: opts.run } }, img);
+      const label = opts.label + (opts.noted ? ', with your note' : '');
+      return h('button', { class: 'mthumb' + (opts.alone ? ' alone' : '') + (opts.wide ? ' wide' : ''), type: 'button', 'aria-current': opts.current ? 'true' : null, 'aria-label': label, title: label, 'data-fk': opts.fk, on: { click: opts.run } },
+        img, opts.noted ? h('span', { class: 'mt-note', 'aria-hidden': 'true' }, ic('pen', 11)) : null);
     }
     function mediaField(c) {
       const rows = [];
@@ -1111,6 +1212,7 @@ export const pickView = function pickView(X) {
             alone: set === 'files',
             wide: AUDIO && list.length === 1,
             current: Boolean(shown && shown.set === set && shown.k === k && (UI.focus === c.key)),
+            noted: Boolean(S.notes[noteKey(c, m)]),
             label: `${set === 'files' ? 'The asset' : 'In the game'} ${k + 1}: ${m.name}`,
             fk: `m-${c.key}-${set}-${k}`,
             run: () => {
@@ -1237,6 +1339,8 @@ export const pickView = function pickView(X) {
       const unseen = C.filter((x) => !S.seen[x.key]).map((x) => x.l);
       // the judge's view is named only once the owner opened its ranking: a blind look stays blind
       const rank = c && AG && UI.judge ? rankOf(c.l) : -1;
+      const nNotes = noteList().length;
+      const thing = AUDIO ? 'clip' : 'picture';
       fill(cf,
         K.sheetHead({ id: 'cf-title', title: p === 'tie' ? 'Too close to call' : `Send your pick: ${p || ''}`, close: () => cf.close(), fk: 'cf-x' }),
         h('div', { class: 'sheet-body' },
@@ -1247,6 +1351,7 @@ export const pickView = function pickView(X) {
           c && !c.clear ? h('p', { class: 'cf-line warn' }, ic('alert', 16), h('span', { text: 'Not cleared for commercial games on your plan. The details are shown after you send.' })) : null,
           rank >= 0 ? h('p', { class: 'cf-line' }, ic('star', 16), h('span', { text: rank === 0 ? `The agent judge ranked ${c.l} 1st too.` : `The agent judge ranked ${c.l} ${ord(rank + 1)}. Your pick decides.` })) : null,
           c && unseen.length ? h('p', { class: 'cf-line' }, ic('eye', 16), h('span', { text: AUDIO ? `You have not listened to ${listWords(unseen)} yet.` : `You have not looked closely at ${listWords(unseen)} yet.` })) : null,
+          p && nNotes ? h('p', { class: 'cf-line', 'data-fk': 'cf-notes' }, ic('pen', 16), h('span', { text: `${nNotes === 1 ? `1 note on a ${thing} goes` : `${nNotes} notes on ${thing}s go`} to your agent with ${p === 'tie' ? 'it' : 'your pick'}.` })) : null,
           c ? h('p', { class: 'cf-line' }, ic('send', 16), h('span', { text: `Sending records ${c.l} as your pick and shows who made what.` })) : null),
         h('div', { class: 'sheet-foot' },
           sendFail ? h('p', { class: 'foot-note grow', role: 'alert', 'data-fk': 'send-note', title: sendFail }, h('b', { text: 'Not sent. Your pick is still here.' })) : h('span', { class: 'grow' }),
@@ -1281,8 +1386,8 @@ export const pickView = function pickView(X) {
       const row = (keys, text) => [keys, text];
       const rows = AUDIO
         ? [row(['1', '–', String(Math.min(9, C.length))], 'Play that candidate (the one playing stops)'), row(['←', '→'], 'The previous or next one (it keeps playing: quick A/B)'), row(['Space'], 'Stop, or play the one selected'),
-          TA ? row(['T'], 'Play the target sound') : null, row(['P'], 'Play them all in turn'), row(['W'], 'Pick the one selected (again to undo)'), row(['?'], 'These shortcuts'), row(['Esc'], 'Stop the sound; close a panel')]
-        : [row(['1', '–', String(Math.min(9, C.length))], 'Show that candidate'), row(['←', '→'], 'The previous or next one'), row(['W'], 'Pick the one selected (again to undo)'),
+          TA ? row(['T'], 'Play the target sound') : null, row(['P'], 'Play them all in turn'), row(['W'], 'Pick the one selected (again to undo)'), row(['N'], 'A note on the clip of the one selected'), row(['?'], 'These shortcuts'), row(['Esc'], 'Stop the sound; close a panel')]
+        : [row(['1', '–', String(Math.min(9, C.length))], 'Show that candidate'), row(['←', '→'], 'The previous or next one'), row(['W'], 'Pick the one selected (again to undo)'), row(['N'], 'A note on the picture the one selected shows'),
           row(['S'], 'Side by side'), row(['F'], 'Flip'), row(['Space'], 'Flip between the two shown last'), row(['O'], 'One at a time, the others in a strip'),
           HAS_SHOTS && HAS_FILES ? row(['G'], 'In the game, or the asset alone') : null, TV ? row(['T'], 'Show the target') : null,
           row(['Z'], 'Hold to magnify where the pointer is (or press and hold on a picture); the wheel changes the zoom'), row(['?'], 'These shortcuts'), row(['Esc'], 'Close a panel')];
@@ -1305,7 +1410,8 @@ export const pickView = function pickView(X) {
       saveNow();
       sending = true;
       renderAll(); // "Sending", and every play control off
-      const r = await X.post({ action: 'send', rid: D.review, pick: S.pick, reason: reasonText() });
+      const notes = noteList();
+      const r = await X.post({ action: 'send', rid: D.review, pick: S.pick, reason: reasonText(), ...(notes.length ? { notes: JSON.stringify(notes) } : {}) });
       sending = false;
       if (over) return;
       if (!r.ok) {
@@ -1385,6 +1491,13 @@ export const pickView = function pickView(X) {
         case 'f': if (!AUDIO && ITEMS.length > 1) run(() => setMode('flip')); return;
         case 'o': if (!AUDIO && ITEMS.length > 1) run(() => setMode('one')); return;
         case 'p': if (AUDIO) run(() => (AU.queue ? stopAll() : playAll())); return;
+        case 'n': {
+          // a note on the picture (or the clip) the selected candidate shows
+          const c = focusCand();
+          const m = AUDIO ? clipOf(c.key) : (mediaOf(c) || {}).m;
+          if (noteable(m)) run(() => openNote(c, m));
+          return;
+        }
         case 'z':
           if (!AUDIO && !ev.repeat && hover && !lens.isOpen()) {
             run(() => {
@@ -1474,7 +1587,7 @@ export const pickView = function pickView(X) {
         ro.disconnect();
         mo.disconnect();
         for (const off of heard) off();
-        for (const d of [cf, peek]) {
+        for (const d of [cf, peek, noteSheet]) {
           if (d.open) d.close();
           d.remove();
         }
@@ -1484,7 +1597,7 @@ export const pickView = function pickView(X) {
       hooks: () => ({
         state: () => 'pick', pick: () => S.pick, setPick: (key) => setPick(key, true), seen: () => ({ ...S.seen }), layout: () => effMode(), setLayout: (m) => setMode(m), setView: (v) => setView(v),
         showTarget: (shown) => { UI.target = Boolean(shown); renderAll(); }, judge: (open) => { UI.judge = Boolean(open); renderAll(); }, focus: (key) => setFocus(key), reason: (text) => { S.note = String(text).slice(0, L.reason); save(); },
-        openSend: () => openConfirm(), sendPick: () => send(), sendingPick: () => sending,
+        openSend: () => openConfirm(), sendPick: () => send(), sendingPick: () => sending, notes: () => noteList(),
         // the lens at the middle of a candidate's picture, as a held Z opens it
         lensOn(key) {
           keyHold = null;

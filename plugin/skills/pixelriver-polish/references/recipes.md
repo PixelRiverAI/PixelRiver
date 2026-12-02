@@ -1,7 +1,8 @@
 # Polish recipes: proven values and code patterns
 
 Engine-agnostic TypeScript unless noted. Start from these values, then tune by looking at captures.
-Keep every tunable in one constants module and mirror it in `design/controls.md`. Phaser snippets
+Keep every tunable in the game's knob set (`defineKnobs`, read where it is used, tuned live in the play window:
+pixelriver-build references/pixelriver-editor.md §1-2) and mirror it in `design/controls.md`. Phaser snippets
 target Phaser 4 (the canonical v4 API ships in `node_modules/phaser/skills/`). Projects made with
 `pixelriver scaffold` already have shake, hit-stop, particles and tweens in `src/core/juice.ts` and the
 audio below as data (`AUDIO` in `src/core/constants.ts`, played by `src/core/audio.ts`).

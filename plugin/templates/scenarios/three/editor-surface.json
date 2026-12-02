@@ -1,0 +1,43 @@
+{
+  "name": "editor-surface",
+  "proves": "Template example (keep it; point it at the game's own knobs and entity types as they arrive): the editor surface acts on play, through the API the playtest window's Tweaks tab and Edit mode use (editor steps). In a run started by the Start run action (a Live button), with its three pickups removed: a pickup the editor adds far from the ball stays uncollected; moved onto the ball, it is collected at its new place (the pickup event names x 0, z 0); the pickup type's Collect item collects the next one where it stands (a streak of two: score 10 + 20); the tuning.player.maxSpeed knob changes play: at 4 u/s one second of ArrowRight rolls the ball 3 to 4.5 u (over 9 u at the default 9.5); and with the tuning.feel.endDelayMs knob at its minimum, 0, the Win now action's victory card shows within 2 steps (at the default 900 ms it takes 54)",
+  "seed": 1,
+  "steps": [
+    { "act": { "id": "start" } },
+    { "tick": 2 },
+    { "editor": { "remove": { "type": "pickup" } } },
+    { "editor": { "remove": { "type": "pickup" } } },
+    { "editor": { "remove": { "type": "pickup" } } },
+    { "editor": { "create": "pickup", "at": { "x": -4, "y": 3 } } },
+    { "tick": 5 },
+    { "expect": { "state": [{ "path": "game.entities", "op": "==", "value": 1 }, { "path": "game.pickups", "op": "==", "value": 0 }] } },
+    { "editor": { "entity": { "type": "pickup" }, "set": { "x": 0, "y": 0 } } },
+    { "tick": 1 },
+    {
+      "expect": {
+        "state": [{ "path": "game.pickups", "op": "==", "value": 1 }, { "path": "game.score", "op": "==", "value": 10 }],
+        "events": [{ "name": "pickup", "data": { "pickups": 1, "x": 0, "z": 0 } }]
+      }
+    },
+    { "editor": { "item": "collect", "on": { "type": "pickup" } } },
+    { "expect": { "state": [{ "path": "game.pickups", "op": "==", "value": 2 }, { "path": "game.score", "op": "==", "value": 30 }] } },
+    { "editor": { "knob": "tuning.player.maxSpeed", "value": 4 } },
+    { "keys": { "down": ["ArrowRight"], "frames": 60 } },
+    {
+      "expect": {
+        "state": [
+          { "path": "game.scene", "op": "==", "value": "play" },
+          { "path": "game.player.x", "op": ">", "value": 3 },
+          { "path": "game.player.x", "op": "<", "value": 4.5 }
+        ]
+      }
+    },
+    { "editor": { "knob": "tuning.feel.endDelayMs", "value": 0 } },
+    { "act": "win" },
+    { "tick": 2 }
+  ],
+  "expect": {
+    "events": [{ "name": "victory" }],
+    "state": [{ "path": "game.scene", "op": "==", "value": "victory" }]
+  }
+}

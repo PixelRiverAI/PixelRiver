@@ -16,23 +16,19 @@ or you asked a question that genuinely blocks the work.** A hands-off user expec
 (what waits on them: `pixelriver turn`). Nor is a side request: answer, say "back to
 <next task>", go on.
 
-**Waiting on your own background work is not a stopping point either** (a workflow, helper or
-background command): build the next item meanwhile; no sleep-polls or foreground
-`until …; do sleep …; done` loops, at most one check of a notes file per real work item. When
-only background results remain, end the turn only where a completion notice wakes you (Claude
-Code), else wait once within the box (orchestration.md §6). Each helper gets the `agentMinutes`
-box and a notes file and is in the ledger (`pixelriver agent`); at box end check once, relaunch
-only what died, use what it wrote. Fan-out, caps and waiting per host:
+**Waiting on your own background work is not a stopping point either**: build the next item meanwhile; no sleep-poll
+loops, at most one check of a notes file per real work item. When only background results remain, end the turn only
+where a completion notice wakes you (Claude Code), else wait once within the box (orchestration.md §6). Each helper
+gets the `agentMinutes` box and a notes file and is in the ledger (`pixelriver agent`); at box end check once,
+relaunch only what died, use what it wrote. Fan-out, caps and waiting per host:
 [references/orchestration.md](references/orchestration.md).
 
-**Time budget.** With `budget.hours` set, `pixelriver status` shows the clock, phase, floor,
-late milestones and caps; check it at each milestone close and follow
-[references/budget-mode.md](references/budget-mode.md): its caps and
-its "Finishing under a budget" list replace the open-ended rules below. After content: critic
-rounds (the last in its window); `stage=finishing` from the quality floor (70%), earlier only if
-the last round has every dimension 8+ or the user asks (`--reason "user: <their words>"`); at 87.5%
-only Finishing 5-8 are left; past the budget, finish now. Lowering `lastRoundAt` or `floorAt`
-takes `--user-approved "<their words>"`.
+**Time budget.** With `budget.hours` set, `pixelriver status` shows the clock, phase, floor, late milestones and
+caps; check it at each milestone close and follow [references/budget-mode.md](references/budget-mode.md): its caps
+and "Finishing under a budget" replace the open-ended rules below. After content, critic rounds (the last in its
+window); `stage=finishing` from the 70% floor, earlier only with every dimension 8+ or
+`--reason "user: <their words>"`; from 87.5% only Finishing 5-8; past the budget, finish now. Lowering
+`lastRoundAt` or `floorAt` takes `--user-approved "<their words>"`.
 
 ## Ship first, then deepen
 
@@ -48,7 +44,8 @@ playable version of the game so far.**
    playtest kit** (the scaffold wires it; otherwise `pixelriver kit add`): the loop runs through
    `startLoop`/`startPhaser`, gameplay randomness through its `random()`, game timers through
    `now()`, `definePlaytest` declares the state, the win/lose objectives and `emit()` marks game
-   events ([references/playtest-kit.md](references/playtest-kit.md)). **The kit and its scenario
+   events ([references/playtest-kit.md](references/playtest-kit.md)), and its feel values are knobs, its placed kinds
+   entity types (pixelriver-editor.md §1). **The kit and its scenario
    gate are required for a Vite game whose loop the kit can own through its phaser, three or
    canvas binding (the phaser/three/canvas starters, or a hand-rolled Vite game with its own rAF
    loop); Babylon Lite games (the `babylon` starter) are `playtest kit: n/a (no binding yet)` and use `pixelriver playtest`;
@@ -97,28 +94,28 @@ Claude Code's tool names: [references/host-claude-code.md](references/host-claud
    task list, acknowledge it to the owner in one line, then build.
 1. Read `game.md`, `plan.md`, `tech/stack.md`, `design/controls.md`, `art/direction.md`,
    `audio/direction.md`, `ui/flow.md` and `design/feel.md` (none yet: agree one with the owner,
-   `pixelriver feel init --preset <id>`), and open the target frames in `pixelriver/wiki/art/targets/`.
+   `pixelriver feel init --preset <id>`), and open the target frames in `pixelriver/wiki/art/targets/`. With the kit,
+   read [references/pixelriver-editor.md](references/pixelriver-editor.md) §1-2.
    Once per session run `pixelriver capabilities --host --tools <your tool names>` and follow
    orchestration.md (fan-out, cost notice, task list).
 2. New web games whose `tech/stack.md` says phaser, three, canvas or babylon: **run
    `pixelriver scaffold <stack> --orientation <landscape|portrait|any> [--pixel-art]`** (from the design's
-   camera and the pixel-art trait), `npm install`, then the newest stable TypeScript (the template
-   does not pin it): `npm view typescript dist-tags.latest` (never a remembered, beta, rc or next
+   camera and the pixel-art trait), `npm install`, then the newest stable TypeScript:
+   `npm view typescript dist-tags.latest` (never a remembered, beta, rc or next
    version), `npm install -D --save-exact typescript@<it>`, `npx tsc -v`. Use `babylon` (Babylon.js
    Lite + Havok) only when the user explicitly names Babylon, Babylon.js, Babylon Lite or Havok,
    never on your own for physics-heavy 3D: it is WebGPU only, so players need a WebGPU browser;
    `three` stays the default 3D starter. No template for the named stack, a non-web engine or an
    existing project: [references/web-setup.md](references/web-setup.md) §4. Web game source is
-   TypeScript (Vite + TS, `strict`), never plain `.js` unless the user asked for one
+   TypeScript (`strict`), never plain `.js` unless the user asked for one
    plain HTML/JS file (an `## Asked for` item). The starter ships the screens, audio, juice, phone
    scaling, a rotate card that pauses play (`VIEW.orientation`), 1-3 touch buttons and
    `touchInsets()`, pad hints and `action2`, banner timers on game time, `formatNumber()` and the
    playtest kit: use them, never hand-build them, and keep web-setup.md §3-4's
    wiring. It is **plain grey on purpose**: make it this game's before M1 closes (web-setup.md §2;
    `pixelriver ship-check` fails on template defaults and on an action with no pad button or touch
-   control). No Chromium (`pixelriver capabilities`): `pixelriver playtest install-browser` in the
-   game folder (never a bare `npx` install; ~150 MB the first time: run it in the background). Fill its Credits screen's `CREDITS` (`src/core/constants.ts`) and keep the PixelRiver badge last. Production builds hold
-   no kit and name PixelRiver only in that credit: name keys, globals, CSS classes and folders after the game. Record the port, commands and architecture map in `tech/stack.md`.
+   control). No Chromium: `pixelriver playtest install-browser` in the game folder (never a bare
+   `npx` install; in the background). Record the port, commands and architecture map in `tech/stack.md`.
 
 ## The milestone loop
 
@@ -131,7 +128,8 @@ For the current milestone in `plan.md`:
    and on-screen sizes from `art/direction.md`, sounds from `audio/direction.md`, screens from
    `ui/flow.md`. Every helper that edits code or makes assets gets `pixelriver wiki brief <area|file…> --out .pixelriver/briefs/<name>.md`
    in its prompt (orchestration.md §5).
-   **Declare as you build** (`definePlaytest`, `defineKnobs`: [references/playtest-kit.md](references/playtest-kit.md), pixelriver-editor.md):
+   **Declare as you build** ([references/playtest-kit.md](references/playtest-kit.md), pixelriver-editor.md §1;
+   editor lint from M1's close):
    - each `## Asked for` item that can be stated in state or event terms (the boss has 3 phases,
      6 gem colors spawn) gets an objective or `emit()`ed event
      and a committed scenario `pixelriver/scenarios/<name>.json` whose `proves` names the item and that
@@ -139,14 +137,20 @@ For the current milestone in `plan.md`:
      setting it;
    - each reachable stage, level, boss and ending gets a setup scenario (`inject`: its starting
      point) to reach, verify and polish it at rung 5 without playing up to it;
-   - an entity type gets its `items` (what the owner can do to one of them, as verbs: at most six)
-     in the edit that adds the type; a type added without them is finished only when you have asked
-     yourself what the owner would want to do to it and the answer was "nothing".
+   - each feel row (`design/feel.md` `## Tuning`, `design/controls.md`) names a knob in `defineKnobs`, read where
+     used, never copied at startup (`feel-not-knob`; "not a knob: <why>" on a row that must stay a constant);
+   - each placed kind (enemies, crates, pickups) is an entity type (`view`, `entities`) with its `items` in one edit
+     (`items: []`: none; `editor-no-types`, `editor-items-missing`; nothing placed: "entity types: n/a: <why>" on
+     `tech/verification.md`);
+   - test actions (setup, spawn, win, lose) get `label` and `group`; watched numbers are readouts; a committed
+     scenario with `editor` steps proves the surface acts on play.
+   The starter's surface becomes the game's, never deleted; `pixelriver editor` shows it; plain constants:
+   `pixelriver editor knobs <file> --write`.
 3. **Run it** ([references/verify.md](references/verify.md)):
-   - `pixelriver scenario run --all` (a dev server it starts and stops): every committed scenario on a
+   - `pixelriver scenario run --all`: every committed scenario on a
      fresh seeded game. **Where the kit applies, the full gate must pass at milestone close and
-     Finishing**, `--quick` before the commits between (Commits); a skipped scenario is not a pass (see
-     Commits for environment skips). The n/a paths have no `pixelriver playtest script` either.
+     Finishing**, `--quick` before the commits between (Commits); a skipped scenario is not a pass (Commits:
+     environment skips). The n/a paths have no `pixelriver playtest script` either.
    - `pixelriver playtest script <steps.json>` for exact checks (steps files under `scripts/`).
    - `pixelriver playtest . --keys "<keys that start and play>"` builds and serves the **production**
      build: the shipping check (no console errors, non-blank, input response, sounds; `kit: absent`
@@ -162,10 +166,9 @@ For the current milestone in `plan.md`:
    naming the exact command or location ("use `pixelriver zoom`").
    **After 3 distinct failed approaches**, leave the task unchecked as "- [ ] <task> — left open:
    <what you tried>", add a learning, move on, and list it in the final report.
-6. **Check off** each task in `plan.md` only with evidence at its rung, by reference (it never goes
-   stale): `pixelriver wiki tick plan.md "Boss telegraph" --evidence scenario:boss-telegraph/windup "game.boss.phase = 2"`
-   writes `- [x] Boss telegraph — evidence: …` and refuses evidence that does not exist
-   (`scenario:<name>` is its newest passing run, `capture:<name>` the newest such capture);
+6. **Check off** each task in `plan.md` only with evidence at its rung, by reference:
+   `pixelriver wiki tick plan.md "Boss telegraph" --evidence scenario:boss-telegraph/windup "game.boss.phase = 2"`
+   writes `- [x] Boss telegraph — evidence: …` and refuses evidence that does not exist;
    then update the task list from `pixelriver status --tasklist --json`. Below its rung, leave it
    unchecked and note what is missing. A milestone that adds content is accepted only when each
    `## Content roster` kind it adds is on screen in a rung-5 capture (a setup scenario reaches late
@@ -173,21 +176,19 @@ For the current milestone in `plan.md`:
    are in `## Difficulty curve`, tuned until each band hits its target.
 7. **Ingest** (`pixelriver-wiki`): refresh every page `pixelriver wiki owners --since <last M commit>` lists
    (entity pages under `world/` and `design/mechanics/` included: lint `entity-stale`), turn each
-   `pixelriver wiki inbox` line into a learning or a page edit, run `pixelriver wiki sync` (scenario table,
-   asset pages, provenance prompts, stamps), fill what it cannot know on each new
+   `pixelriver wiki inbox` line into a learning or a page edit, run `pixelriver wiki sync`, fill what it cannot know on each new
    `assets/<family>.md` (Integration, why the method fits), add decisions and learnings for
-   anything that took more than one attempt. A wiki catch-up helper gets the entity pages in scope.
-   Never hand-maintain or script these records.
+   anything that took more than one attempt. A wiki catch-up helper gets the entity pages in scope. Never script these records.
 8. **Close the milestone:** a web game runs `pixelriver playtest .` on the production build and opens its
    screenshots (required; `pixelriver playtest script` does not count). A non-web engine (no web build for
    `pixelriver playtest`) runs its own production build and a capture of it instead and says so in the
    log line. Then `pixelriver milestone close M<n> --playable "<what the player can do now>"`
-   (`--skip-playtest "<why>"` for the non-web case): it refuses open tasks or a stale playtest,
-   rewrites Current milestone and Current status, logs, indexes and lints. Fix every lint error,
+   (`--skip-playtest "<why>"` for the non-web case): it refuses open tasks, a stale playtest or an M1 that declares
+   nothing to the editor (`--skip-editor "<why>"`), rewrites Current milestone and Current status, logs, indexes and lints. Fix every lint error,
    commit with the gate command it prints, and relay its "tell the owner:" line (with the capture
-   sheet where your host can send files). At M1 close also read references/verify.md, push "M1
-   playable" with the URL where a push tool is listed, offer to start the game for the owner, and
-   run the owner checkpoint (`pixelriver play --checkpoint core-loop`): code goes on; only bulk art waits.
+   sheet where your host can send files). At M1 close also read references/verify.md and pixelriver-editor.md §1,
+   push "M1 playable" with the URL where a push tool is listed, offer to start the game for the owner, tell them
+   what Tweaks holds (play-window.md), and run the owner checkpoint (`pixelriver play --checkpoint core-loop`): code goes on; only bulk art waits.
    Never in a hands-off build: it has no owner, so plan no checkpoint task (the feel contract and the
    bot runs stand in; references/play-window.md).
 
@@ -198,9 +199,8 @@ game on an n/a path commits on its `pixelriver playtest` evidence instead. **Nev
 Mid-milestone, commit through the quick gate: `pixelriver scenario run --quick --commit -m "<msg>"` (what the change
 reaches plus the smoke set, one size each, within 90 s; the rest is owed). At milestone close and Finishing, commit
 through the full gate: `pixelriver scenario run --all --commit -m "<msg>"`. Each commits what is staged only when
-green (never `… | tail && git commit`, which commits over a FAIL). Run gates in the background where the host can
-(Claude Code: run_in_background); never start a second, except a quick run: it pre-empts an owed run or your own
-older quick run.
+green (never `… | tail && git commit`, which commits over a FAIL). Run gates in the background where the host
+can; never start a second, except a quick run: it pre-empts an owed run or your own older quick run.
 An `[environment]` SKIP (no Chromium, port taken) may commit with `gate skipped: <reason>` in its
 message, fixed by the milestone close. The gate also holds the
 wiki: a page owning a staged file unchanged since the last `M<n>` commit, and an empty
@@ -212,8 +212,8 @@ commit, say so; never change git config.
 
 **Pay what is owed:** start `pixelriver scenario run --changed` in the background when the quick check or the status
 line says it is due, or when the owner pauses. Owed is every scenario not green on the current inputs, failures
-included, and all of them before the first green `--all`, so it can be due with no quick commit. A run a quick check
-pre-empted exits 1 with `gate-preempted`: not failed; run it again later.
+included, and all of them before the first green `--all`, so it can be due with no quick commit (`gate-preempted`: run
+it again later).
 
 **Size every change the owner asks for** (the quick check says which it found and why; `--as tune|change` overrides):
 - **Tune** (only values: a knob, a constant's literal, a colour, a timing, a volume): show first (at Finishing the full
@@ -281,7 +281,7 @@ references/budget-mode.md "Finishing under a budget" says when each step runs an
    tick citing a capture from before the art went in (lint: evidence-stale). Items you did not get
    to: `pixelriver wiki tick <page> --all-open --gap "<reason>"` (under a budget, one bulk `left open:`
    line naming the budget). Lint: checklist-open, tick-uncited, status-stale.
-2. Every item in `design/scope.md` → `## Asked for` (the user's own requests) is visible in the
+2. Every item in `design/scope.md` → `## Asked for` is visible in the
    running game with rung-5 evidence, a screenshot that shows it, or moved to `## Out` with a
    reason and named in the final report. Each item stated in state or event terms has a passing scenario whose `proves`
    names it (deep states through setup scenarios); a scenario reaches each ending's objective. The
@@ -295,7 +295,7 @@ references/budget-mode.md "Finishing under a budget" says when each step runs an
    evidence for each item.
 3. Asset pass done: `pixelriver ship-check` template-defaults clean, no `words-residue` or `words-zero` error (its
    `words-*` warnings fixed or answered: `pixelriver-polish` references/words.md), and `src/` and `index.html` hold
-   none of the starter's grey hexes (search them).
+   none of the starter's grey hexes.
    Every `pixelriver/project.json` aspect and every shipped generated file has its `assets/` page (lint:
    asset-page-missing). `pixelriver playtest . --sizes auto --sheet --audio-coverage` on the production
    build, once (after a critic round, one desktop `pixelriver playtest .`; a non-web engine: its own build
@@ -335,8 +335,7 @@ references/budget-mode.md "Finishing under a budget" says when each step runs an
    what is boring, too easy, too hard or confusing and the one change that would most raise the fun;
    build that change before done.
    Correctness review at content close and after the last critic round's fixes ([references/correctness-review.md](references/correctness-review.md)).
-5. Ship checks: `pixelriver ship-check --finishing` on the built game (the final gate: `credit-missing` is an error; no kit or "pixelriver" string but the credit, URL reads only in DEV code,
-   nothing user-controlled into `innerHTML`, template defaults, input coverage; its `automation-branch`, `kit-edited`
+5. Ship checks: `pixelriver ship-check --finishing` on the built game (the final gate: `credit-missing` is an error; its `automation-branch`, `kit-edited`
    and `waiver-cap` warnings fixed or answered in the final note; `--src` only for another layout; a deliberate
    player URL parameter: `ship.urlParams="<why>"`; a dependency's URL read:
    `pixelriver project set ship.urlDependency="<package>: <why>"`; the credits page shows the PixelRiver badge;

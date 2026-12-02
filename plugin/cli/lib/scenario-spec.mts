@@ -37,9 +37,18 @@ const FRAME_MS = 1000 / 60;
  * bumpers, triggers, Back/Select, Start/Options, the stick clicks, the d-pad.
  */
 export const PAD_BUTTONS = Object.freeze(['a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'select', 'start', 'ls', 'rs', 'up', 'down', 'left', 'right']);
-export const STEP_KINDS = ['pause', 'resume', 'tick', 'dilate', 'act', 'inject', 'keys', 'watch', 'until', 'snapshot', 'restore', 'screenshot', 'state', 'expect', 'click', 'tap', 'blur', 'reload', 'wait', 'goto', 'storage', 'viewport', 'drag', 'visibility', 'pad', 'pointer', 'bot', 'stage'];
+export const STEP_KINDS = ['pause', 'resume', 'tick', 'dilate', 'act', 'inject', 'keys', 'watch', 'until', 'snapshot', 'restore', 'screenshot', 'state', 'expect', 'click', 'tap', 'blur', 'reload', 'wait', 'goto', 'storage', 'viewport', 'drag', 'visibility', 'pad', 'pointer', 'bot', 'stage', 'editor'];
 /** Steps that need the playtest kit (refused by `playtest script --prod`, which runs the production build without it). */
-export const KIT_STEPS = ['pause', 'resume', 'tick', 'dilate', 'act', 'inject', 'watch', 'until', 'snapshot', 'restore', 'state', 'expect', 'bot', 'stage'];
+export const KIT_STEPS = ['pause', 'resume', 'tick', 'dilate', 'act', 'inject', 'watch', 'until', 'snapshot', 'restore', 'state', 'expect', 'bot', 'stage', 'editor'];
+/**
+ * The operations of an `editor` step: what the playtest window's Tweaks tab and Edit mode do, through the same editor API
+ * (window.__playtest.editor), so a scenario proves the editor surface acts on play.
+ */
+export const EDITOR_OPS = Object.freeze(['knob', 'entity', 'create', 'remove', 'item', 'action']);
+/** An entity an editor step names: its id, or the nth (from 0) of a type as entities() lists them. */
+export type EditorRef = string | number | { type: string; nth: number };
+/** What an editor step's `entity` operation may change (the editor's setEntity patch). */
+const ENTITY_SET_FIELDS = ['x', 'y', 'w', 'h', 'rotation', 'props'];
 const COMPARE_OPS = ['==', '!=', '>=', '<=', '>', '<'];
 const SPEC_FIELDS = ['name', 'proves', 'inject', 'seed', 'sizes', 'steps', 'expect', 'hitch'];
 const SCRIPT_FIELDS = ['seed', 'sizes', 'steps', 'name', 'proves', 'inject', 'expect', 'hitch'];
@@ -65,6 +74,12 @@ export const STEP_SHAPES = Object.freeze([
   '{"inject": "boss"}                          a declared setup scenario',
   '{"stage": {"player": {...}, "enemies": [...], "only": true}}   the game stage hook places a framing cast (plain JSON,',
   '                                            definePlaytest({ stage }); refused when the game registers none)',
+  '{"editor": {"knob": "tuning.player.speed", "value": 600}}   one PixelRiver Editor operation, as the play window does it',
+  '                                            (window.__playtest.editor), or: {"entity": "<id>" | {"type": "pickup", "nth"?: 0},',
+  '                                            "set": {"x": 300, "y": 200}} | {"create": "pickup", "at": {"x": 300, "y": 200}} |',
+  '                                            {"remove": <entity>} | {"item": "collect", "on": <entity>, "params"?: {...}} |',
+  '                                            {"action": "<defineEditor action>", "params"?: {...}}; a refusal, a clamped value or a',
+  '                                            hook that throws fails the step; a setup like inject: play the outcome after it',
   '{"bot": "novice"} | {"bot": {"id": "novice", "params": {...}}} | {"bot": null}   start a declared bot policy (idle, no input,',
   '                                            is built in; the report records its privileges and proof label), or stop it',
   '{"keys": {"down": ["ArrowRight"], "frames": n}}   hold keys while ticking n frames ({"down": [], "frames": n} = tick n)',
@@ -326,6 +341,69 @@ function gotoStep(v: unknown, here: string) {
   return out;
 }
 
+/** An entity reference of an editor step: an id (string or number), or { "type": "<type>", "nth"?: n } (the first by default). */
+function editorRef(v: unknown, at: string): EditorRef {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string') return name(v, at);
+  if (!isRecord(v)) fail(`${at} must be an entity id or { "type": "<entity type>", "nth"?: <n from 0> } (the first one of that type by default)`);
+  onlyFields(v, ['type', 'nth'], at);
+  return { type: name(v.type, `${at}.type`), nth: v.nth === undefined ? 0 : intIn(v.nth, 0, 9999, `${at}.nth`) };
+}
+
+/**
+ * An `editor` step: one editor operation, as the playtest window does it (exactly one of EDITOR_OPS):
+ * {"knob": "<set.path>", "value": …}, {"entity": <ref>, "set": { x?, y?, w?, h?, rotation?, props? }},
+ * {"create": "<type>", "at": { x, y }}, {"remove": <ref>}, {"item": "<item id>", "on": <ref>, "params"?: {…}},
+ * {"action": "<editor action>", "params"?: {…}}. A refusal (an unknown knob, a value out of its limits, an item that is
+ * not legal) fails the step.
+ */
+function editorStep(v: unknown, here: string) {
+  const shapes = '{"knob": "tuning.player.speed", "value": 600}, {"entity": {"type": "pickup"}, "set": {"x": 300, "y": 200}}, {"create": "pickup", "at": {"x": 300, "y": 200}}, {"remove": <entity>}, {"item": "collect", "on": {"type": "pickup"}}, {"action": "<editor action>"}';
+  if (!isRecord(v)) fail(`${here} must be one editor operation: ${shapes}`);
+  const ops = Object.keys(v).filter((k) => EDITOR_OPS.includes(k));
+  if (ops.length !== 1) fail(`${here} needs exactly one of ${EDITOR_OPS.join(', ')} (got ${ops.length ? ops.join(', ') : 'none'}): ${shapes}`);
+  const op = ops[0];
+  const params = (at: string) => {
+    if (v.params !== undefined && !isRecord(v.params)) fail(`${at}.params must be an object`);
+    return v.params ?? {};
+  };
+  switch (op) {
+    case 'knob':
+      onlyFields(v, ['knob', 'value'], here);
+      if (!Object.hasOwn(v, 'value')) fail(`${here} needs the "value" to set, e.g. {"knob": "tuning.player.speed", "value": 600}`);
+      return { kind: 'editor', op, knob: name(v.knob, `${here}.knob`), value: v.value };
+    case 'entity': {
+      onlyFields(v, ['entity', 'set'], here);
+      const set = v.set;
+      if (!isRecord(set) || !Object.keys(set).length) fail(`${here}.set must be the changes, e.g. {"x": 300, "y": 200} (x, y, w, h, rotation and props)`);
+      // the editor ignores a key it does not know, so a typo ("X") would change nothing and pass
+      onlyFields(set, ENTITY_SET_FIELDS, `${here}.set`);
+      for (const k of ENTITY_SET_FIELDS) {
+        if (k === 'props' || set[k] === undefined) continue;
+        if (typeof set[k] !== 'number' || !Number.isFinite(set[k])) fail(`${here}.set.${k} must be a number in world units${k === 'rotation' ? ' (radians)' : ''} (got ${JSON.stringify(set[k])})`);
+      }
+      if (set.props !== undefined && (!isRecord(set.props) || !Object.keys(set.props).length)) fail(`${here}.set.props must be the type's props to change, { "<prop path>": value }`);
+      return { kind: 'editor', op, entity: editorRef(v.entity, `${here}.entity`), set };
+    }
+    case 'create': {
+      onlyFields(v, ['create', 'at'], here);
+      const at = v.at;
+      if (!isRecord(at) || typeof at.x !== 'number' || typeof at.y !== 'number' || !Number.isFinite(at.x) || !Number.isFinite(at.y)) fail(`${here}.at must be the place in world units, { "x": n, "y": n }`);
+      onlyFields(at, ['x', 'y'], `${here}.at`);
+      return { kind: 'editor', op, type: name(v.create, `${here}.create`), at: { x: at.x, y: at.y } };
+    }
+    case 'remove':
+      onlyFields(v, ['remove'], here);
+      return { kind: 'editor', op, entity: editorRef(v.remove, `${here}.remove`) };
+    case 'item':
+      onlyFields(v, ['item', 'on', 'params'], here);
+      return { kind: 'editor', op, item: name(v.item, `${here}.item`), entity: editorRef(v.on, `${here}.on`), params: params(here) };
+    default:
+      onlyFields(v, ['action', 'params'], here);
+      return { kind: 'editor', op, id: name(v.action, `${here}.action`), params: params(here) };
+  }
+}
+
 /**
  * One step: exactly one key (or a bare string: "pause", "resume", "blur", "reload"), plus the two-key shorthands
  * (twoKeyShorthand).
@@ -380,6 +458,8 @@ export function parseStep(raw: unknown, at = 'step'): { kind: string } & Record<
       if (text.length > MAX_STAGE_JSON) fail(`${here} is ${text.length} characters of JSON: at most ${MAX_STAGE_JSON} (a cast, not a level)`);
       return { kind, spec: JSON.parse(text) };
     }
+    case 'editor':
+      return editorStep(v, here);
     case 'bot': {
       // null stops the running bot; a bot id (or {id, params}) starts one, stopping the one before
       if (v === null) return { kind, id: null };
@@ -715,7 +795,8 @@ export function scenarioWarnings(spec: { name: string; proves?: string; steps: P
   if (!spec.proves) return out;
   let lastSetup = -1;
   spec.steps.forEach((s, i) => {
-    if (['inject', 'stage', 'restore', 'snapshot'].includes(s.kind)) lastSetup = i;
+    // an editor step sets the stage too (a knob, a thing moved or added): the outcome must still come through play
+    if (['inject', 'stage', 'restore', 'snapshot', 'editor'].includes(s.kind)) lastSetup = i;
   });
   const driving = spec.steps.slice(lastSetup + 1).some((s) => DRIVING_STEPS.includes(s.kind));
   if (!driving) out.push(`"${spec.name}" proves "${spec.proves}" but no step after its setup drives the game (tick, keys, act, watch, click, tap, drag, viewport, visibility, pad or pointer): inject and act only set the starting point; reach the outcome through play`);
@@ -897,6 +978,19 @@ export function gradeExpect(expect: Expect, { state, events = [], dropped = 0, h
   return out;
 }
 
+/** An editor step's operation in words: "knob tuning.player.speed = 600", "item collect on pickup #0". */
+function describeEditor(s: ParsedStep) {
+  const ref = (r: EditorRef) => (typeof r === 'object' ? `${r.type} #${r.nth}` : String(r));
+  switch (s.op) {
+    case 'knob': return `knob ${s.knob} = ${JSON.stringify(s.value)}`;
+    case 'entity': return `entity ${ref(s.entity)} ${JSON.stringify(s.set)}`;
+    case 'create': return `create ${s.type} at (${s.at.x}, ${s.at.y})`;
+    case 'remove': return `remove ${ref(s.entity)}`;
+    case 'item': return `item ${s.item} on ${ref(s.entity)}`;
+    default: return `action ${s.id}`;
+  }
+}
+
 /** Short human label for a step (reports). */
 export function describeStep(s: ParsedStep) {
   switch (s.kind) {
@@ -909,6 +1003,7 @@ export function describeStep(s: ParsedStep) {
     case 'restore':
     case 'screenshot': return `${s.kind} ${s.name}`;
     case 'stage': return `stage ${Object.keys(s.spec ?? {}).join(', ') || '{}'}`;
+    case 'editor': return `editor ${describeEditor(s)}`;
     case 'keys': return s.press ? `press ${s.press.join(', ')}${s.frames !== PRESS_FRAMES ? ` (${s.frames} frames each)` : ''}` : `keys ${s.down.join('+')} for ${count(s.frames, 'frame')}`;
     case 'watch': return `watch ${[s.event && `event ${s.event}`, s.objective && `objective ${s.objective}`].filter(Boolean).join(' or ')} (≤ ${s.maxFrames} frames)`;
     case 'until': return `until ${s.objective ? `objective ${s.objective}` : s.event ? `event ${s.event}` : `${s.state.path} ${s.state.op} ${s.state.path2 ?? JSON.stringify(s.state.value)}`} (≤ ${Math.round(s.timeoutMs / 100) / 10} s wall time)`;

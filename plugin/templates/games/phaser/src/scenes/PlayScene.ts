@@ -8,6 +8,10 @@
 // changes the game (a tween on a physics sprite moves its body, so its randomness is seeded too),
 // fxRand for cosmetic randomness that never moves a body (bursts, spin), fadeIn() (wall time, never
 // camera.fadeIn) and emit() for every game event a scenario should see.
+// The editor surface (declareEditor, development builds only): the player and the pickups are entity types the
+// playtest window's Scene tab and Play | Edit pick and move, each with the verbs the owner would use on one of them
+// (items); fps and the player's speed are Live readouts. Declare each placed kind of thing of the game the same way, in
+// the edit that adds it.
 
 import Phaser from 'phaser';
 import { FONTS, PALETTE, TUNING, VIEW } from '../core/constants';
@@ -19,7 +23,8 @@ import { toLogical } from '../core/scale';
 import { underTouch } from '../ui/touch';
 import { col, drawArena, fitSprite, TEX } from './art';
 import { fadeIn, fitCamera, onResize, renderZoom, viewSize } from './view';
-import { emit, now, random } from '../playtest/index.js';
+import { defineEditor, EDITOR_BUILD, emit, now, random, removeEditor } from '../playtest/index.js';
+import type { EntityBox } from '../playtest/index.js';
 
 type Sprite = Phaser.Types.Physics.Arcade.ImageWithDynamicBody;
 
@@ -88,6 +93,10 @@ export class PlayScene extends Phaser.Scene {
   private rings: Ring[] = [];
   private warnings: Warning[] = [];
   private dashDir = { x: 1, y: 0 };
+  /** The last pickup id handed out this run (pickup-1, pickup-2, ...): each pickup keeps its id as its name. */
+  private pickupSeq = 0;
+  /** Each pickup's resting y by id (its bob tween moves the sprite up to 6 units above it). */
+  private homeY = new Map<string, number>();
 
   constructor() {
     super('Play');
@@ -95,6 +104,8 @@ export class PlayScene extends Phaser.Scene {
 
   create(): void {
     this.run = freshRun();
+    this.pickupSeq = 0;
+    this.homeY.clear();
     this.particles.clear();
     this.rings = [];
     this.warnings = [];
@@ -114,6 +125,7 @@ export class PlayScene extends Phaser.Scene {
     this.physics.add.overlap(this.player, this.pickups, (_p, item) => this.collect(item as unknown as Sprite));
     this.physics.add.overlap(this.player, this.hazards, (_p, hz) => this.hurt(hz as unknown as Sprite));
     onResize(this, (nw, nh) => this.layout(nw, nh));
+    this.declareEditor();
     fadeIn(this, 250);
     input.endFrame();
     this.pushHud();
@@ -156,6 +168,18 @@ export class PlayScene extends Phaser.Scene {
     };
   }
 
+  /** A run is on and not ended yet: the Win and Lose test actions (main.ts) are legal. */
+  get running(): boolean {
+    return !this.run.over;
+  }
+
+  /** The Win and Lose test actions (main.ts): end the run the game's own way. */
+  end(outcome: 'win' | 'lose'): void {
+    if (this.run.over) return;
+    if (outcome === 'win') this.win();
+    else this.die();
+  }
+
   /** Playtest setup: one pickup short of the win, the last one a short run to the right, no hazards yet. */
   private nearWin(): void {
     const run = this.run;
@@ -166,7 +190,8 @@ export class PlayScene extends Phaser.Scene {
       this.tweens.killTweensOf(obj);
       obj.destroy();
     }
-    fitSprite(this.pickups.create(this.player.x + 150, this.player.y, 'pickup') as Sprite, G.radius + 4);
+    this.homeY.clear();
+    this.addPickup(this.player.x + 150, this.player.y);
   }
 
   private step(dt: number): void {
@@ -243,7 +268,7 @@ export class PlayScene extends Phaser.Scene {
     if (!run.over) {
       run.spawnIn -= dt;
       if (run.spawnIn <= 0) {
-        run.spawnIn = lerp(H.spawnEvery[0], H.spawnEvery[1], this.ramp());
+        run.spawnIn = lerp(H.spawnEveryStart, H.spawnEveryEnd, this.ramp());
         this.warnings.push({ x: rand(40, w - 40), y: rand(40, h - 40), t: H.warningTime });
         const wv = this.warnings[this.warnings.length - 1];
         // Snap the warning to a random edge.
@@ -274,7 +299,7 @@ export class PlayScene extends Phaser.Scene {
     const y = edgeY <= 0 ? -out : edgeY >= h ? h + out : edgeY;
     const hz = fitSprite(this.hazards.create(x, y, 'hazard') as Sprite, H.radius);
     const aim = Math.atan2(this.player.y - y, this.player.x - x) + (random() - 0.5) * 2 * H.aimJitter;
-    const speed = lerp(H.speed[0], H.speed[1], this.ramp());
+    const speed = lerp(H.speedStart, H.speedEnd, this.ramp());
     hz.body.setVelocity(Math.cos(aim) * speed, Math.sin(aim) * speed);
     hz.body.setAngularVelocity(fxRand(-260, 260));
   }
@@ -291,11 +316,32 @@ export class PlayScene extends Phaser.Scene {
       if (underTouch(x, y, G.radius * 2)) continue;
       if (!this.player || Math.hypot(x - this.player.x, y - this.player.y) >= G.minPlayerDistance) break;
     }
-    const item = fitSprite(this.pickups.create(x, y, 'pickup') as Sprite, G.radius + 4);
+    const item = this.addPickup(x, y);
     item.setScale(0);
     this.tweens.add({ targets: item, scale: 1 / TEX, duration: 320, ease: 'Back.easeOut' });
+    this.bob(item, y);
+  }
+
+  /** A pickup resting at (x, y), named with its id (pickup-<n>, stable while it lives). */
+  private addPickup(x: number, y: number): Sprite {
+    this.pickupSeq += 1;
+    const item = fitSprite(this.pickups.create(x, y, 'pickup') as Sprite, G.radius + 4).setName(`pickup-${this.pickupSeq}`);
+    this.homeY.set(item.name, y);
+    return item;
+  }
+
+  /** The idle bob of a pickup resting at `y`. */
+  private bob(item: Sprite, y: number): void {
     // Seeded, not fxRand: the bob moves the sprite and its Arcade body follows (where a grab connects).
     this.tweens.add({ targets: item, y: y - 6, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.easeInOut', delay: rand(0, 400) });
+  }
+
+  private pickupList(): Sprite[] {
+    return this.pickups.getChildren() as Sprite[];
+  }
+
+  private pickupById(id: string | number): Sprite | null {
+    return this.pickupList().find((item) => item.name === String(id)) ?? null;
   }
 
   private collect(item: Sprite): void {
@@ -303,6 +349,7 @@ export class PlayScene extends Phaser.Scene {
     if (run.over || !item.active) return;
     const { x, y } = item;
     this.tweens.killTweensOf(item);
+    this.homeY.delete(item.name);
     item.destroy();
     run.pickups += 1;
     run.streak += 1;
@@ -311,7 +358,7 @@ export class PlayScene extends Phaser.Scene {
     const mult = Math.min(run.streak, 5);
     const pts = G.points * mult;
     run.score += pts;
-    emit('pickup', { pickups: run.pickups, score: run.score });
+    emit('pickup', { pickups: run.pickups, score: run.score, x: Math.round(x), y: Math.round(y) });
     play('pickup', 1 + (Math.min(run.streak, 8) - 1) * 0.06);
     shake.add(F.traumaPickup);
     this.particles.burst(x, y, { count: 14, color: [PALETTE.pickup, PALETTE.pickupLight], speed: [120, 380], life: [0.25, 0.6], size: [2, 5], drag: 3.5 });
@@ -328,6 +375,12 @@ export class PlayScene extends Phaser.Scene {
     const away = Math.atan2(this.player.y - hz.y, this.player.x - hz.x);
     this.explode(hz.x, hz.y, 18);
     hz.destroy();
+    this.takeHit(away);
+  }
+
+  /** A life lost (a hazard, or the editor's "Take a hit"): knocked back along `away` (radians), or the run ends. */
+  private takeHit(away: number): void {
+    const run = this.run;
     run.lives -= 1;
     run.hits += 1;
     run.streak = 0;
@@ -489,14 +542,159 @@ export class PlayScene extends Phaser.Scene {
     this.physics.world.setBounds(0, 0, w, h);
     drawArena(this.arena, w, h);
     this.player.setPosition(clamp(this.player.x, P.radius, w - P.radius), clamp(this.player.y, P.radius, h - P.radius));
-    for (const obj of [...this.pickups.getChildren()]) {
-      const item = obj as unknown as Sprite;
+    for (const item of [...this.pickupList()]) {
       if (item.x > w - G.edgeMargin || item.y > h - G.edgeMargin) {
         this.tweens.killTweensOf(item);
+        this.homeY.delete(item.name);
         item.destroy();
         this.spawnPickup();
       }
     }
   }
 
+  /**
+   * The PixelRiver Editor's view of this scene, declared per run under the name 'play' and removed when the scene shuts
+   * down. Development builds only: EDITOR_BUILD is a constant false in a production build, so all of it below the
+   * first line leaves the bundle there. Every hook acts at once, also while the game is paused (Edit mode pauses it):
+   * set moves the sprite, which the next paint draws, and list() reports what set changed.
+   */
+  private declareEditor(): void {
+    if (!EDITOR_BUILD) return;
+    const canvas = (): HTMLCanvasElement => this.game.canvas;
+    // Paints in the last second, for the fps readout (wall time: the kit's game clock stops while paused).
+    const paints: number[] = [];
+    const onPaint = (): void => {
+      paints.push(performance.now());
+      if (paints.length > 240) paints.shift();
+    };
+    this.events.on(Phaser.Scenes.Events.RENDER, onPaint);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.events.off(Phaser.Scenes.Events.RENDER, onPaint);
+      removeEditor('play');
+    });
+    const notOver = (): true | string => (this.run.over ? 'Not now: the run is over.' : true);
+    defineEditor({
+      name: 'play',
+      // The camera shows 0..w x 0..h game units over the whole canvas (scenes/view.ts) at any size, device pixel ratio
+      // or pixel-art zoom, so the canvas box on the page maps game units to page pixels.
+      view: {
+        kind: 'custom',
+        canvas,
+        toScreen: (p) => {
+          const r = canvas().getBoundingClientRect();
+          const { w, h } = viewSize();
+          return r.width > 0 && r.height > 0 ? { x: r.left + (p.x / w) * r.width, y: r.top + (p.y / h) * r.height } : null;
+        },
+        toWorld: (s) => {
+          const r = canvas().getBoundingClientRect();
+          const { w, h } = viewSize();
+          return r.width > 0 && r.height > 0 ? { x: ((s.x - r.left) / r.width) * w, y: ((s.y - r.top) / r.height) * h } : null;
+        },
+      },
+      types: {
+        player: {
+          label: 'Player',
+          color: PALETTE.player,
+          shape: 'circle',
+          transform: { move: true },
+          create: false,
+          remove: false,
+          duplicate: false,
+          items: [
+            {
+              id: 'hit',
+              label: 'Take a hit',
+              hint: 'As if a hazard touched it: a life lost, the flash, shake, hit-stop and knockback.',
+              whilePaused: false,
+              legal: () => (this.run.over ? 'Not now: the run is over.' : this.run.invuln > 0 ? 'Not now: still invulnerable from the last hit.' : true),
+              apply: () => this.takeHit(this.player.rotation + Math.PI),
+            },
+          ],
+        },
+        pickup: {
+          label: 'Pickup',
+          color: PALETTE.pickup,
+          shape: 'circle',
+          transform: { move: true },
+          items: [
+            {
+              id: 'collect',
+              label: 'Collect',
+              hint: 'As if the player touched it: the points, the sound and a new pickup.',
+              legal: notOver,
+              apply: (id) => {
+                const item = this.pickupById(id);
+                if (!item) throw new Error(`no pickup ${String(id)} on the field`);
+                this.collect(item);
+              },
+            },
+          ],
+          create: (at) => {
+            // no pop-in: a pickup placed while paused shows at once
+            const item = this.addPickup(at.x, at.y);
+            this.bob(item, at.y);
+            return item.name;
+          },
+        },
+      },
+      entities: {
+        list: () => {
+          const out: EntityBox[] = [];
+          const d = P.radius * 2;
+          if (this.player.active) out.push({ id: 'player', type: 'player', label: 'Player', x: this.player.x, y: this.player.y, w: d, h: d });
+          const pd = (G.radius + 4) * 2;
+          for (const item of this.pickupList()) {
+            out.push({ id: item.name, type: 'pickup', label: item.name.replace('pickup-', 'Pickup '), x: item.x, y: this.homeY.get(item.name) ?? item.y, w: pd, h: pd });
+          }
+          return out;
+        },
+        set: (id, patch) => {
+          const { w, h } = viewSize();
+          if (id === 'player') {
+            const x = clamp(patch.x ?? this.player.x, P.radius, w - P.radius);
+            const y = clamp(patch.y ?? this.player.y, P.radius, h - P.radius);
+            this.player.setPosition(x, y);
+            this.player.body.stop();
+            this.player.body.updateFromGameObject();
+            return;
+          }
+          const item = this.pickupById(id);
+          if (!item) throw new Error(`no pickup ${String(id)} on the field`);
+          const x = patch.x ?? item.x;
+          const y = patch.y ?? this.homeY.get(item.name) ?? item.y;
+          this.tweens.killTweensOf(item);
+          item.setScale(1 / TEX).setPosition(x, y);
+          item.body.updateFromGameObject();
+          this.homeY.set(item.name, y);
+          this.bob(item, y);
+        },
+        remove: (id) => {
+          const item = this.pickupById(id);
+          if (!item) throw new Error(`no pickup ${String(id)} on the field`);
+          this.tweens.killTweensOf(item);
+          this.homeY.delete(item.name);
+          item.destroy();
+        },
+      },
+      readouts: {
+        fps: {
+          get: () => {
+            const t = performance.now();
+            return paints.filter((at) => t - at <= 1000).length;
+          },
+          label: 'FPS',
+          unit: 'fps',
+          graph: true,
+          min: 0,
+        },
+        speed: {
+          get: () => Math.round(Math.hypot(this.player.body.velocity.x, this.player.body.velocity.y)),
+          label: 'Player speed',
+          unit: 'u/s',
+          graph: true,
+          min: 0,
+        },
+      },
+    });
+  }
 }

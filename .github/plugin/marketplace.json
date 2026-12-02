@@ -11,7 +11,7 @@
       "name": "pixelriver",
       "source": "./plugin",
       "description": "Build better games with AI agents: interview, game knowledge wiki, target images, polish, verification and services.",
-      "version": "0.10.1"
+      "version": "0.11.0"
     }
   ]
 }

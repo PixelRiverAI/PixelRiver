@@ -39,8 +39,23 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     files: null,
     filesBuild: 0,
     filter: 'all',
+    /** The Files tab's grouping: what each file is in the game (`role`, the default) or its type (`kind`), kept in this browser. */
+    groupBy: store.get('pixelriver-play:files-group') === 'kind' ? 'kind' : 'role',
     query: '',
+    /** Files: only the files the game has loaded; a file to mark once the list is drawn (showFile). */
+    onlyLoaded: false,
+    found: null,
+    /**
+     * Mute: the window's switch (kept in this browser, read by the game page's first script too), and whether the game
+     * declares its own mute to the kit (definePlaytest({ sound })): then the two follow each other.
+     */
+    muted: store.get(D.soundKey) === true,
+    soundLinked: false,
     wantReload: false,
+    /** Whether a wait of the agent's listens for notes (the server's answer; true until it says otherwise). */
+    listening: D.listening !== false,
+    /** When the server started the rebuild this window asked for (its answer's `since`): the build that ends it is its own. */
+    rebuildSince: null,
     fresh: new Set(),
     /** Notes the agent answered (or moved on) while the player was elsewhere: the Notes tab's badge. */
     unread: new Set(),
@@ -50,7 +65,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     /** Where an object's menu shows in Edit mode: the owner's own choice and the project's default (each a place or null). */
     prefs: { objectMenu: { own: (D.prefs && D.prefs.objectMenu && D.prefs.objectMenu.own) || null, project: (D.prefs && D.prefs.objectMenu && D.prefs.objectMenu.project) || null } },
   };
-  let app, frameEl, gbox, stage, toasts, toast, notesPane, notesList, filesPane, topMid, reloadBtn, noteBtn, homeLink, errbar, pauseBtns = [], sizeSeg, fsbar, stageNote, sizeTag, focusPill, foot;
+  let app, frameEl, gbox, stage, toasts, toast, notesPane, notesList, filesPane, topMid, reloadBtn, noteBtn, homeLink, errbar, pauseBtns = [], muteBtns = [], sizeSeg, fsbar, stageNote, sizeTag, focusPill, foot;
   let viewer, endSheet, reloadSheet, help, vbox, padChip, padPop, editor, editorPane, insp, foldBtn;
   const anyOpen = () => [viewer, deleteSheet, discardSheet, endSheet, reloadSheet, help].some((d) => d && d.open);
 
@@ -93,6 +108,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const w = win();
     if (!w) return;
     S.loadedAt = performance.now();
+    startSound(null);
     try {
       // the game's console and uncaught errors, for the note's context: what its scripts logged or threw while they
       // first ran (before load) is in the list the served page's first script kept; from here on this window listens
@@ -148,6 +164,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
           S.kitStarting = false;
           S.paused = st.clock && st.clock.mode === 'paused';
           applySetup(k);
+          startSound(k);
           renderPause();
           renderTop();
           // the window is here: the kit's editor places items in the side panel (and leaves F8 to the window)
@@ -239,6 +256,116 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       renderPause();
     }
   }
+  // ------------------------------------------------------------------------------------------ sound
+  // Mute silences the game in this window and nothing else: the game page's first script puts every sound of the page
+  // behind a switch (game-sound.page.mjs, `__pixelriverSound`), which starts as this browser left it. A game that
+  // declares its own mute to the kit (definePlaytest({ sound: { muted, mute } })) follows the window's Mute, and the
+  // window follows the game's (its M key, its Settings switch): one mute for both.
+  const soundGate = () => {
+    const w = win();
+    try {
+      return w && w.__pixelriverSound && typeof w.__pixelriverSound.set === 'function' ? w.__pixelriverSound : null;
+    } catch {
+      return null;
+    }
+  };
+  /** The game's own mute through the kit's sound hook: true or false, or null when the game declares none. */
+  function gameMuted(k = kitApi()) {
+    if (!k || typeof k.sound !== 'function') return null;
+    try {
+      const r = k.sound();
+      return r && r.ok && typeof r.muted === 'boolean' ? r.muted : null;
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * The game's own mute as the window last read it (null: not read on this load, or the game declares none). The window
+   * follows the game only when this changes: a game value that merely differs from the window's (a game that refused
+   * the window's Mute, or one that declared its hook late) is no change the game made.
+   */
+  let lastOwn = null;
+  /**
+   * Mute or unmute (`from`: 'window' when the owner pressed Mute here, 'game' when the game's own mute changed, 'other'
+   * when another window of this game changed it; `quiet`: no toast, as when a game loads already muted).
+   */
+  function setMuted(on, from = 'window', quiet = false) {
+    const was = S.muted;
+    S.muted = Boolean(on);
+    if (from !== 'other') store.set(D.soundKey, S.muted);
+    const g = soundGate();
+    if (g) g.set(S.muted);
+    if (from !== 'game') {
+      const k = kitApi();
+      if (k && typeof k.sound === 'function') {
+        try {
+          k.sound({ muted: S.muted });
+        } catch {
+          // the game refused: the window's switch still silences it
+        }
+      }
+    }
+    // what the game holds now, after this change (a game that refused keeps its own value: no change it made)
+    lastOwn = gameMuted();
+    S.soundLinked = lastOwn !== null;
+    renderSound();
+    if (was !== S.muted && from === 'game' && !quiet) toast.show({ text: S.muted ? 'The game muted itself' : 'The game turned its sound on', sub: 'Mute here follows it.', icon: S.muted ? 'muted' : 'sound', timeout: 2600 });
+    // a game page the window could not put its switch into (one served as it is: a very large page, or one not in
+    // UTF-8), with no mute of its own declared: say so rather than show a Mute that does nothing
+    if (from === 'window' && S.muted && S.loadedAt && !g && !S.soundLinked) toast.show({ text: 'Mute cannot reach this game page', sub: 'The window could not add its sound switch to this page. Tell your agent: the game page needs to be UTF-8 and under 8 MB.', icon: 'alert', timeout: 8000 });
+  }
+  /** A newly loaded game: the switch as the window has it, then the game's own mute linked when it declares one. */
+  function startSound(k) {
+    const g = soundGate();
+    if (g && g.muted !== S.muted) g.set(S.muted);
+    lastOwn = null;
+    linkSound(gameMuted(k));
+  }
+  /** The game's own mute seen (`own`) for the first time on this load: muted on either side is muted on both. */
+  function linkSound(own) {
+    lastOwn = own;
+    S.soundLinked = own !== null;
+    if (own !== null && own !== S.muted) setMuted(true, S.muted ? 'window' : 'game', true);
+    renderSound();
+  }
+  /** The game's own mute, read on the window's half-second beat (a cheap read: the hook's muted()). */
+  function syncSound() {
+    if (!S.kit || document.hidden) return;
+    const own = gameMuted();
+    if (own === null) {
+      if (S.soundLinked) {
+        S.soundLinked = false;
+        lastOwn = null;
+        renderSound();
+      }
+      return;
+    }
+    // a hook declared after the kit was ready (a module the game loads later): linked as at a load
+    if (lastOwn === null) return linkSound(own);
+    if (own === lastOwn) return;
+    lastOwn = own;
+    if (own !== S.muted) setMuted(own, 'game');
+  }
+  // another window of this game (another tab) changed Mute: this one follows
+  window.addEventListener('storage', (ev) => {
+    if (ev.key !== D.soundKey || ev.newValue === null) return;
+    const on = ev.newValue === 'true';
+    if (on !== S.muted) setMuted(on, 'other');
+  });
+  function renderSound() {
+    const tip = S.muted
+      ? `The game is muted in this window${S.soundLinked ? ' and in its own settings' : ''}. Press to turn its sound on.`
+      : `Mute the game in this window${S.soundLinked ? ' and in its own settings' : ''} (your computer's volume stays as it is)`;
+    for (const b of muteBtns) {
+      // a toggle: its name stays Mute, pressed while muted; the icon and the top bar's Muted pill say the state
+      b.setAttribute('aria-pressed', String(S.muted));
+      b.setAttribute('aria-label', 'Mute');
+      b.title = tip;
+      fill(b, ic(S.muted ? 'muted' : 'sound', 15), b.classList.contains('tmute') ? h('span', { class: 'tl', text: 'Mute' }) : null);
+    }
+    if (topMid) renderTop();
+  }
+
   function focusGame() {
     try {
       frameEl.focus();
@@ -524,7 +651,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       }
       setTab('notes');
       renderNotes();
-      toast.show(edited ? { text: `Note ${edited} updated`, sub: 'Your agent gets the new version.', icon: 'check' } : { text: `Sent to your agent: note ${note ? note.n : ''}`, sub: note && note.name ? `"${note.name}". Keep playing: replies show in Notes.` : 'Keep playing: replies show in Notes.', icon: 'check' });
+      toast.show(edited ? { text: `Note ${edited} updated`, sub: 'Your agent gets the new version.', icon: 'check' } : { text: `Sent to your agent: note ${note ? note.n : ''}`, sub: `${note && note.name ? `"${note.name}". ` : ''}${S.listening ? 'Keep playing: replies show in Notes.' : 'Your agent is not listening right now: it gets this when it checks for notes again.'}`, icon: 'check' });
       renderTabs();
     },
     onDeleted(n) {
@@ -716,6 +843,11 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     applyLive(body, started);
   }
   let notesKey = '';
+  let lastHearKey = '';
+  /** A note sent this long ago that no wait handed over is one the agent has not heard. */
+  const UNHEARD_MS = 45_000;
+  /** The notes the agent has not picked up while nothing listens: sent (or edited) UNHEARD_MS ago and still "Sent". */
+  const unheard = () => (S.listening ? 0 : S.notes.filter((n) => n.status === 'sent' && Date.now() - Date.parse(n.editedAt || n.sentAt) > UNHEARD_MS).length);
   function applyLive(body, started = performance.now()) {
     const before = S.session.build ? S.session.build.n : 0;
     const prevNotes = new Map(S.notes.map((n) => [n.n, n]));
@@ -725,6 +857,11 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     S.session = body.session;
     S.notes = body.notes;
     S.home = body.home || null;
+    S.listening = body.listening !== false;
+    // whether the agent hears the notes changed: the Notes pane says so
+    const hearKey = `${S.listening}:${unheard()}`;
+    const hearChanged = hearKey !== lastHearKey;
+    lastHearKey = hearKey;
     applyPrefs(body.prefs, started);
     const verdictsKey = JSON.stringify(body.verdicts || []);
     if (verdictsKey !== JSON.stringify(S.verdicts)) {
@@ -745,8 +882,17 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       }
     }
     const after = S.session.build ? S.session.build.n : 0;
-    if (after > before && S.wantReload) {
+    // the rebuild this window asked for came out the same as build `after`: nothing new to load, unless the window still
+    // plays an older build (a newer one came while it played: that one is the latest)
+    const same = S.session.unchanged;
+    const nothingNew = Boolean(S.wantReload && S.rebuildSince && same && same.since === S.rebuildSince && same.n === after && !S.session.building);
+    if (nothingNew && S.loadedBuild === after) {
       S.wantReload = false;
+      S.rebuildSince = null;
+      toast.show({ text: `No changes since build ${after}`, sub: 'You are playing the latest build, so nothing was reloaded.', icon: 'check', timeout: 5000 });
+    } else if (S.wantReload && (after > before || nothingNew)) {
+      S.wantReload = false;
+      S.rebuildSince = null;
       const land = () => {
         toast.show({ text: `Build ${after} is ready: reloading the game`, icon: 'refresh' });
         loadGame();
@@ -761,6 +907,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     }
     if (S.session.buildError && S.wantReload) {
       S.wantReload = false;
+      S.rebuildSince = null;
     }
     // ended from outside the window (pixelriver play stop) before its server closed
     if (S.session.ended) return endedHere('done');
@@ -771,7 +918,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     for (const n of [...S.unread]) if (!S.notes.some((x) => x.n === n)) S.unread.delete(n);
     renderTabs();
     // redrawing on every poll would take the focus off Edit and Delete and could drop a click
-    if (notesChanged || S.fresh.size) renderNotes();
+    if (notesChanged || S.fresh.size || hearChanged) renderNotes();
   }
   /**
    * The window has ended (the player ended the session, it timed out, a newer window replaced it, or this browser lost
@@ -827,7 +974,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       const said = n.thread.filter((m) => m.say).slice(-1)[0];
       return h('li', null,
         h('div', { class: 'ended-row' }, h('span', { class: 'num', text: String(n.n) }), h('span', { class: 'ended-name', text: n.name || `Note ${n.n}` }), h('span', { class: `st s-${n.status}` }, ic(st[1], 12), st[0])),
-        said ? h('div', { class: 'ended-said' }, h('b', { text: 'Agent: ' }), vis(said.say)) : null);
+        said ? h('div', { class: 'ended-said' }, h('b', { text: 'Agent: ' }), vis(said.say, true)) : null);
     })) : null;
     document.title = `PixelRiver: playtest ended${S.session.title ? ` · ${S.session.title}` : ''}`;
     // the kit's closing screen: done (a check that draws once) when the player ended it, closed (a lock) otherwise
@@ -893,14 +1040,17 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     body.set('token', TOKEN);
     body.set('action', 'rebuild');
     S.wantReload = true;
+    S.rebuildSince = null;
     const r = await post(body);
     if (!r.ok) {
       S.wantReload = false;
       toast.show({ text: 'The rebuild did not start', sub: r.error, icon: 'alert' });
       return;
     }
+    const since = r.json && typeof r.json.since === 'string' ? r.json.since : null;
+    S.rebuildSince = since;
     // the build pill says it from here on; the game reloads when the build is ready
-    S.session.building = { since: new Date().toISOString(), n: (S.session.build ? S.session.build.n : 0) + 1 };
+    S.session.building = { since: since || new Date().toISOString(), n: (S.session.build ? S.session.build.n : 0) + 1 };
     renderTop();
   }
   async function endSession() {
@@ -923,12 +1073,25 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   }
 
   // ------------------------------------------------------------------------------------------ render: top, errors
-  /** Notes the agent marked fixed after the build being played was made: what "Reload with fixes" brings. */
-  const fixesSinceBuild = () => S.notes.filter((n) => {
-    if (n.status !== 'fixed') return false;
-    const m = [...n.thread].reverse().find((x) => x.status === 'fixed');
-    return m && m.at && (!S.session.build || m.at > S.session.build.builtAt);
-  }).length;
+  /**
+   * Notes the agent marked fixed after the build being played was made: what "Reload with fixes" brings. A rebuild that
+   * came out the same as that build (session `unchanged`) holds every fix marked before it started (`since`): those
+   * count no more. A fix marked while it built may have come too late for it, so it still counts; so does one stamped
+   * (to the second) in the second the rebuild started.
+   */
+  const fixesSinceBuild = () => {
+    const b = S.session.build;
+    const same = S.session.unchanged;
+    const since = b && same && same.n === b.n && same.since ? Date.parse(same.since) : NaN;
+    const checked = Number.isFinite(since) && since > Date.parse(b.builtAt);
+    return S.notes.filter((n) => {
+      if (n.status !== 'fixed') return false;
+      const m = [...n.thread].reverse().find((x) => x.status === 'fixed');
+      if (!m || !m.at) return false;
+      if (checked) return Date.parse(m.at) + 999 >= since;
+      return !b || m.at > b.builtAt;
+    }).length;
+  };
   /** When "Reload with fixes" last became available: it pulses once then, the window's one call for attention. */
   let fixesAt = 0;
   let hadFixes = false;
@@ -955,11 +1118,12 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       clearInterval(buildClock);
       buildClock = 0;
     }
-    fillPills([b && b.builtAt, S.loadedBuild ?? (b && b.n), S.paused && !editing, S.kit, S.kitStarting, g ? [nextN, Number.isFinite(sec) ? sec : 0] : null], () => [
+    fillPills([b && b.builtAt, S.loadedBuild ?? (b && b.n), S.paused && !editing, S.muted, S.kit, S.kitStarting, g ? [nextN, Number.isFinite(sec) ? sec : 0] : null], () => [
       h('span', { class: 'pill k-live' }, 'Live'),
       g ? h('span', { class: 'pill k-info', 'data-building': '', title: `You keep playing build ${S.loadedBuild ?? (b ? b.n : '?')} until the new one is ready` }, h('span', { class: 'spin' }), `Building build ${nextN}`, Number.isFinite(sec) ? ` · ${sec} s` : null, lastSec ? h('span', { class: 'wide-only', text: ` (about ${lastSec} s last time)` }) : null)
         : b ? h('span', { class: 'pill', title: `Built ${b.builtAt}` }, 'Build ', h('b', { text: String(S.loadedBuild ?? b.n) })) : null,
       S.paused && !editing ? h('span', { class: 'pill k-warn', 'data-paused': '', title: `The game is paused: ${KEY_LABEL.pause} resumes it` }, 'Paused', h('span', { class: 'kbd', text: KEY_LABEL.pause })) : null,
+      S.muted ? h('span', { class: 'pill', 'data-muted': '', title: 'The game is muted in this window: Mute in the tools row turns its sound on' }, ic('muted', 13), 'Muted') : null,
       S.kit === false ? h('span', { class: 'pill k-warn', title: 'Pause and the game state need the playtest kit; snapshots and notes still work' }, 'No playtest kit') : null,
       S.kitStarting ? h('span', { class: 'pill k-warn', title: 'The game has not finished starting. It may have failed: a note carries its errors' }, 'Game still starting…') : null]);
     const fixes = fixesSinceBuild();
@@ -1134,13 +1298,30 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   function renderNotes() {
     if (S.tab !== 'notes') return;
     const list = [...S.notes].reverse();
-    K.keepFocus(notesList, () => fill(notesList, list.length ? h('div', { class: 'nlist' }, list.map(card)) : firstOpen()));
+    // notes nobody picked up, while nothing listens: said over the list, so they never go unnoticed
+    const n = unheard();
+    const hear = n ? h('div', { class: 'callout c-warn nunheard', role: 'status' }, ic('alert', 16), h('div', null, h('b', { text: `Your agent has not picked up ${n === 1 ? 'a note' : `${n} notes`} yet` }), h('p', { text: 'Nothing is listening for your notes right now. They are saved, and reach your agent when it checks again. If its chat is idle, tell it there: "check my playtest notes".' }))) : null;
+    K.keepFocus(notesList, () => fill(notesList, hear, list.length ? h('div', { class: 'nlist' }, list.map(card)) : firstOpen()));
     S.fresh.clear();
   }
 
   // ------------------------------------------------------------------------------------------ render: Files
   const sizeText = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`);
   const KIND_INFO = { texture: ['Textures', 'image'], audio: ['Audio', 'wave'], model: ['Models', 'cube'], font: ['Fonts', 'file'], data: ['Data', 'file'], video: ['Video', 'film'], other: ['Other', 'file'] };
+  /** What a file is in the game (file-roles.mts FILE_ROLES, in its order): the label, the icon of its group, the chip's tip. */
+  const ROLE_INFO = {
+    player: ['Player', 'gamepad', 'The player: sprites, models and their data'],
+    enemies: ['Enemies', 'target', 'The enemies'],
+    bosses: ['Bosses', 'crown', 'The bosses'],
+    characters: ['Characters', 'flag', 'Other characters: allies, NPCs'],
+    world: ['World', 'globe', 'Backgrounds, tiles, props, levels'],
+    effects: ['Effects', 'sparkle', 'Particles, explosions, lighting, shots'],
+    ui: ['UI', 'grid', 'Menus, the HUD, icons, fonts'],
+    music: ['Music', 'wave', 'The music'],
+    sound: ['Sound', 'wave', 'Sound effects and voices'],
+    other: ['Other', 'file', 'Files whose role no asset page or path says'],
+  };
+  const ROLE_ORDER = Object.keys(ROLE_INFO);
   function loadedSet() {
     const set = new Set();
     try {
@@ -1177,23 +1358,113 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     }
     const all = S.files;
     const loaded = loadedSet();
-    const q = S.query.trim().toLowerCase();
-    const shown = all.filter((f) => (S.filter === 'all' || f.kind === S.filter || (S.filter === 'other' && !['texture', 'audio', 'model'].includes(f.kind))) && (!q || f.path.toLowerCase().includes(q) || (f.source || '').toLowerCase().includes(q)));
-    const count = (k) => all.filter((f) => (k === 'other' ? !['texture', 'audio', 'model'].includes(f.kind) : f.kind === k)).length;
-    // one line of chips: the kinds this build has (All always)
-    const chips = [['all', 'All', all.length, 'Every file'], ['texture', 'Images', count('texture'), 'Textures and images'], ['audio', 'Audio', count('audio'), 'Sounds and music'], ['model', '3D', count('model'), '3D models'], ['other', 'Other', count('other'), 'Fonts, data, video and the rest']].filter(([k, , c]) => k === 'all' || c || S.filter === k);
-    // a long list can be narrowed by name; a short one is read at a glance
-    const find = all.length > 30 || q ? h('input', { class: 'field-input', type: 'search', placeholder: 'Find a file…', value: S.query, 'aria-label': 'Find a file', 'data-fk': 'fsearch', on: { input: (ev) => { S.query = ev.target.value; K.keepFocus(filesPane, renderFiles); } } }) : null;
-    const groups = ['texture', 'audio', 'model', 'font', 'data', 'video', 'other'].map((k) => [k, shown.filter((f) => f.kind === k)]).filter(([, l]) => l.length);
-    const some = all.some((f) => loaded.has(f.path));
+    const words = findWords(S.query);
+    // what each file is in the game (the server's roles): the default, unless no file has a role of its own
+    const roles = all.some((f) => f.role && f.role !== 'other');
+    const byRole = roles && S.groupBy !== 'kind';
+    const keyOf = (f) => (byRole ? f.role || 'other' : f.kind);
+    const chipOf = (f) => (byRole ? keyOf(f) : ['texture', 'audio', 'model'].includes(f.kind) ? f.kind : 'other');
+    // a filter of the other grouping shows everything
+    const filter = S.filter !== 'all' && all.some((f) => chipOf(f) === S.filter) ? S.filter : 'all';
+    const shown = all.filter((f) => (filter === 'all' || chipOf(f) === filter) && (!S.onlyLoaded || loaded.has(f.path)) && (!words.length || findHit(f, words)));
+    const count = (k) => all.filter((f) => chipOf(f) === k).length;
+    const pick = (k) => {
+      S.filter = k;
+      renderFiles();
+    };
+    // one row of chips: what the build holds (All always), the player and the enemies first; a click shows only those
+    const chips = byRole
+      ? [['all', 'All', all.length, 'Every file'], ...ROLE_ORDER.map((k) => [k, ROLE_INFO[k][0], count(k), ROLE_INFO[k][2]])].filter(([k, , c]) => k === 'all' || c)
+      : [['all', 'All', all.length, 'Every file'], ['texture', 'Images', count('texture'), 'Textures and images'], ['audio', 'Audio', count('audio'), 'Sounds and music'], ['model', '3D', count('model'), '3D models'], ['other', 'Other', count('other'), 'Fonts, data, video and the rest']].filter(([k, , c]) => k === 'all' || c);
+    const nLoaded = all.filter((f) => loaded.has(f.path)).length;
+    // a list of more than a few files can be searched: by name, folder, family, where it came from and what it was made
+    // from (the words of its prompt), so "player jump" finds a sprite sheet named torso.png
+    const find = all.length >= FIND_FROM || words.length ? h('input', { class: 'field-input', type: 'search', placeholder: 'Find: name, folder or what it shows', value: S.query, 'aria-label': 'Find a file by its name, its folder or what it was made from', 'data-fk': 'fsearch', on: { input: onFind, compositionend: onFind } }) : null;
+    const group = roles ? h('div', { class: 'seg fgroupby', role: 'group', 'aria-label': 'Group files by' }, [['role', 'What it is', 'Player, enemies, world, music…: what each file is in the game'], ['kind', 'Type', 'Images, audio, 3D…: the kind of file']].map(([k, label, tip]) => h('button', { class: 'seg-btn', type: 'button', title: tip, 'data-group': k, 'aria-pressed': String((k === 'role') === byRole), on: { click: () => { S.groupBy = k; S.filter = 'all'; store.set('pixelriver-play:files-group', k); renderFiles(); } } }, label))) : null;
+    // in a group of What it is: by family (the asset page), files with no family last; otherwise as the build lists them
+    const byFamily = (a, b) => (a.family ? 0 : 1) - (b.family ? 0 : 1) || (a.family && b.family ? a.family.title.localeCompare(b.family.title) : 0);
+    const groups = (byRole ? ROLE_ORDER : ['texture', 'audio', 'model', 'font', 'data', 'video', 'other']).map((k) => [k, shown.filter((f) => keyOf(f) === k)]).filter(([, l]) => l.length);
+    if (byRole) for (const [, l] of groups) l.sort(byFamily);
+    const some = nLoaded > 0;
+    const loadedChip = some || S.onlyLoaded ? h('button', { class: 'chip', type: 'button', title: 'Only the files the game has loaded so far', 'aria-pressed': String(Boolean(S.onlyLoaded)), 'data-fk': 'fonly-loaded', on: { click: () => { S.onlyLoaded = !S.onlyLoaded; renderFiles(); } } }, h('span', { class: 'ldot' }), 'Loaded', h('span', { class: 'n', text: String(nLoaded) })) : null;
+    const narrowed = words.length || S.onlyLoaded || filter !== 'all';
+    // a group's heading: in What it is, a click shows only that group (and a second click all of them)
+    const heading = (k, l) => {
+      const label = `${(byRole ? ROLE_INFO[k] : KIND_INFO[k])[0]} · ${l.length}`;
+      if (!byRole) return h('div', { class: 'fgroup' }, h('span', { class: 'eyebrow', text: label }));
+      const only = filter === k;
+      return h('div', { class: 'fgroup' }, h('button', { class: 'fgroup-btn', type: 'button', 'data-role': k, 'aria-pressed': String(only), title: only ? 'Show every file again' : `Show only ${ROLE_INFO[k][0].toLowerCase()}`, on: { click: () => pick(only ? 'all' : k) } }, ic(ROLE_INFO[k][1], 13), h('span', { class: 'eyebrow', text: label })));
+    };
     K.keepFocus(filesPane, () => fill(filesPane,
-      h('div', { class: 'fbar' }, find,
-        chips.length > 2 ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }, chips.map(([k, label, c, tip]) => h('button', { class: 'chip', type: 'button', title: tip, 'aria-pressed': String(S.filter === k), on: { click: () => { S.filter = k; renderFiles(); } } }, label, h('span', { class: 'n', text: String(c) })))) : null,
-        h('p', { class: 'fnote' }, some ? h('span', { class: 'ldot' }) : null, `${some ? 'The game has loaded these so far' : 'The game has loaded none of these yet'} · build ${S.filesBuild || '?'}${S.filesTruncated ? ' · not every file is listed' : ''}`)),
-      groups.length ? groups.map(([k, l]) => [h('div', { class: 'fgroup' }, h('span', { class: 'eyebrow', text: `${KIND_INFO[k][0]} · ${l.length}` })), h('div', { class: 'flist' }, l.slice(0, 400).map((f) => fileRow(f, loaded.has(f.path)))), l.length > 400 ? h('p', { class: 'sec-hint', style: 'padding:0 14px', text: `${l.length - 400} more: narrow them by name.` }) : null]) : h('div', { class: 'empty' }, all.length ? 'No file matches.' : 'No asset files: everything is code-made.')));
+      h('div', { class: 'fbar' }, find || group ? h('div', { class: 'ftop' }, find, group) : null,
+        chips.length > 2 || loadedChip ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }, chips.length > 2 ? chips.map(([k, label, c, tip]) => h('button', { class: 'chip', type: 'button', title: tip, 'data-chip': k, 'aria-pressed': String(filter === k), on: { click: () => pick(k) } }, label, h('span', { class: 'n', text: String(c) }))) : null, loadedChip) : null,
+        h('p', { class: 'fnote' }, narrowed ? `${shown.length} of ${all.length} ${plural(all.length, 'file')}${words.length ? ' match' : ''}` : [some ? h('span', { class: 'ldot' }) : null, `${some ? 'The game has loaded these so far' : 'The game has loaded none of these yet'}`], ` · build ${S.filesBuild || '?'}${S.filesTruncated ? ' · not every file is listed' : ''}`)),
+      groups.length ? groups.map(([k, l]) => [heading(k, l), h('div', { class: 'flist' }, l.slice(0, 400).map((f) => fileRow(f, loaded.has(f.path), words))), l.length > 400 ? h('p', { class: 'sec-hint', style: 'padding:0 14px', text: `${l.length - 400} more: narrow them by name.` }) : null])
+        : h('div', { class: 'empty' }, all.length ? [h('b', { text: 'No file matches.' }), words.length ? h('p', { text: 'Search looks in file names, folders, families and what each file was made from. Try one word, or fewer.' }) : null] : 'No asset files: everything is code-made.')));
+    // a file shown from elsewhere (an object's asset in Edit mode): its row is marked and in view, ready to open
+    if (S.found) {
+      const row = filesPane.querySelector(`.frow[data-path="${CSS.escape(S.found)}"]`);
+      S.found = null;
+      if (row) {
+        row.classList.add('is-found');
+        row.scrollIntoView({ block: 'nearest' });
+        row.focus({ preventScroll: true });
+      }
+    }
+  }
+  /** A word typed into Find: the list narrows (not while an input method is still composing the word). */
+  function onFind(ev) {
+    if (ev.isComposing) return;
+    S.query = ev.target.value;
+    S.found = null;
+    K.keepFocus(filesPane, renderFiles);
   }
   const baseName = (p) => p.split('/').pop();
-  function fileRow(f, isLoaded) {
+  const folderOf = (p) => p.split('/').slice(0, -1).join('/');
+  /** The Find box shows from this many files on: fewer are read at a glance. */
+  const FIND_FROM = 7;
+  /** A search's words, lower case (every one must be found). */
+  const findWords = (q) => String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  /** What a file can be found by, lower case, made once per file of a build: its path, its source, its maker, its prompt, its family and role. */
+  const findText = new WeakMap();
+  function findFields(f) {
+    let t = findText.get(f);
+    if (!t) {
+      t = { path: f.path.toLowerCase(), source: (f.source || '').toLowerCase(), maker: f.made ? [f.made.provider, f.made.model].filter(Boolean).join(' ').toLowerCase() : '', prompt: f.made && f.made.prompt ? String(f.made.prompt).toLowerCase() : '', family: [f.family ? f.family.title : '', ROLE_INFO[f.role] ? ROLE_INFO[f.role][0] : ''].join(' ').toLowerCase() };
+      findText.set(f, t);
+    }
+    return t;
+  }
+  const findHit = (f, words) => {
+    const t = findFields(f);
+    return words.every((w) => t.path.includes(w) || t.source.includes(w) || t.maker.includes(w) || t.prompt.includes(w) || t.family.includes(w));
+  };
+  /** `text` with every place one of `words` is found wrapped in <mark> (pieces of text and elements: no markup from data). */
+  function marked(text, words) {
+    const s = String(text);
+    if (!words.length) return [s];
+    const low = s.toLowerCase();
+    const hits = new Array(s.length).fill(false);
+    for (const w of words) for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + 1)) hits.fill(true, i, i + w.length);
+    const out = [];
+    for (let i = 0; i < s.length;) {
+      let j = i;
+      while (j < s.length && hits[j] === hits[i]) j += 1;
+      out.push(hits[i] ? h('mark', { text: s.slice(i, j) }) : s.slice(i, j));
+      i = j;
+    }
+    return out;
+  }
+  /** The part of a prompt around the first of `words` it holds (about 90 characters), or null when it holds none. */
+  function promptPart(prompt, words) {
+    const low = prompt.toLowerCase();
+    const at = Math.min(...words.map((w) => low.indexOf(w)).filter((i) => i >= 0));
+    if (!Number.isFinite(at)) return null;
+    const a = Math.max(0, at - 30);
+    const b = Math.min(prompt.length, a + 90);
+    return `${a ? '…' : ''}${prompt.slice(a, b).trim()}${b < prompt.length ? '…' : ''}`;
+  }
+  function fileRow(f, isLoaded, words = []) {
     let thumb;
     if (f.kind === 'texture' && !/\.(ktx2|basis|dds)$/i.test(f.path)) thumb = h('span', { class: 'fthumb pic' }, h('img', { src: fileUrl(f), alt: '', loading: 'lazy', decoding: 'async' }));
     else if (isViewable(f)) {
@@ -1201,9 +1472,34 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       fillThumb(thumb, f.path);
       wantThumb(f);
     } else thumb = h('span', { class: 'fthumb' }, ic(KIND_INFO[f.kind] ? KIND_INFO[f.kind][1] : 'file', 18));
-    return h('button', { class: 'frow', type: 'button', title: f.path, 'data-path': f.path, 'aria-label': `${baseName(f.source || f.path)}${isLoaded ? ' (loaded by the game)' : ''}`, on: { click: () => openViewer(f) } }, thumb,
-      h('span', { class: 'ftext' }, h('span', { class: 'fname', text: baseName(f.source || f.path) }), h('span', { class: 'fsub', text: `${sizeText(f.size)}${f.made ? ' · made with ' + (f.made.provider || 'a service') : f.source ? ' · ' + f.source : ''}` })),
+    const shownPath = f.source || f.path;
+    const folder = folderOf(shownPath);
+    // the words found only in what the file was made from: that part of the prompt, so the row says why it is here
+    const t = findFields(f);
+    const fromPrompt = words.length && t.prompt && words.some((w) => !t.path.includes(w) && !t.source.includes(w) && !t.maker.includes(w) && !t.family.includes(w)) ? promptPart(String(f.made.prompt), words) : null;
+    // its family (the wiki's asset page) leads; its folder shows when it has none, or when a word was found there
+    const family = f.family ? f.family.title : null;
+    const showDir = folder && (!family || words.some((w) => folder.toLowerCase().includes(w)));
+    return h('button', { class: 'frow', type: 'button', title: shownPath, 'data-path': f.path, 'aria-label': `${baseName(shownPath)}${folder ? ` in ${folder}` : ''}${isLoaded ? ' (loaded by the game)' : ''}`, on: { click: () => openViewer(f) } }, thumb,
+      h('span', { class: 'ftext' },
+        h('span', { class: 'fname' }, marked(baseName(shownPath), words)),
+        h('span', { class: 'fsub' }, family ? [h('span', { class: 'ffam' }, marked(family, words)), ' · '] : null, showDir ? [h('span', { class: 'fdir' }, marked(folder + '/', words)), ' · '] : null, `${sizeText(f.size)}${f.made ? ' · made with ' + (f.made.provider || 'a service') : ''}`),
+        fromPrompt ? h('span', { class: 'fwhy', title: f.made.prompt }, h('b', { text: 'Asked for: ' }), marked(fromPrompt, words)) : null),
       isLoaded ? h('span', { class: 'ldot', title: 'Loaded by the game' }) : null);
+  }
+  /**
+   * Show one file of the build in the Files tab (an object's asset in Edit mode): the list narrowed to its path, its row
+   * marked, in view and focused, so Enter opens it. `path` is the file's path in the build, as the game names it.
+   */
+  function showFile(path) {
+    const p = String(path || '').replace(/^\/+/, '');
+    if (!p) return;
+    S.filter = 'all';
+    S.onlyLoaded = false;
+    S.query = p;
+    S.found = p;
+    if (S.tab !== 'files') setTab('files');
+    else loadFiles();
   }
   const fileUrl = (f) => '/' + f.path.split('/').map(encodeURIComponent).join('/');
 
@@ -1470,24 +1766,32 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   }
 
   // ------------------------------------------------------------------------------------------ the panel's tabs
-  // Notes, Tweaks and Files. Tweaks is there only while the game shares something to tune or edit; its own tabs (Tune,
-  // Scene, Live, Panels: editor.tabs()) are a second row under it. S.tab is 'notes', 'files' or the id of one of
-  // those. Arrow keys move along both rows.
+  // Notes, Tweaks and Files. Tweaks is there once a game with the playtest kit has loaded (one that shares nothing to
+  // tune or edit has a single tab under it, a notice that asks the agent for the editor); its own tabs (Tune, Scene,
+  // Live, Panels: editor.tabs()) are a second row under it. S.tab is 'notes', 'files' or the id of one of those. Arrow
+  // keys move along both rows.
   let tabBar, topRow, subRow;
   /** The stage's toolbar (Playback, or the Edit tools while editing; then Play and Edit). */
   let toolbar = null;
   /**
-   * The toolbar never wraps: on a narrow window the Edit tools fold World/Local and Grid, then Step, into Snap's
-   * popover, then the object menu control drops its word "Menu", then its value, then Snap keeps its icon only (each
-   * step measured, so a wide system font, such as a Mac's, folds sooner).
+   * The toolbar never wraps, and its groups never run into each other: on a narrow window Playback drops its keys,
+   * then its words, then the focus pill its words, the pill's room kept whether it shows or not (the tools stay put
+   * as the keys go to the window and back to the game); the Edit tools fold World/Local and Grid, then Step, into
+   * Snap's popover, then the object menu control drops its word "Menu", then its value, then Snap keeps its icon only.
+   * Each step is measured, so a wide system font (a Mac's, Linux's DejaVu Sans) folds sooner.
    */
+  const PLAY_FOLDS = ['ptools-compact', 'ptools-compact2', 'ptools-compact3'];
   const TOOL_FOLDS = ['etools-compact', 'etools-compact2', 'etools-compact3', 'etools-compact4', 'etools-compact5'];
   function fitTools() {
     if (!toolbar) return;
-    toolbar.classList.remove(...TOOL_FOLDS);
-    if (!toolbar.classList.contains('editing')) return;
-    const over = () => toolbar.scrollWidth > toolbar.clientWidth + 1;
-    for (const fold of TOOL_FOLDS) if (over()) toolbar.classList.add(fold);
+    toolbar.classList.remove(...PLAY_FOLDS, ...TOOL_FOLDS);
+    const editing = toolbar.classList.contains('editing');
+    // a group squeezed below its tools spills them over its neighbour, which the row's own width does not show
+    const over = () => [toolbar, ...toolbar.querySelectorAll('.tgroup')].some((g) => g.scrollWidth > g.clientWidth + 1);
+    const pill = !editing && focusPill && focusPill.hidden ? focusPill : null;
+    if (pill) pill.hidden = false;
+    for (const fold of editing ? TOOL_FOLDS : PLAY_FOLDS) if (over()) toolbar.classList.add(fold);
+    if (pill) pill.hidden = true;
   }
   let tabsKey = '';
   const isTweak = (t) => t !== 'notes' && t !== 'files';
@@ -1658,8 +1962,10 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       }
       if (!asking) {
         fill(vbox, eyebrow(), h('h2', { class: 'vb-q', text: cp.question }),
-          h('p', { class: 'vb-sent' }, h('b', { text: said() }), last.words ? [' "', vis(last.words), '"'] : null),
-          last.reply ? h('p', { class: 'vb-reply' }, h('b', { text: 'Your agent: ' }), vis(last.reply)) : null,
+          // the owner's words and the agent's reply keep their line breaks (a paragraph typed with Enter); any other
+          // invisible character still shows as a \u{…} escape
+          h('p', { class: 'vb-sent' }, h('b', { text: said() }), last.words ? [' "', vis(last.words, true), '"'] : null),
+          last.reply ? h('p', { class: 'vb-reply' }, h('b', { text: 'Your agent: ' }), vis(last.reply, true)) : null,
           h('div', { class: 'vb-foot' },
             foldable ? h('button', { class: 'linkbtn', type: 'button', 'data-fk': 'v-hide', on: { click: () => { vstate.open = false; renderVerdict(); } } }, 'Fold') : null,
             h('span', { class: 'grow' }),
@@ -1891,6 +2197,10 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const pauseTool = h('button', { class: 'tbtn tpause', type: 'button', on: { click: () => { setPaused(!S.paused); focusGame(); } } });
     const pauseFs = h('button', { class: 'tbtn', type: 'button', on: { click: () => { setPaused(!S.paused); focusGame(); } } });
     pauseBtns = [pauseTool, pauseFs];
+    // Mute: beside Pause, in the tools row and in full screen's bar
+    const muteTool = h('button', { class: 'tbtn tmute', type: 'button', 'data-fk': 'mute', on: { click: () => setMuted(!S.muted) } });
+    const muteFs = h('button', { class: 'tbtn', type: 'button', 'data-fk': 'mute-fs', on: { click: () => setMuted(!S.muted) } });
+    muteBtns = [muteTool, muteFs];
     // Note: the panel's own button, at its foot (F2 anywhere)
     noteBtn = h('button', { class: 'btn btn-lg btn-primary', type: 'button', 'aria-label': 'Note', title: `Snap the frame and write a note (${KEY_LABEL.snap})`, on: { click: () => startSnap() } }, ic('image', 16), h('span', { class: 'lbl', text: 'Note' }), K.kbd(KEY_LABEL.snap));
     // Play tells its frame so: the game's own tweak menu (F10) stays closed while the window shows its knobs
@@ -1908,6 +2218,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         return body.panels;
       },
       files: buildFileList, fileUrl,
+      // an object's (or a setting's) asset, shown in Files: the file it uses, to open and note
+      showFile,
       onTabs: () => renderTabs(),
       // the game shares something to tune while another tab shows: Tweaks gets a dot, the first time in this browser
       onNew: () => {
@@ -1952,16 +2264,18 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     focusPill = h('button', { class: 'tfocus', type: 'button', hidden: true, 'aria-label': 'Click the game to play', title: 'The keys go to this window now, not to the game', on: { click: focusGame } }, ic('pointer', 13), h('span', { class: 'lbl', text: 'Click the game to play' }));
     // while editing, the Edit tools take Playback's place (nothing of them sits on the game)
     const tools = h('div', { class: 'tools shell-tools' },
-      group('Playback', 'tg-playback', sizeSeg, h('span', { class: 'tsep' }), pauseTool, tbtn('refresh', 'Restart the game', () => restart(), {}, { word: 'Restart' }), tbtn('single', `Full screen (${KEY_LABEL.fs})`, toggleFs, { class: 'tbtn tfs' }, { word: 'Full screen', key: KEY_LABEL.fs })),
+      group('Playback', 'tg-playback', sizeSeg, h('span', { class: 'tsep' }), pauseTool, muteTool, tbtn('refresh', 'Restart the game', () => restart(), {}, { word: 'Restart' }), tbtn('single', `Full screen (${KEY_LABEL.fs})`, toggleFs, { class: 'tbtn tfs' }, { word: 'Full screen', key: KEY_LABEL.fs })),
       group('Edit tools', 'tg-edit', editor.editTools),
       h('span', { class: 'grow' }),
       focusPill,
       group('Editing', 'tg-mode', editor.editBtn));
     toolbar = tools;
-    new ResizeObserver(() => fitTools()).observe(tools);
+    // fitted again when the row's width changes, and when a group's tools change (Pause turns Resume, Play | Edit comes)
+    const refit = new ResizeObserver(() => fitTools());
+    for (const el of [tools, ...tools.querySelectorAll('.tgroup-row')]) refit.observe(el);
     sizeTag = h('div', { class: 'size-tag' });
     stageNote = h('div', { class: 'stage-note' });
-    fsbar = h('div', { class: 'fsbar' }, pauseFs, tbtn('refresh', 'Restart the game', () => restart()), h('span', { class: 'tsep' }), h('button', { class: 'btn btn-primary btn-sm', type: 'button', title: `Snap the frame and write a note (${KEY_LABEL.snap})`, on: { click: () => startSnap() } }, ic('image', 15), 'Note', K.kbd(KEY_LABEL.snap)), h('span', { class: 'tsep' }), tbtn('x', `Leave full screen (Esc or ${KEY_LABEL.fs})`, toggleFs));
+    fsbar = h('div', { class: 'fsbar' }, pauseFs, muteFs, tbtn('refresh', 'Restart the game', () => restart()), h('span', { class: 'tsep' }), h('button', { class: 'btn btn-primary btn-sm', type: 'button', title: `Snap the frame and write a note (${KEY_LABEL.snap})`, on: { click: () => startSnap() } }, ic('image', 15), 'Note', K.kbd(KEY_LABEL.snap)), h('span', { class: 'tsep' }), tbtn('x', `Leave full screen (Esc or ${KEY_LABEL.fs})`, toggleFs));
     stage = h('div', { class: 'stage shell-stage' }, gbox, sizeTag, stageNote, fsbar, toasts);
     // the tools, the bar of a build that failed (across the top of the stage), the stage
     const stageWrap = h('section', { class: 'stage-wrap' }, tools, errbar, stage);
@@ -2017,6 +2331,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     renderTop();
     renderErr();
     renderPause();
+    renderSound();
     renderNotes();
     renderVerdict();
     layoutGame();
@@ -2031,6 +2346,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     // twice a second: the game's own pause, where the keys go, whether a controller is there
     setInterval(() => {
       syncClock(false);
+      syncSound();
       if (document.hidden || S.ended) return;
       renderFocus();
       renderChip();
@@ -2041,7 +2357,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     window.addEventListener('gamepaddisconnected', renderChip);
     document.addEventListener('visibilitychange', () => !document.hidden && syncClock(true));
     // for checks and tests: run either capture without opening the editor
-    window.__pixelriverPlay = Object.freeze({ capture: () => captureGamePage(win(), { maxSide: 2048 }), canvas: () => captureFrame(), kit: () => S.kit, editor: () => editor.state(), tab: () => S.tab });
+    window.__pixelriverPlay = Object.freeze({ capture: () => captureGamePage(win(), { maxSide: 2048 }), canvas: () => captureFrame(), kit: () => S.kit, editor: () => editor.state(), tab: () => S.tab, sound: () => ({ muted: S.muted, linked: S.soundLinked }) });
   }
   K.mount(boot);
 };

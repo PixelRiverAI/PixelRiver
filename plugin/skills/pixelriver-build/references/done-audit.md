@@ -31,7 +31,8 @@ The long runs are yours, on the audited commit, so the auditor's box goes to jud
   what to do (a NOT green or stale hitch report: check 8; a ticked item citing a picture of an older
   build, such as a showcase the owner asked for: check 7, unless the item is marked "(as of <sha>)" as
   history; sounds started only on older builds or by dev
-  runs before the last game change: check 2). Fix each and run it again until it says ready. The
+  runs before the last game change: check 2; a game with the playtest kit that declares nothing to the
+  PixelRiver Editor: check 15). Fix each and run it again until it says ready. The
   workflow's reader runs it too and starts no auditor while one stands (`"despite": "<why>"` in its args
   runs the audit anyway, for a blocker that cannot be fixed here, such as no GPU for the hitch check; the
   auditor gets the list).
@@ -77,8 +78,8 @@ or typed it; else one subagent) and keep doing what does not change the game (re
 lint, the final note). When the box ends, take the results from its notes. Every check it did not
 reach (a "not reached" or "partial" line, or no line at all; under a time budget too) goes to one
 more auditor, for those only, with the same box; its notes file is the first one's name with `-2`
-(`.pixelriver/audit/notes-2.md`). Past the budget only behaviour checks (and 14 while a finding may
-be open) get that auditor: you run the record checks left in their short form
+(`.pixelriver/audit/notes-2.md`). Past the budget only behaviour checks (14 while a finding may
+be open, and 15 while `pixelriver audit ready` listed it) get that auditor: you run the record checks left in their short form
 (references/budget-mode.md, Past the budget). Mechanical ones (`pixelriver wiki lint --finishing`,
 `pixelriver ship-check`, `pixelriver audio levels`) you may run yourself and add their lines to the
 notes. A pass needs every check run, each with its line: while one has none, or a "not reached" or
@@ -273,19 +274,32 @@ scenario first.
     kept or unverified finding with neither is a blocker, never a known gap (the Finishing task
     "Correctness review" and lint's review-open hold done for it). Game files changed since the last
     covered review get a review, or go on the `Known gaps:` line.
+15. **The editor.** A game with the playtest kit is built with the PixelRiver Editor (references/pixelriver-editor.md),
+    so the owner tunes and places things in the play window's Tweaks tab and Play | Edit; a game without the kit
+    ("playtest kit: n/a", such as the Babylon starter) is n/a. `pixelriver editor` prints what the game declares.
+    A game that declares nothing at all (no knobs, entity types, readouts or labelled test actions: the owner's
+    Tweaks tab is empty) fails as a blocker, as a missing mode would: `pixelriver audit ready` lists it before the
+    audit starts (an onboarded game's is a record failure). The rest are partial gaps, record failures fixed before
+    done (lint makes each an error at Finishing): the auditor confirms that every feel row of `design/feel.md`
+    (`## Tuning`) and `design/controls.md` is a knob in `defineKnobs`, read where it is used (`pixelriver wiki lint
+    --finishing` has no `feel-not-knob` finding; a row that says "not a knob: <why>" is answered); each kind of thing
+    the game places (enemies, crates, pickups, platforms) is an entity type with its items (no `editor-no-types` or
+    `editor-items-missing` finding, or `entity types: n/a: <why>` on `tech/verification.md`); the numbers worth
+    watching are readouts and the test actions carry a label (Live buttons); and a committed scenario with `"editor"`
+    steps (a knob set, an entity moved or added, an item run) passes in the scenario gate.
 
 ## What blocks, and when the audit stops
 
 - **Blockers:** a crash, a softlock, a broken mode, a missing asked-for feature, any failed
   behaviour or security check (1-8, a pixel-art scale that is not whole and flagged audio levels
-  among them), or an open finding under check 14: it blocks done, and the done-audit workflow marks
-  it a blocker as it does checks 1-8. Fix each, then re-audit only that fix and the checks it
+  among them), or an open finding under check 14: it blocks done, and the done-audit workflow marks it a blocker as it
+  does checks 1-8. So does a game with the playtest kit that declares nothing to the PixelRiver Editor (check 15). Fix each, then re-audit only that fix and the checks it
   touches, with 1 fresh auditor (`/pixelriver:done-audit` with `{"recheck": "<the fix>",
   "checks": [<numbers>], "round": <k>}`, k the re-audit's number, 1 for the first, and `"game"` as
   above; its notes go to
   `.pixelriver/audit/reaudit-<commit>.md`). A blocker always blocks, however many re-audits ran.
-- **Record failures (9-13, and check 14's unreviewed files):** fix them (re-capture, re-cite, fill
-  the page; most are a lint error away). They never call for another audit. Under a time budget,
+- **Record failures (9-13, check 14's unreviewed files and check 15's partial gaps):** fix them (re-capture,
+  re-cite, fill the page, turn a constant into a knob; most are a lint error away). They never call for another audit. Under a time budget,
   fix one if it is quick; otherwise record it as a known gap: they never block done.
 - **Re-audits:** at most `auditReruns` (`pixelriver budget`: 1 under a budget, else 2), each scoped to a
   fixed blocker. Smaller findings in a re-audit are fixed if quick or become known gaps.
@@ -317,7 +331,7 @@ status) unless it is "Result: pass".
 Then record how the audit ran: `pixelriver critic record --audit --mode workflow --agents <n>` (run the
 workflow result's `recordCommand` as it is), or `--mode subagents|single --agents <n> --fallback
 "<why not a workflow>"`; a re-audit adds `--round <k> --checks <its numbers>`. `pixelriver status` and the
-final report show it. It reads the auditors' notes: a check the audit owes (all 14; a re-audit's
+final report show it. It reads the auditors' notes: a check the audit owes (all 15; a re-audit's
 `--checks`) whose last line is not pass, fail or n/a, or that has no line, records the audit as
 incomplete, and a "Result: pass" with such a check is refused.
 

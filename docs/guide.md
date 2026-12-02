@@ -1,4 +1,4 @@
-# PixelRiver 0.10.1: install, test and first game
+# PixelRiver 0.11.0: install, test and first game
 
 > Copyright (c) 2026 Pixel River Inc. Source-available under the [PixelRiver License](../LICENSE) 1.1.
 >
@@ -180,16 +180,16 @@ one; they can't be listed in Codex's public plugin directory.
 
 | Hook | Why |
 |---|---|
-| SessionStart (startup, resume, clear, fork) | Tells the agent the services the game can use, the time-budget clock and where the build stands |
+| SessionStart (startup, resume, clear, fork) | Tells the agent the services the game can use, the time-budget clock and where the build stands, how many wiki edit requests you sent from Home wait for it (and any you took back just as it picked them up), and any whose saved file no longer reads |
 | SessionStart (compact) | The same after a compaction, first telling the agent to reload the PixelRiver skill and re-read the plan |
 | PreToolUse (shell commands) | Stops a foreground sleep loop, a delete that goes through a link, and a build command from a session the build was moved away from; warns on a commit that skips the playtest gate, a forced stage without your words and a foreground scenario run that outlasts the shell call (details below the table) |
-| PostToolUse (edits and shell commands) | Names the wiki page that owns a file the agent just changed; once a session, points image regions measured by hand with ffmpeg at `pixelriver scene regions`; a helper's own edits (and the files its shell commands write) are recorded in `.pixelriver/tracks/touched.jsonl` for its track's gate |
+| PostToolUse (edits and shell commands) | Names the wiki page that owns a file the agent just changed; once a session, points image regions measured by hand with ffmpeg at `pixelriver scene regions`; a helper's own edits (and the files its shell commands write) are recorded in `.pixelriver/tracks/touched.jsonl` for its track's gate; names the wiki edit requests you sent from Home that wait for the agent, and any you took back just as it picked them up, with the command that hands them over (again only after a new request or answer), and any whose saved file no longer reads (once each time that changes) |
 | PostToolUse (the agent's questions) | Copies your answers to the agent's questions word for word into the game's `pixelriver/sources/brief.md` |
 | PostToolUse (helper launches) | Records the helper the agent launched (its name, track, time box and notes file) in the game's helper ledger, `.pixelriver/agents.jsonl` |
-| UserPromptSubmit | Records a request you make during the build, so it gets a plan task; also your answer to the agent's last question, and another session's message that quotes you (one session passing your decisions on to another), word for word; only the session that drives the build is told to go back to it after a side question, another session is told which one drives it |
+| UserPromptSubmit | Records a request you make during the build, so it gets a plan task; also your answer to the agent's last question, and another session's message that quotes you (one session passing your decisions on to another), word for word; only the session that drives the build is told to go back to it after a side question, another session is told which one drives it; beside a message you type, tells the agent how many wiki edit requests you sent from Home wait for it (and any you took back just as it picked them up) |
 | SubagentStart | Gives each helper agent the game, the wiki's areas, the learnings and its time box, and starts its entry in the helper ledger |
 | SubagentStop | Closes the helper's ledger entry and copies the "Learning:" and "Wiki:" lines it ends with (and its notes file's) into the game's wiki inbox once |
-| Stop | In a hands-off build only, keeps the agent going while plan tasks are open and time is left; a session the build lease leaves out (another session drives the build) may stop |
+| Stop | While your Play window or a Home tab is open and nothing listens for you, holds the end of the turn once until the agent starts `pixelriver turn wait` (never in an unattended, print or SDK run). In a hands-off build only, keeps the agent going while plan tasks are open and time is left; a session the build lease leaves out (another session drives the build) may stop |
 | TaskCompleted | Claude Code only: refuses to tick a host task the plan doesn't show as done |
 | PreToolUse (the agent's questions) | Records that a question card waits for your answer, so the status line and your turn say so; no shell check runs for it |
 | PostToolUse (notebook, web and MCP tools) | Only records that the tool's result came back, so a prompt you approved for it no longer reads as waiting on you |
@@ -274,10 +274,10 @@ Configure Skills.
 ## 3. Install from a release zip (offline)
 
 Use the zip when you have no GitHub access from the machine, or want exactly one release. Download
-`pixelriver-plugin-0.10.1.zip` from the GitHub release at https://github.com/PixelRiverAI/PixelRiver/releases. Then extract it into
+`pixelriver-plugin-0.11.0.zip` from the GitHub release at https://github.com/PixelRiverAI/PixelRiver/releases. Then extract it into
 a folder you keep: the plugin runs from there. The commands below call that folder `<folder>`.
 
-The zip already contains a folder named `pixelriver-plugin-0.10.1`.
+The zip already contains a folder named `pixelriver-plugin-0.11.0`.
 
 The folder holds this README, the LICENSE, `TRADEMARKS.md`, `LICENSE-FAQ.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
 `plugin/` (the plugin itself), and the marketplace files for Claude Code (`.claude-plugin/`), Codex (`.agents/`) and
@@ -286,19 +286,19 @@ Copilot (`.github/plugin/`). The third-party components PixelRiver includes, wit
 
 ### Windows
 
-Extract it into `C:\Tools`, so `<folder>` is `C:\Tools\pixelriver-plugin-0.10.1`:
+Extract it into `C:\Tools`, so `<folder>` is `C:\Tools\pixelriver-plugin-0.11.0`:
 - **Explorer:** right-click the zip, choose **Extract All**, and type `C:\Tools` as the destination.
 - **PowerShell:** go to the folder that holds the zip (for example `cd $HOME\Downloads`), then run
-  `Expand-Archive .\pixelriver-plugin-0.10.1.zip -DestinationPath C:\Tools`. Add `-Force` to replace an earlier copy.
+  `Expand-Archive .\pixelriver-plugin-0.11.0.zip -DestinationPath C:\Tools`. Add `-Force` to replace an earlier copy.
 
-Check that `C:\Tools\pixelriver-plugin-0.10.1\README.md` exists. If you see
-`C:\Tools\pixelriver-plugin-0.10.1\pixelriver-plugin-0.10.1`, delete `C:\Tools\pixelriver-plugin-0.10.1` and extract
+Check that `C:\Tools\pixelriver-plugin-0.11.0\README.md` exists. If you see
+`C:\Tools\pixelriver-plugin-0.11.0\pixelriver-plugin-0.11.0`, delete `C:\Tools\pixelriver-plugin-0.11.0` and extract
 again with `C:\Tools` as the destination.
 
 ### macOS and Linux
 
-Extract it into, for example, `~/Tools`, so `<folder>` is `~/Tools/pixelriver-plugin-0.10.1`. If your unzip tool
-drops file permissions, run `chmod +x ~/Tools/pixelriver-plugin-0.10.1/plugin/bin/pixelriver` once.
+Extract it into, for example, `~/Tools`, so `<folder>` is `~/Tools/pixelriver-plugin-0.11.0`. If your unzip tool
+drops file permissions, run `chmod +x ~/Tools/pixelriver-plugin-0.11.0/plugin/bin/pixelriver` once.
 
 ### Install from the folder
 
@@ -343,7 +343,7 @@ With a zip install, the same checks work before the agent has run anything: use
 `node "<folder>/plugin/cli/pixelriver.mjs"` in place of `node "$HOME/.pixelriver/bin/pixelriver.mjs"`. In Claude Code,
 `claude plugin validate "<folder>/plugin"` checks the plugin's manifest.
 
-- `--version` should print `0.10.1`.
+- `--version` should print `0.11.0`.
 - `capabilities` lists your image options and whether Playwright and Chromium are available.
   - On Windows, if Codex's Windows sandbox isn't turned on, the codex line says so ("found, but Codex's Windows
     sandbox is off").
@@ -378,8 +378,8 @@ With a zip install, the same checks work before the agent has run anything: use
     game's `.mcp.json`, `~/.codex/config.toml`, `~/.copilot/mcp-config.json` (or `$COPILOT_HOME`), `.vscode/mcp.json`, and Cursor's
     `~/.cursor/mcp.json` and `.cursor/mcp.json` (names, commands and URL hosts only; PixelRiver does not support Cursor,
     and reads its files only to list what is set up). It also looks for known apps in their install folders. Then, as far as the host's size limit for hook output allows, it adds a short
-    orientation: where the build stands, the effort it can read, the recorded workflows answer, wiki health, recent
-    learnings and the task list to mirror.
+    orientation: where the build stands, the wiki edit requests you sent from Home that wait, the effort it can read,
+    the recorded workflows answer, wiki health, recent learnings and the task list to mirror.
   - The other events are in the table in step 2b. Each writes `.pixelriver/hooks/heartbeat.json` in the game, so PixelRiver can
     tell whether hooks run.
   - Each run also adds a start line and an end line to `.pixelriver/hooks/runs.jsonl`. A start with no end is a run the
@@ -393,9 +393,13 @@ With a zip install, the same checks work before the agent has run anything: use
   session's `pixelriver` commands run in the newer CLI the launcher points at; its skills load at the next session start
   (`pixelriver status` says so). `PIXELRIVER_NO_HANDOFF=1` keeps a session on the CLI it loaded.
 - **Claude Code plugin parts:** the plugin workflows and agents (`pixelriver:review-lens`, `pixelriver:skeptic`, `pixelriver:critic`,
-  `pixelriver:auditor`, `pixelriver:asset-worker`, …) and an experimental monitor, `pixelriver watch`, which Claude Code starts when a build begins
-  and which prints one line when the time budget crosses a mark, a helper goes silent, a dev server is left running or
-  a helper track is all in while another is still out (commit it on its own now).
+  `pixelriver:auditor`, `pixelriver:asset-worker`, …) and an experimental monitor, `pixelriver watch`, which Claude Code starts with each session
+  and which prints one line when notes you sent in the Play window wait with nothing listening for them, the time
+  budget crosses a mark, a helper goes silent, a dev server is left running or a helper track is all in while another
+  is still out (commit it on its own now).
+- **Your notes are heard.** While the Play window or a Home tab is open, the agent keeps `pixelriver turn wait`
+  running: on every host, the Stop hook holds a turn's end until a wait listens. A note nobody picked up while nothing
+  listens says so over the window's Notes.
 - **Codex:** the plugin also starts the PixelRiver gateway MCP server (`node <plugin>/cli/pixelriver.mjs mcp`) in each session.
   It runs outside the Codex sandbox so keyed provider calls work, and Codex asks for approval before its tools write
   anything.
@@ -442,6 +446,11 @@ With a zip install, the same checks work before the agent has run anything: use
     - the usage readings the status line passes on (`usage.json`);
     - the playtest window's sessions (`play/`: its game builds, your notes with their screenshots, and the agent's
       replies);
+    - your wiki edit requests from Home (`wiki-edits/<n>/`: your words and answers, the picture you marked up as
+      `frame.png` and with your marks as `marked.png`, what your agent was handed, and its replies), and small
+      thumbnails of the wiki's big pictures, made once for Home (`cache/wiki-thumbs/`);
+    - which of your agent's waits listen for you now (`listening/`) and when a Home tab last asked Home anything
+      (`home-tab.json`), which the Stop hook, `pixelriver turn wait`, `pixelriver watch` and the Play window read;
     - the feel contract's measures (`feel/`), real-controller checks from the window's Controller chip (`device/`), and
       perf probes and hitch runs (`perf/`);
     - the files each scenario exercised (`scenarios/runs.json`, written as each scenario finishes, with the functions it
@@ -494,9 +503,9 @@ With a zip install, the same checks work before the agent has run anything: use
   - the agent adds or checks a service card, which fetches that service's public docs pages without a key.
 
   Keys go only to that provider's own API hosts. `services status` and `capabilities` check only local servers on
-  127.0.0.1. Each game's Home page (with its reviews and picks) and the playtest window are served by PixelRiver on 127.0.0.1 only, for the browser that opened
-  their link. The agent also runs `npm install` and downloads Chromium for playtests. If a game's own build fails and
-  it has no local Vite, a playtest fetches Vite with `npx`.
+  127.0.0.1. Each game's Home page (with its reviews, picks and wiki) and the playtest window are served by PixelRiver
+  on 127.0.0.1 only, for the browser that opened their link. The agent also runs `npm install` and downloads Chromium
+  for playtests. If a game's own build fails and it has no local Vite, a playtest fetches Vite with `npx`.
 - **Playtest pages:** in the playtest browser PixelRiver adds small scripts to the game's page before it loads. Most only
   read it (the kit's state, the WebGL calls that reached the canvas and the shaders they built, the sounds started,
   frame times). Some change how the page runs for the test:
@@ -682,9 +691,13 @@ has its reason recorded, or you say so.
 - **Home, one page for the game:** ask your agent for Home (it runs `pixelriver home`). The page shows what waits on
   you, the look you picked beside the newest build with a handle to drag between them, the milestone in work and what
   done means, a button that starts Play, and a dated trail of what happened so far. Its header says what your agent
-  is doing right now. It is a local page on your computer: it shows no key field and approves nothing. Keep its tab
-  open while you make the game; it stops by itself after 8 hours with no tab and no PixelRiver command, and a new
-  link from your agent brings it back.
+  is doing right now, and its Wiki link opens the game's wiki: every page with its pictures, sprites, sounds, music,
+  3D models and videos, and a way to ask your agent to change any page, section, line or picture. Each request shows
+  what your agent does about it, live; you can answer its questions there, or take a request back before your agent
+  picks it up. A page over 4 MB is listed with its size but not shown: it names its file, to open in your editor. It
+  is a local page on your computer: it shows no key field and approves nothing. Keep its tab open while you make the
+  game; it stops by itself after 8 hours with no tab and no PixelRiver command, and a new link from your agent brings
+  it back.
 - **Anytime:** ask "where are we?", or run `pixelriver status` in the game folder. Its first lines say where the game
   stands, what is next and, when something waits on you, "owner's turn"; the diagnostics follow a blank line. It keeps
   three lanes apart: Works (scenarios and the feel contract), Looks (the critics) and Owner (your verdicts), so
@@ -717,14 +730,14 @@ Run these inside a game folder. In your own terminal, type them in the long form
 
 | Command | What it does |
 |---|---|
-| `pixelriver turn` / `turn wait` | What waits on you in this game, one row each (a round to mark, a pick, the Play window's question, a key or approval page, a look that stopped getting closer), with how long ago it was asked; `turn wait` is what your agent runs to hear your answer, whichever it is |
+| `pixelriver turn` / `turn wait` | What waits on you in this game, one row each (a round to mark, a pick, the Play window's question, a key or approval page, a look that stopped getting closer), with how long ago it was asked, and how many of your wiki edit requests wait (and any you took back just as your agent picked them up, or whose saved file no longer reads); `turn wait` is what your agent runs to hear your answer, whichever it is |
 | `pixelriver home` (`--no-browser`, `--new-link`) / `home stop` | Open this game's Home page in your browser and print its link: what waits on you, the game now (the look you picked beside the newest capture, the milestone in work, a button that starts Play) and what happened so far. While its tab is open the link is the plain address `http://127.0.0.1:<port>/`; `--new-link` starts a new one and older tabs say so; `home stop` stops it |
 | `pixelriver status` (`--line`, `--tasklist --json`, `--json`) | Where the game stands: stage, plan, current milestone, time budget, wiki health and the last critic round (more below the table) |
 | `pixelriver lease` (`take`, `release`) | Which session drives the build; `take` moves it to the session you are talking to |
 | `pixelriver budget` | Minutes used and left, and the phase the build is in |
 | `pixelriver capabilities --host` | The host line from step 4 |
 | `pixelriver host setup --ultracode` | Shows what it would write for a hands-off showcase build; `--yes` writes it |
-| `pixelriver milestone close M<n> --playable "…"` | Closes a milestone once its tasks are done, a playtest is newer than the code and, when the game has target images, its Game Targets are written and the milestone's targets scored (a time-budget build only needs the list), and the asset pipeline (bake-offs, generated models) has started; a 3D (WebGL) game also needs a green `pixelriver perf hitch` |
+| `pixelriver milestone close M<n> --playable "…"` | Closes a milestone once its tasks are done, a playtest is newer than the code and, when the game has target images, its Game Targets are written and the milestone's targets scored (a time-budget build only needs the list), and the asset pipeline (bake-offs, generated models) has started; a 3D (WebGL) game also needs a green `pixelriver perf hitch`; a game with the playtest kit closes M1 only once it declares something to the PixelRiver Editor (knobs, entity types, readouts or labelled test actions) |
 | `pixelriver agent start <name>…` / `agent done <name>…` / `agent done --track <t>` | Records background helpers (on Claude Code the hooks record them by themselves), their track, notes file and time box |
 | `pixelriver playtest .` | Builds, plays headless and saves screenshots plus a report; on a machine with a GPU one more session runs there at the same time and is compared with them (its frame is saved as `gpu-shot-1.png` in the run folder) |
 | `pixelriver scenario run --quick --commit -m "…"` | The quick gate between milestone closes: sizes the change against HEAD, runs the scenarios it can reach plus the smoke set, and commits only when they pass (more below the table) |
@@ -753,6 +766,7 @@ Run these inside a game folder. In your own terminal, type them in the long form
 | `pixelriver wiki append <page> --section "<heading>" --text "…"` | Adds text under a section of a wiki page (making the section when it is missing; `--replace` puts it in place of the section's own text, a placeholder such as "Not grown yet") and keeps the page's line endings, so edits on Windows pages never miss or mix line endings |
 | `pixelriver play` | Opens the playtest window (or ask your agent "let me playtest"): you play the game, windowed or full screen (F4), and press F2 to snap the screen, mark it up, name the note and add points (more below the table) |
 | `pixelriver play --checkpoint core-loop` | The playtest window opens on a fight or loop the agent wants you to judge, with a card at the top of Notes (Fun / Partly / Not yet, and your words); the Controller chip in the top bar shows what the browser sees of your controller and runs a 20-second button check |
+| `pixelriver editor` / `editor knobs <file>` | What your game lets you tune and place in the playtest window's Tweaks tab (its knobs, the kinds of things on the stage and their menus, readouts, buttons) and what it still lacks; `editor knobs` turns a file of plain tuning values into live knobs you change while you play (a dry run first, `--write` applies it) |
 | `pixelriver wiki verdict "…" --on <area> --verdict <accepted, rejected or mixed>` | Records your verdict on an area word for word; two rejections of one area make the agent rethink it instead of tuning it |
 | `pixelriver feel init --preset <genre>` / `feel check` | Writes the feel contract (the core loop as numbers) / checks it against what the scenarios measured |
 | `pixelriver gates` | What bulk art waits for: your core-loop verdict, and an accepted representative model for 3D families |
@@ -766,6 +780,8 @@ Run these inside a game folder. In your own terminal, type them in the long form
 | `pixelriver feedback export` | Writes a bundle of how the session went (requests, verdicts, gate runs, spend) for you to read and share if you want; it sends nothing |
 | `pixelriver wiki lint` / `wiki gate` | Checks the game wiki, including pages that disagree with the code; `gate` shows only the process rules |
 | `pixelriver wiki request "…" --task "…"` | Plans a request you made during the build |
+| `pixelriver wiki edits` / `wiki edits wait` / `wiki edits reply <n> --status …` | Your edit requests from the wiki in Home: the list with each one's status; what your agent runs to hear them alone (`pixelriver turn wait` hands them over with the rest); its answer, which you see on the page |
+| `pixelriver wiki open [<page>]` (`--no-browser`) | Opens a wiki page in Home in your browser, starting Home when no tab of it is open, and prints its link (your agent ends a message with it to show you a page); while a Home tab is open it only prints the address, and `--no-browser` only prints the link |
 | `pixelriver wiki decision "…" --why "…"` / `wiki unfiled` | Files a decision with your words (once: the same words again are refused, `--update` rewrites the page); your decisions and bake-off picks the wiki does not hold yet, each with the command that files it |
 | `pixelriver bakeoff drop <aspect> --why "…"` | Closes a bake-off that was given up without a pick |
 | `pixelriver bakeoff closeups <aspect>` (`--rejudge`) | For 3D models: renders each candidate in the game's look at the size it is seen, beside the target's crop, and puts that first in what the judge sees (a review of a 3D bake-off makes them itself); `--rejudge` judges again with them; a tie that survives gets you one page with every candidate side by side and the judge's one-line recommendation |
@@ -864,7 +880,11 @@ Run these inside a game folder. In your own terminal, type them in the long form
   - `pixelriver wave` alone shows the open wave against its 20-30 minute aim.
 - `pixelriver play`:
   - The agent gets each note at once, answers in the window, and you press "Reload with fixes" for its changes.
-  - A Files tab shows the game's textures, sounds and 3D models (with a 3D viewer), each with a note button.
+  - A Files tab shows the game's textures, sounds and 3D models (with a 3D viewer), each with a note button. Its Find box
+    matches a file's name, folders and what it was made from ("player jump"); Loaded keeps what the game has fetched;
+    and in Edit mode, an object whose file the game declares has "Show in Files" on its card.
+  - Mute in the tools row silences the game in the window only (never your computer's volume) and stays muted across
+    reloads; a game that declares its own mute to the playtest kit follows it both ways (the starters do).
   - The PixelRiver Editor (its tabs in the side panel, and Edit mode, F8) is a live editor for whatever the game declares
     with the playtest kit: knobs to tune while you play, things to select and move with Move, Rotate and Scale gizmos (Q
     W E R T as in Unreal and Maya, grid and snapping), readouts, buttons and panels, with pins and hiding in the side
@@ -941,7 +961,7 @@ Run these inside a game folder. In your own terminal, type them in the long form
 6. **Codex images.** If PixelRiver made images through Codex, delete `~/.codex/generated_images` if you don't
    need them.
 7. **The plugin folder.** A zip install: finally, delete the folder you extracted
-   (`C:\Tools\pixelriver-plugin-0.10.1` or `~/Tools/pixelriver-plugin-0.10.1`). An install from GitHub has no
+   (`C:\Tools\pixelriver-plugin-0.11.0` or `~/Tools/pixelriver-plugin-0.11.0`). An install from GitHub has no
    folder of yours to delete.
 
 Questions and bug reports: open an issue at https://github.com/PixelRiverAI/PixelRiver/issues. The repository takes issues, not pull

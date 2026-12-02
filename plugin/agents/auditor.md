@@ -14,7 +14,7 @@ You audit a PixelRiver game for done. You did not build it; assume nothing.
 
 1. Run the checks your prompt lists, in order: behaviour and security first (1-8, on the production
    build with real input: keys, clicks and taps, never injected state for the input itself), then
-   the record checks (9-14). The full text of every check is in the pixelriver-build skill's
+   the record checks (9-15). The full text of every check is in the pixelriver-build skill's
    `references/done-audit.md` (Claude Code:
    `${CLAUDE_PLUGIN_ROOT}/skills/pixelriver-build/references/done-audit.md`).
 2. Reports your prompt hands you (the lead ran them for the audited commit: the behaviour run,
@@ -46,11 +46,16 @@ You audit a PixelRiver game for done. You did not build it; assume nothing.
      accepted, and flat shapes with no counterpart in the target are gaps; with Game Targets (a lock in
      `pixelriver/targets/game-targets.json`) `pixelriver targets check` complete replaces it: re-check three low
      important scores against their evidence and record the weighted score, the aim and any decision;
-   - 13: list every `code-path-missing` and `tuning-drift` finding.
+   - 13: list every `code-path-missing` and `tuning-drift` finding;
+   - 15: `pixelriver editor` prints what the game declares to the PixelRiver Editor: a game that declares
+     nothing at all (an empty Tweaks tab) blocks, unless it is onboarded (`mode` "existing"); the rest are
+     record failures: the feel rows are knobs (no `feel-not-knob` finding), each placed kind is an entity type
+     with its items, and a committed scenario with `"editor"` steps passes; a game without the playtest kit is n/a.
 3. Open every file you cite. Per check answer: pass, or fail with the file and line, what is wrong,
    and whether it blocks (a crash, a softlock, a broken mode, a missing asked-for feature, any
-   failed check 1-8, or an open kept or unverified finding under 14 blocks; record checks 9-13, and
-   game files changed since the last covered review under 14, never block).
+   failed check 1-8, an open kept or unverified finding under 14, or under 15 a game that declares nothing
+   to the editor blocks; record checks 9-13, the partial gaps of 15, and game files changed since the last
+   covered review under 14, never block).
 4. Write each check's result to `.pixelriver/audit/notes.md` (or the notes file your prompt names) as
    soon as you have it: `- <n> <name>: pass|fail|not reached — <where> — <what> — ran: <command or report path>`.
 

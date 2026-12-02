@@ -252,7 +252,7 @@ const segOf = (e: { seg?: unknown }) => (isInt(e.seg) ? e.seg : 0);
 
 /**
  * The set-up state a stored scenario's play starts from, read from its scenario file (`file`, project-relative): a
- * top-level or step `inject` ("inject <name>"), or a `stage` step ("stage"). Null for a run that plays from the game's
+ * top-level or step `inject` ("inject <name>"), a `stage` step ("stage") or an `editor` step ("editor"). Null for a run that plays from the game's
  * own start, or when the file cannot be read.
  */
 export function setupOf(root: string, log: { file?: unknown }): string | null {
@@ -266,12 +266,13 @@ export function setupOf(root: string, log: { file?: unknown }): string | null {
     const s = step as Record<string, unknown>;
     if (typeof s.inject === 'string' && s.inject) return `inject ${s.inject}`;
     if (Object.hasOwn(s, 'stage')) return 'stage';
+    if (Object.hasOwn(s, 'editor')) return 'editor';
   }
   return null;
 }
 
 /**
- * Where a stored run's setups ended (`setups`, the kit driver's event log: `[{ seg, frame }]`, one per inject or stage),
+ * Where a stored run's setups ended (`setups`, the kit driver's event log: `[{ seg, frame }]`, one per inject, stage or editor step),
  * or null for a log stored before PixelRiver recorded them.
  */
 export function setupsOf(run: { setups?: unknown }): Array<{ seg: number; frame: number }> | null {

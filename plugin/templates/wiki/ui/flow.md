@@ -17,7 +17,7 @@ Part of [{{title}}](/game.md). Look and type come from [Art direction](/art/dire
 |---|---|---|---|
 | Boot / title | TODO(pixelriver): logo or title treatment, start prompt, ambient motion | launch | TODO(pixelriver) |
 | Main menu | TODO(pixelriver): items (Play, Settings, Credits…) or "merged into title" | TODO(pixelriver) | TODO(pixelriver) |
-| Settings | TODO(pixelriver): volume (master/music/SFX), mute, controls help, accessibility toggles | TODO(pixelriver) | TODO(pixelriver) |
+| Settings | TODO(pixelriver): volume (master/music/SFX), mute, controls help, accessibility toggles (the starter's own screen, stored by its save.ts; a kit-drawn menu of `ship: true` knobs only when the game chooses one: pixelriver-build references/pixelriver-editor.md §9) | TODO(pixelriver) | TODO(pixelriver) |
 | HUD (gameplay) | TODO(pixelriver): every readout and where it sits (see HUD below) | TODO(pixelriver) | TODO(pixelriver) |
 | Pause | TODO(pixelriver): resume, restart, settings, quit to title | TODO(pixelriver) | TODO(pixelriver) |
 | Game over | TODO(pixelriver): cause, stats of the run, retry and title options | TODO(pixelriver) | TODO(pixelriver) |

@@ -104,7 +104,7 @@ export class HitchRing {
 }
 
 const STEP_EPSILON_MS = 1e-6;
-const DEF_KEYS = ['actions', 'objectives', 'scenarios', 'events', 'bots', 'state', 'entities', 'snapshot', 'restore', 'reset', 'stage'];
+const DEF_KEYS = ['actions', 'objectives', 'scenarios', 'events', 'bots', 'state', 'entities', 'snapshot', 'restore', 'reset', 'sound', 'stage'];
 const HOOKS = ['state', 'entities', 'snapshot', 'restore', 'reset'];
 /** Optional hooks a module may supply once, not listed in discover().hooks: `stage(spec)` places a framing's cast. */
 const EXTRA_HOOKS = ['stage'];
@@ -724,6 +724,10 @@ export class PlaytestCore {
       if (typeof def[hook] !== 'function') throw new TypeError(`definePlaytest({ ${hook} }) must be a function`);
       if (this.def[hook]) throw new Error(`definePlaytest(): the ${hook} hook is already defined; only one module may supply it`);
     }
+    if (def.sound !== undefined) {
+      if (!isPlainObject(def.sound) || typeof def.sound.muted !== 'function' || typeof def.sound.mute !== 'function') throw new TypeError('definePlaytest({ sound }) must be { muted(): boolean, mute(on: boolean) }: the mute the game has, read and set');
+      if (this.def.sound) throw new Error('definePlaytest(): the sound hook is already defined; only one module may supply it');
+    }
     // All checks passed: merge.
     Object.assign(this.def.actions, actions);
     for (const o of objectives) {
@@ -734,6 +738,7 @@ export class PlaytestCore {
     for (const e of events) if (!this.def.events.includes(e)) this.def.events.push(e);
     for (const [id, b] of Object.entries(bots)) this.def.bots[id] = { ...b, describe: String(b.describe ?? ''), privileges: cloneJson(b.privileges) };
     for (const hook of [...HOOKS, ...EXTRA_HOOKS]) if (def[hook]) this.def[hook] = def[hook];
+    if (def.sound) this.def.sound = { muted: def.sound.muted, mute: def.sound.mute };
   }
 
   // --- introspection ---------------------------------------------------------------------------
@@ -972,6 +977,31 @@ export class PlaytestCore {
     return { ok: true, clock: this.clockState(), ...(isPlainObject(r) && r.ok !== false ? { staged: cloneJson(r) } : {}) };
   }
 
+  /**
+   * The game's own mute (its sound hook): `sound()` reads it, `sound({ muted })` sets it as the game's own mute control
+   * does (its settings, its save, its HUD) and reads it back. The Play window keeps its Mute and the game's in step
+   * with it; a game without the hook is muted by the window alone.
+   */
+  sound(set) {
+    if (!this.def.sound) return refuse('This game registers no sound hook: definePlaytest({ sound: { muted: () => …, mute: (on) => … } }) lets the Play window\'s Mute and the game\'s own mute follow each other.');
+    if (set !== undefined) {
+      if (!isPlainObject(set) || typeof set.muted !== 'boolean') return refuse('sound(set) takes { muted: true } or { muted: false }');
+      try {
+        this.def.sound.mute(set.muted);
+      } catch (err) {
+        return refuse(`the game's sound hook threw: ${errorMessage(err)}`);
+      }
+    }
+    let muted;
+    try {
+      muted = this.def.sound.muted();
+    } catch (err) {
+      return refuse(`the game's sound hook threw: ${errorMessage(err)}`);
+    }
+    if (typeof muted !== 'boolean') return refuse('the game\'s sound hook gave no boolean: muted() must say true or false');
+    return { ok: true, muted };
+  }
+
   /** The game's blob (its snapshot hook) plus the kit's clock, counters, errors, events and RNG cursors (humanizers too). */
   snapshot(name) {
     if (typeof name !== 'string' || !name) return refuse('snapshot(name) needs a non-empty name');
@@ -1068,6 +1098,11 @@ export class PlaytestCore {
       act: changes((id, params) => this.act(id, params ?? {})),
       inject: changes((name) => this.inject(name)),
       stage: changes((spec) => this.stage(spec)),
+      // a read is cheap (the window polls it); a change may redraw the game's HUD, so it marks the frame for a paint
+      sound: timed((set) => {
+        if (set !== undefined) this.dirty = true;
+        return this.sound(set);
+      }),
       snapshot: timed((name) => this.snapshot(name)),
       restore: changes((name) => this.restore(name)),
       definePlaytest: changes((def) => this.define(def)),

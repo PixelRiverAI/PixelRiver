@@ -16,6 +16,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { isoDateTime } from './dates.mts';
 import { field } from './guards.mts';
+import { TAB_SEEN_MS } from './listening.mts';
 import { getVersion } from './paths.mts';
 import { projectPageName } from './play.mts';
 import { pixelriverHome } from './services/home.mts';
@@ -29,7 +30,7 @@ export const HOME_IDLE_MS = 8 * 60 * 60 * 1000;
 /** And this long after it started, in any case. */
 export const HOME_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 /** A tab counts as open when it asked its server anything this recently (a hidden tab asks once a minute). */
-export const TAB_SEEN_SEC = 150;
+export const TAB_SEEN_SEC = TAB_SEEN_MS / 1000;
 /** How long the question "does it run" waits for an answer. */
 const ALIVE_TIMEOUT_MS = 1500;
 /** A command touches the ticket at most this often. */
@@ -121,10 +122,17 @@ export function touchHome(root: string, { home, env = process.env, now = new Dat
   }
 }
 
-/** A place in Home as the fragment of an address: `/review/target-images` gives `#/review/target-images`. */
+/**
+ * A place in Home as the fragment of an address: `/review/target-images` gives `#/review/target-images`. A heading of a
+ * wiki page follows the place's first `#` and keeps it as written, each part encoded on its own:
+ * `/wiki/design/core-loop#first-30-seconds` gives `#/wiki/design/core-loop#first-30-seconds`, so a `#` inside a part
+ * (`%23`) never reads as the heading's (the Home page splits the address at its first `#` before decoding).
+ */
 const fragment = (to: unknown) => {
   const place = typeof to === 'string' && to.startsWith('/') ? to : '/';
-  return `#${place.split('/').map(encodeURIComponent).join('/')}`;
+  const hash = place.indexOf('#');
+  const where = hash < 0 ? place : place.slice(0, hash);
+  return `#${where.split('/').map(encodeURIComponent).join('/')}${hash < 0 ? '' : `#${encodeURIComponent(place.slice(hash + 1))}`}`;
 };
 
 /**

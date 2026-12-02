@@ -5,9 +5,10 @@
 // Settings, Game over and Victory are DOM overlays driven by core/flow.ts. For card or menu-heavy
 // games, render pieces as DOM elements over the stage instead and keep the same flow.
 // definePlaytest() below is the dev-only test surface (window.__playtest): game state, actions,
-// objectives and setup scenarios for the scenario runner and playtest scripts.
+// objectives and setup scenarios for the scenario runner and playtest scripts. editorOn() declares the board to the
+// PixelRiver Editor while a run is on; TUNING (core/constants.ts) is its knob set.
 
-import { GAME } from './core/constants';
+import { ALLOW_MUTE, GAME, PALETTE } from './core/constants';
 import { initAudio, musicState, play as playSound, sfxPlayed, SOUNDS } from './core/audio';
 import { input } from './core/input';
 import { initView, onViewChange } from './core/scale';
@@ -18,7 +19,7 @@ import { devScreenParam } from './core/testhook';
 import { createUI } from './ui/ui';
 import { Stage } from './game/stage';
 import { Board } from './game/board';
-import { definePlaytest, startLoop } from './playtest/index.js';
+import { defineEditor, definePlaytest, EDITOR_BUILD, removeEditor, startLoop } from './playtest/index.js';
 
 const parent = document.getElementById('game') as HTMLElement;
 input.init(parent);
@@ -41,16 +42,79 @@ const ui = createUI({
 let mode: 'title' | 'play' = 'title';
 let paused = false;
 
+// The PixelRiver Editor, dev builds only (EDITOR_BUILD is false in production, so the declaration leaves the bundle).
+// While a run is on, the playtest window's Scene tab and Play | Edit show the board's pickups: pick one, move it a
+// whole cell at a time, add or delete one, or open its menu and Collect it; Live shows the readouts and the labelled
+// test actions below. Make it the game's: every kind of thing placed on the board an entity type, declared with the
+// verbs the owner would use on one (items) in the edit that adds it; the numbers worth watching readouts.
+let editing = false;
+/** Frames per second for the fps readout: frames counted over half-second windows of wall time. */
+const fps = { value: 0, frames: 0, since: 0 };
+
+function countFrame(): void {
+  const t = performance.now();
+  fps.frames += 1;
+  if (!fps.since) fps.since = t;
+  else if (t - fps.since >= 500) {
+    fps.value = Math.round((fps.frames * 1000) / (t - fps.since));
+    fps.frames = 0;
+    fps.since = t;
+  }
+}
+
+/** Declare the board to the editor for this run (again on every run start: the board's size may have changed). */
+function editorOn(): void {
+  editing = true;
+  if (EDITOR_BUILD) {
+    defineEditor({
+      name: 'play',
+      // board units: x a column, y a row, a cell's centre on a whole number
+      view: { kind: 'custom', toScreen: (w) => board.toPage(w.x, w.y), toWorld: (s) => board.fromPage(s.x, s.y), canvas: stage.canvas },
+      types: {
+        pickup: {
+          label: 'Pickup',
+          hint: 'Collected when the player steps onto it, or waits on it',
+          color: PALETTE.pickupLight,
+          icon: '◆',
+          transform: { move: true, snap: 1, bounds: board.cellBounds() },
+          items: [
+            { id: 'collect', label: 'Collect', hint: 'The player gets it now, as a step onto it: points, sound and a new pickup.', legal: () => board.collectLegal(), apply: (id) => board.collectPickup(Number(id)) },
+          ],
+          create: (at) => board.addPickup(at.x, at.y),
+        },
+      },
+      entities: {
+        list: () => board.pickupBoxes(),
+        set: (id, patch) => board.movePickup(Number(id), patch),
+        remove: (id) => board.removePickup(Number(id)),
+      },
+      readouts: {
+        fps: { get: () => fps.value, label: 'FPS', unit: 'fps', graph: true, min: 0 },
+        pickups: { get: () => board.collected, label: 'Pickups', hint: 'Collected this run' },
+      },
+    });
+  }
+}
+
+/** The run ended (or went back to the title): its pickups leave the editor with it. */
+function editorOff(): void {
+  if (!editing) return;
+  editing = false;
+  if (EDITOR_BUILD) removeEditor('play');
+}
+
 flow.init(
   {
     title: () => {
       mode = 'title';
       board.reset(true);
+      editorOff();
     },
     start: () => {
       mode = 'play';
       paused = false;
       board.reset(false);
+      editorOn();
     },
     setPaused: (p) => {
       paused = p;
@@ -79,9 +143,11 @@ startLoop({
     const dt = dtMs / 1000;
     time += dt;
     board.update(dt);
+    if (editing && board.over) editorOff();
     shake.update(dt);
   },
   render: () => {
+    if (EDITOR_BUILD) countFrame();
     const ctx = stage.begin(shake.offset, time);
     board.draw(ctx);
     stage.end();
@@ -103,8 +169,25 @@ definePlaytest({
     sfxPlayed: { ...sfxPlayed },
     music: musicState(),
   }),
+  // the game's own mute (the M key, the Settings switch, the save): the playtest window's Mute and this one follow each
+  // other; a kit copy older than the sound hook refuses the key (pixelriver kit add refreshes it)
+  ...(ALLOW_MUTE ? { sound: { muted: () => store.data.settings.muted, mute: (on: boolean) => flow.setMuted(on) } } : {}),
+  // label, group and hint make an action a button in the playtest window's Live tab: give the test actions you write
+  // for scenarios one each (legal() greys a button out where it makes no sense)
   actions: {
-    start: { legal: () => flow.screen === 'title', apply: () => flow.start() },
+    start: { label: 'Start', group: 'Test', hint: 'Start a run from the title screen', legal: () => flow.screen === 'title', apply: () => flow.start() },
+    win: { label: 'Win', group: 'Test', hint: 'End the run as a win now: the victory card follows', legal: () => flow.screen === 'play' && !board.over, apply: () => board.finish(true) },
+    lose: { label: 'Lose', group: 'Test', hint: 'End the run as a loss now: the game over card follows', legal: () => flow.screen === 'play' && !board.over, apply: () => board.finish(false) },
+    restart: {
+      label: 'Restart',
+      group: 'Test',
+      hint: 'A new run, as Pause then Restart: the board size, lives and chasers read from Tuning again',
+      legal: () => ['play', 'pause', 'gameover', 'victory'].includes(flow.screen),
+      apply: () => {
+        if (flow.screen === 'play') flow.pause();
+        flow.restart();
+      },
+    },
     move: { params: { dir: 'left | right | up | down | wait' }, legal: () => flow.screen === 'play', apply: (p) => board.command(String(p.dir)) },
     // Keyboard focus to the page, off every button (as after a click on the game): keys steps then reach the page.
     focusBody: { apply: () => ui.focusBody() },

@@ -75,6 +75,7 @@ import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:
 import type { AddressInfo, Socket } from 'node:net';
 import path from 'node:path';
 import { isoDateTime } from '../dates.mts';
+import { SOUND_GATE_SCRIPT } from '../game-sound.mts';
 import { errorCode, errorMessage, isRecord } from '../guards.mts';
 import { detectHostCard } from '../host.mts';
 import { CliError } from '../output.mts';
@@ -497,11 +498,13 @@ const GAME_FILE_HEADERS = Object.freeze({
 /** The largest game HTML file that gets `GAME_EARLY_SCRIPT`; a larger one is sent as it is. */
 const MAX_GAME_HTML_BYTES = 8 * 1024 * 1024;
 /**
- * The first script of a served game page: it keeps what goes wrong before the frame's load event (console errors and
- * warnings, uncaught errors, unhandled rejections, and what `GAME_CSP` blocked) in `window.__pixelriverEarly`, at
- * most 50 lines, until the Play window takes them and sets `off` on that list.
+ * The first scripts of a served game page. The first keeps what goes wrong before the frame's load event (console
+ * errors and warnings, uncaught errors, unhandled rejections, and what `GAME_CSP` blocked) in
+ * `window.__pixelriverEarly`, at most 50 lines, until the Play window takes them and sets `off` on that list. The
+ * second is the window's sound switch (../game-sound.mts): every sound of the page goes through it, so the window's
+ * Mute silences the game before its first sound.
  */
-export const GAME_EARLY_SCRIPT = `<script data-pixelriver-early>(function(){var b=window.__pixelriverEarly=[];function p(l,t){if(!b.off&&b.length<50)b.push({level:l,text:String(t).slice(0,400)})}function s(a){try{return a&&a.message?(a.name||'Error')+': '+a.message:String(a)}catch(e){return'?'}}['error','warn'].forEach(function(l){var o=console[l];console[l]=function(){if(!b.off)p(l,[].map.call(arguments,s).join(' '));return o.apply(this,arguments)}});addEventListener('error',function(e){p('error',e.message||'uncaught error')});addEventListener('unhandledrejection',function(e){p('error','unhandled rejection: '+s(e.reason))});document.addEventListener('securitypolicyviolation',function(e){p('error','The Play window blocked '+(e.blockedURI||e.violatedDirective)+': a game here loads and reaches only its own files')})})()</script>`;
+export const GAME_EARLY_SCRIPT = `<script data-pixelriver-early>(function(){var b=window.__pixelriverEarly=[];function p(l,t){if(!b.off&&b.length<50)b.push({level:l,text:String(t).slice(0,400)})}function s(a){try{return a&&a.message?(a.name||'Error')+': '+a.message:String(a)}catch(e){return'?'}}['error','warn'].forEach(function(l){var o=console[l];console[l]=function(){if(!b.off)p(l,[].map.call(arguments,s).join(' '));return o.apply(this,arguments)}});addEventListener('error',function(e){p('error',e.message||'uncaught error')});addEventListener('unhandledrejection',function(e){p('error','unhandled rejection: '+s(e.reason))});document.addEventListener('securitypolicyviolation',function(e){p('error','The Play window blocked '+(e.blockedURI||e.violatedDirective)+': a game here loads and reaches only its own files')})})()</script>${SOUND_GATE_SCRIPT}`;
 /** What may stand before a page's first tag: white space, HTML comments and the doctype. */
 const HTML_LEAD_RE = /^(?:\s+|<!--[\s\S]*?-->|<!doctype[^>]*>)*/i;
 /**
@@ -978,7 +981,8 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
 
   /** `GET /s/<path id>/f/<n>`: entry `n` of `files(ctx)`, typed by its extension only. */
   async function serveFile(req: IncomingMessage, res: ServerResponse, index: string) {
-    if (!/^\d{1,4}$/.test(index)) return message(res, 404, 'Not found', 'There is no file here.');
+    // at most five digits: Home's wiki media sit at 10000 and up (wiki-view.mts WIKI_FILES_FROM)
+    if (!/^\d{1,5}$/.test(index)) return message(res, 404, 'Not found', 'There is no file here.');
     if (settled) return closed(res);
     if (req.method !== 'GET' && req.method !== 'HEAD') return message(res, 405, 'Not allowed', 'Files can only be read.', { Allow: 'GET, HEAD' });
     let list = null;

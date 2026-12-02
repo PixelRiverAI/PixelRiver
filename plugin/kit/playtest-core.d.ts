@@ -147,6 +147,17 @@ export interface PlaytestDefinition {
    * enemies: [{ id, x, y, facing }], only: true, camera: { x, y, view } }); return { ok: false, error } to refuse.
    */
   stage?: (spec: Record<string, unknown>) => void | { ok?: boolean; error?: string; [key: string]: unknown };
+  /**
+   * The game's own mute, so the Play window's Mute and the game's (its M key, its Settings switch) follow each other:
+   * `muted()` reads it, `mute(on)` sets it as the game's own control does (settings, save, HUD).
+   */
+  sound?: SoundHook;
+}
+
+/** The game's own mute (definePlaytest({ sound })). */
+export interface SoundHook {
+  muted: () => boolean;
+  mute: (on: boolean) => void;
 }
 
 export interface PlaytestEvent {
@@ -212,6 +223,8 @@ export interface PlaytestApi {
   inject(name: string): { ok: true; clock: Clock; error?: undefined } | Refusal;
   /** Run the game's stage hook on a plain-JSON spec (refused when the game registers none). */
   stage(spec: Record<string, unknown>): { ok: true; clock: Clock; staged?: unknown; error?: undefined } | Refusal;
+  /** The game's own mute through its sound hook: read it, or set it with { muted } (refused when the game registers none). */
+  sound(set?: { muted: boolean }): { ok: true; muted: boolean; error?: undefined } | Refusal;
   snapshot(name: string): { ok: true; clock: Clock; error?: undefined } | Refusal;
   restore(name: string): { ok: true; clock: Clock; error?: undefined } | Refusal;
   definePlaytest(def: PlaytestDefinition): void;
@@ -294,6 +307,8 @@ export declare class PlaytestCore {
   restore(name: string): ReturnType<PlaytestApi['restore']>;
   /** Run the game's stage hook on a plain-JSON spec (refused when the game registers none). */
   stage(spec: Record<string, unknown>): ReturnType<PlaytestApi['stage']>;
+  /** The game's own mute through its sound hook. */
+  sound(set?: { muted: boolean }): ReturnType<PlaytestApi['sound']>;
   bots(): BotInfo[];
   bot(id: string | null, params?: Record<string, unknown>): ReturnType<PlaytestApi['bot']>;
   humanize<F extends (...args: any[]) => void>(fn: F, opts?: HumanizeOptions): ((...args: Parameters<F>) => boolean) & { stats: { calls: number; dropped: number; delivered: number } };

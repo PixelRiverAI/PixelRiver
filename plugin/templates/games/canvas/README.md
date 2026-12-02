@@ -42,8 +42,8 @@ never downgrade TypeScript.
       background; the greys #161616, #1a1a1a, #1e1e1e, #262626, #2a2a2a, #2c2c2c, #3a3a3a, #6a6a6a, #8a8a8a,
       #9b9b9b, #b0b0b0, #bdbdbd, #c8c8c8, #d4d4d4, #e0e0e0, #ececec, #f2f2f2, #ffffff (`PALETTE` and the `:root`
       fallbacks in `src/ui/ui.css`); the `system-ui` font stacks (`FONTS`); the "restyle me" `GAME.tagline`; and
-      this README's own template text (the intro, `## Make it this game's`, `## Where the game goes`): rewrite
-      it for the game.
+      this README's own template text (the intro, `## Make it this game's`, `## Where the game goes` and The
+      editor surface below): rewrite it for the game.
 - [ ] Title treatment: `GAME.title`, `GAME.tagline` (temporary by default), and the attract demo
       behind the title.
 - [ ] `CREDITS` in `src/core/constants.ts`: the Credits screen (Title, then Credits) lists the people who made the
@@ -66,8 +66,10 @@ never downgrade TypeScript.
 - [ ] Mute: a brief that bans muting sets `ALLOW_MUTE = false` in `src/core/constants.ts` (the Settings switch,
       the M key and its hint, the pad Select button and the saved flag all go); then drop the `muted` taps from
       `pixelriver/audit/behaviour.json`.
+      The same mute is the game's `sound` hook in `definePlaytest` (`src/main.ts`): the playtest window's Mute button and
+      the game's own mute follow each other. Keep it if you replace the mute.
 - [ ] Replace the example core loop **entirely** (`src/game/board.ts`): rules, pieces, names,
-      tuning.
+      tuning, and its editor surface with it (below).
 
 ## Where the game goes
 
@@ -75,11 +77,36 @@ never downgrade TypeScript.
 |---|---|
 | `src/game/board.ts` | **The example core loop: a turn-based grid (step, collect pickups, chasers follow with telegraphed moves). Replace it.** Keep `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `snapshot()`, the `frozen()` hit-stop check and `input.endFrame()` at the end of `update()`. Reusable patterns: queued input during animations, hold-to-repeat, click/tap on cells, hover highlight, a layout that reserves room for the HUD and the touch controls (`touchInsets()`, kept behind pause, so the board never jumps), a self-playing attract demo. |
 | `src/game/stage.ts` | The canvas: logical units, high-DPI (device pixel ratio up to 2), letterboxed past `VIEW.maxAspect`, backdrop, screenshake, `roundRect()`, `withAlpha()`. |
-| `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `AUDIO`, `TUNING`: every look, sound and tuning value. |
+| `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `AUDIO`, `TUNING`: every look, sound and tuning value (`TUNING` is the editor's knob set; `src/core/tuning.json` holds the kept changes). |
 | `src/main.ts` | The frame loop, canvas pointer events, the flow adapter (title/start/pause/snapshot), title-screen control hints (keys, pad and touch for every row), the touch layout (`dpad`, `stick`, or `direct` for a game played by touching it: drag and drop, cards, a board) and its 1-3 action buttons. |
 
 Card or menu-heavy games: render pieces as DOM elements (absolutely positioned over `#game`, CSS
 transitions for juice) instead of the canvas and keep the same flow, HUD and settings.
+
+## The editor surface
+
+The game is built with the PixelRiver Editor from its first playable commit: what it declares is what the owner gets in
+the playtest window (`pixelriver play`: the Tweaks tab with Tune, Scene, Live and Panels, and Play | Edit). The
+example's surface is the minimum; replace it with the game's as the loop is replaced:
+
+- **Knobs.** `TUNING` (`src/core/constants.ts`) is `defineKnobs()`: each value tuned by feel with its limits, step and
+  unit, in labelled groups. Read it where it is used (`TUNING.pickups.points`; an alias of a group is fine), never copied
+  into a const at startup. Keep changes in the window writes `src/core/tuning.json`, which `saved` lays over the
+  defaults in every build. Every feel row of `design/feel.md` and `design/controls.md` is a knob here.
+- **Entity types.** `editorOn()` in `src/main.ts` declares the board while a run is on
+  (`defineEditor({ name: 'play', view, types, entities, readouts })`; `editorOff()` removes it when the run ends): a
+  pickup can be picked, moved a cell at a time, added, deleted and, from its menu, collected. The hooks are in
+  `src/game/board.ts` (`pickupBoxes()`, `movePickup()`, `toPage()`). Each kind of thing the game places (enemies,
+  crates, pickups, platforms) gets a type, its `items` (the verbs the owner would use on one) declared in the edit that
+  adds it.
+- **Readouts** (fps with a graph, pickups collected) and **Live buttons**: the `definePlaytest` actions with a `label`
+  and `group` (Start, Win, Lose, Restart). Give every test action you write for a scenario one.
+- It is all development-only (`if (EDITOR_BUILD)`; in production `defineKnobs()` returns the plain values), so `dist/`
+  holds none of it. A Settings menu or a level builder the kit draws for players is a per-game choice (`ship: true`:
+  `pixelriver guide pixelriver-editor`, §9); the starter's own Settings screen stays as it is.
+- `pixelriver/scenarios/editor-surface.json` drives the surface with `"editor"` steps (a knob, a moved pickup, the
+  Collect item): point it at the game's own knobs, types and items and keep it passing. `pixelriver editor` prints what
+  the game declares.
 
 ## Modules (keep)
 

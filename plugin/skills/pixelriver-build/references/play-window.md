@@ -24,7 +24,8 @@ run, a puzzle set). The window opens the game there, and a card at the top of it
 What's missing?": the owner writes a few words and presses Fun, Partly or Not yet (or Not now). It never covers the
 game. Any area works the same way later (`--checkpoint music`, `controls`, `art`).
 
-- Tell the owner in a line: play it for a few minutes, then answer at the top of the window's Notes. Keep coding while they play; only
+- Tell the owner in a line: play it for a few minutes, then answer at the top of the window's Notes. In the next line,
+  what Tweaks holds (below). Keep coding while they play; only
   bulk art waits for a core-loop verdict (the art trial, its bake-offs and representatives, goes ahead) (`pixelriver gates` shows it; `/pixelriver:asset-fanout` obeys it).
 - `pixelriver play wait` returns the answer first (`kind: verdict`, with area, verdict and words) and records it in
   `verdicts.md` and brief.md (as `pixelriver wiki verdict` does). Say in one line what you heard and what you will do,
@@ -88,7 +89,9 @@ game's Home page runs, the window's top bar has a Home link to it.
    close the window): stop waiting. Notes that arrive with `window: closed` are the last ones: the player sees no reply
    there, so send none, tell the user in chat what changed, and do not wait on that session again. `pixelriver play`
    names an earlier session whose notes never reached you: `pixelriver play wait --session <id>` prints them and marks
-   them read. Exit 1 means `--timeout` passed with nothing new: run it again.
+   them read. Exit 1 means `--timeout` passed with nothing new: run it again. Keep one running whenever the window or
+   a Home tab is open (`pixelriver turn wait` covers both): the window tells the player when a note was not picked up,
+   and the Stop hook holds the end of your turn until a wait listens.
 2. Answer at once: `pixelriver play reply <n> --status working --say "<what you will do>"`. Every reply stays in the note's
    thread in the window; `--item <k>` answers one of its numbered points.
 3. Per note: open `frame.png` and `marked.png` (marks numbered as the points). The frame is the game view as the player
@@ -110,20 +113,26 @@ game's Home page runs, the window's top bar has a Home link to it.
    keeps is checked and committed.
    A `question` puts an answer field under the note: the player's answer comes through `wait` (step 1) and the note
    reads "sent" again until you have it. `fixed` lights the window's "Reload with fixes": the player presses it when
-   they want your changes (a new build). When the notes stop for a while or the window closes and something is owed
+   they want your changes (a new build; one that comes out the same as the build they play keeps its number and the
+   window says nothing changed, so a `fixed` that changed no shipped file brings nothing). When the notes stop for a while or the window closes and something is owed
    (`pixelriver status`), start `pixelriver scenario run --changed` in the background.
 
 Never reload, rebuild or close the window for the player. `pixelriver play stop` only when the user asks.
 
 ## Tweaks (the PixelRiver Editor: side panel, Edit mode, in-game menus)
 
-The Tweaks tab (there only while the game declares something) and Edit mode (F8) show what the game declares with
-`defineKnobs` and `defineEditor`: knobs, entities to move, rotate and resize, readouts, actions, panels; the game's own
+The Tweaks tab and Edit mode (F8) show what the game declares with `defineKnobs` and `defineEditor`: knobs, entities to move, rotate and resize, readouts, actions, panels; the game's own
 in-game menus still show over it, but its tweak menu (F10) stays closed while the Play window frames the game: the same
 knobs are in Tweaks. "Keep changes" writes the changes to the game's files and tells you in one step: it arrives in
 `wait` as a note named "Live edits: …" that lists each change and the files the window wrote. How to declare them,
 where they show, what ships, where changes land, and what to do with such a note:
-[pixelriver-editor.md](pixelriver-editor.md). Tell the user about Tweaks when the game declares something.
+[pixelriver-editor.md](pixelriver-editor.md). A game that declares nothing gets a notice in Tweaks instead of its tabs
+(what Tune, Play | Edit and Live would give, and a button that sends you a note asking for them), and no Play | Edit:
+the floor of pixelriver-editor.md §1 is missing (`pixelriver editor` says what is declared). Add it; never leave it
+for the owner. **At M1 close, and when the surface grows, tell the owner in one line what
+Tweaks holds**, from `pixelriver editor`: what they can tune live in Tune ("the hop height and sink time"), what they
+can place and edit with Play | Edit ("pads and mailboxes, each with its own menu"), the Live buttons, and that Keep
+changes writes it into the game.
 
 A click on a thing in Edit mode opens its menu (the items you declared for its type). A "ran" line in a Live edits
 note is an item the owner pressed; what it changed follows as changed, added and deleted lines, and a "ran" line with
@@ -146,12 +155,32 @@ Targets: references/game-targets.md.
 ## Notes on a file (Files tab)
 
 The Files tab lists the build's textures, audio, models and other files, each with its source file and, when PixelRiver made
-it, its provenance (provider, model, prompt). Models get a rendered preview and a 3D viewer (turn, zoom, pan,
+it, its provenance (provider, model, prompt). It groups them by what each is in the game (Player, Enemies, Bosses,
+World, Effects, UI, Music, Sound), from the asset pages: a file belongs to the page whose `## Files` section names it
+(its path, its name, its folder, or a glob), and the page's aspect, title, tags or description say its role. Keep each
+asset page's Files section listing its shipped paths, so the owner finds the player and the enemies at a click. Models get a rendered preview and a 3D viewer (turn, zoom, pan,
 animations; .glb and .gltf, Meshopt-compressed included, Draco not). A note sent from it names the file (`About the
 file:` with its source and how it was made). A texture note's frame is the texture itself; a model note's frame is the
 view the player turned to, with the camera position and target and the model's triangles, meshes, materials, textures,
 size and animations. Fix it in code, or remake the asset the way it was made (its service and prompt) and keep its
 provenance. Parts a game builds in code (procedural legs, particles) are not files: the player may ask about them.
+
+Its Find box (from seven files on) matches every word typed against a file's name, folders, source, maker and prompt,
+so "player jump" finds a sheet named `torso.png` whose prompt says so; Loaded keeps the files the game has fetched. An
+object whose type declares its file as an `asset` prop (`props: { sprite: { value: 'sprites/hero.png', type: 'asset',
+kind: 'texture' } }`) shows that file in Files from its card in Edit mode ("Show in Files"): declare the sprite, model
+or sound an editor type draws with, and the owner can go from what they see to its file. A game that declares no asset
+prop has no link from an object to its file (the window cannot tell which sheet a canvas sprite came from).
+
+## Mute
+
+The tools row (and full screen's bar) has Mute: it silences the game in this window only (never the computer or the
+browser), from the game page's first script, so a sound the game starts later is silent too, and it is kept in this
+browser across reloads, restarts and new sessions. A game that declares its own mute to the kit, `definePlaytest({
+sound: { muted: () => <its muted flag>, mute: (on) => <what its M key or Settings switch does> } })` (the starters
+do, behind `ALLOW_MUTE`), shares one mute with the window: Mute sets the game's own, and the game's M key or Settings
+switch moves the window's. Without the hook the window still silences the game. A kit copy older than the hook refuses
+the key: `pixelriver kit add` refreshes it.
 
 ## Requests and records
 

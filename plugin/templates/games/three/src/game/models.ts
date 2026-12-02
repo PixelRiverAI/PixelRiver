@@ -2,11 +2,15 @@
 // Code-made 3D art: meshes and materials built from PALETTE (no asset files). TEMPLATE
 // PLACEHOLDERS (grey greybox shapes): rebuild them to the game's art direction. Geometries and
 // materials are shared, so spawning many pickups or hazards is cheap. Replace with the game's look.
+// The ball, pickups and mines are built at unit size and scaled from their TUNING radius (sizePlayer, sizePickup,
+// sizeHazard: call them every frame and in the editor's refresh), so a radius changed live in the playtest window's Tune
+// tab shows at once, paused too: a size knob never needs the geometry rebuilt.
 
 import * as THREE from 'three';
 import { PALETTE, TUNING } from '../core/constants';
 
-const P = TUNING.player;
+/** A pickup's floor glow, in pickup radii (sizePickup scales makeGlow's unit disc by it). */
+const GLOW_RADII = 2.45;
 
 let pickupGeo: THREE.BufferGeometry | null = null;
 let pickupMat: THREE.Material | null = null;
@@ -48,34 +52,44 @@ export interface PlayerModel {
   ring: THREE.Mesh;
 }
 
-/** Glowing orb with an eye that faces local +x and a halo ring (its light is a pool light: world.ts lights). */
+/**
+ * Glowing orb with an eye that faces local +x and a halo ring (its light is a pool light: world.ts lights). Built with
+ * radius 1 and sized by sizePlayer.
+ */
 export function makePlayer(): PlayerModel {
   const group = new THREE.Group();
   const body = new THREE.Mesh(
-    new THREE.SphereGeometry(P.radius, 32, 20),
+    new THREE.SphereGeometry(1, 32, 20),
     new THREE.MeshStandardMaterial({ color: PALETTE.player, emissive: PALETTE.player, emissiveIntensity: 0.22, roughness: 0.35, metalness: 0.1 }),
   );
   body.castShadow = true;
-  body.position.y = P.radius;
-  const eye = new THREE.Mesh(new THREE.SphereGeometry(P.radius * 0.32, 16, 12), new THREE.MeshBasicMaterial({ color: PALETTE.playerCore }));
-  eye.position.set(P.radius * 0.72, P.radius * 0.25, 0);
-  const pupil = new THREE.Mesh(new THREE.SphereGeometry(P.radius * 0.15, 12, 8), new THREE.MeshBasicMaterial({ color: PALETTE.bg }));
-  pupil.position.set(P.radius * 0.24, 0, 0);
+  body.position.y = 1;
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), new THREE.MeshBasicMaterial({ color: PALETTE.playerCore }));
+  eye.position.set(0.72, 0.25, 0);
+  const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 8), new THREE.MeshBasicMaterial({ color: PALETTE.bg }));
+  pupil.position.set(0.24, 0, 0);
   eye.add(pupil);
   body.add(eye);
   const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(P.radius * 1.55, 0.05, 8, 48),
+    new THREE.TorusGeometry(1.55, 0.09, 8, 48),
     new THREE.MeshBasicMaterial({ color: PALETTE.player, transparent: true, opacity: 0.7, toneMapped: false }),
   );
   ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.06;
+  ring.position.y = 0.11;
   group.add(body, ring);
-  return { group, body, ring };
+  const model = { group, body, ring };
+  sizePlayer(model);
+  return model;
 }
 
-/** Faceted pickup; bob and spin it in the game loop. */
+/** The ball at TUNING.player.radius (the body's own scale stays free for squash and stretch). */
+export function sizePlayer(model: PlayerModel): void {
+  model.group.scale.setScalar(TUNING.player.radius);
+}
+
+/** Faceted pickup, sized by sizePickup; bob and spin it in the game loop. */
 export function makePickup(): THREE.Mesh {
-  pickupGeo ??= new THREE.OctahedronGeometry(TUNING.pickups.radius * 1.2, 0);
+  pickupGeo ??= new THREE.OctahedronGeometry(1.2, 0);
   pickupMat ??= new THREE.MeshStandardMaterial({
     color: PALETTE.pickup,
     emissive: PALETTE.pickup,
@@ -85,9 +99,19 @@ export function makePickup(): THREE.Mesh {
     flatShading: true,
   });
   const pickup = new THREE.Mesh(pickupGeo, pickupMat);
-  pickup.scale.y = 1.4;
+  sizePickup(pickup);
   pickup.castShadow = true;
   return pickup;
+}
+
+/**
+ * A pickup at TUNING.pickups.radius, stretched 1.4 tall; `grow` (0 to 1) is its spawn pop, and `glow` its floor glow
+ * (makeGlow(color, 1)), sized with it.
+ */
+export function sizePickup(mesh: THREE.Object3D, grow = 1, glow?: THREE.Object3D): void {
+  const r = TUNING.pickups.radius * grow;
+  mesh.scale.set(r, r * 1.4, r);
+  glow?.scale.setScalar(Math.max(0.001, r * GLOW_RADII));
 }
 
 let glowTex: THREE.CanvasTexture | null = null;
@@ -114,11 +138,10 @@ export function makeGlow(color: string, radius = 1.1): THREE.Mesh {
   return mesh;
 }
 
-/** Spiky mine: an icosahedron core with six cones. */
+/** Spiky mine: an icosahedron core with six cones, built with radius 1 and sized by sizeHazard. */
 export function makeHazard(): THREE.Group {
-  const r = TUNING.hazards.radius;
-  hazardCore ??= new THREE.IcosahedronGeometry(r * 0.8, 0);
-  spikeGeo ??= new THREE.ConeGeometry(r * 0.28, r * 0.75, 6);
+  hazardCore ??= new THREE.IcosahedronGeometry(0.8, 0);
+  spikeGeo ??= new THREE.ConeGeometry(0.28, 0.75, 6);
   hazardMat ??= new THREE.MeshStandardMaterial({
     color: PALETTE.hazard,
     emissive: PALETTE.hazardDark,
@@ -140,12 +163,18 @@ export function makeHazard(): THREE.Group {
   ];
   for (const d of dirs) {
     const spike = new THREE.Mesh(spikeGeo, hazardMat);
-    spike.position.copy(d).multiplyScalar(r * 0.85);
+    spike.position.copy(d).multiplyScalar(0.85);
     spike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
     spike.castShadow = true;
     group.add(spike);
   }
+  sizeHazard(group);
   return group;
+}
+
+/** A mine at TUNING.hazards.radius. */
+export function sizeHazard(mine: THREE.Object3D): void {
+  mine.scale.setScalar(TUNING.hazards.radius);
 }
 
 /** Flat ring on the floor (pickup bursts, edge warnings). */

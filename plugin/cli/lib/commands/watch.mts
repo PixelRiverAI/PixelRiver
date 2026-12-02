@@ -1,6 +1,8 @@
 // `pixelriver watch [--once] [--interval <seconds>]`: the optional, experimental PixelRiver monitor. Claude Code starts it
-// from plugin/monitors/monitors.json the first time the pixelriver-build skill runs (plugin monitors never start under -p),
-// and each line it prints reaches the agent as a notification. One line, once, when:
+// from plugin/monitors/monitors.json with each session (plugin monitors never start under -p; outside a PixelRiver
+// project it ends at once), and each line it prints reaches the agent as a notification. One line, once, when:
+//   - the owner sent notes in the Play window and nothing listens for them (no `pixelriver play wait` or `turn wait`
+//     runs: listening.mts) for two checks in a row;
 //   - the budget clock crosses the quality floor, Finishing time (87.5%) or the end of the budget;
 //   - a helper in the agent ledger (.pixelriver/agents.jsonl) has written nothing to its notes file for agentMinutes or more;
 //   - a critic's scores file (.pixelriver/critic/r<n>/scores.md or scores-<k>.md) is complete, or is partial and has not
@@ -15,7 +17,7 @@
 // on Windows hosts is unverified.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { usage } from '../output.mts';
+import { count, usage } from '../output.mts';
 import { PROJECT_FILE, findProjectRoot, readProject } from '../project.mts';
 import { budgetOf, budgetReport, deriveCaps } from '../budget.mts';
 import { CRITIC_DIMENSIONS, budgetFactsAt, criticLog, readWikiPage, wikiRootFor } from '../wiki.mts';
@@ -26,16 +28,21 @@ import { agentStates } from '../agent-ledger.mts';
 import { readinessEvents, trackReadiness } from '../tracks.mts';
 import { devServerRecords, isSameProcess } from '../serve.mts';
 import { portOpen } from '../wiki-records.mts';
+import { listensFor } from '../listening.mts';
+import { pixelriverHome } from '../services/home.mts';
+import { openPlayWindow } from '../turns.mts';
 import type { CommandContext } from './index.mts';
 
 /** Seconds between checks by default: an event reaches the agent within about a minute. */
 export const WATCH_INTERVAL_S = 30;
 /** Checks in a row a port must stay held before it is reported. */
 const HELD_CHECKS = 2;
+/** Checks in a row notes must wait with nothing listening before they are reported (a wait that just handed some over is restarted by then). */
+const UNHEARD_CHECKS = 2;
 
 /** A fresh watch state: what was already reported (or already true at the first check). */
-export function watchState(): { primed: boolean; crossed: Set<string>; silent: Set<string>; scored: Set<string>; held: Map<number, number>; reported: Set<string>; errors: Set<string>; failed: string[] } {
-  return { primed: false, crossed: new Set(), silent: new Set(), scored: new Set(), held: new Map(), reported: new Set(), errors: new Set(), failed: [] };
+export function watchState(): { primed: boolean; crossed: Set<string>; silent: Set<string>; scored: Set<string>; held: Map<number, number>; unheard: Map<string, number>; reported: Set<string>; errors: Set<string>; failed: string[] } {
+  return { primed: false, crossed: new Set(), silent: new Set(), scored: new Set(), held: new Map(), unheard: new Map(), reported: new Set(), errors: new Set(), failed: [] };
 }
 
 /**
@@ -131,7 +138,7 @@ function loggedRounds(root: string, project: ReturnType<typeof readProject> | nu
  * state only records what is already true, unless `report` (the --once view: everything true now).
  * @param root project root
  */
-export async function watchStep(root: string, state: ReturnType<typeof watchState>, { now = new Date(), report = false, probe = portOpen, alive = isSameProcess }: { now?: Date; report?: boolean; probe?: (port: number) => Promise<boolean>; alive?: (pid: number, startedAt: number) => boolean } = {}): Promise<string[]> {
+export async function watchStep(root: string, state: ReturnType<typeof watchState>, { now = new Date(), report = false, probe = portOpen, alive = isSameProcess, home }: { now?: Date; report?: boolean; probe?: (port: number) => Promise<boolean>; alive?: (pid: number, startedAt: number) => boolean; home?: string } = {}): Promise<string[]> {
   // the first check of a run only notes what is already true
   const quiet = !report && !state.primed;
   const out: string[] = [];
@@ -209,6 +216,19 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
   await check('tracks', () => {
     for (const e of readinessEvents(trackReadiness(root, { now }))) once(state.reported, `track:${e.key}`, e.line);
   });
+  // notes the owner sent in the Play window that nothing listens for: said once per window and count, after
+  // UNHEARD_CHECKS checks in a row (--once: now)
+  await check('notes', async () => {
+    const play = await openPlayWindow(root, { ...(home ? { home } : {}), now });
+    const key = play?.waiting && !listensFor(root, 'play', now) ? `notes:${play.session}:${play.stamp}` : null;
+    for (const k of [...state.unheard.keys()]) if (k !== key) state.unheard.delete(k);
+    if (!play || !key) return;
+    const n = (state.unheard.get(key) ?? 0) + 1;
+    state.unheard.set(key, n);
+    if (n < UNHEARD_CHECKS && !report) return;
+    const them = play.waiting === 1 ? 'it' : 'them';
+    once(state.reported, key, `PixelRiver Play: the owner sent ${count(play.waiting, 'thing')} in the Play window and nothing listens for ${them}: run pixelriver turn wait in the background now (it hands ${them} over at once), and again after each answer`);
+  });
   // a dev server whose PixelRiver run ended still holds its port
   await check('ports', async () => {
     for (const rec of devServerRecords(root)) {
@@ -237,7 +257,7 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** @param ctx */
-export async function run(ctx: CommandContext & { deps?: { now?: () => Date; probe?: (port: number) => Promise<boolean>; alive?: (pid: number, startedAt: number) => boolean; sleep?: (ms: number) => Promise<void>; maxSteps?: number } }) {
+export async function run(ctx: CommandContext & { env?: Record<string, string | undefined>; deps?: { now?: () => Date; probe?: (port: number) => Promise<boolean>; alive?: (pid: number, startedAt: number) => boolean; sleep?: (ms: number) => Promise<void>; maxSteps?: number } }) {
   const { flags, argv } = ctx;
   if (argv.length) usage(`pixelriver watch takes no arguments (got "${String(argv[0]).slice(0, 40)}")`);
   const interval = flags.interval === undefined ? WATCH_INTERVAL_S : Number(flags.interval);
@@ -250,7 +270,8 @@ export async function run(ctx: CommandContext & { deps?: { now?: () => Date; pro
   }
   const deps = ctx.deps ?? {};
   const now = () => (deps.now ? deps.now() : new Date());
-  const step = (state: ReturnType<typeof watchState>, report: boolean) => watchStep(root, state, { now: now(), report, ...(deps.probe ? { probe: deps.probe } : {}), ...(deps.alive ? { alive: deps.alive } : {}) })
+  const home = pixelriverHome(ctx.env ?? process.env);
+  const step = (state: ReturnType<typeof watchState>, report: boolean) => watchStep(root, state, { now: now(), report, home, ...(deps.probe ? { probe: deps.probe } : {}), ...(deps.alive ? { alive: deps.alive } : {}) })
     .catch((err) => [checkFailed(state, 'watch', err)].filter(Boolean));
   if (flags.once === true) {
     const state = watchState();

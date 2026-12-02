@@ -12,9 +12,10 @@ declare global {
     /**
      * The playtest window's hooks for checks and tests, set when the window's app boots (playApp): either capture
      * without opening the editor, the game's playtest kit (true when it answered, false when the game has none, null
-     * while it is asked or still starting), the editor's state and the open tab. Absent until then.
+     * while it is asked or still starting), the editor's state, the open tab and Mute (whether the game is muted, and
+     * whether the game's own mute is linked through the kit's sound hook). Absent until then.
      */
-    __pixelriverPlay?: Readonly<{ capture: () => ReturnType<CaptureGamePage>; canvas: () => Promise<unknown>; kit: () => boolean | null; editor: () => ReturnType<EditorApi['state']>; tab: () => string }>;
+    __pixelriverPlay?: Readonly<{ capture: () => ReturnType<CaptureGamePage>; canvas: () => Promise<unknown>; kit: () => boolean | null; editor: () => ReturnType<EditorApi['state']>; tab: () => string; sound: () => { muted: boolean; linked: boolean } }>;
   }
 }
 

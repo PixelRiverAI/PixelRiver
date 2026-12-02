@@ -21,7 +21,7 @@ import { pngSize } from './review-kit.mts';
 import { registerReviewKind } from './review-page.mts';
 import { PICK_CSS, pickView } from './review-pick-view.mts';
 import { PACKET_REL_RE, clean, inside } from './services/bakeoff-judges.mts';
-import { MAX_REASON, critMean, currentBakeoff, ownDir, packetDir, pickInHome, shown10, splitPair } from './services/bakeoff.mts';
+import { MAX_PICK_NOTE, MAX_PICK_NOTES, MAX_REASON, critMean, currentBakeoff, ownDir, packetDir, pickInHome, shown10, splitPair } from './services/bakeoff.mts';
 import { loadCards } from './services/cards.mts';
 import { pixelriverHome } from './services/home.mts';
 import type { Candidate, Decision, Live, ReviewRecord } from './services/bakeoff.mts';
@@ -67,7 +67,7 @@ const words = (aspect: unknown) => String(aspect).replace(/-/g, ' ');
 const capital = (text: unknown) => `${String(text).charAt(0).toUpperCase()}${String(text).slice(1)}`;
 const ordinal = (n: number) => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
 const num01 = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
-/** What the shell's note editor reads from every review's data (a pick takes no notes). */
+/** What the shell's note editor reads from every review's data (a pick takes none of its notes: its notes on pictures are its own). */
 const SHELL = Object.freeze({ tags: REVIEW_TAGS, ink: MARK_INK, grounds: SAMPLE_GROUNDS, base: { note: 0, item: 0 }, images: [], notes: [], locked: null, limits: { text: MAX_NOTE_TEXT, name: MAX_NOTE_NAME, items: MAX_NOTE_ITEMS, penPoints: MAX_PEN_POINTS, reason: MAX_REASON } });
 
 /**
@@ -239,6 +239,8 @@ function pickData(v: Extract<PickView, { state: 'pick' }>) {
     review: review.id,
     files: `${review.id}.${v.base}`,
     key: `pixelriver-pick:${aspect}:${review.id}`,
+    // the notes on pictures a send may carry (pickInHome checks them again)
+    limits: { ...SHELL.limits, notes: MAX_PICK_NOTES, noteText: MAX_PICK_NOTE },
     brief: String(d.brief ?? ''),
     criteria,
     mode: (AUDIO_KINDS as readonly unknown[]).includes(d.kind) || target?.type?.media === 'audio' || (!looks && sounds) ? 'audio' : 'visual',
@@ -361,7 +363,7 @@ function data(root: string, id: unknown, ctx: { env?: Record<string, string | un
 /** The picks' files by index (see `entriesOf`): a sparse list from PICK_FILE_BASE. */
 const files = (root: string) => pickIndex(root).list;
 
-/** A send of the page for a pick: the choice (a blind letter, or the tie handed back) with the owner's reason. */
+/** A send of the page for a pick: the choice (a blind letter, or the tie handed back) with the owner's reason and notes on pictures. */
 function onSubmit(form: URLSearchParams, root: string, ctx: { env?: Record<string, string | undefined>; home?: string } = {}) {
   const refuse = (error: string, gone = false) => ({ json: { ok: false, error, ...(gone ? { gone: true } : {}) } });
   const aspect = String(form.get('review') ?? '');
@@ -369,7 +371,7 @@ function onSubmit(form: URLSearchParams, root: string, ctx: { env?: Record<strin
   if (form.get('action') !== 'send') return refuse('Unknown action.');
   let out;
   try {
-    out = pickInHome({ projectRoot: root, aspect, review: String(form.get('rid') ?? ''), pick: String(form.get('pick') ?? ''), reason: String(form.get('reason') ?? ''), home: ctx.home, env: ctx.env ?? process.env });
+    out = pickInHome({ projectRoot: root, aspect, review: String(form.get('rid') ?? ''), pick: String(form.get('pick') ?? ''), reason: String(form.get('reason') ?? ''), notes: form.get('notes'), home: ctx.home, env: ctx.env ?? process.env });
   } catch (err) {
     const code = field(field(field(err, 'details'), 'error'), 'code');
     return refuse(code === 'bakeoff-not-found' ? 'This pick is no longer here. Go back to Home.' : `Your pick was not recorded (${clean(errorMessage(err) ?? 'an error', 200)}). Your agent has the detail.`, code === 'bakeoff-not-found');

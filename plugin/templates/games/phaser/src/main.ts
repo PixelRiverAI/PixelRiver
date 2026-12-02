@@ -6,7 +6,7 @@
 // definePlaytest() below is the test surface (window.__playtest) for scenarios and playtest scripts.
 
 import Phaser from 'phaser';
-import { GAME, PALETTE, VIEW } from './core/constants';
+import { ALLOW_MUTE, GAME, PALETTE, VIEW } from './core/constants';
 import { initAudio, musicState, play as playSound, sfxPlayed, SOUNDS } from './core/audio';
 import { input } from './core/input';
 import { initView, onViewChange } from './core/scale';
@@ -117,8 +117,37 @@ definePlaytest({
     sfxPlayed: { ...sfxPlayed },
     music: musicState(),
   }),
+  // the game's own mute (the M key, the Settings switch, the save): the playtest window's Mute and this one follow each
+  // other; a kit copy older than the sound hook refuses the key (pixelriver kit add refreshes it)
+  ...(ALLOW_MUTE ? { sound: { muted: () => store.data.settings.muted, mute: (on: boolean) => flow.setMuted(on) } } : {}),
+  // A label (and a group and hint) makes an action a button in the playtest window's Live tab: give one to every test
+  // action an agent writes for a scenario, so the owner can press it too.
   actions: {
-    start: { legal: () => flow.screen === 'title', apply: () => flow.start() },
+    start: { label: 'Start run', group: 'Test', hint: 'Start a run from the title screen.', legal: () => flow.screen === 'title', apply: () => flow.start() },
+    win: {
+      label: 'Win',
+      group: 'Test',
+      hint: 'End this run as a win, the way the game does: the victory screen.',
+      legal: () => flow.screen === 'play' && (playScene()?.running ?? false),
+      apply: () => playScene()?.end('win'),
+    },
+    lose: {
+      label: 'Lose',
+      group: 'Test',
+      hint: 'End this run as a loss, the way the game does: the game-over screen.',
+      legal: () => flow.screen === 'play' && (playScene()?.running ?? false),
+      apply: () => playScene()?.end('lose'),
+    },
+    restart: {
+      label: 'Restart',
+      group: 'Test',
+      hint: 'A fresh run, from play, pause or an end screen.',
+      legal: () => ['play', 'pause', 'gameover', 'victory'].includes(flow.screen),
+      apply: () => {
+        if (flow.screen === 'play') flow.pause();
+        flow.restart();
+      },
+    },
     // Keyboard focus to the page, off every button (as after a click on the game): keys steps then reach the page.
     focusBody: { apply: () => ui.focusBody() },
     // Dev-only: every declared sound (SOUNDS) once through play(), for audio coverage. Run it after a real key or

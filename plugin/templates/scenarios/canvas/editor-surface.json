@@ -1,0 +1,66 @@
+{
+  "name": "editor-surface",
+  "proves": "Template example (keep it; point it at the game's own knobs, entity types and items): the editor surface acts on play, through the editor API the playtest window uses: knobs set from the title change the next run (a 9x9 board, 50 points a pickup); a pickup moved next to the player is collected by the step onto it; the pickup's Collect item scores it where it lies; a pickup moved under the player is collected by the next turn; a pickup added next to the player is collected by the step onto it, one deleted leaves the board; and with the tuning.feel.endDelayMs knob at its minimum, 0, the Win action's victory card shows within 2 steps (at the default 900 ms it takes 54)",
+  "seed": 1,
+  "steps": [
+    { "editor": { "knob": "tuning.board.landscape.cols", "value": 9 } },
+    { "editor": { "knob": "tuning.board.landscape.rows", "value": 9 } },
+    { "editor": { "knob": "tuning.board.portrait.cols", "value": 9 } },
+    { "editor": { "knob": "tuning.board.portrait.rows", "value": 9 } },
+    { "editor": { "knob": "tuning.pickups.points", "value": 50 } },
+    { "act": { "id": "start" } },
+    { "expect": { "state": [
+      { "path": "game.board", "op": "==", "value": "9x9" },
+      { "path": "game.player.c", "op": "==", "value": 4 },
+      { "path": "game.player.r", "op": "==", "value": 4 },
+      { "path": "game.score", "op": "==", "value": 0 }
+    ] } },
+    { "editor": { "entity": { "type": "pickup", "nth": 0 }, "set": { "x": 5, "y": 4 } } },
+    { "act": { "id": "move", "params": { "dir": "right" } } },
+    { "expect": { "state": [
+      { "path": "game.player.c", "op": "==", "value": 5 },
+      { "path": "game.pickups", "op": "==", "value": 1 },
+      { "path": "game.score", "op": "==", "value": 50 }
+    ], "counters": { "pickup": 1 } } },
+    { "editor": { "item": "collect", "on": { "type": "pickup", "nth": 0 } } },
+    { "expect": { "state": [
+      { "path": "game.pickups", "op": "==", "value": 2 },
+      { "path": "game.score", "op": "==", "value": 100 }
+    ], "counters": { "pickup": 2 } } },
+    { "editor": { "entity": { "type": "pickup", "nth": 0 }, "set": { "x": 5, "y": 4 } } },
+    { "act": { "id": "move", "params": { "dir": "wait" } } },
+    { "tick": 20 },
+    { "expect": { "state": [
+      { "path": "game.pickups", "op": "==", "value": 3 },
+      { "path": "game.score", "op": "==", "value": 150 },
+      { "path": "game.entities", "op": "==", "value": 5 }
+    ], "counters": { "pickup": 3 } } },
+    { "editor": { "create": "pickup", "at": { "x": 6, "y": 4 } } },
+    { "expect": { "state": [{ "path": "game.entities", "op": "==", "value": 6 }] } },
+    { "act": { "id": "move", "params": { "dir": "right" } } },
+    { "editor": { "remove": { "type": "pickup", "nth": 0 } } },
+    { "tick": 30 },
+    { "expect": { "state": [
+      { "path": "game.scene", "op": "==", "value": "play" },
+      { "path": "game.player.c", "op": "==", "value": 6 },
+      { "path": "game.pickups", "op": "==", "value": 4 },
+      { "path": "game.score", "op": "==", "value": 200 },
+      { "path": "game.entities", "op": "==", "value": 5 },
+      { "path": "game.lives", "op": "==", "value": 3 }
+    ], "counters": { "pickup": 4 } } },
+    { "editor": { "knob": "tuning.feel.endDelayMs", "value": 0 } },
+    { "act": "win" },
+    { "tick": 2 }
+  ],
+  "expect": {
+    "events": [{ "name": "editor_item" }, { "name": "victory" }],
+    "state": [
+      { "path": "game.scene", "op": "==", "value": "victory" },
+      { "path": "game.pickups", "op": "==", "value": 4 },
+      { "path": "game.score", "op": "==", "value": 200 },
+      { "path": "game.lives", "op": "==", "value": 3 }
+    ],
+    "counters": { "pickup": 4 },
+    "countersAtMost": { "pickup": 4 }
+  }
+}

@@ -1,5 +1,5 @@
 // `pixelriver status [--line | --tasklist | --json]`
-import { historicalEvidence, historicalLines, status } from '../wiki.mts';
+import { historicalEvidence, historicalLines, projectHasCode, status } from '../wiki.mts';
 import { budgetLines, fmtClock } from '../budget.mts';
 import { count, fail } from '../output.mts';
 import { findProjectRoot, readProject } from '../project.mts';
@@ -24,6 +24,7 @@ import type { Owed } from '../owed.mts';
 import { namedSoundsGap, namedSoundsGapLine } from '../audio-coverage.mts';
 import type { CommandContext } from './index.mts';
 import type { computeLanes } from '../progress.mts';
+import type { EditorSurface } from '../editor-surface.mts';
 
 /** The words of a thrown value. */
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -209,6 +210,45 @@ export function kitLine(root: string) {
   }
   if (!kit?.missing.length) return null;
   return `Kit: ${kit.dir}${kit.cliVersion ? ` (from PixelRiver ${kit.cliVersion})` : ''} lacks ${kit.missing.join(', ')}: ${kitAddCommand(kit.dir)} updates it`;
+}
+
+/** What the game declares to the PixelRiver Editor, with its line: the status line and --json `editor`. */
+type EditorStatus = { surface: EditorSurface; line: string };
+
+/** The editor line of a game with the kit whose src/ holds none of its own code: the static read sees src/ only. */
+const EDITOR_UNREAD = 'cannot tell: src/ holds no game code to read (only the playtest kit), and pixelriver editor reads src/ only';
+
+/**
+ * What a game with the playtest kit and code in src/ declares to the PixelRiver Editor (one static read of src/,
+ * editor-surface.mts); null for a game without the kit (no editor: n/a) or without code, and when it cannot be read.
+ * A read of no file (src/ holds only the kit copy: the game's code is elsewhere) cannot tell: its line says so.
+ * Loaded here, not at the top, so `pixelriver status --line` (a status line calls it often) never loads it. Never throws.
+ */
+async function editorOf(root: string): Promise<EditorStatus | null> {
+  try {
+    if (!projectHasCode(root)) return null;
+    const { editorSurface, surfaceText } = await import('../editor-surface.mts');
+    const surface = editorSurface(root);
+    return surface.kit ? { surface, line: surface.files ? surfaceText(surface) : EDITOR_UNREAD } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * "editor: 24 knobs in 2 sets (4 ship), 1 entity type (pickup: 1 item), 2 readouts, 4 actions"; an empty surface says
+ * what it costs and what to do; one that read no file says it cannot tell. Null for a game the editor does not apply to.
+ */
+export function editorLine(e: EditorStatus | null) {
+  if (!e) return null;
+  return `editor: ${e.line}${e.surface.empty && e.surface.files ? ': the play window shows an empty Tweaks tab; declare the feel values as knobs and each placed kind as an entity type (pixelriver guide pixelriver-editor)' : ''}`;
+}
+
+/** The editor surface as --json gives it: its line, counts and lists (the knob schemas' line spans left out). */
+function editorJson(e: EditorStatus | null) {
+  if (!e) return null;
+  const { spans: _spans, ...rest } = e.surface;
+  return { line: e.line, ...rest };
 }
 
 /** The diagnostic lines of the full status that come from the progress: what stands below the orientation. */
@@ -431,6 +471,8 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
   const owed = readOwed(s.root);
   // the named sounds the game declares that no run has started yet (a cue no run reached)
   const sounds = namedSoundsGap(s.root);
+  // what the game declares to the PixelRiver Editor (a game with the playtest kit)
+  const editor = await editorOf(s.root);
   // orientation first: where the game stands, whose move it is and what the agent does now; then one blank line;
   // then the diagnostics
   const lines = [
@@ -451,12 +493,12 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
     `wiki: ${count(s.pages, 'page')} · ${count(s.drafts, 'draft')} · ${count(s.todos, 'unfilled marker')} · ${count(s.openQuestions, 'open question')}`,
     ...(p?.wiki ? [wikiHealthLine(p.wiki)] : []),
     ...(p ? hostLines(p) : []),
-    ...[homePageLine(homePage), kitLine(s.root), namedSoundsGapLine(sounds)].filter(Boolean),
+    ...[homePageLine(homePage), kitLine(s.root), editorLine(editor), namedSoundsGapLine(sounds)].filter(Boolean),
     // evidence whose covered files changed since it was made (ticks, the last critic round, the done audit)
     ...historicalLines(historical),
     ...live.lines,
     'recent log:',
     ...(s.recentLog.length ? s.recentLog.map((e) => `  ${e}`) : ['  (empty)']),
   ];
-  return { data: { ...statusJson(s, p), style, ownerTurns: turns, homePage, activity, owed, namedSounds: sounds, historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
+  return { data: { ...statusJson(s, p), style, ownerTurns: turns, homePage, activity, owed, namedSounds: sounds, editor: editorJson(editor), historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
 }

@@ -14,6 +14,7 @@ import { isoDateTime } from './dates.mts';
 import { assetRecordMap, entryHasRecord, entryPath } from './services/asset-page.mts';
 import { parseLearnings } from './wiki-learn.mts';
 import { count as countOf } from './output.mts';
+import { editorSurface } from './editor-surface.mts';
 import type { LintContext } from './wiki.mts';
 
 /** A page as the lint context reads it: the bundle page with its frontmatter. */
@@ -258,11 +259,32 @@ const tickedNames = (cell: unknown) => [...String(cell ?? '').matchAll(/`([A-Za-
 
 /**
  * The object-key names a row's first cell may give (camelCase, dotted, lower-case words), bare or backticked ("Hop
- * time (`hopTime`)"): what to look up in src/ as nested keys, so every name rowNames can return is resolved.
+ * time (`hopTime`)"): what to look up in src/ as nested keys, so every name rowNames can return is resolved. A dotted
+ * name also gives its path after the first segment: a knob's full id names its set first (`tuning.player.maxSpeed`),
+ * and addSetPaths resolves it by the knob's own path (`player.maxSpeed`).
  */
 export function keyCandidates(cell: string) {
   const bare = plain(cell).replace(/\([^)]*\)/g, ' ').split(/\s*[/,]\s*/).map((s) => s.trim());
-  return [...new Set([...bare, ...tickedNames(cell)])].filter((p) => isKeyName(p) && p.length >= 3);
+  const names = [...bare, ...tickedNames(cell)];
+  const inSet = names.filter((p) => DOTTED_RE.test(p)).map((p) => p.slice(p.indexOf('.') + 1));
+  return [...new Set([...names, ...inSet])].filter((p) => isKeyName(p) && p.length >= 3);
+}
+
+/**
+ * Row names written as a knob's full id, its set's name first (`tuning.player.maxSpeed`: the knob player.maxSpeed of
+ * the set tuning, as scenarios and the play window name it): each name of `names` whose first segment is one of
+ * `sets` (the knob sets editor-surface.mts reads) also gets the definitions of the path after it, so it resolves as
+ * the path alone does. Changes `consts` in place.
+ */
+export function addSetPaths<D extends { file: string; line: number }>(consts: Map<string, D[]>, names: Iterable<string>, sets: Iterable<string>) {
+  const setNames = new Set(sets);
+  for (const name of new Set(names)) {
+    const dot = name.indexOf('.');
+    if (dot <= 0 || !setNames.has(name.slice(0, dot))) continue;
+    const own = consts.get(name) ?? [];
+    const inSet = (consts.get(name.slice(dot + 1)) ?? []).filter((d) => !own.some((o) => o.file === d.file && o.line === d.line));
+    if (inSet.length) consts.set(name, [...own, ...inSet]);
+  }
 }
 
 /**
@@ -474,11 +496,16 @@ const LITERAL_WORDS = new Set(['true', 'false', 'null']);
  * path; `NAME = fn({ … })` keys the object NAME. Comments must be blanked first (commentsBlanked).
  */
 export function nestedDefinitions(text: string): Array<{ path: string[]; line: number; value: number | null; raw: string }> {
-  const out = [];
+  const out: Array<{ path: string[]; line: number; value: number | null; raw: string }> = [];
   const stack = [];
   const toks: Array<{ k: string; v: string; line: number }> = [];
   let line = 1;
   let pending = null;
+  // a knob spec ({ value: 9, min: 1 }: pixelriver-editor) defines its key, not only a key named value: the key's path too
+  const emit = (d: { path: string[]; line: number; value: number | null; raw: string }) => {
+    out.push(d);
+    if (d.path.length >= 2 && d.path[d.path.length - 1] === 'value') out.push({ ...d, path: d.path.slice(0, -1) });
+  };
   const keyBefore = (at: number) => {
     // [KEY, ':'|'=', here], [KEY, ':', TYPE, '=', here], [KEY, '=', a, '.', b, '(' here] (a call's argument object)
     const t = (k: number) => toks[at - k];
@@ -498,8 +525,8 @@ export function nestedDefinitions(text: string): Array<{ path: string[]; line: n
     const tok = m[1] !== undefined ? { k: 'str', v: m[2], line } : s[0] === '`' ? { k: 'tpl', v: s, line } : m[3] !== undefined ? { k: 'id', v: m[3], line } : m[4] !== undefined ? { k: 'num', v: m[4], line } : { k: 'p', v: s, line };
     if (tok.k === 'tpl') line += (s.match(/\n/g) ?? []).length;
     if (pending) {
-      if (tok.k === 'p' && /^[,;})\]]$/.test(tok.v)) out.push(pending);
-      else if (tok.k === 'id' && tok.v === 'as') out.push(pending);
+      if (tok.k === 'p' && /^[,;})\]]$/.test(tok.v)) emit(pending);
+      else if (tok.k === 'id' && tok.v === 'as') emit(pending);
       pending = null;
     }
     toks.push(tok);
@@ -536,7 +563,7 @@ export function nestedDefinitions(text: string): Array<{ path: string[]; line: n
     const value = tok.k === 'num' ? Number(`${sign}${tok.v.replace(/_/g, '')}`) : null;
     pending = { path: [...(stack.map((x) => x.key).filter(Boolean) as string[]), key], line: keyTok.line, value: Number.isFinite(value) ? value : null, raw: tok.k === 'num' ? `${sign}${tok.v}` : tok.v };
   }
-  if (pending) out.push(pending);
+  if (pending) emit(pending);
   return out;
 }
 
@@ -564,11 +591,16 @@ export function textDefinitions(text: string, { hash = false, keys = null }: { h
     for (const d of definitionsIn(line)) add(d.name, { line: i + 1, value: d.value, raw: d.raw });
   });
   const wanted = keys === 'all' ? 'all' : [...(keys ?? [])].filter((k) => !IDENT_RE.test(k));
-  if (wanted === 'all' || wanted.length) {
+  // a knob spec under a constant's name (`JUMP_HEIGHT: { value: 48, min: 1 }`: pixelriver-editor, or `"value": 48` in a
+  // JSON schema) gives the constant its value
+  const specs = /\bvalue["']?\s*:/.test(code);
+  if (wanted === 'all' || wanted.length || specs) {
     const lastOf = (k: string) => k.slice(k.lastIndexOf('.') + 1);
-    if (wanted === 'all' || wanted.some((k) => code.includes(lastOf(k)))) {
+    if (specs || wanted === 'all' || wanted.some((k) => code.includes(lastOf(k)))) {
       for (const d of nestedDefinitions(code)) {
         const entry = { line: d.line, value: d.value, raw: d.raw };
+        const n = d.path.length;
+        if (specs && n >= 2 && d.path[n - 1] === 'value' && IDENT_RE.test(d.path[n - 2])) add(d.path[n - 2], entry);
         if (wanted === 'all') {
           for (let k = d.path.length - 1; k >= 0; k--) {
             const name = d.path.slice(k).join('.');
@@ -581,15 +613,45 @@ export function textDefinitions(text: string, { hash = false, keys = null }: { h
   return out;
 }
 
+/** An object literal of code that names a file sink (`{ to: 'file', path: 'src/tuning.json' }`, keys in either order). */
+const FILE_SINK_RE = /\{[^{}]*\bto\s*:\s*(['"`])file\1[^{}]*\}/g;
+const SINK_PATH_RE = /\bpath\s*:\s*(['"`])([^'"`\n]+)\1/;
+
 /**
- * Every constant defined in the project's src/: NAME → `[{ file, line, value, raw }]` (`value` null when it is not a
- * number literal), plus the object-key names in `keys` resolved as nested keys (textDefinitions). Line and block
- * comments are left out, so an old value kept in a comment is not read. Lint's tuning rules and the wiki health line
- * (wiki-owners.mts) both read src/ with this.
+ * The files a knob file sink in one code text writes (`{ to: 'file', path: '<path>' }` on a defineKnobs set or group:
+ * pixelriver-editor), project-relative and posix. Comments must be blanked first (commentsBlanked).
  */
-export function codeConstants(projectRoot: string, { maxFiles = 4000, keys = null }: { maxFiles?: number; keys?: Iterable<string> | null } = {}): Map<string, Array<{ file: string; line: number; value: number | null; raw: string }>> {
-  const out = new Map();
+export function fileSinkPaths(code: string) {
+  const out: string[] = [];
+  for (const m of code.matchAll(FILE_SINK_RE)) {
+    const p = SINK_PATH_RE.exec(m[0]);
+    if (p) out.push(p[2].trim().replace(/\\/g, '/').replace(/^\.\//, ''));
+  }
+  return out;
+}
+
+/** One definition codeConstants found: where, its number (null when it is not a number literal) and its text. */
+export type CodeDefinition = {
+  file: string;
+  line: number;
+  value: number | null;
+  raw: string;
+  /** In a JSON file a knob file sink of src/ writes: the value kept from the playtest window, which the game runs. */
+  saved?: boolean;
+};
+
+/**
+ * Every constant defined in the project's src/: NAME → `[{ file, line, value, raw, saved }]` (`value` null when it is
+ * not a number literal), plus the object-key names in `keys` resolved as nested keys (textDefinitions). Line and block
+ * comments are left out, so an old value kept in a comment is not read. A definition in a JSON file that a knob file
+ * sink in src/ names (`{ to: 'file', path: 'src/core/tuning.json' }`, holding `{ "<set>": { … } }`) is `saved`: the value
+ * Keep changes wrote, which the game lays over the code default (valueCheck compares a row with it). Lint's tuning
+ * rules and the wiki health line (wiki-owners.mts) both read src/ with this.
+ */
+export function codeConstants(projectRoot: string, { maxFiles = 4000, keys = null }: { maxFiles?: number; keys?: Iterable<string> | null } = {}): Map<string, CodeDefinition[]> {
+  const out = new Map<string, CodeDefinition[]>();
   const wanted = [...(keys ?? [])];
+  const sinks = new Set<string>();
   for (const file of sourceFiles(path.join(projectRoot, 'src'), maxFiles)) {
     if (/\.d\.[cm]?ts$/i.test(file)) continue;
     let text;
@@ -599,25 +661,31 @@ export function codeConstants(projectRoot: string, { maxFiles = 4000, keys = nul
       continue;
     }
     const rel = path.relative(projectRoot, file).split(path.sep).join('/');
-    for (const [name, defs] of textDefinitions(text, { hash: /\.(?:gd|py)$/i.test(file), keys: wanted })) {
-      if (!out.has(name)) out.set(name, []);
-      for (const d of defs) out.get(name).push({ file: rel, ...d });
+    const hash = /\.(?:gd|py)$/i.test(file);
+    if (!hash && !/\.json$/i.test(file) && /\bfile\b/.test(text)) for (const p of fileSinkPaths(commentsBlanked(text))) sinks.add(p);
+    for (const [name, defs] of textDefinitions(text, { hash, keys: wanted })) {
+      const list = out.get(name) ?? [];
+      for (const d of defs) list.push({ file: rel, ...d });
+      out.set(name, list);
     }
   }
+  if (sinks.size) for (const defs of out.values()) for (const d of defs) if (/\.json$/i.test(d.file) && sinks.has(d.file)) d.saved = true;
   return out;
 }
 
 /**
  * The one drift engine (lint's tuning-drift, the wiki health line, `pixelriver wiki owners` and the hooks): does a row's
- * value for a name agree with any numeric definition of it, allowing units (sameNumber)? `comparable` is false when
- * the row gives no single number or the code no numeric definition; `def` is the agreeing definition, else the first
- * numeric one (else the first).
+ * value for a name agree with any numeric definition of it, allowing units (sameNumber)? When some definitions are
+ * `saved` (a knob's value kept in its file sink's JSON: codeConstants), only those count: the game runs the kept
+ * value, and the code default only where nothing is kept. `comparable` is false when the row gives no single number
+ * or the code no numeric definition; `def` is the agreeing definition, else the first numeric one (else the first).
  * @param wiki the row's value for the name (rowValues)
  * @param defs the name's definitions
  * @param unit the row's unit context: `${row.unit} ${row.value} ${name}`
  */
-export function valueCheck<D extends { value: number | null }>(wiki: number | null, defs: D[], unit: string = '') {
-  const list = defs ?? [];
+export function valueCheck<D extends { value: number | null; saved?: boolean }>(wiki: number | null, defs: D[], unit: string = '') {
+  const all = defs ?? [];
+  const list = all.some((d) => d.saved === true) ? all.filter((d) => d.saved === true) : all;
   const known = list.filter((d) => d.value !== null && d.value !== undefined);
   if (wiki === null || wiki === undefined || !known.length) return { comparable: false, drift: false, def: known[0] ?? list[0] ?? null, known };
   // known holds only definitions with a value (the filter above)
@@ -642,6 +710,9 @@ function tuningRules(ctx: LintContext, pages: LintPage[]): Finding[] {
     const keys = new Set(feel.flatMap(({ rows }) => rows.flatMap((row) => keyCandidates(row.cell))));
     const consts = codeConstants(ctx.root, { keys });
     for (const { rows } of feel) for (const row of rows) row.names = rowNames(row.cell, consts);
+    // a knob's full id, its set's name first (`tuning.player.maxSpeed`): the sets are read only when a row is dotted
+    const names = feel.flatMap(({ rows }) => rows.flatMap((row) => row.names));
+    if (names.some((n) => n.includes('.'))) addSetPaths(consts, names, editorSurface(ctx.root).knobSets.map((k) => k.name));
     for (const { page, rows } of feel) out.push(...rowDrift(ctx, page, rows, consts));
   }
   out.push(...factDuplicated(feel));
@@ -668,12 +739,15 @@ function rowDrift(ctx: LintContext, page: LintPage, rows: ReturnType<typeof feel
       const w = values[k];
       const { drift, def: d, known } = valueCheck(w, defs, unitContext(row, name));
       if (!drift) return;
+      // a kept knob value: the game runs it, not the code default (which the message still names)
+      const dflt = d.saved ? defs.find((x) => !x.saved && x.value !== null) : undefined;
+      const kept = d.saved ? ` (kept from the playtest window's Tune tab, which the game runs${dflt ? ` over the default ${dflt.value} at ${dflt.file}:${dflt.line}` : ''})` : '';
       out.push({
         path: page.path,
         line: row.line,
         rule: 'tuning-drift',
         severity: severity(ctx),
-        message: `${name} is ${w} here, but ${d.file}:${d.line} sets ${d.value}${known.length > 1 ? ` (${known.length} definitions in src/, none ${w})` : ''}: write the value the game uses (or change the code to the row), so the wiki and the game agree${atFinishing(ctx)}`,
+        message: `${name} is ${w} here, but ${d.file}:${d.line} sets ${d.value}${kept}${known.length > 1 ? ` (${known.length} definitions in src/, none ${w})` : ''}: write the value the game uses (${d.saved ? 'or set the knob to the row in the Tune tab and keep it' : 'or change the code to the row'}), so the wiki and the game agree${atFinishing(ctx)}`,
       });
     });
     if (missing.length) unnamed.push({ line: row.line, text: missing.join(', ') });
@@ -685,7 +759,7 @@ function rowDrift(ctx: LintContext, page: LintPage, rows: ReturnType<typeof feel
       line: unnamed[0].line,
       rule: 'tuning-unnamed',
       severity: 'warning',
-      message: `${countOf(unnamed.length, 'feel row')} ${unnamed.length === 1 ? 'names' : 'name'} no constant src/ defines: ${list}: give each tunable a code constant named as its row (NAME = value or NAME: value), or rename the row after the constant the code uses, so tuning stays traceable`,
+      message: `${countOf(unnamed.length, 'feel row')} ${unnamed.length === 1 ? 'names' : 'name'} no constant src/ defines: ${list}: give each tunable a knob in defineKnobs, so the owner can tune it live, and name it in the row's first cell by its constant name or key path (\`player.maxSpeed\`, or the set's name first: \`tuning.player.maxSpeed\`); a value that must stay a code constant: its constant name, and "not a knob: <why>" on its row; or rename the row after the knob or constant the code uses, so tuning stays traceable`,
     });
   }
   return out;

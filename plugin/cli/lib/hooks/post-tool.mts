@@ -3,7 +3,10 @@
 // diffing an mtime snapshot of src/, public/ and index.html (so heredocs, sed and apply_patch count), plus the file the
 // tool names. At most MAX_CHARS characters, at most one message per MIN_GAP_MS (what is held back is said next time),
 // silent when nothing the wiki knows changed. The wiki side comes from the cached owner index.
-// Also, once per session per kind, a nudge (hand-nudge.mts) when the agent measures image regions by hand.
+// Also, once per session per kind, a nudge (hand-nudge.mts) when the agent measures image regions by hand; once per
+// signature (edit-requests.mts) the owner's wiki edit requests no hand-over covered (a take-back the agent is not told of
+// counted apart), with the command that hands them over; and once per change the ones that no longer read (only on the
+// lead's own calls: a helper's call carries the lead's session id and would spend the lines).
 // hooks.json's PostToolUse matcher also names the question tools (AskUserQuestion|request_user_input) and the helper
 // tools (Agent|Task|spawn_agent) and SendMessage. A question tool's answers go to owner-words.mts first. The helper
 // tools fill the helper's ledger run (agent-auto.mts onAgentCall: name, role, time box, notes file) and add no context;
@@ -17,6 +20,7 @@ import { writeFileAtomic } from '../services/fsutil.mts';
 import { NUDGES, handNudge } from './hand-nudge.mts';
 import { ownerIndex, ownersFrom, feelKeys, fileConstants, projectRel, WATCHED } from '../wiki-owners.mts';
 import { inboxItems } from '../wiki-learn.mts';
+import { damagedEdits, damagedSignature, editsCounts, editsDamagedLine, editsPostToolLine, editsSignature, waitingEdits } from './edit-requests.mts';
 import { isQuestionTool, ownerWordsOnQuestionTool } from './owner-words.mts';
 import { isAgentCall, isResumeCall, noteTouched, onAgentCall, onResumeCall } from '../agent-auto.mts';
 import { count as countOf } from '../output.mts';
@@ -122,14 +126,16 @@ type Session = {
   pending: string[];
   lastSpokeAt: number;
   inboxSaid: string;
+  editsSaid: string;
+  damagedSaid: string;
   nudged: Record<string, number>;
   nudgePending: keyof typeof NUDGES | null;
   lastAt: number;
 };
 type State = { snapshot: Record<string, number> | null; consts: Record<string, Record<string, string>>; sessions: Record<string, Session> };
 
-/** One session's record: the files named to it, what waits for its next message, its rate limit, inbox and nudges. */
-const freshSession = (): Session => ({ spoken: {}, pending: [], lastSpokeAt: 0, inboxSaid: '', nudged: {}, nudgePending: null, lastAt: 0 });
+/** One session's record: the files named to it, what waits for its next message, its rate limit, inbox, edit requests (and damaged ones) and nudges. */
+const freshSession = (): Session => ({ spoken: {}, pending: [], lastSpokeAt: 0, inboxSaid: '', editsSaid: '', damagedSaid: '', nudged: {}, nudgePending: null, lastAt: 0 });
 
 /**
  * The handler's state for this project: the mtime snapshot and tuning values (shared: one tree) and a record per
@@ -252,7 +258,19 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
   const inboxSig = inboxSignature(items);
   // mentioned once per session for what it holds now: lines added later, or after `pixelriver wiki inbox` cleared it, count again
   const inboxNew = inbox > 0 && inboxSig !== (ses.inboxSaid ?? '');
-  if (!speak.length && !inboxNew && !ses.nudgePending) {
+  // the owner's wiki edit requests no hand-over covered: said once per signature, like the inbox (a new request, or an
+  // answer on an older one, is said again; a hand-over that covered them all ends it). Only to the lead: a helper's call
+  // carries the lead's session id, so saying it there would spend it where the lead never hears it
+  const edits = ctx.payload?.agent_id ? [] : await waitingEdits(root);
+  const editsSig = editsSignature(edits);
+  const editsNew = edits.length > 0 && editsSig !== (ses.editsSaid ?? '');
+  // the ones that no longer read (no wait hands them over: the agent tells the owner), only to the lead too: said once
+  // per change of which and why; once none is damaged the record clears, so a request damaged again later is said again
+  const damaged = ctx.payload?.agent_id ? null : await damagedEdits(root);
+  const damagedSig = damaged ? damagedSignature(damaged) : '';
+  if (damaged && !damaged.length) ses.damagedSaid = '';
+  const damagedNew = damaged !== null && damaged.length > 0 && damagedSig !== (ses.damagedSaid ?? '');
+  if (!speak.length && !inboxNew && !editsNew && !damagedNew && !ses.nudgePending) {
     ses.pending = [];
     writeState(root, state);
     return null;
@@ -264,8 +282,11 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
   }
   const head = `PixelRiver wiki (${index.wikiRel}/): owners of the files just changed; when a fact changed, update the row or section:`;
   const inboxLine = inboxNew ? `- wiki inbox: ${countOf(inbox, 'report line')} from subagents ${inbox === 1 ? 'waits' : 'wait'}: pixelriver wiki inbox` : '';
+  const { asked, back } = editsCounts(edits);
+  const editsLine = editsNew ? editsPostToolLine(asked, back) : '';
+  const damagedLine = damagedNew && damaged ? `- ${editsDamagedLine(damaged)}` : '';
   const nudgeLine = ses.nudgePending ? NUDGES[ses.nudgePending] ?? '' : '';
-  let room = MAX_CHARS - head.length - (inboxLine ? inboxLine.length + 1 : 0) - (nudgeLine ? nudgeLine.length + 1 : 0);
+  let room = MAX_CHARS - head.length - [inboxLine, editsLine, damagedLine, nudgeLine].reduce((n, l) => n + (l ? l.length + 1 : 0), 0);
   const lines = [];
   const left = [];
   for (const s of speak) {
@@ -288,6 +309,14 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
   if (inboxLine) {
     lines.push(inboxLine);
     ses.inboxSaid = inboxSig;
+  }
+  if (editsLine) {
+    lines.push(editsLine);
+    ses.editsSaid = editsSig;
+  }
+  if (damagedLine) {
+    lines.push(damagedLine);
+    ses.damagedSaid = damagedSig;
   }
   ses.pending = left;
   if (nudgeLine) { // nudgeLine is non-empty only when ses.nudgePending was set (line 267)

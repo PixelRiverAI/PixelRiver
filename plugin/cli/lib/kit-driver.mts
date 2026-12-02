@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { CliError, count as countOf } from './output.mts';
+import { isRecord } from './guards.mts';
 import { isPortOpen, launchWebgl, prepareTarget, reapDevServersAndWait, SERVED_ROOT_NOTE, startDevServer, viteCommand } from './playtest.mts';
 import { devServerRecords, portHolder, startStaticServer, recordDevServerUser, forgetDevServer } from './serve.mts';
 import { runProcess, scriptRunEnv } from './proc.mts';
@@ -25,7 +26,7 @@ import { readKitHitches, scenarioKitFrames } from './kit-hitches.mts';
 import { installHmrFreeze } from './hmr-freeze.mjs';
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright';
 import type { Clock, PlaytestApi, PlaytestEvent, PlaytestState, Refusal } from '../../kit/playtest-core.js';
-import type { parseStep } from './scenario-spec.mts';
+import type { EditorRef, parseStep } from './scenario-spec.mts';
 import type { GlProgram, LoggedStep } from './gl-programs.mts';
 import type { LegibilityRead, PadChange } from './page-watch.mts';
 import type { ResolvedPlaywright } from './resolve-playwright.mts';
@@ -1118,6 +1119,113 @@ const kitCallInPage: (call: [string, unknown[]]) => unknown = ([m, a]) => {
   return r === undefined ? null : JSON.parse(JSON.stringify(r));
 };
 
+/** An editor step for the page (editorCallInPage): its operation and arguments as plain JSON (scenario-spec.mts editorStep). */
+type EditorCall = { op: string; knob?: string; value?: unknown; entity?: EditorRef; set?: Record<string, unknown>; type?: string; at?: { x: number; y: number }; item?: string; id?: string; params?: Record<string, unknown> };
+
+/**
+ * In the page: one editor step through window.__playtest.editor, the API the playtest window's Tweaks tab and Edit mode
+ * use; an entity named { type, nth } is the nth of that type as entities() lists it. Answers the editor's reply as
+ * plain JSON (a knob's carrying `__knob`: the knob's type, min and max as describe() lists them, null for a knob it does
+ * not list), a refusal of its own (`unresolved`) when no entity answers to { type, nth }, or `{ __kit }` when the kit or
+ * its editor is not there. Self-contained.
+ */
+const editorCallInPage: (call: EditorCall) => unknown = (c) => {
+  const k = window.__playtest;
+  if (!k) return { __kit: 'absent' };
+  const e = k.editor;
+  if (!e) return { __kit: 'noeditor' };
+  const ref = c.entity;
+  const typed = ref !== undefined && typeof ref === 'object' ? ref : null;
+  const list = typed ? e.entities().filter((x) => x.type === typed.type) : [];
+  const hit = typed ? list[typed.nth] : null;
+  if (typed && !hit) {
+    const types = e.describe().types.map((x) => x.type);
+    if (!list.length && !types.includes(typed.type)) return { ok: false, unresolved: true, error: `no entity type '${typed.type}': the game declares ${types.length ? `the types ${types.join(', ')}` : 'no entity types'}` };
+    return { ok: false, unresolved: true, error: `no ${typed.type} #${typed.nth} on the stage: entities() lists ${list.length} of that type${list.length ? '' : ' (is the mode that declares them on?)'}` };
+  }
+  if (c.op === 'knob') {
+    const set = e.setKnob(c.knob ?? '', c.value);
+    // the knob's type and limits, for the driver's clamp check: a number knob clamps, an int knob rounds, then clamps
+    const spec = e.describe().knobSets.flatMap((s) => s.knobs).find((x) => x.id === c.knob);
+    return JSON.parse(JSON.stringify({ ...set, __knob: spec ? { type: spec.type, min: spec.min, max: spec.max } : null }));
+  }
+  const id = hit ? String(hit.id) : String(ref ?? '');
+  const r = c.op === 'entity' ? e.setEntity(id, c.set ?? {})
+    : c.op === 'create' ? e.create(c.type ?? '', c.at ?? { x: 0, y: 0 })
+      : c.op === 'remove' ? e.remove(id)
+        : c.op === 'item' ? e.runItem(id, c.item ?? '', c.params ?? {})
+          : e.act(c.id ?? '', c.params ?? {});
+  return r === undefined ? null : JSON.parse(JSON.stringify(r));
+};
+
+/** A knob's type and limits as editorCallInPage reads them from describe() (null: the knob declares no min or max). */
+type KnobLimits = { type: string; min: number | null; max: number | null };
+
+/** The `__knob` field of editorCallInPage's knob reply, checked: null when it is absent or not the shape it sends. */
+function knobLimitsOf(v: unknown): KnobLimits | null {
+  if (!isRecord(v) || typeof v.type !== 'string') return null;
+  return { type: v.type, min: typeof v.min === 'number' ? v.min : null, max: typeof v.max === 'number' ? v.max : null };
+}
+
+/** The knob types whose value the editor reads as a number (a numeric string too) and clamps to their min and max. */
+const NUMBER_KNOBS: ReadonlySet<string> = new Set(['number', 'angle', 'int']);
+
+/**
+ * Why a knob step's value is not the one the game runs at, or null when it is: the asked number lies outside the knob's
+ * min and max, or what landed differs from it, unless the knob is an int knob and what landed is the asked number
+ * rounded (an int knob rounds every value: that alone is no clamp). Without the knob's limits (describe() did not list
+ * it), what landed must be the asked number, or that number rounded.
+ */
+function knobClampError(asked: unknown, landed: unknown, limits: KnobLimits | null): string | null {
+  const numeric = typeof asked === 'number' || (typeof asked === 'string' && asked.trim() !== '' && limits !== null && NUMBER_KNOBS.has(limits.type));
+  const want = numeric ? Number(asked) : NaN;
+  if (!Number.isFinite(want) || typeof landed !== 'number') return null;
+  const lo = limits?.min ?? null;
+  const hi = limits?.max ?? null;
+  const outside = (lo !== null && want < lo) || (hi !== null && want > hi);
+  const rounded = landed === Math.round(want) && (limits === null || limits.type === 'int');
+  if (!outside && (landed === want || rounded)) return null;
+  const range = lo !== null && hi !== null ? ` (${lo} to ${hi})` : lo !== null ? ` (from ${lo})` : hi !== null ? ` (up to ${hi})` : '';
+  return `the knob's limits clamped ${want} to ${landed}, so the game never ran at ${want}: set a value inside its min and max${range}, or widen them`;
+}
+
+/**
+ * Run an editor step in the page (editorCallInPage) with a time cap: ok with what the editor answered (the entity's id
+ * and record, an item's before and after), or the editor's refusal as the step's error. A knob value the editor clamped
+ * to its limits, a game hook that threw (the knob's onChange, refresh()) and a created thing the game does not list
+ * fail the step too: the game is not in the state the step asked for. The scenario runner calls it through runStep, a
+ * real-time play (hitch.mts playRealTime) directly.
+ */
+export async function editorStepRun(page: Page, step: Step, timeoutMs: number): Promise<StepResult> {
+  const call: EditorCall = { op: step.op, knob: step.knob, value: step.value, entity: step.entity, set: step.set, type: step.type, at: step.at, item: step.item, id: step.id, params: step.params };
+  let r: unknown;
+  try {
+    r = await withTimeout(page.evaluate<unknown, EditorCall>(editorCallInPage, call), timeoutMs, `editor ${step.op}`);
+  } catch (err) {
+    if (err instanceof KitTimeout) throw err;
+    throw new Error(`the editor step (${describeStep(step)}) failed in the page: ${errorText(err).split('\n')[0]}`);
+  }
+  if (isRecord(r) && r.__kit === 'absent') throw new Error(`window.__playtest disappeared during the editor step (the page reloaded?); ${RELOAD_FIX}`);
+  if (isRecord(r) && r.__kit === 'noeditor') return { ok: false, error: 'this game\'s playtest kit has no editor (window.__playtest.editor): an older copy? Run "pixelriver kit add"' };
+  if (!isRecord(r) || typeof r.ok !== 'boolean') return { ok: false, error: `the editor answered ${JSON.stringify(r)?.slice(0, 120)}, not its reply object` };
+  // the run's report names the step ("step 3 (editor knob tuning.speed = 9) failed: …"), so the error says only why
+  if (r.ok === false) {
+    const why = typeof r.error === 'string' && r.error ? r.error : 'no reason given';
+    return { ok: false, error: r.unresolved === true ? why : `the editor refused it: ${why}` };
+  }
+  const { ok: _ok, __knob: knob, ...rest } = r;
+  const fail = (why: string) => ({ ok: false, error: why, editor: rest });
+  // the editor clamps a number to the knob's min and max (an int knob rounds first): a value outside them is not what
+  // was asked
+  const clamped = step.op === 'knob' ? knobClampError(step.value, r.value, knobLimitsOf(knob)) : null;
+  if (clamped) return fail(clamped);
+  // the change landed, but the game's own hook threw: what the owner sees in the window is not what the code meant
+  if (typeof r.warning === 'string' && r.warning) return fail(`the change landed, but ${r.warning.replace(/^onChange threw/, "the knob's onChange threw")}`);
+  if (typeof r.refreshError === 'string' && r.refreshError) return fail(`the change landed, but the game's refresh() threw: ${r.refreshError}`);
+  if (step.op === 'create' && r.entity === null) return fail(`the game's create returned the id ${JSON.stringify(r.id)}, but its entities list() does not report it, so nothing appears on the stage`);
+  return { ok: true, editor: rest };
+}
+
 /** The kit methods callKit may call whose answer carries `ok` (a reply or a refusal); the others answer a plain object. */
 const OK_REPLIES: ReadonlySet<string> = new Set<KitMethod>(['pause', 'resume', 'tick', 'dilate', 'watch', 'reset', 'act', 'inject', 'stage', 'snapshot', 'restore', 'invalidate', 'bot']);
 const kindOf = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'an array' : `a ${typeof v}`);
@@ -1947,6 +2055,8 @@ async function runStepOnce(step: Step, ctx: RunCtx): Promise<StepResult> {
       return okOrError(await call('inject', [step.name]));
     case 'stage':
       return okOrError(await call('stage', [step.spec]));
+    case 'editor':
+      return editorStepRun(page, step, cap());
     case 'snapshot':
     case 'restore': {
       const r = await call(step.kind, [step.name]);
@@ -2159,7 +2269,7 @@ const storageInPage: (key: string | null, clip?: (v: string | null) => string | 
 };
 
 /** Steps after which the page gets two animation frames before its program log is read (they change what it draws). */
-const PAINTED_STEPS = new Set(['tick', 'keys', 'act', 'watch', 'until', 'click', 'tap', 'drag', 'pad', 'pointer', 'bot', 'inject', 'restore', 'viewport', 'stage']);
+const PAINTED_STEPS = new Set(['tick', 'keys', 'act', 'watch', 'until', 'click', 'tap', 'drag', 'pad', 'pointer', 'bot', 'inject', 'restore', 'viewport', 'stage', 'editor']);
 /** The most one step waits for those two frames (a hidden tab paints none and does not wait). */
 const PAINT_WAIT_MS = 1000;
 /**
@@ -2644,7 +2754,7 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
         if (moved) res = { ...res, ok: false, error: moved.error, reloaded: moved.by };
       }
       if (!res.reloaded) await drainEvents(ctx, res.clock, cap);
-      if (!res.reloaded && (step.kind === 'inject' || step.kind === 'stage')) noteSetup(ctx.eventLog);
+      if (!res.reloaded && (step.kind === 'inject' || step.kind === 'stage' || step.kind === 'editor')) noteSetup(ctx.eventLog);
       while (ctx.stepOfEvent.length < ctx.eventLog.events.length) ctx.stepOfEvent.push(i);
       // a watch that ran out: an event that fired before it began is a hit, a later watch on it continues it, else it
       // is noted and the expect judges (watchRunOut)

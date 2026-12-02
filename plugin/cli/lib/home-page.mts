@@ -13,6 +13,12 @@
 // items to mark, ./review-round.mts; a blind pick between candidates, ./review-pick.mts; the Style Browser, ./review-styles.mts). A row of Your turn with such a place has the button that opens it; a review
 // that was sent comes back here and says so in one toast. A review's sends (a note, a mark, the round) are checked
 // POSTs of this page, and its files are served by index after the page's own two.
+//
+// The game's wiki opens inside the page too, at `#/wiki/<page>` (`#/wiki/` its front page, `#/wiki/<folder>/` a
+// folder): the server half is ./wiki-view.mts (the index, a page, a search, the media by index from WIKI_FILES_FROM,
+// the owner's edit requests), the viewer ./wiki-view.page.mjs with its media (./wiki-media.page.mjs) and asking
+// (./wiki-ask.page.mjs) modules. The header's Wiki link opens it from anywhere, the plan
+// card's link opens the plan. A request is a checked POST of this page and keeps the owner in the wiki.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -20,6 +26,7 @@ import { ACTIVITY_FILE } from './activity.mts';
 import { LEDGER_FILE } from './agent-ledger.mts';
 import { TRAIL_SHOWN, homeData } from './home-data.mts';
 import { HOME_IDLE_MS, HOME_KIND, HOME_MAX_MS } from './home-link.mts';
+import { LISTEN_DIR, markHomeTab } from './listening.mts';
 import { isViteProject } from './kit-driver.mts';
 import { CLI_ROOT } from './paths.mts';
 import { isReviewSession } from './play-review.mts';
@@ -33,6 +40,7 @@ import './review-round.mts';
 import './review-pick.mts';
 import './review-styles.mts';
 import { MARK_SVG } from './ui-kit.mts';
+import { NIGHT } from './note-kit.mts';
 import { homePaths, pixelriverHome } from './services/home.mts';
 import { escapeHtml, htmlPage, registerPageKind } from './services/pages.mts';
 import type { PageKindCtx, PageKindSpec, PagePrepareCtx } from './services/pages.mts';
@@ -40,6 +48,14 @@ import { unattendedReason } from './unattended.mts';
 import { TARGETS_FILE } from './game-targets.mts';
 import { SCENES_FILE } from './scene-store.mts';
 import { BRIEF_FILE, wikiRootFor } from './wiki.mts';
+import { addWikiFiles, dropWikiCache, wikiApi, wikiSubmit } from './wiki-view.mts';
+import type { WikiHolder } from './wiki-view.mts';
+import { wikiAsk } from './wiki-ask.page.mjs';
+import { WIKI_ASK_CSS } from './wiki-ask-style.mts';
+import { wikiMedia } from './wiki-media.page.mjs';
+import { WIKI_MEDIA_CSS } from './wiki-media-style.mts';
+import { wikiView } from './wiki-view.page.mjs';
+import { WIKI_CSS } from './wiki-view-style.mts';
 import { field } from './guards.mts';
 
 export const PAGE_KIND = HOME_KIND;
@@ -73,7 +89,7 @@ const PAGE_CSS = `<style>
 html,body{height:auto}
 .home{display:flex;flex-direction:column;min-height:100dvh;font-size:var(--fs-ui)}
 .home[hidden]{display:none}
-#review:empty{display:none}
+#review:empty,#wiki:empty{display:none}
 .home-bar{position:relative;flex:none;background:var(--bar-bg);color:var(--bar-text)}
 .home-bar::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--strip)}
 .home-bar-in,.home-col,.home-foot{width:100%;max-width:var(--page-w);margin:0 auto;padding-left:var(--sp-4);padding-right:var(--sp-4)}
@@ -82,10 +98,24 @@ html,body{height:auto}
 .home .home-title{min-width:0;color:var(--bar-strong);font:700 var(--fs-title)/1.2 var(--font-brand);letter-spacing:-.01em;word-spacing:-.2em;overflow-wrap:anywhere}
 .home-pills{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
 .home-bar .pill{border-color:var(--bar-line);background:var(--bar-fill);color:var(--bar-text)}
-.home-agent{margin-left:auto;min-width:0;color:var(--bar-text);flex-wrap:wrap}
+.home-agent{flex:1 1 0;min-width:0;height:22px;justify-content:flex-end;color:var(--bar-text);white-space:nowrap;overflow:hidden}
+.home .home-wiki{color-scheme:dark;${NIGHT};display:inline-flex;align-items:center;gap:var(--sp-2);flex:none;min-height:var(--h-lg);padding:0 var(--sp-3) 0 10px;border:1px solid var(--bar-line);border-radius:var(--r-pill);background:var(--bar-fill);color:var(--bar-strong);font-weight:600;text-decoration:none;transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease)}
+.home .home-wiki:hover{border-color:var(--line-field);background:var(--surface-3)}
+.home .home-wiki[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+.home .home-wiki[aria-disabled="true"]:hover{border-color:var(--bar-line);background:var(--bar-fill)}
+.home-wiki .num{min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-pill);background:var(--surface-2);box-shadow:none;color:var(--muted);font-size:var(--fs-micro)}
+.home-wiki-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--tgt);animation:home-ping 1.4s var(--ease) 3}
+@keyframes home-ping{0%{box-shadow:0 0 0 0 var(--tgt-line)}70%{box-shadow:0 0 0 7px rgba(0,0,0,0)}100%{box-shadow:0 0 0 0 rgba(0,0,0,0)}}
+@media (pointer:coarse){.home .home-wiki{min-height:var(--h-touch)}}
+.home-plan-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--sp-1) var(--sp-3);margin-bottom:var(--sp-3)}
+.home .home-plan-head .home-ms{flex:1 1 14rem;margin-bottom:0}
+.home .home-plan-open{flex:none;margin-right:-6px}
 .home-agent::before{background:var(--bar-live);box-shadow:var(--bar-glow)}
 .home-agent.is-quiet::before{background:var(--bar-text);box-shadow:none}
-.home-agent .code{background:var(--bar-fill);box-shadow:inset 0 0 0 1px var(--bar-line);color:var(--bar-strong)}
+.home-agent>span{flex:none}
+.home-agent>.agent-text,.home-agent>.code{flex:0 1 auto;min-width:3ch;overflow:hidden;text-overflow:ellipsis}
+.home-agent .code{max-width:46ch;background:var(--bar-fill);box-shadow:inset 0 0 0 1px var(--bar-line);color:var(--bar-strong)}
+.home-agent .agent-tail{font-variant-numeric:tabular-nums}
 .home-col{flex:1 1 auto;padding-top:var(--sp-5);padding-bottom:var(--sp-7)}
 .home-notices:empty{display:none}
 .home-notices{margin-bottom:var(--sp-5)}
@@ -149,7 +179,13 @@ html,body{height:auto}
 @media (max-width:900px){
 .home-now{grid-template-columns:minmax(0,1fr)}
 .home-pills,.home-agent{flex:1 1 100%;margin-left:0}
+.home-agent{justify-content:flex-start}
 .home .toasts{top:auto;bottom:var(--sp-4)}
+}
+@media (max-width:599px){.home .home-plan-open{flex-basis:100%;justify-content:flex-start;margin:0 0 0 -6px}}
+@media (max-width:559px){
+.home .home-wiki{gap:var(--sp-1);padding:0 10px}
+.home-wiki-l{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
 }
 @media (max-width:560px){
 .home-col{padding-top:var(--sp-4)}
@@ -182,7 +218,7 @@ type DataEntry = { promise: Promise<HomeValue>; value: HomeValue | null; at: num
 /** A press that started Play. */
 type Launch = { at: number; state: 'opening' | 'opened' | 'failed' };
 /** What Home keeps for its life (ctx.state): the data every request shares, and the press that started Play. */
-type HomeState = { data?: DataEntry | null; launch?: Launch | null };
+type HomeState = { data?: DataEntry | null; launch?: Launch | null } & WikiHolder;
 /** What the page server hands the kind (services/pages.mts servePage). */
 type HomeCtx = PageKindCtx<HomeState>;
 
@@ -200,7 +236,8 @@ const nowOf = (ctx: HomeCtx) => {
 
 /**
  * A cheap stamp of what Home's data mostly follows: the size and times of project.json, plan.md, log.md, activity.json
- * (every hook event of the agent writes it, so an agent at work moves it all the time), the agent ledger, the PixelRiver
+ * (every hook event of the agent writes it, so an agent at work moves it all the time), the agent ledger, the folder of
+ * the waits that listen (listening.mts), the PixelRiver
  * home's pending pages (a key, an approval, the Play window), the brief, the scene and target stores, the play sessions
  * (the newest ones' folders and session.json: a build the Play window starts, a review round) and the playtest runs
  * (a new capture), which change with no hook event when the owner works while the agent waits. Equal stamps let an
@@ -223,6 +260,8 @@ function inputsStamp(ctx: HomeCtx, root: string | null) {
   if (wikiRoot) for (const page of ['plan.md', 'log.md']) stamp(path.join(wikiRoot, page));
   stamp(path.join(root, ACTIVITY_FILE));
   stamp(path.join(root, LEDGER_FILE));
+  // a wait that starts or ends adds or removes its file there: whether the agent listens
+  stamp(path.join(root, LISTEN_DIR));
   for (const rel of [BRIEF_FILE, SCENES_FILE, TARGETS_FILE, PLAY_DIR]) stamp(path.join(root, rel));
   // the newest few: Home shows the newest session that is no look review and the newest review, rarely further back
   for (const id of sessionIds(root).slice(0, 3)) {
@@ -354,9 +393,14 @@ export function renderHomePage({ title, data, token, nonce, pollMs = POLL_MS }: 
     KIT_CSS,
     PAGE_CSS,
     reviewStyles(),
+    WIKI_CSS,
+    WIKI_MEDIA_CSS,
+    WIKI_ASK_CSS,
     '<div id="app" class="app home"></div>',
     // a review shows here, in place of the page
     '<div id="review"></div>',
+    // and the wiki here
+    '<div id="wiki"></div>',
     // the mark of the top bar: the app copies it in (it builds its DOM from text, never from markup)
     `<template id="pr-mark">${MARK_SVG(26)}</template>`,
     `<form method="post" id="send" hidden><input type="hidden" name="token" value="${escapeHtml(token)}"></form>`,
@@ -364,8 +408,9 @@ export function renderHomePage({ title, data, token, nonce, pollMs = POLL_MS }: 
     // shown when the app cannot start: never a blank tab
     '<div id="plain" class="plain"><p>Home could not start: reload the page, or tell your agent (the browser console says why).</p></div>',
     `<script type="application/json" id="pixelriver-data">${jsonForScript({ ...data, title, pollMs, trailShown: TRAIL_SHOWN, cannotRead: CANNOT_READ })}</script>`,
-    // the app gets the review kit, the reviews and the parts they build with, all as source text, under the nonce
-    nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeApp.toString()})(${KIT_SCRIPT}, ${reviewScriptArgs()});</script>` : '',
+    // the app gets the review kit, the reviews and the parts they build with, and the wiki's viewer (its shell, its
+    // media and its asking modules), all as source text, under the nonce
+    nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeApp.toString()})(${KIT_SCRIPT}, ${reviewScriptArgs()}, { view: ${wikiView.toString()}, media: ${wikiMedia.toString()}, ask: ${wikiAsk.toString()} });</script>` : '',
   ];
   return htmlPage({ title: `${count ? `(${count}) ` : ''}${title}`, layout: 'app', body: body.filter(Boolean).join('\n') });
 }
@@ -397,11 +442,11 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
     // or each range request of an audio or video review, never starts a computation of its own while one is kept
     const kept = ctx.state.data;
     const got = kept ? kept.value ?? (await kept.promise) : await loadData(ctx);
-    // the page's own two pictures, then the reviews' files at the indices their data names
+    // the page's own two pictures, then the reviews' files at the indices their data names, then the wiki's media
     const list = safe(() => reviewFiles(root, ctx), []);
     const own = got.data ? [got.data.game.target, got.data.game.capture] : [];
     for (let i = 0; i < REVIEW_FILES_FROM; i++) list[i] = own[i] ? path.resolve(root, own[i]!.file) : null;
-    return list;
+    return addWikiFiles(list, ctx.state);
   },
   async api(name: string, query: URLSearchParams, ctx: HomeCtx) {
     if (name === 'review') {
@@ -409,7 +454,13 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
       // a review no kind knows answers `none`: the page goes back to Home
       return (root && (await reviewData(root, query.get('id') ?? '', { version: query.get('v'), ctx }))) || { none: true };
     }
+    // the wiki's index, a page and a search (undefined for any other name)
+    const wiki = wikiApi(gameRoot(ctx), name, query, ctx.state, nowOf(ctx));
+    if (wiki !== undefined) return wiki;
     if (name !== 'home') return undefined;
+    // a tab is open: the Stop hook and pixelriver turn wait read it (listening.mts) and keep a wait listening for it
+    const root = gameRoot(ctx);
+    if (root) markHomeTab(root);
     return payload(ctx, query.get('v'));
   },
   async render(ctx: HomeCtx) {
@@ -431,6 +482,13 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
       return out ?? { json: { ok: false, error: 'Unknown action.' } };
     }
     if (form.get('action') === 'open-play') return { json: openPlay(ctx) };
+    // an edit request on the wiki, its withdrawal, an answer to the agent's question
+    const wiki = wikiSubmit(form, gameRoot(ctx), ctx.state, nowOf(ctx));
+    if (wiki) {
+      ctx.state.data = null;
+      dropWikiCache(ctx.state);
+      return wiki;
+    }
     return { json: { ok: false, error: 'Unknown action.' } };
   },
 });

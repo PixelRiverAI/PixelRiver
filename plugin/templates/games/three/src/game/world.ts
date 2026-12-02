@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { FONTS, PALETTE, TUNING, VIEW, WORLD } from '../core/constants';
+import { FONTS, PALETTE, VIEW, WORLD } from '../core/constants';
 import { clamp, Particles, shake } from '../core/juice';
 import { toLogical, type View } from '../core/scale';
 import { floorTexture } from './models';
@@ -29,6 +29,8 @@ export class World {
   yaw = 0;
   /** Every point light: the ball's (title or play) and explosion flashes. Never hide one: set its intensity. */
   readonly lights: LightPool<THREE.PointLight>;
+  /** Frames drawn per second of wall time, smoothed: the editor's fps readout (play.ts). */
+  fps = 0;
 
   private readonly sun: THREE.DirectionalLight;
   private readonly floor: THREE.Mesh;
@@ -45,9 +47,10 @@ export class World {
   private readonly tmpColor = new THREE.Color();
   private readonly ray = new THREE.Raycaster();
   private readonly ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  /** performance.now() at the last render (the fps meter). */
+  private lastPaint = 0;
 
   constructor(parent: HTMLElement) {
-    shake.maxOffset = TUNING.feel.shakeOffset;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -173,6 +176,9 @@ export class World {
 
   /** Draw a frame (paint only: shake.update(dt) runs in the game step); shake offsets are world units. */
   render(): void {
+    const t = performance.now();
+    if (this.lastPaint > 0) this.fps += (1000 / Math.max(1, t - this.lastPaint) - this.fps) * 0.1;
+    this.lastPaint = t;
     const s = shake.offset;
     const off = new THREE.Vector3(0, Math.sin(WORLD.tilt), Math.cos(WORLD.tilt)).multiplyScalar(this.distance);
     off.applyAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);

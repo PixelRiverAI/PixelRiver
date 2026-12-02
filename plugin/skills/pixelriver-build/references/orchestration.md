@@ -2,8 +2,8 @@
 
 PixelRiver uses the strongest fan-out your host offers for the checks that need fresh eyes, with the
 same calibrated caps everywhere, and steps down in good order: workflow, then subagents, then
-sequential. In two builds of one game, a one-agent review kept 8 findings where the other build's
-workflow reviews kept 25, and a done audit run by 6 agents against a cap of 1 cost 592k tokens.
+sequential. Measured on one game: a one-agent review kept 8 findings where workflow reviews kept 25,
+and a done audit run by 6 agents against a cap of 1 cost 592k tokens.
 
 ## 1. Pick the rung from your own tool list
 
@@ -18,9 +18,9 @@ line includes `pick: <rung> via <tool>`; with `--json`, branch on `rung` (`rung`
 | A spawn, subagent or task tool listed | Subagents (background where the tool allows), one per job |
 | None of these | Sequential: run each job yourself, in order, boxed |
 
-A new host or host version with a subagent tool gets parallel checks with no PixelRiver update: per-host
+A new host or version with a subagent tool gets parallel checks with no PixelRiver update: per-host
 facts live in data cards (the plugin's `hosts/*.json`), and a card in `~/.pixelriver/hosts/` adds or overrides
-one (the schema: `hosts/README.md` in the plugin).
+one (schema: the plugin's `hosts/README.md`).
 
 | Host | Strongest rung | Opt-in |
 |---|---|---|
@@ -29,15 +29,15 @@ one (the schema: `hosts/README.md` in the plugin).
 | Copilot CLI / VS Code (experimental) | task subagents; `/fleet` when the user started with it; dynamic workflows only when the host line reports them | none: give the cost notice |
 | Any other | whatever your tool list offers, by the table above | |
 
-PixelRiver supports Claude Code, Codex and (experimental) Copilot. Cursor and Gemini CLI are detected but unsupported.
+Cursor and Gemini CLI: detected, unsupported.
 
 ## 2. What fans out, and what never does
 
 **Fans out:** critics and the fun pass (references/critic-round.md), target-check scorers (`pixelriver targets packet`),
 the done auditor
 (references/done-audit.md), review lenses and skeptics (references/correctness-review.md),
-target-frame judges, asset families (one agent or workflow per family, in small batches: one kill
-then loses one family, not nine), bake-off candidates, and large self-contained implementation
+target-frame judges, asset families (one agent or workflow per family, in small batches: a kill
+loses one family, not nine), bake-off candidates, and large self-contained implementation
 chunks. `pixelriver sweep` runs seeds in parallel itself.
 
 **Stays with you, on every host:** the interview, the design pages (written inline; a page
@@ -106,7 +106,9 @@ output folder from the path it prints, never the newest folder under `.pixelrive
    that waits on a timer or polls a file (the hook refuses all of them): run a command once, read its output, move on.
 7. Delete only paths named in full; never `rm -rf` a shell variable or a glob.
 8. Start no helpers or workflows of its own.
-9. End the report with `Learning: <area>: <gotcha and the exact fix>` and
+9. Code in a game with the playtest kit: feel-row values go into the knob set (`defineKnobs`), read where used;
+   each placed kind it adds is an entity type with its `items`, in the same edit (`pixelriver guide pixelriver-editor` §1).
+10. End the report with `Learning: <area>: <gotcha and the exact fix>` and
    `Wiki: <page>: <fact that changed>` lines; you turn them into records with `pixelriver wiki inbox` at
    milestone close.
 
@@ -167,7 +169,6 @@ items under the same name. Otherwise use what it wrote and go on.
   keep, stage=building) holds the build lease (`pixelriver lease`); another session answers and leaves the build to it,
   unless the user asks it to drive (`pixelriver lease take`: the old driver's build commands are then refused). Any shell
   command of the driver keeps it; a lease quiet for 90 minutes passes to the next driver.
-
 - A separate session is only for a separate follow-up after done (a phone port, another art pass, a
   music bake-off): propose it with its own worktree and a cheaper effort where your host can start
   sessions. Parallel games only when the owner asks; never split one game's checkout across

@@ -10,7 +10,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { PREVIEW_BUILD_DIR, snapshotBuild } from './build-cache.mts';
+import { PREVIEW_BUILD_DIR, sameBuild, snapshotBuild } from './build-cache.mts';
 import { isoDateTime } from './dates.mts';
 import { errorCode, errorMessage, field, isFiniteNumber, isInt, isRecord } from './guards.mts';
 import { CliError, count as countOf } from './output.mts';
@@ -114,8 +114,12 @@ export function writeJsonAtomic(file: string, value: unknown) {
   }
 }
 
-/** A build of the window's game as buildForPlay writes it into session.json (`build`, and `previousBuild` after it). */
-export type PlayBuild = { n: number; dir: string; builtAt: string; ms: number; reused: boolean; cacheStale?: true };
+/**
+ * A build of the window's game as buildForPlay writes it into session.json (`build`, and `previousBuild` after it).
+ * `unchanged` is only on what buildForPlay returns, never in the file: the build came out the same as the one the
+ * window plays, so that build stays, number and all.
+ */
+export type PlayBuild = { n: number; dir: string; builtAt: string; ms: number; reused: boolean; cacheStale?: true; unchanged?: true };
 
 /**
  * A session as readSession gives it: session.json's object, whose `id` is the one asked for. Nothing else in the file is
@@ -132,6 +136,8 @@ export type PlaySession = {
   previousBuild?: PlayBuild | null;
   building?: { since: string; n: number } | null;
   buildError?: { at: string; text: string } | null;
+  /** The last build that came out the same as build `n`: when it was asked for (`since`, a rebuild's), and when it ended. */
+  unchanged?: { since: string | null; at: string; n: number } | null;
   ended?: { at: string; by: string } | null;
   review?: PlayReview;
   [key: string]: unknown;
@@ -395,6 +401,8 @@ export function markDeviceDelivered(root: string, id: string, d: Record<string, 
  * build was forced (`reuse: false`) while the cache held a build for the same inputs, so that cache entry is the older
  * game and the next window must not reuse it. A forced build whose inputs moved while it ran (`outdated: 'moved'`) is
  * served from a folder of its own too, but the cache holds nothing for the inputs as they are now: nothing is stale.
+ * A build whose files are byte for byte the build the window plays brings nothing new: that build stays (no new
+ * number, no new folder), session.json `unchanged` says so, and the answer is that build with `unchanged: true`.
  */
 export async function buildForPlay(root: string, id: string, { env = process.env, reuse = true, buildTimeoutMs = 300_000, snapshot = snapshotBuild } = {}): Promise<PlayBuild> {
   const session = readSession(root, id);
@@ -421,6 +429,14 @@ export async function buildForPlay(root: string, id: string, { env = process.env
       return { label: vite.label };
     },
   });
+  // the same files as the build the window plays: nothing to load, so no new number for it
+  const playing = readSession(root, id);
+  const playingDir = currentBuildDir(root, playing);
+  if (playing?.build && playingDir && sameBuild(snap.servedDir, playingDir)) {
+    snap.release();
+    updateSession(root, id, { building: null, buildError: null, unchanged: { since: playing.building?.since ?? null, at: isoDateTime(), n: playing.build.n } });
+    return { ...playing.build, unchanged: true };
+  }
   // claim the next number by creating its folder: two builders (a window's rebuild and a reopening `pixelriver play`) never
   // write into the same one
   mkdirSync(buildsDir, { recursive: true });
@@ -490,13 +506,17 @@ function buildDirOf(root: string, build: unknown) {
 /**
  * "Reload with fixes": build n+1 in the background (the window polls session.json through the page), always a fresh
  * build (the build cache hashes only src/, public/ and the root config; a fix elsewhere must reach the player too). One
- * at a time; a failure is kept as `buildError` (the window shows it) and the current build stays.
+ * at a time; a failure is kept as `buildError` (the window shows it) and the current build stays. A build that comes out
+ * the same as the current one keeps it (buildForPlay: session.json `unchanged`). `since` names the rebuild (its
+ * `building.since`, and `unchanged.since` when it found nothing new), so the window knows which answer is its own.
  */
-export function startRebuild(root: string, id: string, { env = process.env, build = buildForPlay } = {}) {
+export function startRebuild(root: string, id: string, { env = process.env, build = buildForPlay } = {}): { ok: false; error: string } | { ok: true; since: string; already?: true } {
   const session = readSession(root, id);
   if (!session) return { ok: false, error: 'this playtest session is gone' };
-  if (session.building) return { ok: true, already: true };
-  updateSession(root, id, { building: { since: isoDateTime(), n: (session.build?.n ?? 0) + 1 }, buildError: null });
+  if (session.building) return { ok: true, already: true, since: session.building.since };
+  // to the millisecond: two rebuilds asked for within one second are still told apart
+  const since = new Date().toISOString();
+  updateSession(root, id, { building: { since, n: (session.build?.n ?? 0) + 1 }, buildError: null });
   Promise.resolve()
     .then(() => build(root, id, { env, reuse: false }))
     .catch((err) => {
@@ -506,7 +526,7 @@ export function startRebuild(root: string, id: string, { env = process.env, buil
         // the session went away: nothing to tell
       }
     });
-  return { ok: true };
+  return { ok: true, since };
 }
 
 // ---------------------------------------------------------------------------------------------------------- notes
@@ -1263,7 +1283,9 @@ export function noteText(session: PlaySession, note: PlayNote, file: ReturnType<
   }
   if (note.rev > 1 && note.thread?.length) lines.push(`Your replies so far: ${note.thread.slice(-5).map((m) => `${m.status ? `[${m.status}] ` : ''}${m.item ? `(point ${m.item}) ` : ''}${m.say ? quoted(m.say, 160) : ''}`.trim()).join('; ')}.`);
   if (field(note.subject, 'file')) {
-    const src = file?.source ? `; source ${file.source}${file.candidates > 1 ? ` (or one of ${file.candidates - 1} more files of that name)` : ''}` : '';
+    // candidates: set only when more than one project file has the name (buildFiles)
+    const more = file?.candidates ? file.candidates - 1 : 0;
+    const src = file?.source ? `; source ${file.source}${more > 0 ? ` (or one of ${more} more files of that name)` : ''}` : '';
     const how = file?.made ? `; made with ${plain([file.made.provider, file.made.model].filter(Boolean).join(' '), 80)}${file.made.prompt ? `: ${quoted(file.made.prompt, 300)}` : ''}` : '';
     lines.push(`About the file: ${plain(field(note.subject, 'file'), 300)}${src}${how}.`);
   }
@@ -1318,7 +1340,7 @@ export function nextStepsText(notes: PlayNote[], { closed = null, answered = 0 }
 
 // ------------------------------------------------------------------------------------------------ the Files tab
 
-const KINDS = [
+const KINDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['texture', ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg', '.ktx2', '.basis', '.dds']],
   ['audio', ['.ogg', '.oga', '.mp3', '.wav', '.m4a', '.flac', '.opus', '.webm']],
   ['model', ['.glb', '.gltf', '.fbx', '.obj', '.vrm', '.bin']],
@@ -1354,23 +1376,28 @@ function walk(dir: string, { max, skip = new Set<string>(), skipTop = new Set<st
   return out;
 }
 
+/** How PixelRiver made a file of a build, from its provenance record (fields as the record holds them). */
+export type BuildFileMade = { provider: unknown; model: unknown; capability: unknown; prompt: string | null };
+/** A file of a build as the Files tab lists it (buildFiles). */
+export type BuildFile = { path: string; size: number; kind: string; source?: string; candidates?: number; made?: BuildFileMade };
+
 /**
  * The files of a build for the Files tab: path, size, kind, the project file it came from (`public/<path>`, or the
  * source of a hashed bundle name such as assets/hero-B1x2c3d4.png: a file named hero.png in the project) and how PixelRiver
  * made it (provenance: provider, model, prompt). Code and the page itself are left out. `truncated`: the build holds
  * more files than the MAX_FILES that were read, so the list may lack some.
  */
-export function buildFiles(root: string, buildDir: string): { files: Record<string, any>[]; truncated: boolean } {
+export function buildFiles(root: string, buildDir: string): { files: BuildFile[]; truncated: boolean } {
   const walked = walk(buildDir, { max: MAX_FILES + 1 });
   const truncated = walked.length > MAX_FILES;
   const files = walked.slice(0, MAX_FILES).filter((f) => fileKind(f) !== 'code');
   const fold = (s: string) => (process.platform === 'win32' ? s.toLowerCase() : s);
-  const byName = new Map();
+  const byName = new Map<string, string[]>();
   for (const rel of walk(root, { max: 20000, skip: SKIP_ANYWHERE, skipTop: SKIP_TOP })) {
     const key = fold(path.posix.basename(rel));
     byName.set(key, [...(byName.get(key) ?? []), rel]);
   }
-  const made = new Map();
+  const made = new Map<string, BuildFileMade>();
   try {
     for (const rec of readAllAssetMeta(root)) {
       if (typeof rec.asset !== 'string') continue;
@@ -1381,7 +1408,7 @@ export function buildFiles(root: string, buildDir: string): { files: Record<stri
   } catch {
     // no provenance: files show without it
   }
-  const listed = files.map((rel) => {
+  const listed = files.map((rel): BuildFile => {
     let size = 0;
     try {
       size = statSync(path.join(buildDir, rel)).size;

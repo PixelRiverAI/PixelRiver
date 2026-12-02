@@ -70,8 +70,8 @@ so; when you find the answer, file it back into the right page.
   | Owner verdicts, word for word | `/verdicts.md` (`pixelriver wiki verdict`) |
   | A character, enemy, level, environment, item, mechanic, story, asset | its own page (below) |
 
-- **Feel and tuning rows are named after the code constant** (`JUMP_VELOCITY | 420`) with the
-  value the code uses: lint compares each row with `NAME = v` in src/.
+- **Feel and tuning rows name their knob** (`JUMP_VELOCITY | 420`) in `defineKnobs`, with the value the
+  code uses: lint compares each with src/ (`feel-not-knob`).
 - **New entity → new page:**
   `pixelriver wiki new world/enemies/<slug>.md --type Enemy --title "<Name>" --description "<one sentence>"`
   (types: Character, Enemy, Level, Environment, Item, Mechanic, Story, Asset, Decision, Setting;
@@ -85,27 +85,28 @@ so; when you find the answer, file it back into the right page.
 - **Asset → its page:** every shipped asset family (sprites, sounds, fonts, models) gets an
   `assets/<family>.md` page; a decided bake-off writes `assets/<aspect>.md`, and `pixelriver wiki sync`
   writes the files, records and prompts of every recorded shipped file (you write what records
-  cannot say: the Integration and why the method fits).
+  cannot: the Integration and why the method fits).
 - **Generated records: never hand-maintain them, never script them.** Tick with
   `pixelriver wiki tick <page> "<item text>|#n" --evidence <ref…> [--note "<what it shows>"]` (it refuses
-  evidence that does not exist), record a gap with `--gap "<reason>"` (`--all-open` for every open
-  item on the page). `pixelriver wiki sync` rewrites the scenario table on `tech/verification.md`, the
-  asset pages' managed blocks and made-up `generated.at` stamps, never human prose.
+  missing evidence), record a gap with `--gap "<reason>"` (`--all-open`: every open item).
+  `pixelriver wiki sync` rewrites the scenario table on `tech/verification.md`, the asset pages'
+  managed blocks and made-up `generated.at` stamps, never human prose.
 - **Cite by reference:** `scenario:<name>` (its newest passing run), `scenario:<name>/<shot>` (that
-  run's screenshot), `capture:<name>` (the newest file or folder under `.pixelriver/` with that name).
+  run's screenshot), `capture:<name>` (the newest file or folder of that name in `.pixelriver/`).
   A timestamped `.pixelriver/…/<ts>/` path goes stale.
 - **Decision →** `pixelriver wiki decision "<what was decided>" --why "<why>" --by user|agent
   [--at "<brief.md time>"] [--changes <page>]`: writes and links the page. Hooks copy the owner's
   answers and relayed words into brief.md; `pixelriver wiki unfiled` names the unfiled ones.
-- **Gotcha** (anything that took more than one attempt) →
+- **Gotcha** (it took more than one try) →
   `pixelriver wiki learn "<area>: <title>" --symptom "…" --cause "…" --fix "…" [--files a,b]`: one
-  `learnings.md` entry with the real date; a tool workaround names its exact command or location.
+  `learnings.md` entry with the real date; a tool workaround names its command or location.
   `--scope machine` keeps a this-machine workaround (a held lock, a busy port) out of later games.
-- **Open questions:** add a bullet for each new gap; when one is answered, move the answer into
-  the page body and delete the bullet, or strike it: `- ~~Question?~~ Answered <date>: <answer>`.
-- Keep `game.md` Current status and the `plan.md` checkboxes true at all times.
-- After a batch of writes: `pixelriver wiki index` (regenerates every `index.md`), then
+- **Open questions:** a bullet per new gap; once answered, move the answer into the page body and
+  delete the bullet, or strike it: `- ~~Question?~~ Answered <date>: <answer>`.
+- Keep `game.md` Current status and `plan.md` checkboxes true.
+- After a batch of writes: `pixelriver wiki index` (rebuilds each `index.md`), then
   `pixelriver wiki log "<what changed and why, in your words>"` (`--kind Update|Creation|Decision`).
+- **Owner edit requests** (Home): [references/edit-requests.md](references/edit-requests.md).
 
 ## Lint: at the end of each change or milestone, and before saying "done"
 

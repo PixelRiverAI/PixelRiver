@@ -15,6 +15,10 @@
 // Tracks: a host's task notification (Claude Code wakes the lead with one when a background helper ends) also gets the
 // track-readiness line (tracks.mts) while helpers are out, once per state (.pixelriver/hooks/tracks.json): which track is in
 // and can commit on its own now, so the lead never answers a wake-up with "still waiting".
+// Wiki edit requests: at any stage, a prompt the owner types while requests they sent from the wiki in their Home page
+// wait for a hand-over (edit-requests.mts) also gets the line that names them (a take-back the agent is not told of
+// counted apart) and `pixelriver turn wait`; never a task notification, PixelRiver's own keep-going text or another
+// session's or agent's message.
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readWikiPage, wikiRootFor } from '../wiki.mts';
@@ -30,6 +34,8 @@ import { leaseResume } from '../build-lease.mts';
 import { linkBelowScratch } from '../paths.mts';
 import { ensureScratch } from '../services/ledger.mts';
 import { count } from '../output.mts';
+import { peerMessageOf } from '../owner-words.mts';
+import { editsCounts, editsPromptLine, waitingEdits } from './edit-requests.mts';
 
 /** What the readiness line last said on a task notification (said again only when it changes). */
 export const TRACKS_STATE = path.join('.pixelriver', 'hooks', 'tracks.json');
@@ -157,12 +163,42 @@ function isSideQuestion(prompt: unknown) {
 }
 
 /**
- * The request handling below, plus the readiness line on a host's task notification.
+ * The line for the owner's wiki edit requests no hand-over covered (take-backs the agent is not told of counted apart),
+ * when `prompt` is text the owner typed (not a host's task notification, PixelRiver's keep-going text or a message from
+ * another session or agent); null when none waits.
+ */
+export async function ownerEditsLine(root: string, prompt: string | null) {
+  if (typeof prompt !== 'string' || !prompt.trim() || isTaskNotification(prompt) || isPixelRiverContinuation(prompt)) return null;
+  try {
+    if (peerMessageOf(prompt)) return null;
+    const edits = await waitingEdits(root);
+    if (!edits.length) return null;
+    // a take-back the agent is not told of is counted apart: it asks nothing
+    const { asked, back } = editsCounts(edits);
+    return editsPromptLine(asked, back);
+  } catch {
+    return null; // a hook never breaks a session
+  }
+}
+
+/** `r` with `line` after its context, which is cut (never the line) to keep the whole within CONTEXT_MAX. */
+function withLine(r: { context: string } | null, line: string | null): { context: string } | null {
+  if (!line) return r;
+  if (!r?.context) return { ...(r ?? {}), context: line };
+  const room = CONTEXT_MAX - line.length - 1;
+  const head = r.context.length <= room ? r.context : `${r.context.slice(0, Math.max(0, room - 1))}…`;
+  return { ...r, context: `${head}\n${line}` };
+}
+
+/**
+ * The request handling below, plus the readiness line on a host's task notification, and on a prompt the owner typed
+ * the line for their wiki edit requests that wait.
  */
 export async function handle(ctx: PromptCtx): Promise<{ context: string } | null> {
   const r = await handleRequest(ctx);
   const { root, project, payload } = ctx ?? {};
-  if (!root || !project || !isTaskNotification(promptOf(payload))) return r;
+  if (!root || !project) return r;
+  if (!isTaskNotification(promptOf(payload))) return withLine(r, await ownerEditsLine(root, promptOf(payload)));
   const now = ctx.now instanceof Date ? ctx.now : new Date(typeof ctx.now === 'number' && Number.isFinite(ctx.now) ? ctx.now : Date.now());
   let notice = null;
   try {

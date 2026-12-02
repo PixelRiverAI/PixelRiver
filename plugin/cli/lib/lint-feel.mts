@@ -113,7 +113,7 @@ export function lintRules(ctx: {
       line: row.line,
       rule: 'feel-miss',
       severity,
-      message: `${row.metric} measured ${value}${unit}${from} (target ${row.target}${same ? '' : `; measured when the target was ${m!.target}`}) in ${LATEST}${latest?.at ? ` (${latest.at})` : ''}: tune the code constants on ## Tuning toward the target and re-run the scenarios, or agree a new target with the owner and say why in the row; when those scenarios do not play that part as a player does, name the ones that do after the metric ("<metric> in <scenario>")`,
+      message: `${row.metric} measured ${value}${unit}${from} (target ${row.target}${same ? '' : `; measured when the target was ${m!.target}`}) in ${LATEST}${latest?.at ? ` (${latest.at})` : ''}: tune the knobs on ## Tuning (live in the play window's Tune, then their defaults in defineKnobs) toward the target and re-run the scenarios, or agree a new target with the owner and say why in the row; when those scenarios do not play that part as a player does, name the ones that do after the metric ("<metric> in <scenario>")`,
     });
   }
 

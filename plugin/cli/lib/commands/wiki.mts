@@ -1,12 +1,12 @@
-// `pixelriver wiki index|lint|gate|new|log|search|tick|sync|note|request|verdict|owners|brief|learn|tried|inbox|decision|unfiled|capture|append`
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// `pixelriver wiki index|lint|gate|new|log|search|tick|sync|note|request|verdict|owners|brief|learn|tried|inbox|decision|unfiled|capture|append|edits|open`
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { appendLog, buildIndexes, gateView, LOG_KINDS, lintWiki, logKindLead, newPage, newPages, projectIfAny, search, wikiRootFor } from '../wiki.mts';
 import { HEADING_RE, OPEN_OK_RE, checklistItems, fenceBlanked, normalizePagePath, readWikiPage } from '../wiki.mts';
 import { pageItems, pickItems } from '../wiki-records.mts';
 import { claimOf, clip, planOutline } from '../progress.mts';
 import { significantWords } from '../wiki-request.mts';
-import { findProjectRoot, readProject } from '../project.mts';
+import { findProjectRoot, nearestProjectRoot, readProject } from '../project.mts';
 import { AGENT_OUTPUT_BUDGET, CliError, count, fail, usage } from '../output.mts';
 import { collectRepeated } from '../args.mts';
 import { toPosix } from '../paths.mts';
@@ -16,11 +16,18 @@ import { runAppend } from './wiki-append.mts';
 import type { CommandContext, CommandResult } from './index.mts';
 import type { Issue, lint } from '../wiki.mts';
 import type { finalNoteReport } from '../wiki-records.mts';
+import type { ownerLink } from '../home-link.mts';
+import type { EditRecord, markEditsDelivered } from '../wiki-edits.mts';
+import type { DamagedEdit } from '../hooks/edit-requests.mts';
 
-/** What each subcommand gets: the command's context, and the env and test doubles `pixelriver wiki note` passes on. */
+/**
+ * What each subcommand gets: the command's context, and the env and test doubles `pixelriver wiki note` passes on
+ * (`ownerLink`: the Home link `pixelriver wiki open` prints, which would start the game's Home page;
+ * `markEditsDelivered`: the store's, as `wiki edits wait` records a hand-over).
+ */
 type Ctx = CommandContext & {
   env?: Record<string, string | undefined>;
-  deps?: NonNullable<NonNullable<Parameters<typeof finalNoteReport>[1]>['deps']> & { servicesRun?: (ctx: CommandContext) => Promise<{ text?: unknown }> };
+  deps?: NonNullable<NonNullable<Parameters<typeof finalNoteReport>[1]>['deps']> & { servicesRun?: (ctx: CommandContext) => Promise<{ text?: unknown }>; ownerLink?: typeof ownerLink; markEditsDelivered?: typeof markEditsDelivered };
 };
 /** A wiki the commands work in: the project root, the wiki folder and its project-relative path. */
 type Wiki = { root: string; wikiRoot: string; rel: string };
@@ -36,22 +43,43 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 /** The code (ENOENT, EACCES, …) of a thrown value, or null. */
 const errCode = (err: unknown) => (err instanceof Error && 'code' in err && typeof err.code === 'string' ? err.code : null);
 
-/** Locate the wiki for cwd: project.json paths.wiki, else <root>/pixelriver/wiki. */
-export function resolveWiki(cwd: string): Wiki {
+/** The wiki folder for cwd, whether or not it is there: project.json paths.wiki, else <root>/pixelriver/wiki. */
+function locateWiki(cwd: string): Wiki & { project: Record<string, unknown> | null; missing: boolean } {
   const root = findProjectRoot(cwd);
   // no project.json: the default wiki folder; one that is there but unreadable fails here with how to fix it
   const project = projectIfAny(root);
   const wikiRoot = wikiRootFor(root, project);
-  if (!existsSync(wikiRoot)) {
-    fail(`No PixelRiver wiki at ${wikiRoot}. Run "pixelriver detect" then "pixelriver init" first.`, 1);
-  }
-  return { root, wikiRoot, rel: toPosix(path.relative(root, wikiRoot)) || '.' };
+  return { root, wikiRoot, rel: toPosix(path.relative(root, wikiRoot)) || '.', project, missing: !existsSync(wikiRoot) };
 }
+
+/** The refusal for a folder with no wiki. */
+const noWiki = (wikiRoot: string): never => fail(`No PixelRiver wiki at ${wikiRoot}. Run "pixelriver detect" then "pixelriver init" first.`, 1);
+
+/** Locate the wiki for cwd: project.json paths.wiki, else <root>/pixelriver/wiki. */
+export function resolveWiki(cwd: string): Wiki {
+  const w = locateWiki(cwd);
+  if (w.missing) noWiki(w.wikiRoot);
+  return { root: w.root, wikiRoot: w.wikiRoot, rel: w.rel };
+}
+
+/**
+ * The wiki the owner's edit requests are about. Their store is the game's (.pixelriver/wiki-edits/), so in a PixelRiver
+ * project they work with no wiki folder too (none made yet, or deleted): Home's no-wiki screen sends the request that
+ * asks for the wiki to be started, and `missing` says so. Outside a project the wiki folder must be there.
+ */
+function editsWiki(cwd: string): Wiki & { missing: boolean } {
+  const w = locateWiki(cwd);
+  if (w.missing && !w.project) noWiki(w.wikiRoot);
+  return { root: w.root, wikiRoot: w.wikiRoot, rel: w.rel, missing: w.missing };
+}
+
+/** What starts a missing wiki: init fills the folder project.json names. */
+const START_WIKI = "pixelriver init makes it (run it in the game's folder)";
 
 const SUBCOMMANDS: Record<string, (ctx: Ctx) => CommandResult | Promise<CommandResult>> = {
   index: runIndex, lint: runLint, gate: runGate, new: runNew, log: runLog, search: runSearch, tick: runTick, sync: runSync, note: runNote,
   request: runRequest, verdict: runVerdict, owners: runOwners, brief: runBrief, learn: runLearn, inbox: runInbox,
-  tried: runTried, decision: runDecision, unfiled: runUnfiled, capture: runCapture, append: runAppend,
+  tried: runTried, decision: runDecision, unfiled: runUnfiled, capture: runCapture, append: runAppend, edits: runEdits, open: runOpen,
 };
 
 /** @param ctx */
@@ -1164,4 +1192,441 @@ async function runCapture({ cwd, flags }: Ctx) {
   }
   const data = results.length === 1 ? { wiki: w.rel, dryRun, ...results[0] } : { wiki: w.rel, dryRun, transcripts: results };
   return { data, text: lines.join('\n') };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The owner's wiki edit requests (../wiki-edits.mts), and the link to a wiki page in the owner's Home page
+
+/** How long `wiki edits wait` waits unless --timeout says otherwise (as long as pixelriver play wait), and how often it looks. */
+const EDITS_WAIT_MS = 60 * 60 * 1000;
+const EDITS_POLL_MS = 500;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** A request's status as the owner's page says it (wiki-ask.page.mjs STATUS: withdrawn is "Taken back" there). */
+const EDIT_STATUS_WORDS: Readonly<Record<EditRecord['status'], string>> = Object.freeze({ sent: 'sent', seen: 'seen', working: 'working', fixed: 'fixed', wontfix: "won't fix", question: 'question', withdrawn: 'taken back' });
+/** The statuses of a request still open: the agent has more to do or to say on it. */
+const OPEN_EDIT: ReadonlySet<string> = new Set(['sent', 'seen', 'working', 'question']);
+/** What a request asks for, as a list line says it before the page. */
+const EDIT_KIND_WORDS: Readonly<Record<EditRecord['kind'], string>> = Object.freeze({ change: 'change', add: 'add to', remove: 'remove from', ask: 'question about' });
+
+/** Refuse a flag a subcommand does not take: `values` take a value, `booleans` none (--json, --cwd and --help: every command's). */
+function onlyFlags(flags: Ctx['flags'], label: string, { values = [], booleans = [] }: { values?: readonly string[]; booleans?: readonly string[] }) {
+  for (const [name, value] of Object.entries(flags)) {
+    if (name === 'json' || name === 'cwd' || name === 'help') continue;
+    if (booleans.includes(name)) {
+      if (typeof value !== 'boolean') usage(`--${name} takes no value`);
+    } else if (values.includes(name)) {
+      if (typeof value !== 'string' || !value.trim()) usage(`--${name} needs a value`);
+    } else {
+      const takes = [...values, ...booleans].map((f) => `--${f}`);
+      usage(`${label} does not take --${clip(name, 40)}${takes.length ? ` (it takes ${takes.join(', ')} and --json)` : ' (only --json)'}`);
+    }
+  }
+}
+
+/** A request as --json gives it: what the owner asked and where, its picture (a project path), the thread and the status. */
+const editData = (r: EditRecord) => ({
+  n: r.n, status: r.status, kind: r.kind, page: r.page, pageTitle: r.pageTitle, section: r.section, quote: r.quote, words: r.words,
+  items: r.items, subject: r.subject, picture: r.marked ?? r.frame, sentAt: r.sentAt, answers: r.answers, thread: r.thread,
+  delivered: r.delivered?.at ?? null, ...(r.withdrawnAt ? { withdrawnAt: r.withdrawnAt } : {}),
+});
+
+/**
+ * `pixelriver wiki edits [--all]`, `wiki edits wait [--timeout <minutes>]`, `wiki edits reply <n> --status <status>
+ * [--say "<words>"]`: the requests the owner sends from the wiki in their Home page.
+ */
+async function runEdits(ctx: Ctx): Promise<CommandResult> {
+  const [sub, ...rest] = ctx.argv;
+  if (sub === 'wait') return runEditsWait({ ...ctx, argv: rest });
+  if (sub === 'reply') return runEditsReply({ ...ctx, argv: rest });
+  if (sub !== undefined) usage(`"${clip(sub, 40)}" is no pixelriver wiki edits subcommand: wiki edits [--all] lists the owner's requests, wiki edits wait hands the new ones over, wiki edits reply <n> --status <status> answers one`);
+  return runEditsList(ctx);
+}
+
+/** The status column of a `wiki edits` line: as wide as its longest word ("taken back"). */
+const EDIT_STATUS_WIDTH = 10;
+
+/**
+ * One request as `wiki edits` lists it: `  4  sent       change pixelriver/wiki/design/core-loop.md, section "Combat":
+ * "Make the dash…" [picture]  → "your last words"`. One the owner took back after a hand-over gave it to the agent says so.
+ */
+function editLine(r: EditRecord, wikiRel: string, quoted: (s: unknown, max?: number) => string) {
+  const where = r.page ? `${wikiRel}/${r.page}` : 'the wiki as a whole';
+  const first = r.words || r.items.find((it) => it.text)?.text || r.quote || '';
+  const said = [...r.thread].reverse().find((m) => m.say)?.say;
+  const section = r.section ? `, section ${quoted(r.section, 60)}` : '';
+  const held = r.late ? '  (after a hand-over gave it to you)' : '';
+  return `  ${String(r.n).padStart(3)}  ${EDIT_STATUS_WORDS[r.status].padEnd(EDIT_STATUS_WIDTH)} ${EDIT_KIND_WORDS[r.kind]} ${where}${section}: ${first ? quoted(first, 80) : '(marks on a picture)'}${r.marked ?? r.frame ? ' [picture]' : ''}${said ? `  → ${quoted(said, 60)}` : ''}${held}`;
+}
+
+/** A damaged request as `wiki edits` lists it, in the requests' columns: `  5  damaged    .pixelriver/wiki-edits/5/: <what is wrong>`. */
+const damagedLine = (d: DamagedEdit) => `  ${String(d.n).padStart(3)}  ${'damaged'.padEnd(EDIT_STATUS_WIDTH)} ${d.folder}: ${d.problem}`;
+/** How many damaged requests `wiki edits` names one by one; --json names every one. */
+const DAMAGED_SHOWN = 10;
+
+/**
+ * `pixelriver wiki edits [--all]`: the owner's requests, the open ones first (by number), then the closed ones newest first;
+ * how many wait for a hand-over, and apart from them how many take-backs the next hand-over tells (`takenBackUntold`). One
+ * the owner took back is listed with --all, or without it when a hand-over had given it to the agent (it may be at work
+ * on it). The requests whose request.json no longer reads are named with what is wrong and their folder (`damaged`): no
+ * wait hands them over. Read-only: listing marks nothing seen, and no take-back told.
+ */
+async function runEditsList(ctx: Ctx): Promise<CommandResult> {
+  onlyFlags(ctx.flags, 'pixelriver wiki edits', { booleans: ['all'] });
+  const w = editsWiki(ctx.cwd);
+  const [{ OWNER_TEXT_LINE, listEditRequests, takeBackUntold }, { quoted }, { damagedEdits, damagedNumbers }] = await Promise.all([import('../wiki-edits.mts'), import('../play.mts'), import('../hooks/edit-requests.mts')]);
+  const all = ctx.flags.all === true;
+  const every = listEditRequests(w.root, { withdrawn: true });
+  const damaged = await damagedEdits(w.root, every);
+  const recs = all ? every : every.filter((r) => !r.withdrawnAt || r.late);
+  const withdrawn = every.filter((r) => r.withdrawnAt).length;
+  const unlisted = every.length - recs.length;
+  const waiting = recs.filter((r) => r.status === 'sent').length;
+  // taken back after a hand-over gave it, the agent not told yet: the next hand-over tells it (it asks nothing, so it is
+  // counted apart from the requests that wait); --all lists the same ones, so the count is the same with it
+  const untold = recs.filter(takeBackUntold).length;
+  const open = recs.filter((r) => OPEN_EDIT.has(r.status));
+  const closed = recs.filter((r) => !OPEN_EDIT.has(r.status)).reverse();
+  const hidden = unlisted ? `; ${unlisted} taken back before any hand-over: --all lists ${unlisted === 1 ? 'it' : 'them'}` : '';
+  const handOver = [waiting ? `${waiting} ${waiting === 1 ? 'waits' : 'wait'} for a hand-over` : '', untold ? `${untold} taken back that the next hand-over tells you of` : ''].filter(Boolean).map((s) => `, ${s}`).join('');
+  const data = { wiki: w.rel, requests: recs.map(editData), open: open.length, waiting, takenBackUntold: untold, withdrawn, ...(damaged.length ? { damaged } : {}), ...(w.missing ? { missing: true } : {}) };
+  const noWikiLine = w.missing ? [`no wiki at ${w.rel} yet: ${START_WIKI}`] : [];
+  if (!recs.length && !damaged.length) return { data, text: [`no wiki edit requests from the owner${hidden} (they send them from any page of the wiki in their Home page; pixelriver wiki open prints its link line)`, ...noWikiLine].join('\n') };
+  const one = damaged.length === 1;
+  const damagedBlock = damaged.length
+    ? [
+      ...damaged.slice(0, DAMAGED_SHOWN).map(damagedLine),
+      ...(damaged.length > DAMAGED_SHOWN ? [`  … ${count(damaged.length - DAMAGED_SHOWN, 'more damaged request')}: --json names every one`] : []),
+      `damaged: no wait hands ${one ? 'it' : 'them'} over. Tell the owner ${damagedNumbers(damaged)} ${one ? 'was' : 'were'} lost, so they can send ${one ? 'it' : 'them'} again from the wiki (what is left of ${one ? 'it' : 'each'} is in its folder)`,
+    ]
+    : [];
+  const broken = damaged.length ? `; ${damaged.length} damaged` : '';
+  const lines = recs.length
+    ? [`wiki edit requests from the owner: ${recs.length} (${open.length} open${handOver}${hidden}${broken})`, OWNER_TEXT_LINE]
+    : [`wiki edit requests from the owner: none that read${hidden}${broken}`];
+  let room = AGENT_OUTPUT_BUDGET - LIST_RESERVE - lines.join('\n').length - damagedBlock.join('\n').length - 1;
+  let shown = 0;
+  for (const r of [...open, ...closed]) {
+    const line = editLine(r, w.rel, quoted);
+    if (line.length + 1 > room) break;
+    room -= line.length + 1;
+    lines.push(line);
+    shown += 1;
+  }
+  if (shown < recs.length) lines.push(`  … ${count(recs.length - shown, 'more request')} not shown (the text stops near ${AGENT_OUTPUT_BUDGET} characters); --json lists every one`);
+  lines.push(...damagedBlock, ...noWikiLine);
+  if (waiting || untold) {
+    const hands = waiting ? `hands ${waiting === 1 ? 'the new one' : `the ${waiting} new ones`} over in full and marks ${waiting === 1 ? 'it' : 'them'} seen on the owner's page` : '';
+    const tells = untold ? `tells you of ${untold === 1 ? 'the one' : `the ${untold}`} taken back (leave ${untold === 1 ? 'it' : 'them'}: nothing is asked any more)` : '';
+    lines.push(`next: pixelriver turn wait ${[hands, tells].filter(Boolean).join(', and ')}`);
+  } else if (open.length) lines.push('next: pixelriver wiki edits reply <n> --status working|fixed|wontfix|question [--say "<words for the owner>"] answers one on the owner\'s page');
+  return { data, text: lines.join('\n') };
+}
+
+/** --timeout of `wiki edits wait`: a whole number of minutes, or a duration as the other waits take it (30s, 10m, 2h). */
+async function editsTimeout(value: string | boolean | undefined) {
+  if (value === undefined) return EDITS_WAIT_MS;
+  const { parseDuration } = await import('../services/pages.mts');
+  const text = typeof value === 'string' ? value.trim() : '';
+  try {
+    return parseDuration(/^\d+$/.test(text) ? `${text}m` : text);
+  } catch {
+    return usage('--timeout takes minutes (30) or a duration (30s, 10m, 2h)');
+  }
+}
+
+/**
+ * What a hand-over says of the requests whose request.json no longer reads (they are not handed over: the agent tells
+ * the owner): each one's number, folder and what is wrong, the first five, then how many more.
+ */
+function damagedHandOver(d: readonly DamagedEdit[], damagedText: (d: DamagedEdit) => string) {
+  if (d.length === 1) return `Wiki ${damagedText(d[0])}. It no longer reads, so it is not handed over: if you have not told the owner yet, tell them it was lost, so they can send it again from the wiki.`;
+  const more = d.length - 5;
+  return `${d.length} wiki requests no longer read, so they are not handed over: ${d.slice(0, 5).map(damagedText).join('; ')}${more > 0 ? `; and ${more} more (pixelriver wiki edits names every one)` : ''}. If you have not told the owner yet, tell them these were lost, so they can send them again from the wiki.`;
+}
+
+/**
+ * `pixelriver wiki edits wait [--timeout <minutes>]`: block until the owner sends a request (or answers a question the
+ * agent asked on one), then print every one no hand-over covered and mark them delivered (the owner's page shows them
+ * seen). A request whose request.json no longer reads is never handed over nor waited on: what it returns names it.
+ * Exit 1 when the time runs out with none.
+ */
+async function runEditsWait(ctx: Ctx): Promise<CommandResult> {
+  onlyFlags(ctx.flags, 'pixelriver wiki edits wait', { values: ['timeout'] });
+  if (ctx.argv.length) usage('pixelriver wiki edits wait takes no arguments (--timeout <minutes>: how long it waits; default 60)');
+  const timeoutMs = await editsTimeout(ctx.flags.timeout);
+  const w = editsWiki(ctx.cwd);
+  const env = ctx.env ?? process.env;
+  const [store, { touchHome }, { startListening }, { damagedEdits, damagedNumbers, damagedText }] = await Promise.all([import('../wiki-edits.mts'), import('../home-link.mts'), import('../listening.mts'), import('../hooks/edit-requests.mts')]);
+  const { OWNER_TEXT_LINE, WIKI_EDITS_DIR, editHandOverText, readEditRequest, undeliveredEdits } = store;
+  const markEditsDelivered = ctx.deps?.markEditsDelivered ?? store.markEditsDelivered;
+  const deadline = Date.now() + timeoutMs;
+  // while it waits it listens for the owner's wiki requests (listening.mts): only these, so Home and the Stop hook still
+  // want pixelriver turn wait for the rest of what Home holds
+  const listen = startListening(w.root, 'wiki edits wait', ['wiki']);
+  try {
+    for (;;) {
+      listen.beat();
+      // a command for the game keeps its Home page up while the owner may still be writing there
+      touchHome(w.root, { env });
+      const recs = undeliveredEdits(w.root);
+      if (recs.length) {
+        // the requests the store reads as nothing are named beside the hand-over: never handed over, counted or marked
+        const damaged = await damagedEdits(w.root);
+        const damagedSaid = damaged.length ? damagedHandOver(damaged, damagedText) : '';
+        // the text is made before any request is marked delivered: what the owner's page shows as seen, the agent was given
+        const { handed, text, cut } = handOverWithin(recs, (list) => editHandOverText(list, { wikiRel: w.rel }), damagedSaid.length + 1);
+        // a request the owner took back as this hand-over gave it comes back (the store marks the agent told): said here
+        const crossed = markEditsDelivered(w.root, handed).map((r) => r.n);
+        const left = recs.length - handed.length;
+        const lines = [text];
+        if (w.missing) lines.push(`There is no wiki at ${w.rel} yet: ${START_WIKI}, then answer each request in it.`);
+        if (cut !== null) lines.push(`Wiki request ${handed[0].n} is longer than one hand-over shows: each point and answer is cut to ${cut} characters; the whole request is in ${toPosix(path.join(WIKI_EDITS_DIR, String(handed[0].n), 'request.json'))} (pixelriver wiki edits --json gives it too).`);
+        if (left) lines.push(`${count(left, 'more request')} from the owner still ${left === 1 ? 'waits' : 'wait'}: this hand-over stops near ${AGENT_OUTPUT_BUDGET} characters, and the next pixelriver turn wait hands ${left === 1 ? 'it' : 'them'} over.`);
+        if (crossed.length) {
+          const one = crossed.length === 1;
+          lines.push(`The owner took wiki ${one ? 'request' : 'requests'} ${crossed.join(', ')} back as this hand-over gave ${one ? 'it' : 'them'} to you: leave ${one ? 'it' : 'them'} (nothing is asked any more; pixelriver wiki edits reply refuses ${one ? 'it' : 'them'}).`);
+        }
+        if (damagedSaid) lines.push(damagedSaid);
+        // each as the owner's page now shows it (seen, or taken back)
+        const requests = handed.map((r) => ({ ...editData(readEditRequest(w.root, r.n) ?? r), newAnswers: r.delivered ? r.answers.slice(r.delivered.answers).map((a) => a.text) : [] }));
+        // what it carried: new requests, answers to the agent's questions, and take-backs of requests the agent had
+        const takenBack = handed.filter((r) => r.withdrawnAt).length;
+        const fresh = handed.filter((r) => !r.withdrawnAt && !r.delivered).length;
+        return { data: { wiki: w.rel, state: 'requests', notice: OWNER_TEXT_LINE, requests, fresh, answered: handed.length - fresh - takenBack, takenBack, left, ...(crossed.length ? { crossed } : {}), ...(damaged.length ? { damaged } : {}), ...(w.missing ? { missing: true } : {}) }, text: lines.join('\n') };
+      }
+      if (Date.now() >= deadline) {
+        const damaged = await damagedEdits(w.root);
+        const broken = damaged.length ? ` Wiki ${damagedNumbers(damaged)} no longer ${damaged.length === 1 ? 'reads' : 'read'}: pixelriver wiki edits says what is wrong.` : '';
+        return { data: { wiki: w.rel, state: 'pending', requests: [], ...(damaged.length ? { damaged } : {}) }, text: `Wiki edit requests: none from the owner yet. Run pixelriver turn wait (in the background): it hands them over too, with everything else the owner does in Home.${broken}`, exitCode: 1 };
+      }
+      await sleep(Math.min(EDITS_POLL_MS, Math.max(1, deadline - Date.now())));
+    }
+  } finally {
+    listen.stop();
+  }
+}
+
+/** Room a wiki hand-over leaves under AGENT_OUTPUT_BUDGET for its own last lines and what turn wait prints around it. */
+const HAND_OVER_RESERVE = 2000;
+/** A request too long for one hand-over has each point and answer cut to this many characters, halving down to the floor. */
+const CUT_FIRST = 1000;
+const CUT_FLOOR = 60;
+
+/**
+ * What one hand-over gives the agent of `recs` (oldest first): the requests while `textOf` stays within
+ * AGENT_OUTPUT_BUDGET less HAND_OVER_RESERVE and `besides` (the characters of what is said beside them), at least one
+ * (the others wait for the next hand-over). A first request too long on its own (up to 30 points and 30 answers of 2000
+ * characters each) has the words of each point and answer cut, halving from CUT_FIRST until it fits; `cut` is how far,
+ * null when nothing was cut.
+ */
+function handOverWithin(recs: readonly EditRecord[], textOf: (list: readonly EditRecord[]) => string, besides = 0): { handed: EditRecord[]; text: string; cut: number | null } {
+  const room = AGENT_OUTPUT_BUDGET - HAND_OVER_RESERVE - besides;
+  let handed = recs.slice(0, 1);
+  let text = textOf(handed);
+  for (let k = 2; k <= recs.length && text.length <= room; k++) {
+    const more = textOf(recs.slice(0, k));
+    if (more.length > room) break;
+    handed = recs.slice(0, k);
+    text = more;
+  }
+  if (text.length <= room) return { handed, text, cut: null };
+  const [first] = handed;
+  for (let max = CUT_FIRST; ; max = Math.floor(max / 2)) {
+    const shorter = { ...first, items: first.items.map((it) => ({ ...it, text: clip(it.text, max) })), answers: first.answers.map((a) => ({ ...a, text: clip(a.text, max) })) };
+    text = textOf([shorter]);
+    // the store's limits make the floor fit: 4000 words, a 600 quote, 30 points and 30 answers of CUT_FLOOR
+    if (text.length <= room || max / 2 < CUT_FLOOR) return { handed, text, cut: max };
+  }
+}
+
+/** `pixelriver wiki edits reply <n> --status working|fixed|wontfix|question [--say "<words>"]`: shown on the owner's page. */
+async function runEditsReply(ctx: Ctx): Promise<CommandResult> {
+  onlyFlags(ctx.flags, 'pixelriver wiki edits reply', { values: ['status', 'say'] });
+  const form = 'pixelriver wiki edits reply <n> --status working|fixed|wontfix|question [--say "<words for the owner>"]';
+  const [nArg, ...extra] = ctx.argv;
+  if (nArg === undefined || extra.length) usage(`Usage: ${form}`);
+  const n = /^\d{1,4}$/.test(nArg) ? Number(nArg) : 0;
+  if (n < 1) usage(`"${clip(nArg, 20)}" is no request number (pixelriver wiki edits lists them): ${form}`);
+  const status = typeof ctx.flags.status === 'string' ? ctx.flags.status : undefined;
+  const say = typeof ctx.flags.say === 'string' ? ctx.flags.say : undefined;
+  const [{ editHandOverText, readEditRequest, writeEditReply }, { REPLY_STATUSES, quoted }, { damagedEdit, damagedText }] = await Promise.all([import('../wiki-edits.mts'), import('../play.mts'), import('../hooks/edit-requests.mts')]);
+  if (status !== undefined && !REPLY_STATUSES.includes(status)) usage(`--status is one of ${REPLY_STATUSES.join(', ')}`);
+  if (status === undefined && say === undefined) usage(`a reply needs --status, --say or both: ${form}`);
+  const w = editsWiki(ctx.cwd);
+  // a reply to a request no hand-over gave marks it delivered (writeEditReply): no wait hands it over after this one, so
+  // this reply prints it in full, as a hand-over would (`wiki edits` shows only the start of the words)
+  const before = readEditRequest(w.root, n);
+  // a request that is there but no longer reads is said as what it is, not as none numbered n (the store's refusal)
+  const damaged = before ? null : await damagedEdit(w.root, n);
+  if (damaged) fail(`wiki ${damagedText(damaged)}; it no longer reads, so no reply can be written on it`, 1, { error: { code: 'wiki-edit-damaged', fix: 'tell the owner it was lost, so they can send it again from the wiki' } });
+  // one the owner took back is refused by writeEditReply, which says whether the agent had it (and counts the agent told)
+  const unhanded = before && !before.withdrawnAt && !before.delivered ? before : null;
+  const message = writeEditReply(w.root, n, { status, say });
+  // writeEditReply (above) threw unless readEditRequest found request n
+  const rec = readEditRequest(w.root, n)!;
+  const where = rec.page ? `${w.rel}/${rec.page}` : 'the wiki as a whole';
+  const next = unhanded
+    ? '' // the hand-over text below ends with what to do next
+    : rec.status === 'sent'
+      ? ' The owner answered on the page since your last hand-over: pixelriver turn wait hands that over.'
+      : message.status === 'working'
+        ? ` Next: make the change by the wiki skill's rules, then pixelriver wiki edits reply ${n} --status fixed --say "<what changed>" (or wontfix or question, with why).`
+        : message.status === 'question' ? ' The owner answers on the page; pixelriver turn wait hands the answer over.' : '';
+  const lines = [`Added to wiki request ${n} (${where}): the owner's page shows "${EDIT_STATUS_WORDS[rec.status]}"${message.say ? ` and your words: ${quoted(message.say, 200)}` : ''}.${next}`];
+  if (unhanded) lines.push(`No hand-over had given you request ${n} before this reply, so here it is in full:`, editHandOverText([unhanded], { wikiRel: w.rel }));
+  if (unhanded && w.missing) lines.push(`There is no wiki at ${w.rel} yet: ${START_WIKI}, then answer the request in it.`);
+  return {
+    data: { wiki: w.rel, n, page: rec.page, status: rec.status, reply: message, ...(unhanded ? { handedOver: editData(unhanded) } : {}) },
+    text: lines.join('\n'),
+  };
+}
+
+/** A place in the wiki as `pixelriver wiki open` names it: its route in Home, the page or folder, and the link's words. */
+type WikiPlace = { to: string; page: string | null; dir: string | null; anchor: string | null; label: string; what: string };
+
+/** The names of `parts` as the wiki's files are written (the exact name first, else one that differs only in case), or null. */
+function realNames(dir: string, parts: readonly string[]): string[] | null {
+  const out: string[] = [];
+  let at = dir;
+  for (const p of parts) {
+    let names: string[];
+    try {
+      names = readdirSync(at);
+    } catch {
+      return null;
+    }
+    const hit = names.includes(p) ? p : names.find((name) => name.toLowerCase() === p.toLowerCase());
+    if (hit === undefined) return null;
+    out.push(hit);
+    at = path.join(at, hit);
+  }
+  return out;
+}
+
+/** Is `file` (an existing path) inside the wiki folder once links are followed? */
+function insideWiki(wikiRoot: string, file: string) {
+  try {
+    const base = realpathSync(wikiRoot);
+    const real = realpathSync(file);
+    return real === base || real.startsWith(base.endsWith(path.sep) ? base : `${base}${path.sep}`);
+  } catch {
+    return false;
+  }
+}
+
+/** What is at `p`: a file, a folder, or nothing that reads (a link to nowhere). */
+function entryKind(p: string): 'file' | 'dir' | null {
+  try {
+    const st = statSync(p);
+    return st.isFile() ? 'file' : st.isDirectory() ? 'dir' : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A title as words of a link line: no bracket, emphasis or line break that would end the link. */
+const linkWords = (s: string) => clip(s.replace(/[[\]\\*_`]+/g, ' '), 60);
+
+/**
+ * The place a `pixelriver wiki open` argument names: nothing (the front page); a page (`design/core-loop`, with or without
+ * .md, or the project path `pixelriver/wiki/design/core-loop.md`), optionally `#<heading anchor>` after it; a folder
+ * (`design/`, or a folder's index.md: Home shows a folder's pages, never its index). A name in another case finds the
+ * file as it is written. Refused (exit 1) when no such page or folder is in the wiki or the path leaves it.
+ */
+function wikiPlace(w: Wiki, arg: string | undefined): WikiPlace {
+  let s = String(arg ?? '').trim().replace(/\\/g, '/');
+  const hash = s.indexOf('#');
+  const anchor = hash >= 0 ? s.slice(hash + 1).trim() : null;
+  if (hash >= 0) s = s.slice(0, hash).trim();
+  if (anchor !== null && !/^[\p{L}\p{N}_-]{1,120}$/u.test(anchor)) usage(`#${clip(anchor, 40)} is no heading anchor (a heading's words in lower case, joined by dashes: design/core-loop#first-30-seconds)`);
+  s = s.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+  const prefix = w.rel === '.' ? '' : `${w.rel}/`;
+  if (prefix && s.toLowerCase().startsWith(prefix.toLowerCase())) s = s.slice(prefix.length);
+  else if (prefix && s.toLowerCase() === w.rel.toLowerCase()) s = '';
+  const parts = s.split('/').filter(Boolean);
+  const missing = (why: string): never => {
+    let near: string | null = null;
+    try {
+      near = parts.length ? search(w.wikiRoot, parts.join(' ').replace(/\.md$/i, ''), { limit: 1 })[0]?.path ?? null : null;
+    } catch {
+      near = null; // no suggestion
+    }
+    return fail(why, 1, { error: { code: 'wiki-page-missing', fix: near ? `pixelriver wiki open ${near.replace(/\.md$/, '')} (the nearest page by its words; pixelriver wiki search <words> finds others)` : 'pixelriver wiki search <words> finds a page; pixelriver wiki open alone opens the front page' } });
+  };
+  if (/^[A-Za-z]:/.test(s) || parts.some((p) => p === '..' || p === '.' || p.startsWith('.') || /[\0-\x1f]/.test(p))) missing(`"${clip(arg, 80)}" is not in ${w.rel}: pixelriver wiki open takes a page or folder inside the wiki`);
+  if (!parts.length) {
+    if (anchor !== null) usage('#<heading> goes after a page: pixelriver wiki open design/core-loop#<heading>');
+    return { to: '/wiki/', page: null, dir: '', anchor: null, label: 'Open the wiki', what: "the wiki's front page" };
+  }
+  const folderOnly = s.endsWith('/');
+  const last = parts[parts.length - 1];
+  const asPage = folderOnly ? null : realNames(w.wikiRoot, [...parts.slice(0, -1), /\.md$/i.test(last) ? last : `${last}.md`]);
+  const pageFile = asPage ? path.join(w.wikiRoot, ...asPage) : null;
+  if (asPage && pageFile && entryKind(pageFile) === 'file' && insideWiki(w.wikiRoot, pageFile)) {
+    const page = asPage.join('/');
+    if (/^index\.md$/i.test(asPage[asPage.length - 1])) {
+      const dir = asPage.slice(0, -1).join('/');
+      if (anchor !== null) usage('#<heading> goes after a page, not a folder\'s index');
+      return dir
+        ? { to: `/wiki/${dir}/`, page: null, dir, anchor: null, label: `Open the ${linkWords(dir)}/ pages in the wiki`, what: `the pages of ${w.rel}/${dir}/` }
+        : { to: '/wiki/', page: null, dir: '', anchor: null, label: 'Open the wiki', what: "the wiki's front page" };
+    }
+    let title = '';
+    try {
+      const t: unknown = readWikiPage(w.wikiRoot, page)?.data?.title;
+      title = typeof t === 'string' ? t : '';
+    } catch {
+      title = ''; // a page whose frontmatter does not read: its file name names it
+    }
+    const name = linkWords(title) || path.posix.basename(page, path.posix.extname(page)).replace(/[-_]+/g, ' ');
+    // the viewer's addresses drop only a lowercase .md (its pageHref): Notes.MD keeps its own, which the viewer reads as is
+    return { to: `/wiki/${page.replace(/\.md$/, '')}${anchor ? `#${anchor}` : ''}`, page, dir: null, anchor, label: `Open ${name} in the wiki`, what: `${w.rel}/${page}${title ? ` (${clip(title, 80)})` : ''}${anchor ? ` at #${anchor}` : ''}` };
+  }
+  const asDir = realNames(w.wikiRoot, parts);
+  const dirPath = asDir ? path.join(w.wikiRoot, ...asDir) : null;
+  if (asDir && dirPath && entryKind(dirPath) === 'dir' && insideWiki(w.wikiRoot, dirPath)) {
+    if (anchor !== null) usage('#<heading> goes after a page, not a folder');
+    const dir = asDir.join('/');
+    return { to: `/wiki/${dir}/`, page: null, dir, anchor: null, label: `Open the ${linkWords(dir)}/ pages in the wiki`, what: `the pages of ${w.rel}/${dir}/` };
+  }
+  return missing(`there is no page or folder "${clip(arg, 80)}" in ${w.rel}`);
+}
+
+/**
+ * `pixelriver wiki open [<page>] [--no-browser]`: the link line to a wiki page (or folder, or the front page) in the
+ * owner's Home page, where they read the wiki and send edit requests. Which link: home-link.mts ownerLink, as
+ * `pixelriver home` prints it.
+ */
+async function runOpen(ctx: Ctx): Promise<CommandResult> {
+  onlyFlags(ctx.flags, 'pixelriver wiki open', { booleans: ['browser'] });
+  if (ctx.argv.length > 1) usage('pixelriver wiki open takes at most one page (pixelriver wiki open design/core-loop; a folder ends in /; #<heading> after a page)');
+  const root = nearestProjectRoot(ctx.cwd);
+  if (!root) throw new CliError('this is not a PixelRiver project (no pixelriver/project.json)', 1, { error: { code: 'not-a-project', fix: 'run it inside the game project (pixelriver init creates pixelriver/project.json)' } });
+  const w = resolveWiki(root);
+  const place = wikiPlace(w, ctx.argv[0]);
+  const env = ctx.env ?? process.env;
+  const browser = ctx.flags.browser !== false;
+  const [links, { pixelriverHome }, { homeLinkLine }] = await Promise.all([import('../home-link.mts'), import('../services/home.mts'), import('./home.mts')]);
+  const link = await (ctx.deps?.ownerLink ?? links.ownerLink)(w.root, { to: place.to, home: pixelriverHome(env), env, browser, deps: ctx.deps ?? {} });
+  const how = !link.tokened
+    ? 'Home is open in a tab: this link shows it there'
+    : link.opened
+      ? 'Home started and opened in the default browser'
+      : browser
+        ? 'Home started; the default browser did not open it here: give the owner the link'
+        : 'Home started; no browser was opened: give the owner the link';
+  const line = homeLinkLine(link.url, place.label);
+  // a link the owner gets only from this message: no tab shows Home until they follow it after this turn, and a plain
+  // turn wait with nothing waiting and no tab open ends at once; --only wiki waits for the requests all the same
+  const linkOnly = link.tokened && !link.opened;
+  const wait = linkOnly
+    ? 'pixelriver turn wait --only wiki, running in the background, hands those over. It waits though no Home tab is open yet (a plain pixelriver turn wait ends at once until the owner follows the link).'
+    : 'pixelriver turn wait, running in the background, hands those over.';
+  const text = [
+    `wiki: ${how}`,
+    `It shows ${place.what} in the owner's Home page. From any page they can send you an edit request (on a section, a quote or a marked-up picture): ${wait}`,
+    'link line (the last line of your message, alone, bold):',
+    line,
+  ].join('\n');
+  return { data: { url: link.url, tokened: link.tokened, opened: link.opened, linkLine: line, to: place.to, page: place.page, dir: place.dir, anchor: place.anchor, wait: linkOnly ? 'pixelriver turn wait --only wiki' : 'pixelriver turn wait' }, text };
 }

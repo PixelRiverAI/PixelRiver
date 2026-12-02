@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { fxRand } from '../core/juice';
-import { makePickup, makeHazard, makePlayer, type PlayerModel } from './models';
+import { makePickup, makeHazard, makePlayer, sizeHazard, sizePickup, sizePlayer, type PlayerModel } from './models';
 import type { World } from './world';
 
 interface Floater {
@@ -14,6 +14,8 @@ interface Floater {
   base: THREE.Vector3;
   phase: number;
   spin: number;
+  /** Its size from the live TUNING radius (models.ts). */
+  size: (obj: THREE.Object3D) => void;
 }
 
 export class TitleBackdrop {
@@ -44,11 +46,12 @@ export class TitleBackdrop {
     this.t = 0;
     const { x: hx, z: hz } = this.world.half;
     for (let i = 0; i < 14; i++) {
-      const obj = i % 3 === 0 ? makeHazard() : makePickup();
+      const mine = i % 3 === 0;
+      const obj = mine ? makeHazard() : makePickup();
       const base = new THREE.Vector3(fxRand(-hx + 1, hx - 1), fxRand(0.8, 1.8), fxRand(-hz + 1, hz - 1));
       obj.position.copy(base);
       this.root.add(obj);
-      this.floaters.push({ obj, base, phase: fxRand(0, Math.PI * 2), spin: fxRand(-1.5, 1.5) });
+      this.floaters.push({ obj, base, phase: fxRand(0, Math.PI * 2), spin: fxRand(-1.5, 1.5), size: mine ? sizeHazard : (o) => sizePickup(o) });
     }
   }
 
@@ -64,12 +67,14 @@ export class TitleBackdrop {
     if (!this.root.visible) return;
     this.t += dt;
     for (const f of this.floaters) {
+      f.size(f.obj);
       f.obj.position.y = f.base.y + Math.sin(this.t * 1.6 + f.phase) * 0.25;
       f.obj.rotation.y += f.spin * dt;
       f.obj.rotation.x += f.spin * 0.5 * dt;
     }
     const { x: hx, z: hz } = this.world.half;
     const g = this.hero.group;
+    sizePlayer(this.hero);
     const x = Math.cos(this.t * 0.55) * hx * 0.6;
     const z = Math.sin(this.t * 1.1) * hz * 0.55;
     g.rotation.y = Math.atan2(-(z - g.position.z), x - g.position.x);

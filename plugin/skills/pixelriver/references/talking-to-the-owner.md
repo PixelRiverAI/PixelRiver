@@ -29,10 +29,11 @@ next: pixelriver turn wait (in the background)
 | `answer` | your last message waits for a reply | nothing more to send |
 
 `pixelriver turn wait` blocks until the owner answers anything and prints `answered: <row>`, then what
-that kind's own wait prints (`targets wait`, `bakeoff wait`, `play wait`, `keys wait`, `services wait`),
-then what still waits. Run it in the background where your host wakes you on its end, act on the
-answer, and run it again. `pixelriver status` says `owner's turn:` on its third line while something
-waits, and the status line leads with `your turn: N`.
+that kind's own wait prints (`targets wait`, `bakeoff wait`, `play wait`, `keys wait`, `services wait`,
+and `wiki edits wait` for a wiki edit request the owner sent), then what still waits. Run it in the
+background where your host wakes you on its end, act on the answer, and run it again. `pixelriver
+status` says `owner's turn:` on its third line while something waits, and the status line leads with
+`your turn: N`.
 
 When a row has a place in Home, `pixelriver turn` ends with the link line itself:
 
@@ -60,6 +61,12 @@ hooks' activity record.
 - A mark or pick row has no button in Home yet: it reads "Open it from your agent's last link.", so
   keep ending your message with that row's own link line.
 - Home never shows a key field and never opens a key or approval page: those stay their own pages.
+- Home holds the wiki too: the owner reads any page there and sends you edit requests from it.
+  `pixelriver turn wait` hands them over (the pixelriver-wiki skill says how to answer each), and
+  `pixelriver turn` counts the ones that wait (`wiki edit requests: N from the owner wait`).
+  `pixelriver wiki open <page>` opens a page in their browser (starting Home when no tab shows it;
+  `--no-browser` only prints) and prints its link line, for when you want them to look at it, and
+  names the wait to start: `turn wait --only wiki` when no tab shows Home yet.
 
 What the page tells the owner to say, and what you do when they say it:
 
@@ -69,6 +76,7 @@ What the page tells the owner to say, and what you do when they say it:
 | "new Home link" | `pixelriver home --new-link`, and end with its link line |
 | "open the key page again" | the row's command from `pixelriver turn` (`pixelriver keys add <name>`) |
 | "let me play" | `pixelriver play`, and end with its link line |
+| "show me the wiki", "where is that written" | `pixelriver wiki open [<page>]`, start the wait it names, and end with its link line |
 | "continue" | carry on with the build where it stopped |
 
 ## The one link rule

@@ -6,12 +6,14 @@
 //     side by side, flipped against another candidate or the target, or one at a time with the others in a strip, with
 //     a magnifier lens on press-and-hold or a held Z), the target in a column of its own, or, for sound, a card per
 //     candidate with its waveform; the panel with the brief, the agent judge's ranking (closed until asked for) and the
-//     candidate shown; one button under each candidate picks it, and a sheet asks why before the pick is sent;
+//     candidate shown; one button under each candidate picks it, another leaves a note on the picture (or clip) it
+//     shows, which the panel lists, and a sheet asks why before the pick is sent with those notes;
 //   - after the send: the view turns over in place to who made what, with each candidate's picture, maker and license,
 //     or, for a tie handed back, to a screen that names no maker; a pick the agent closed (the candidates changed)
 //     says so in the same place.
 // Everything it shows arrives as data and is drawn with textContent; its pictures and sounds come from the page's own
-// origin by index. Work in progress (the pick, the reason, what was looked at) is kept in localStorage until it is sent.
+// origin by index. Work in progress (the pick, the reason, the notes, what was looked at) is kept in localStorage until
+// it is sent.
 import { CHECKER } from './ui-kit.mts';
 import { pickView } from './review-pick-view.page.mjs';
 
@@ -74,6 +76,17 @@ ${scoped(`
 .pk-pick .ic{color:var(--gold)}
 .pk-pick[aria-pressed="true"]{border-color:var(--accent-line);background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--surface-1);color:var(--accent-text)}
 .pk-pick[aria-pressed="true"] .ic{color:inherit}
+.pk-note .ic{color:var(--muted)}
+.pk-note.has-note{border-color:var(--edt-line);color:var(--text)}
+.pk-note.has-note .ic,.pn-tag .ic{color:var(--edt)}
+.pn-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--edt)}
+.mt-note{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--surface-1);color:var(--edt);box-shadow:0 0 0 1px var(--edt-line)}
+.mthumb .mt-note .ic{position:static;margin:0;color:inherit}
+.pn-row{margin-top:var(--sp-2);padding:8px 10px;border-radius:var(--r-md);background:var(--well)}
+.pn-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--sp-2)}
+.pn-head .mono{font:var(--fs-small)/1.4 var(--font-code);color:var(--muted)}
+.pn-text{margin-top:6px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+.cf-hero.pn-pic{margin:var(--sp-4) auto;box-shadow:0 0 0 1px var(--line)}
 .fi.is-target .fi-btn{box-shadow:0 0 0 1px var(--tgt-line)}
 .fi.is-target.focus .fi-btn{box-shadow:0 0 0 2px var(--tgt)}
 .fi.is-win .fi-btn{box-shadow:0 0 0 2px var(--accent-line)}

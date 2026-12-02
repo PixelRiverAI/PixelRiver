@@ -488,7 +488,7 @@ export function auditStageRefusal(stage: string | null) {
 
 /**
  * The head of an audit notes file's check line, after markdown emphasis is dropped: "- 9 evidence", "| 14 | review",
- * "Check 9 (evidence)", "9. Evidence". The id is 1-14; what follows holds the state. An indented line (a sub-item of a
+ * "Check 9 (evidence)", "9. Evidence". The id is 1-15; what follows holds the state. An indented line (a sub-item of a
  * check, "  - 3 of 10 spot-checks: pass") and a count ("3 of 10", "12 min") are no check line.
  */
 const NOTE_HEAD_RE = /^\s?(?:[|>]\s*)*(?:[-*+]\s+)?(?:check\s*)?(\d{1,2})(?![\d:])(?!\s+(?:of|out of|min|minutes?|seconds?|s|ms|px)\b|\s*[%/])(?:[.)]\s*)?(.*)$/i;
@@ -503,8 +503,8 @@ const CLOSED_STATE = new Set(['pass', 'fail', 'n/a']);
 const ELAPSED_RE = /\belapsed\b\W*(\d+(?:\.\d+)?)\s*(?:min(?:utes?)?\s*)?(?:of|\/)\s*(\d+(?:\.\d+)?)\s*min/i;
 /** A notes file's "Audited commit: <sha>" line. */
 const NOTES_COMMIT_RE = /\baudited commit\b\W*([0-9a-f]{4,40})\b/i;
-/** Every done audit check (references/done-audit.md: 1-8 behaviour and security, 9-14 records). */
-export const AUDIT_CHECKS: readonly number[] = Object.freeze(Array.from({ length: 14 }, (_, i) => i + 1));
+/** Every done audit check (references/done-audit.md: 1-8 behaviour and security, 9-15 records). */
+export const AUDIT_CHECKS: readonly number[] = Object.freeze(Array.from({ length: 15 }, (_, i) => i + 1));
 
 /** A state word as the record names it. */
 function stateOf(word: string) {
@@ -563,7 +563,7 @@ function notesFiles(dir: string, round: number | null): string[] {
 }
 
 /**
- * What an audit's notes files say (notesFiles): per check id 1-14 its last line, read in that order, so a later line
+ * What an audit's notes files say (notesFiles): per check id 1-15 its last line, read in that order, so a later line
  * (the follow-up auditor's, or one the builder added after running a check) replaces an earlier one. `asked`: the checks
  * the audit owes, every check for a first audit, a re-audit's `checks` (else the ids its notes name). `open`: each asked
  * check whose last line is not pass, fail or n/a ("not reached", "partial"), or that has no line at all ("no line": an
@@ -585,7 +585,7 @@ export function auditNotes(root: string, round: number | null, { checks = null }
       if (e) elapsed = { used: Number(e[1]), box: Number(e[2]) };
       const h = NOTE_HEAD_RE.exec(line);
       const id = h ? Number(h[1]) : 0;
-      if (!h || id < 1 || id > 14) continue;
+      if (!h || id < 1 || id > AUDIT_CHECKS.length) continue;
       const s = NOTE_STATE_RE.exec(h[2]);
       if (s) last.set(id, stateOf(s[1]));
     }
@@ -617,13 +617,13 @@ function verificationResult(root: string, project: Record<string, unknown>): str
   return page ? auditRecord(page.body).result : null;
 }
 
-/** --checks 2,5 (a re-audit: the checks it was asked for, 1-14), or null when not given. */
+/** --checks 2,5 (a re-audit: the checks it was asked for, 1-15), or null when not given. */
 function checksFlag(flags: Record<string, unknown>): number[] | null {
   const raw = str(flags, 'checks');
   if (raw === undefined) return null;
   if (flags.audit !== true || flags.round === undefined) usage('--checks goes with --audit --round <k>: the checks a re-audit was asked for');
   const ids = raw.split(/[\s,]+/).filter(Boolean).map(Number);
-  if (!ids.length || ids.some((n) => !Number.isInteger(n) || n < 1 || n > 14)) usage(`--checks takes check numbers 1-14, comma-separated (got "${raw}")`);
+  if (!ids.length || ids.some((n) => !Number.isInteger(n) || n < 1 || n > AUDIT_CHECKS.length)) usage(`--checks takes check numbers 1-${AUDIT_CHECKS.length}, comma-separated (got "${raw}")`);
   return [...new Set(ids)];
 }
 

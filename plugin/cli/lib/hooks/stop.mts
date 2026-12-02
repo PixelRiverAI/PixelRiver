@@ -1,4 +1,8 @@
-// The hands-off keep-going Stop hook (Claude Stop, Codex Stop, Copilot agentStop; the handler of `pixelriver hook Stop`). It
+// The Stop hook (Claude Stop, Codex Stop, Copilot agentStop; the handler of `pixelriver hook Stop`). First, in every
+// project: while the owner has the game's Play window or a Home tab open and no `pixelriver play wait` or `turn wait`
+// listens (listening.mts), it continues the turn once with one reason: start the wait (in the background on Claude Code),
+// so what the owner sends there never goes unnoticed. Not in an unattended run (CI, PIXELRIVER_UNATTENDED, a print or SDK
+// session), nor when the host is already continuing from a stop hook. The rest is the hands-off keep-going hook. It
 // acts only when pixelriver/project.json records a hands-off build (`handsOff: true`) or `hooks.keepGoing: true` that the
 // user confirmed on this machine (the dispatcher, commands/hook.mts, hands every handler the project as
 // machine-record.mts grantedProject reads it: a cloned project's own yes is unset), so it is off by default. It lets the
@@ -18,7 +22,7 @@
 // stop (stop_hook_active) and caps continuations itself; for a host with no stop_hook_active and no verified cap (Copilot agentStop), the hook keeps its
 // own: after MAX_BLOCKS continuations within BLOCK_WINDOW_MIN it lets the stop through (.pixelriver/hooks/stop-blocks.json).
 // Fast, no network.
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, fstatSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, fstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readAgentRuns } from '../agent-ledger.mts';
 import { budgetOf, budgetReport, deriveCaps, fmtClock, windowWaitLine } from '../budget.mts';
@@ -31,6 +35,10 @@ import { OPEN_OK_RE, budgetFactsAt, bulkOpenCover, checklistItems, wikiRootFor }
 import { linkBelowScratch } from '../paths.mts';
 import { ensureScratch } from '../services/ledger.mts';
 import { QUESTION_TOOL_RE } from '../owner-words.mts';
+import { gameHash } from '../game-hash.mts';
+import { homeTabOpen, listensFor } from '../listening.mts';
+import { pixelriverHome } from '../services/home.mts';
+import { unattendedReason } from '../unattended.mts';
 
 /** Minutes after an agent's time box during which its run still counts as live (5+ silent minutes is dead). */
 export const AGENT_GRACE_MIN = 5;
@@ -64,8 +72,13 @@ export async function handle(ctx: {
   }): Promise<{ decision: 'block'; reason: string } | null> {
   const { root = null, project = null, now = new Date() } = ctx ?? {};
   const payload = ctx?.payload && typeof ctx.payload === 'object' ? ctx.payload : {};
-  if (!root || !project || !keepGoingOn(project)) return null;
+  if (!root || !project) return null;
   if (payload.stop_hook_active === true) return null;
+  // the owner has the Play window or Home open: a turn ends only while a wait listens for what they send there, in
+  // any project (no keep-going needed)
+  const listen = await listenReason(root, { env: ctx?.env ?? process.env, now, host: ctx?.host ?? 'claude', payload });
+  if (listen) return recordBlock(root, now) ? { decision: 'block', reason: listen } : null;
+  if (!keepGoingOn(project)) return null;
   if (project.stage === 'done') return null;
   if (designRound(project, root)) return null;
   // another session drives the build (build-lease.mts): this one was told not to resume it, so it may stop
@@ -97,6 +110,59 @@ export async function handle(ctx: {
   return { decision: 'block', reason: continuation({ root, project, report, overdue: agents.overdue, host: ctx?.host ?? 'claude' }) };
 }
 
+/**
+ * A run with nobody at its chat: CI or PIXELRIVER_UNATTENDED (unattended.mts), or a print or SDK session (`claude -p`,
+ * the Agent SDK: the transcript's `entrypoint` starts with "sdk"), which a wait in the background would hold open.
+ */
+function nobodyThere(env: Record<string, string | undefined>, payload: Record<string, unknown>) {
+  if (unattendedReason(env)) return true;
+  const file = typeof payload.transcript_path === 'string' ? payload.transcript_path : null;
+  if (!file) return false;
+  let fd = null;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, TRANSCRIPT_TAIL);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    const all = [...buf.toString('utf8').matchAll(/"entrypoint":"([^"]{1,40})"/g)];
+    return /^sdk/i.test(all.at(-1)?.[1] ?? '');
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+/**
+ * The reason a stop is held so the owner is heard, or null: the game's Play window is open, or a tab of its Home page
+ * (one asked Home anything in the last TAB_SEEN_MS: listening.mts homeTabOpen), and no `pixelriver play wait` or
+ * `pixelriver turn wait` listens for it (listening.mts: Home needs `turn wait`, which hands over everything Home holds).
+ * Files only, no request; nothing more is read while neither page is open. Never throws.
+ */
+export async function listenReason(root: string, { env = process.env, now = new Date(), host = 'claude', payload = {} }: { env?: Record<string, string | undefined>; now?: Date; host?: string; payload?: Record<string, unknown> } = {}) {
+  try {
+    const home = pixelriverHome(env);
+    const playTicket = existsSync(path.join(home, 'pending', `play-game-${gameHash(root)}.json`));
+    const homeOpen = homeTabOpen(root, now);
+    if (!playTicket && !homeOpen) return null;
+    if (nobodyThere(env, payload)) return null;
+    // turns.mts (and the play store under it) loads only for a window that may be open
+    const play = playTicket ? await (await import('../turns.mts')).openPlayWindow(root, { home, now }) : null;
+    if (!play && !homeOpen) return null;
+    if (listensFor(root, homeOpen ? 'all' : 'play', now)) return null;
+    const where = play && homeOpen ? 'the Play window and Home open' : play ? 'the Play window open' : 'Home open';
+    const what = play ? 'their notes' : 'what they do there (Play, a review, a pick)';
+    const waiting = play?.waiting ? ` ${count(play.waiting, 'thing')} they sent already ${play.waiting === 1 ? 'waits' : 'wait'}: it hands ${play.waiting === 1 ? 'it' : 'them'} over at once.` : '';
+    const how = host === 'claude'
+      ? 'start pixelriver turn wait with run_in_background before you end this turn (its task notification brings you what they send; run it again after each answer), then end the turn.'
+      : 'run pixelriver turn wait now (it returns with the first thing they send), act on it, and run it again; end the turn only after it returns.';
+    return `PixelRiver: the owner has ${where} and nothing listens for ${what}, so it would go unnoticed: ${how}${waiting}`;
+  } catch {
+    return null; // a store that does not read: nothing is known to wait
+  }
+}
+
 /** closeEndedRuns (agent-auto.mts, loaded only here); a failure changes nothing. */
 async function closeEnded(root: string, now: Date) {
   try {
@@ -123,13 +189,13 @@ const LOOP_COMMAND = /(?:^|[;&|({\n"'])\s*(?:(?:while|until|for)\s[\s\S]*?[;\n]\
 const GATE_COMMAND = /pixelriver(?:\.mjs|\.cmd)?["']?\s(?:[^;&|\n]*\s)?scenario\s+run\b/i;
 /**
  * A PixelRiver command that waits on the owner or serves until stopped: a wait (`turn wait`, `targets wait`, `play
- * wait`, `bakeoff wait` and the others; `keys add` or `services approve` with `--wait`), `watch` (not `--once`) and
+ * wait`, `bakeoff wait`, `wiki edits wait` and the others; `keys add` or `services approve` with `--wait`), `watch` (not `--once`) and
  * `mcp`. No work of the agent's ends it, so it never lets a stop through: a hands-off build keeps building meanwhile,
  * and a row the owner answers holds the stop for its link line (linkReason). `home` and `play` start their page
  * detached and end (so do `home stop` and `play stop`, `notes` and `reply`). Read in shellText: a word in a commit
  * message is no command.
  */
-const OWNER_WAIT_COMMAND = /pixelriver(?:\.mjs|\.cmd)?["']?\s+(?:(?:turn|styles|keys|services|bakeoff|targets|play)\s+wait\b|(?:keys\s+add|services\s+approve)\b[^;&|\n]*\s--wait\b|watch\b(?![^;&|\n]*\s--once\b)|mcp\b)/i;
+const OWNER_WAIT_COMMAND = /pixelriver(?:\.mjs|\.cmd)?["']?\s+(?:(?:turn|styles|keys|services|bakeoff|targets|play|wiki\s+edits)\s+wait\b|(?:keys\s+add|services\s+approve)\b[^;&|\n]*\s--wait\b|watch\b(?![^;&|\n]*\s--once\b)|mcp\b)/i;
 /** A quoted string in a shell command: double quotes (a backslash or PowerShell's backtick escapes) or single. */
 const QUOTED = /"(?:[^"\\`]|[\\`][\s\S])*"|'[^']*'/g;
 /** A quoted path to the CLI (`node "C:/Tools/plugin/cli/pixelriver.mjs" …`): part of the command, not data. */

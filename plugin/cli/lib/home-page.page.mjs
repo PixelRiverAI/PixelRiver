@@ -3,12 +3,14 @@
 // home-page.page.d.mts declares its type, and tsconfig.page.json checks it as the browser code it is.
 
 /**
- * The page's app, sent as source text and run with the review kit, the reviews (./review-page.mts `reviews`) and the
- * parts they build with. It draws the data block the server wrote, asks `api/home` for news (every 2 s while the tab
- * shows, once a minute while it is hidden) and redraws only the parts whose data changed. Every text goes in with
- * textContent. `#/review/<id>` shows a review in place of the page; `#/` is the page.
+ * The page's app, sent as source text and run with the review kit, the reviews (./review-page.mts `reviews`), the
+ * parts they build with and the wiki's viewer (its three modules: ./wiki-view.page.mjs `wikiView`, the shell, with
+ * ./wiki-media.page.mjs and ./wiki-ask.page.mjs). It draws the data block the server
+ * wrote, asks `api/home` for news (every 2 s while the tab shows, once a minute while it is hidden) and redraws only the
+ * parts whose data changed. Every text goes in with textContent. `#/review/<id>` shows a review in place of the page,
+ * `#/wiki/<page>` the wiki (`#/wiki/` its front page, `#/wiki/<folder>/` a folder); `#/` is the page.
  */
-export const homeApp = function homeApp(K, reviews, reviewParts) {
+export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
   'use strict';
   const { h, fill, ic } = K;
   // this script's CSP nonce: a review's 3D viewer loads its module script with it (the page allows no other script)
@@ -16,6 +18,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
   const boot = K.readData() || {};
   const app = document.getElementById('app');
   const reviewBox = document.getElementById('review');
+  const wikiBox = document.getElementById('wiki');
   const token = /** @type {Partial<HTMLInputElement>} */ (document.querySelector('#send input[name="token"]') || {}).value || '';
   const ICONS = { mark: 'image', pick: 'scale', styles: 'grid', play: 'play', key: 'key', approve: 'shield', decide: 'target', answer: 'message' };
   const IN_CHAT = 'Answer your agent in chat.';
@@ -45,8 +48,16 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
       say: h('div', { class: 'sr', role: 'status', 'aria-live': 'polite' }),
     };
     const mark = /** @type {HTMLTemplateElement} */ (document.getElementById('pr-mark'));
+    // the wiki, always one press away: a link (no button, so a stopped Home disables nothing here; the wiki refuses to
+    // open then, and the link says so), with the owner's open requests and a dot while the agent asks them something
+    const wikiLink = h('a', { class: 'home-wiki', href: '#/wiki/', 'aria-label': 'Wiki' }, ic('book', 16), h('span', { class: 'home-wiki-l', text: 'Wiki' }));
+    wikiLink.addEventListener('click', (ev) => {
+      if (S.off) ev.preventDefault();
+    });
+    // the page's own scroll is Home's: back from the wiki, it returns to where the owner was
+    if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
     fill(app,
-      h('header', { class: 'home-bar' }, h('div', { class: 'home-bar-in' }, h('div', { class: 'home-id' }, mark ? mark.content.cloneNode(true) : null, el.title), el.pills, el.agent)),
+      h('header', { class: 'home-bar' }, h('div', { class: 'home-bar-in' }, h('div', { class: 'home-id' }, mark ? mark.content.cloneNode(true) : null, el.title), wikiLink, el.pills, el.agent)),
       h('div', { class: 'home-col' }, el.notices, el.said, el.turn, el.game, el.sofar, el.keep),
       h('footer', { class: 'home-foot' }, h('b', { text: 'PixelRiver' }), h('span', { text: 'Local page on this computer' })),
       el.toasts, el.say);
@@ -55,43 +66,139 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
     let route = null;
     /** What a review says while Home is off (the words of the notice at the top of the page), else ''. */
     const offText = () => (S.off === 'stopped' ? 'Home stopped at ' + timeOfDay(S.offAt) + '. Ask your agent for Home to bring it back.' : S.off === 'newer' ? "Home has a newer link. Use the latest link in your agent's chat, then close this tab." : '');
-    const review = reviews(K, reviewParts, {
-      root: reviewBox,
-      token,
-      nonce: NONCE,
-      title: () => (S.home ? S.home.title : S.title),
-      // the review's copy of the mark has ids of its own: the page's copy is not drawn while a review shows, and a
-      // gradient, clip or shape inside an element that is not drawn paints nothing
-      mark() {
-        if (!mark) return null;
-        const copy = /** @type {DocumentFragment} */ (mark.content.cloneNode(true));
-        for (const node of copy.querySelectorAll('[id]')) node.id += '-rv';
-        for (const node of copy.querySelectorAll('[fill^="url(#"],[stroke^="url(#"],[clip-path^="url(#"],use[href^="#"]')) {
-          for (const name of ['fill', 'stroke', 'clip-path']) {
-            const v = node.getAttribute(name);
-            if (v && v.startsWith('url(#')) node.setAttribute(name, v.replace(')', '-rv)'));
-          }
-          const ref = node.getAttribute('href');
-          if (ref && ref.startsWith('#')) node.setAttribute('href', ref + '-rv');
+    /**
+     * A copy of the mark with ids of its own (`suffix`): the page's copy is not drawn while a review or the wiki
+     * shows, and a gradient, clip or shape inside an element that is not drawn paints nothing.
+     */
+    function markCopy(suffix) {
+      if (!mark) return null;
+      const copy = /** @type {DocumentFragment} */ (mark.content.cloneNode(true));
+      for (const node of copy.querySelectorAll('[id]')) node.id += suffix;
+      for (const node of copy.querySelectorAll('[fill^="url(#"],[stroke^="url(#"],[clip-path^="url(#"],use[href^="#"]')) {
+        for (const name of ['fill', 'stroke', 'clip-path']) {
+          const v = node.getAttribute(name);
+          if (v && v.startsWith('url(#')) node.setAttribute(name, v.replace(')', suffix + ')'));
         }
-        return copy;
-      },
-      off: offText,
-      // back to the page; a review that was sent says so here, once, and its row is gone with the next answer
-      home(sent) {
-        route.go('/');
-        if (sent) {
-          toast.show(sent);
-          say(sent.text);
-          poll();
-        }
-      },
-    });
-    /** Show the page, or a review in its place. */
-    function showPlace(inReview) {
-      app.hidden = inReview;
-      document.body.classList.toggle('app-on', inReview);
-      if (!inReview) review.close();
+        const ref = node.getAttribute('href');
+        if (ref && ref.startsWith('#')) node.setAttribute('href', ref + suffix);
+      }
+      return copy;
+    }
+    /** Back to the page; a send that ends a place (a review's round) says so here, once, and its row is gone with the next answer. */
+    function home(sent) {
+      route.go('/');
+      if (sent) {
+        toast.show(sent);
+        say(sent.text);
+        poll();
+      }
+    }
+    const title = () => (S.home ? S.home.title : S.title);
+    const review = reviews(K, reviewParts, { root: reviewBox, token, nonce: NONCE, title, mark: () => markCopy('-rv'), off: offText, home });
+    const offKind = () => (S.off === 'stopped' || S.off === 'newer' ? S.off : '');
+    const wiki = wikiParts.view(K, reviewParts, { root: wikiBox, token, nonce: NONCE, title, mark: () => markCopy('-wk'), off: offText, offKind, home, go: (to) => route.go(to) }, wikiParts);
+    /** The place on show, where the page itself was scrolled when the owner left it, and what had the focus there. */
+    let shownPlace = 'app';
+    let homeY = 0;
+    let homeFrom = null;
+    /**
+     * A scroll the keyboard began in another place may run on into the page once it is back: the keys that scroll, how
+     * recent a press of one must be for that, how long the page is held at most, and the stillness that ends it.
+     */
+    const SCROLL_KEYS = ['End', 'Home', 'PageDown', 'PageUp', ' ', 'ArrowDown', 'ArrowUp'];
+    const KEY_MS = 1500;
+    const HOLD_MAX_MS = 3000;
+    const QUIET_MS = 1000;
+    let scrollKeyAt = -Infinity;
+    let unhold = () => {};
+    document.addEventListener('keydown', (ev) => {
+      if (SCROLL_KEYS.includes(ev.key)) scrollKeyAt = performance.now();
+    }, true);
+    /**
+     * The page's frame (the document's `main`): the wiki is a sibling of it, with a `main` of its own (its reading
+     * column), and the frame is hidden while the wiki shows, so the document has one main landmark at a time.
+     */
+    const frame = app.parentElement && app.parentElement.tagName === 'MAIN' ? app.parentElement : null;
+    if (frame && wikiBox && frame.contains(wikiBox)) frame.after(wikiBox);
+    /** Where the page itself is scrolled, kept before another place opens (opening one can already scroll the document). */
+    function leaveHome() {
+      if (shownPlace !== 'app') return;
+      homeY = window.scrollY;
+      homeFrom = document.activeElement instanceof HTMLElement && app.contains(document.activeElement) ? document.activeElement : null;
+    }
+    /**
+     * The page back where the owner left it. A scroll a key began in the place before (End, Page Down, Space) runs on
+     * after the move: the browser carries it on to where it was going, now the page's end. After such a key, until the
+     * scrolling has been still for a second, the owner moves the page themselves (a wheel, a key, a press, a touch) or
+     * 3 s have passed, a scroll that is not theirs goes back.
+     */
+    function restoreHome(y) {
+      unhold();
+      const to = () => window.scrollTo({ top: y, left: 0, behavior: 'instant' });
+      to();
+      if (performance.now() - scrollKeyAt > KEY_MS) return;
+      const t0 = performance.now();
+      const own = ['wheel', 'keydown', 'pointerdown', 'touchstart'];
+      let quiet = 0;
+      const stop = () => {
+        if (unhold === stop) unhold = () => {};
+        clearTimeout(quiet);
+        window.removeEventListener('scroll', hold);
+        for (const e of own) window.removeEventListener(e, stop, true);
+      };
+      const hold = () => {
+        if (performance.now() - t0 > HOLD_MAX_MS || shownPlace !== 'app') return stop();
+        if (Math.round(window.scrollY) !== Math.round(y)) to();
+        clearTimeout(quiet);
+        quiet = setTimeout(stop, QUIET_MS);
+      };
+      unhold = stop;
+      quiet = setTimeout(stop, QUIET_MS);
+      window.addEventListener('scroll', hold, { passive: true });
+      for (const e of own) window.addEventListener(e, stop, { capture: true, passive: true });
+    }
+    /** Some of `node` shows in the window. */
+    const inWindow = (node) => {
+      const r = node.getBoundingClientRect();
+      return node.getClientRects().length > 0 && r.bottom > 0 && r.top < window.innerHeight;
+    };
+    /** Show one of the page's places: the page itself (`app`), a review or the wiki; leaving one closes it. The place it was before when it is Home again after another, else ''. */
+    function showPlace(place) {
+      const back = shownPlace !== 'app' && place === 'app' ? shownPlace : '';
+      shownPlace = place;
+      app.hidden = place !== 'app';
+      if (frame) frame.hidden = place === 'wiki';
+      // a review fills the window and scrolls inside itself; the wiki reads down the page (the document scrolls)
+      document.body.classList.toggle('app-on', place === 'review');
+      if (place !== 'review') review.close();
+      if (place !== 'wiki') wiki.close();
+      return back;
+    }
+    /**
+     * Open the wiki at a route's address: `path` is the address as written (`/wiki/<page>`, `/wiki/<folder>/`,
+     * `/wiki/<page>#<heading>`). It splits at its first `#` before any part is decoded: a `#` in a page's name is written
+     * `%23`, the heading's own is not. A trailing slash names a folder. A stopped Home opens no wiki, but a wiki already
+     * open keeps moving within itself (its pages read lately, a heading of the page shown): its band says the owner can
+     * keep reading.
+     */
+    function openWiki(path) {
+      if (S.off && !wiki.isOpen()) return false;
+      const raw = path.replace(/^\/wiki(?:\/|$)/, '');
+      const at = raw.indexOf('#');
+      const head = at < 0 ? raw : raw.slice(0, at);
+      let page = '';
+      let anchor = null;
+      try {
+        page = head.split('/').filter(Boolean).map(decodeURIComponent).join('/');
+        anchor = at < 0 ? null : decodeURIComponent(raw.slice(at + 1)) || null;
+      } catch {
+        return false;
+      }
+      leaveHome();
+      const folder = page !== '' && head.endsWith('/');
+      if (!wiki.open(folder ? page + '/' : page, anchor)) return false;
+      showPlace('wiki');
+      return true;
     }
 
     // a part is drawn again only when what it shows changed, so a poll leaves the rest of the page as it is
@@ -154,7 +261,8 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
     function drawHead(D) {
       const n = D ? D.turns.length : 0;
       const title = D ? D.title : S.title;
-      document.title = (n ? '(' + n + ') ' : '') + title;
+      // the wiki names the tab after what it shows
+      if (shownPlace !== 'wiki') document.title = (n ? '(' + n + ') ' : '') + title;
       part('title', title, () => { el.title.textContent = title; });
       part('pills', D && [D.stage.label, D.clock, D.style && D.style.name], () => fill(el.pills, D ? [h('span', { class: 'pill pill-lg', text: D.stage.label }), D.clock ? h('span', { class: 'pill pill-lg', title: 'Hours and minutes used of the time set for this build', text: D.clock }) : null, D.style ? h('span', { class: 'pill pill-lg', title: 'The art style this game is made in', text: 'Style: ' + D.style.name }) : null] : []));
       part('agent', [D && D.agent, S.off], () => {
@@ -163,9 +271,12 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
         if (!a) return;
         // once Home is off the line is what the agent did last, not what it does now: no live dot
         el.agent.className = 'agent home-agent' + (a.state === 'quiet' || S.off ? ' is-quiet' : '');
+        // one line in the header whatever it says, so a command starting or ending never moves the page: a long
+        // command (or a long line) is cut short on the screen, and the whole line is the tooltip
+        el.agent.title = a.text;
         const at = a.command ? a.text.indexOf(a.command) : -1;
         // a command the agent runs reads as code
-        fill(el.agent, at < 0 ? a.text : [a.text.slice(0, at), h('code', { class: 'code', text: a.command }), a.text.slice(at + a.command.length)]);
+        fill(el.agent, at < 0 ? h('span', { class: 'agent-text', text: a.text }) : [h('span', { text: a.text.slice(0, at) }), h('code', { class: 'code', text: a.command }), h('span', { class: 'agent-tail', text: a.text.slice(at + a.command.length) })]);
       });
     }
 
@@ -220,8 +331,10 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
         if (pictures) fill(el.look, el.frame, el.under);
         fill(el.game, h('h2', { class: 'home-h', id: 'home-game', text: 'The game now' }), h('div', { class: 'home-now' + (g.plan && pictures ? '' : ' is-single') }, cols));
       });
-      // the frame is made again only for another picture, so the handle stays where the owner left it
-      part('frame', [g.target && g.target.at, g.capture && [g.capture.at, g.capture.label]], () => {
+      // the frame is made again only for another picture, so the handle stays where the owner left it; it is drawn
+      // only while the page itself shows, so the wiki or a review in its place loads no picture of it (the browser
+      // fetches a picture even in a hidden part of the page); back on the page, it is drawn then
+      if (shownPlace === 'app') part('frame', [g.target && g.target.at, g.capture && [g.capture.at, g.capture.label]], () => {
         if (!pictures) return fill(el.frame);
         const src = (n, pic) => 'f/' + n + '?v=' + encodeURIComponent(pic.at);
         const both = g.target && g.capture;
@@ -258,8 +371,10 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
         const stateIcon = { done: 'check', now: 'play', todo: 'circle' };
         const beside = (m) => (m.n === null ? m.title : m.n + ', ' + m.title);
         return fill(el.plan,
-          // the dot ends the first part, so a long title that wraps starts its own line clean
-          h('h3', { class: 'home-ms' }, h('span', { text: p.n === null ? 'Finishing' : 'Milestone ' + p.n + ' of ' + p.of + ' ·' }), p.n === null ? null : h('span', { class: 'home-ms-title', text: p.title }), h('span', { class: 'home-ms-count', text: p.done + ' of ' + p.total })),
+          // the dot ends the first part, so a long title that wraps starts its own line clean; the whole plan is in the wiki
+          h('div', { class: 'home-plan-head' },
+            h('h3', { class: 'home-ms' }, h('span', { text: p.n === null ? 'Finishing' : 'Milestone ' + p.n + ' of ' + p.of + ' ·' }), p.n === null ? null : h('span', { class: 'home-ms-title', text: p.title }), h('span', { class: 'home-ms-count', text: p.done + ' of ' + p.total })),
+            h('a', { class: 'linkbtn home-plan-open', href: '#/wiki/plan' }, 'Open the plan', ic('right', 14))),
           h('ul', { class: 'marks tasks' }, p.tasks.map((t) => marksItem(t.state, stateIcon[t.state], [h('span', { class: 'sr', text: t.state === 'done' ? 'Done: ' : t.state === 'now' ? 'Now: ' : 'To do: ' }), t.text]))),
           p.before ? h('p', { class: 'home-line' }, h('b', { text: 'Done: ' }), beside(p.before)) : null,
           p.after ? h('p', { class: 'home-line' }, h('b', { text: 'Next: ' }), beside(p.after)) : null,
@@ -294,11 +409,61 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
       });
       el.turn.hidden = el.game.hidden = !D;
       el.keep.hidden = !D || D.built;
-      // an open review follows the page's state (Home stopped, a newer link)
+      drawWikiLink();
+      // an open review and the wiki follow the page's state (Home stopped, a newer link)
       review.refresh();
+      wiki.refresh();
       if (!D) return;
       drawGame(D, drawTurn(D));
       drawTrail(D);
+    }
+
+    // -------------------------------------------------------------------------------------------- the wiki's link
+    /** What the Wiki link shows: the owner's open requests and whether the agent asks them something (the wiki's index). */
+    const WK = { version: '', open: 0, question: false, timer: 0 };
+    const OPEN_REQ = ['sent', 'seen', 'working', 'question'];
+    function drawWikiLink() {
+      part('wiki-link', [WK.open, WK.question, S.off], () => {
+        // its name says what its badges show: the count it draws, then the question its dot marks
+        const name = ['Wiki', WK.open ? WK.open + (WK.open === 1 ? ' open request' : ' open requests') : '', WK.question ? 'your agent has a question' : ''].filter(Boolean).join(', ');
+        fill(wikiLink, ic('book', 16), h('span', { class: 'home-wiki-l', text: 'Wiki' }), WK.open ? h('span', { class: 'num', 'aria-hidden': 'true', text: String(WK.open) }) : null, WK.question ? h('span', { class: 'home-wiki-dot', 'aria-hidden': 'true' }) : null);
+        wikiLink.setAttribute('aria-label', name);
+        // a stopped Home opens no wiki: the link says so, and a press does nothing
+        if (S.off) {
+          wikiLink.setAttribute('aria-disabled', 'true');
+          wikiLink.title = S.off === 'stopped' ? 'Home has stopped' : 'Home has a newer link';
+        } else {
+          wikiLink.removeAttribute('aria-disabled');
+          wikiLink.removeAttribute('title');
+        }
+      });
+    }
+    /**
+     * Ask the wiki's index for the link's badge: every 10 s while the tab shows, once a minute while it is hidden, never
+     * while the wiki is open (it asks for itself) or Home is off. Only the version is kept between asks.
+     */
+    async function pollWiki() {
+      clearTimeout(WK.timer);
+      if (S.closed) return;
+      if (!wiki.isOpen() && !S.off) {
+        try {
+          const res = await fetch('api/wiki?v=' + encodeURIComponent(WK.version), { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
+          const body = res.ok ? await res.json() : null;
+          if (body && body.wiki && Array.isArray(body.wiki.requests)) {
+            WK.version = typeof body.wiki.version === 'string' ? body.wiki.version : '';
+            WK.open = body.wiki.requests.filter((r) => r && OPEN_REQ.includes(r.status)).length;
+            WK.question = body.wiki.requests.some((r) => r && r.status === 'question');
+          } else if (body && body.trouble) {
+            WK.version = '';
+            WK.open = 0;
+            WK.question = false;
+          }
+        } catch {
+          // the next ask tries again; Home's own poll tells a stopped Home
+        }
+        drawWikiLink();
+      }
+      if (!S.closed) WK.timer = setTimeout(pollWiki, document.hidden ? 60000 : 10000);
     }
 
     // -------------------------------------------------------------------------------------------- news
@@ -350,26 +515,45 @@ export const homeApp = function homeApp(K, reviews, reviewParts) {
       again();
     }
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) poll();
+      if (document.hidden) return;
+      poll();
+      pollWiki();
     });
     // "asked 14 min ago" moves on between two answers too
     setInterval(draw, 20000);
 
-    // the page's places: Home itself, and a review in its place (an address that names none falls back to Home)
+    // the page's places: Home itself, a review in its place, and the wiki (an address that names none falls back to Home)
     route = K.router({
       '/': () => {
-        showPlace(false);
+        const back = showPlace('app');
         draw();
+        if (back) {
+          // where the owner was before the wiki or a review, and the link's news at once
+          restoreHome(homeY);
+          pollWiki();
+        }
+        // back from the wiki: the focus goes to the link that leads there again (else to the one the owner pressed when
+        // only that one shows), and the move is said
+        if (back === 'wiki') {
+          const from = homeFrom;
+          homeFrom = null;
+          (!inWindow(wikiLink) && from && from.isConnected && inWindow(from) ? from : wikiLink).focus({ preventScroll: true });
+          say('Home');
+        }
       },
       '/review/:id': (p) => {
+        leaveHome();
         if (S.off || !review.open(p.id)) return false;
-        showPlace(true);
+        showPlace('review');
         return true;
       },
+      '/wiki': (p, path) => openWiki(path),
+      '/wiki/*path': (p, path) => openWiki(path),
     });
     route.start();
-    // for checks and tests: the open review's controls (null on the page itself)
-    window.__pixelriverHome = Object.freeze({ review: () => review.hooks(), go: (to) => route.go(to), poll: () => poll() });
+    pollWiki();
+    // for checks and tests: the open review's controls (null on the page itself), and the wiki's
+    window.__pixelriverHome = Object.freeze({ review: () => review.hooks(), wiki: () => wiki.hooks(), go: (to) => route.go(to), poll: () => poll() });
     again();
   });
 };

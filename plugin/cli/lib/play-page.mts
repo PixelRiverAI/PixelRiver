@@ -22,11 +22,13 @@ import {
   projectObjectMenu, readNote, readPlayPrefs, readSession, SESSION_ID_RE, sessionDir, startRebuild, updateNote, updateSession, windowVerdicts, writeAnswer, writeDeviceCheck, writeEditorFiles, writeJsonAtomic, writeNote, writePlayPref, writeWindowVerdict,
 } from './play.mts';
 import { homeAlive } from './home-link.mts';
+import { listensFor } from './listening.mts';
 import { NIGHT, NOTE_CSS, noteKit, noteSummary } from './note-kit.mts';
 import { isReviewSession, MARK_INK } from './play-review.mts';
 import { modelKit } from './review-media.mts';
 import { EDITOR_CSS, GIZMO_SCRIPT, MENU_GEO_SCRIPT, editorApp } from './play-editor.mts';
 import { isoDateTime } from './dates.mts';
+import { SOUND_KEY } from './game-sound.mts';
 import { field } from './guards.mts';
 import { CLI_ROOT } from './paths.mts';
 import { findProjectRoot, readProject } from './project.mts';
@@ -37,7 +39,8 @@ import { escapeHtml, htmlPage, readTicketResult, registerPageKind, renderMessage
 import { MAX_PEN_POINTS } from './targets.mts';
 import { VIEWPORTS } from './viewports.mts';
 import { playApp } from './play-page.page.mjs';
-import type { PlayNote, PlaySession } from './play.mts';
+import type { buildForPlay, BuildFile, PlayNote, PlaySession } from './play.mts';
+import type { RoledFile } from './file-roles.mts';
 import type { AutoNameTextFn } from './review-page.page.mjs';
 import type { PageKindCtx, PagePrepareCtx } from './services/pages.mts';
 
@@ -57,7 +60,7 @@ const THREE_VIEWER = path.join(CLI_ROOT, 'vendor', 'three-viewer', 'three-viewer
  */
 const MAX_FORM_BYTES = 16 * 1024 * 1024;
 /** The Files tab of a build, made once per build (`<session>:<build n>`). */
-const filesCache = new Map();
+const filesCache = new Map<string, { files: RoledFile<BuildFile>[]; truncated: boolean }>();
 /**
  * The page's files list per session (every file request asks for it): kept while the notes folder is unchanged, and
  * dropped on every send of the window (a note written or edited), so a burst of frame requests reads the notes once.
@@ -139,6 +142,7 @@ function sessionSummary(session: PlaySession) {
     build: session.build ? { n: field(session.build, 'n'), builtAt: field(session.build, 'builtAt'), ms: field(session.build, 'ms'), reused: field(session.build, 'reused') } : null,
     building: session.building ?? null,
     buildError: session.buildError ?? null,
+    unchanged: session.unchanged ?? null,
     ended: session.ended ?? null,
     checkpoint: session.checkpoint ? { area: field(session.checkpoint, 'area'), question: field(session.checkpoint, 'question'), inject: field(session.checkpoint, 'inject') ?? null } : null,
   };
@@ -205,6 +209,8 @@ const live = (view: PlayView, ctx: PageKindCtx<PlayState> | null) => ({
   notes: listNotes(view.root, view.session.id).map(windowNote),
   verdicts: view.session.checkpoint ? windowVerdicts(view.root, view.session.id).map(windowVerdict) : [],
   home: ctx?.home ? homeAddress(ctx, view.root) : null,
+  // a pixelriver play wait or turn wait runs (listening.mts): a note reaches the agent as it is sent
+  listening: listensFor(view.root, 'play'),
 });
 
 /** The owner's answer to the checkpoint as the window shows it, with the agent's words on it. */
@@ -218,6 +224,8 @@ function pageData(view: PlayView, ctx: PageKindCtx<PlayState> | null) {
     tags: NOTE_TAGS,
     limits: { text: MAX_NOTE_TEXT, name: MAX_NOTE_NAME, items: MAX_NOTE_ITEMS, penPoints: MAX_PEN_POINTS },
     ink: MARK_INK,
+    // where Mute is kept in this browser: the game page's first script reads it too (game-sound.mts)
+    soundKey: SOUND_KEY,
   };
 }
 
@@ -266,6 +274,8 @@ const PAGE_CSS = `<style>
 .tools .tbtn .kbd{height:18px;min-width:18px;padding:0 4px}
 .tools .tpause[aria-pressed="true"]{background:linear-gradient(var(--edt-soft),var(--edt-soft)),var(--surface-1);box-shadow:inset 0 0 0 1px var(--edt-line);color:var(--edt)}
 .tools .tpause[aria-pressed="true"] .kbd{border-color:var(--edt-line);background:transparent;color:inherit}
+/* Mute pressed: the game is muted in this window (the top bar's Muted pill says so too) */
+.tools .tmute[aria-pressed="true"],.fsbar .tbtn[aria-pressed="true"]{background:linear-gradient(var(--edt-soft),var(--edt-soft)),var(--surface-1);box-shadow:inset 0 0 0 1px var(--edt-line);color:var(--edt)}
 .tfocus{display:inline-flex;align-items:center;gap:6px;flex:none;height:26px;padding:0 11px;border-radius:var(--r-pill);background:var(--surface-1);box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--muted);font:600 var(--fs-small)/1 var(--font-ui);white-space:nowrap;transition:color var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease)}
 .tfocus:hover{color:var(--text);box-shadow:inset 0 0 0 1px var(--line-field)}
 .tfocus .ic{color:var(--edt)}
@@ -352,11 +362,18 @@ body.doc .closing-actions button{cursor:pointer}
 .tools.editing .tg-playback,.tools:not(.editing) .tg-edit{display:none}
 /* less room: the tools lose their words and keys, then the row scrolls sideways rather than squeeze its groups */
 @media (max-width:1180px){.tools .tl,.tools .tbtn .kbd{display:none}}
+/* at any width, a row that still does not fit (a wide system font) folds as narrower windows do, measured (fitTools):
+   the keys, then the words, then the focus pill's words */
+.tools.ptools-compact .tbtn .kbd,.tools.ptools-compact2 .tl,.tools.ptools-compact3 .tfocus .lbl{display:none}
+.tools.ptools-compact3 .tfocus{padding:0 8px}
 @media (max-width:900px){.stage-wrap>.tools{gap:var(--sp-2);overflow-x:auto;scrollbar-width:none}.stage-wrap>.tools::-webkit-scrollbar{display:none}.stage-wrap>.tools .tgroup{flex:none}}
 /* a phone: the tools row keeps the sizes, Pause, Restart, Play and Edit; the focus pill is its icon */
 @media (max-width:560px){.tools .tfs,.tsizes+.tsep{display:none}.tsizes .seg-btn{padding:0 6px}.stage-wrap>.tools.editing{gap:6px;padding-left:6px;padding-right:6px}.tfocus{padding:0 8px}.tfocus .lbl{display:none}}
 /* the Notes tab: the checkpoint's question first, then the notes, newest first; before the first note, what F2 does */
 .nfirst{display:flex;flex-direction:column;gap:var(--sp-3);padding:var(--sp-4)}
+.nunheard{margin:12px 12px 0}
+.nunheard b{display:block;color:var(--text)}
+.nunheard p{margin:2px 0 0;text-wrap:pretty}
 .nfirst-say{color:var(--text);font-size:var(--fs-read);line-height:1.5;text-wrap:pretty}
 .nfirst-keys{display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--sp-3);color:var(--muted);font-size:var(--fs-small)}
 .nfirst-keys span{display:inline-flex;align-items:center;gap:6px}
@@ -373,12 +390,20 @@ body.doc .closing-actions button{cursor:pointer}
 .empty b{color:var(--text);font-size:var(--fs-read)}
 .fbar{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line-soft)}
 .fbar .field-input{height:30px;font-size:var(--fs-ui)}
-.fbar .chips{flex-wrap:nowrap;gap:4px;overflow-x:auto;scrollbar-width:none}
-.fbar .chips::-webkit-scrollbar{display:none}
+.ftop{display:flex;align-items:center;gap:8px}
+.ftop .field-input{flex:1;min-width:0}
+.fgroupby{flex:none;margin-left:auto}
+.fgroupby .seg-btn{height:26px;font-size:var(--fs-small)}
+.fbar .chips{flex-wrap:wrap;gap:4px}
 .fbar .chip{flex:none;min-height:24px;padding:0 9px;font-size:var(--fs-small);font-weight:600}
 .fbar .chip .n{font:600 var(--fs-micro)/1.2 var(--mono);opacity:.7;margin-left:2px}
 .fnote{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--fs-small)}
 .fgroup{display:flex;align-items:center;gap:8px;padding:12px 14px 4px}
+.fgroup-btn{display:inline-flex;align-items:center;gap:6px;margin:-3px -6px;padding:3px 6px;border-radius:var(--r-sm);color:var(--muted);transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
+.fgroup-btn:hover{background:var(--hover);color:var(--text)}
+.fgroup-btn:hover .eyebrow{color:var(--text)}
+.fgroup-btn[aria-pressed="true"]{color:var(--accent-text)}
+.fgroup-btn[aria-pressed="true"] .eyebrow{color:var(--accent-text)}
 .flist{padding:0 6px 14px}
 .frow{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;border-radius:var(--r-md);text-align:left}
 .frow:hover{background:var(--hover)}
@@ -388,6 +413,12 @@ body.doc .closing-actions button{cursor:pointer}
 .ftext{flex:1;min-width:0;display:flex;flex-direction:column}
 .fname{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fsub{color:var(--muted);font-size:var(--fs-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* search: the words found, the part of the prompt a file was found by, and the row shown from an object's asset */
+.fwhy{color:var(--muted);font-size:var(--fs-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fwhy b{font-weight:600}
+.frow mark{background:var(--accent-soft);color:var(--text);border-radius:var(--r-sm);box-shadow:0 0 0 1px var(--accent-soft)}
+.frow.is-found{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-line)}
+.fbar .chip .ldot{width:7px;height:7px}
 /* a green dot: the game has loaded that file (the line over the list says so) */
 .ldot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--acc)}
 /* the file viewer */
@@ -557,7 +588,7 @@ export const playPageKind = Object.freeze({
     pageFilesCache.set(v.session.id, { key, list });
     return list;
   },
-  api(name: string, _query: URLSearchParams, ctx: PageKindCtx<PlayState>) {
+  async api(name: string, _query: URLSearchParams, ctx: PageKindCtx<PlayState>) {
     const v = pageView(ctx);
     if (!v) return undefined;
     if (name === 'live') return live(v, ctx);
@@ -566,8 +597,14 @@ export const playPageKind = Object.freeze({
       const dir = currentBuildDir(v.root, v.session);
       const n = field(v.session.build, 'n') ?? 0;
       const key = `${v.session.id}:${n}`;
-      if (!filesCache.has(key)) filesCache.set(key, dir ? buildFiles(v.root, dir) : { files: [], truncated: false });
-      const { files, truncated } = filesCache.get(key);
+      if (!filesCache.has(key)) {
+        // what each file is in the game (its wiki family and role): loaded with the first list, never for `pixelriver play`
+        const { filesWithRoles } = await import('./file-roles.mts');
+        const listed = dir ? buildFiles(v.root, dir) : { files: [], truncated: false };
+        filesCache.set(key, { files: filesWithRoles(v.root, listed.files), truncated: listed.truncated });
+      }
+      // set just above when it was missing
+      const { files, truncated } = filesCache.get(key)!;
       return { build: n, files, truncated };
     }
     return undefined;
@@ -635,8 +672,11 @@ export const playPageKind = Object.freeze({
       return { json: r.ok ? { ok: true, prefs: windowPrefs(v.root) } : { ok: false, error: r.error } };
     }
     if (action === 'rebuild') {
-      const r = startRebuild(v.root, v.session.id, { env: ctx.env });
-      return { json: r.ok ? { ok: true, already: Boolean(r.already) } : { ok: false, error: r.error } };
+      // deps.build is the tests' seam (a build that needs no Vite): the page server's runPage call passes none
+      // (commands/page-server.mts), a test a stand-in for buildForPlay; nothing checks it
+      const build = ctx.deps?.build as typeof buildForPlay | undefined;
+      const r = startRebuild(v.root, v.session.id, { env: ctx.env, ...(typeof build === 'function' ? { build } : {}) });
+      return { json: r.ok ? { ok: true, already: Boolean(r.already), since: r.since } : { ok: false, error: r.error } };
     }
     if (action === 'end') {
       updateSession(v.root, v.session.id, { ended: { at: isoDateTime(), by: 'player' } });

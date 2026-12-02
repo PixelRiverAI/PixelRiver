@@ -764,10 +764,10 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
     ...(kit
       ? [
           `npm run dev   (http://localhost:${finalPort}/ ; dev build with the playtest kit, window.__playtest)`,
-          `Read README.md, then replace the example core loop (${coreLoop}) with the game; keep the screens, settings, pause and restart wiring and the playtest kit (the loop, definePlaytest, random, emit).`,
+          `Read README.md, then replace the example core loop (${coreLoop}) with the game; keep the screens, settings, pause and restart wiring, the playtest kit (the loop, definePlaytest, random, emit) and its editor surface (README.md, The editor surface: the feel values as knobs in defineKnobs, each placed kind of thing an entity type with its items, readouts, labelled test actions), replacing the example's declarations with the game's as you build, never dropping them (pixelriver guide pixelriver-editor).`,
           CREDITS_STEP,
           scenarios.length
-            ? `pixelriver scenario run --all   (${scenarios.join(', ')} pass${scenarios.length === 1 ? 'es' : ''}; replace example-win.json with the game's own scenarios, one per Asked-for item; keep one-press-one-action.json green and point its counter at the game's main action; keep card-no-skip.json green and point it at the game's end card${scenarios.some((f) => f.endsWith('/input-devices.json')) ? `; keep input-devices.json green (a touch tap and pad A each drive the main action at ${phone}) and volume-slider.json (the pad steps a focused slider)` : ''})`
+            ? `pixelriver scenario run --all   (${scenarios.join(', ')} pass${scenarios.length === 1 ? 'es' : ''}; replace example-win.json with the game's own scenarios, one per Asked-for item; keep one-press-one-action.json green and point its counter at the game's main action; keep card-no-skip.json green and point it at the game's end card${scenarios.some((f) => f.endsWith('/editor-surface.json')) ? "; keep editor-surface.json green and point its editor steps at the game's own knobs, entity types, items and test actions" : ''}${scenarios.some((f) => f.endsWith('/input-devices.json')) ? `; keep input-devices.json green (a touch tap and pad A each drive the main action at ${phone}) and volume-slider.json (the pad steps a focused slider)` : ''})`
             : 'Write scenarios in pixelriver/scenarios/ (one per Asked-for item), then: pixelriver scenario run --all',
         ]
       : [

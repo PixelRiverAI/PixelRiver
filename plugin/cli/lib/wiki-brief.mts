@@ -9,6 +9,7 @@ import { isoDateTime } from './dates.mts';
 import { managedSpansOf } from './wiki.mts';
 import { learningsFor, ownerIndex, ownersFrom, projectRel, wikiContext } from './wiki-owners.mts';
 import { parseOpenProblems } from './wiki-learn.mts';
+import { kitCopyDirs } from './kit.mts';
 import { AGENT_OUTPUT_BUDGET, count as countOf } from './output.mts';
 
 export const BRIEF_KINDS = Object.freeze(['code', 'assets', 'review']);
@@ -276,9 +277,13 @@ export function buildBrief(projectRoot: string, targets: string[], { for: kind =
     '',
     '## Write-back',
     '',
-    '1. When you change a fact a section below owns (a tuning value, a rule, a file), edit that row or section on its page.',
-    '2. Record each gotcha or tool workaround with the exact command or location: `pixelriver wiki learn "<area>: <title>" --symptom "…" --cause "…" --fix "…" [--files a,b]`.',
-    '3. End your report with one line per fact: `Learning: <area>: <gotcha and its fix>` or `Wiki: <page>: <what changed>`.',
+    ...[
+      'When you change a fact a section below owns (a tuning value, a rule, a file), edit that row or section on its page.',
+      // a code helper in a game with the playtest kit builds to the editor floor (pixelriver-editor.md §1) as the lead does
+      ...(kind === 'code' && kitCopyDirs(projectRoot).length ? [`This game has the playtest kit, so the PixelRiver Editor: each value a feel row names (${wikiPath('design/feel.md')} ## Tuning, ${wikiPath('design/controls.md')} ## Feel parameters) goes into the game's knob set (\`defineKnobs\`), read where it is used, never copied into a const at startup; each kind of placed thing you add (an enemy, a crate, a pickup) is an entity type with its \`items\`, in the same edit (\`pixelriver guide pixelriver-editor\` §1).`] : []),
+      'Record each gotcha or tool workaround with the exact command or location: `pixelriver wiki learn "<area>: <title>" --symptom "…" --cause "…" --fix "…" [--files a,b]`.',
+      'End your report with one line per fact: `Learning: <area>: <gotcha and its fix>` or `Wiki: <page>: <what changed>`.',
+    ].map((line, i) => `${i + 1}. ${line}`),
   ];
   if (t.unknown.length) head.push('', `No page matched ${clipLine(t.unknown.map((u) => `"${u}"`).join(', '), 300)}: name a page (\`design/controls.md\`), an area (${Object.keys(AREA_PAGES).slice(0, 8).join(', ')}, …) or a project file.`);
   if (owners.length) {

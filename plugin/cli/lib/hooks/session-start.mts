@@ -1,8 +1,10 @@
 // SessionStart handler: what a session in a PixelRiver project hears first, each fact on one line. After a
 // compaction COMPACT_LINE comes first. Then the head of the orientation: the progress line (the game, its stage, the
-// current milestone, the next task), the owner's turn (absent when nothing waits on the owner) and the lanes. Then
-// what `pixelriver services status --brief --hook` prints (the services brief and the budget clock, within
-// BRIEF_MAX) and how to call the CLI from each shell. Then the rest of the orientation, most important first: the
+// current milestone, the next task), the owner's turn (absent when nothing waits on the owner), the owner's wiki edit
+// requests no hand-over covered (a take-back the agent is not told of counted apart; absent when none waits), the ones
+// that no longer read (absent when none) and the lanes. Then what `pixelriver services status --brief
+// --hook` prints (the services brief and the budget clock, within BRIEF_MAX) and how to call the CLI from each shell.
+// Then the rest of the orientation, most important first: the
 // progress facts (the plan count, the clock, the critic round, open review ids, how the newest checks ran), the
 // recorded consent, after a compaction the pages to reread, the effort and workflows line (with the payload's model
 // and, on Copilot, a once-per-project effort recommendation), the wiki health, every open review id past four, the
@@ -27,6 +29,8 @@ import { unconfirmedLine } from '../machine-record.mts';
 import { LEARNINGS_PAGE, parseOpenProblems } from '../wiki-learn.mts';
 import { resumeSummary } from '../resume.mts';
 import { capFor } from './index.mts';
+import { damagedEdits, editsCounts, editsDamagedLine, editsSessionLine, waitingEdits } from './edit-requests.mts';
+import type { DamagedEdit } from './edit-requests.mts';
 import { loadCards } from '../services/cards.mts';
 import { BRIEF_MAX, SESSION_START_MAX, renderBrief, servicesStatus, untrustedRoots } from '../services/detect.mts';
 import { pixelriverHome } from '../services/home.mts';
@@ -261,13 +265,15 @@ export function orientationLines(root: string, o: Parameters<typeof orientation>
 
 /**
  * The orientation in its two parts. `head`: the progress line, the owner's turn (with `turns`, the rows that wait on
- * the owner) and the lanes, which a session hears before anything else. `rest`: the lines after the services brief.
- * `model`: the model the hook payload names (shown on the host line); `tip`: a once-per-project line after it.
+ * the owner), the owner's wiki edit requests (`edits`: how many no hand-over covered, besides `takenBack`: take-backs
+ * of requests the agent had that it is not told of), the ones that no longer read (`damaged`) and the lanes, which a
+ * session hears before anything else. `rest`: the lines after the services brief. `model`: the model the hook payload
+ * names (shown on the host line); `tip`: a once-per-project line after it.
  */
-export function orientation(root: string, { host = 'claude', source = null, now = new Date(), env = process.env, deps = {}, model = null, tip = null, session = null, turns = [] }: {
+export function orientation(root: string, { host = 'claude', source = null, now = new Date(), env = process.env, deps = {}, model = null, tip = null, session = null, turns = [], edits = 0, takenBack = 0, damaged = [] }: {
   host?: string; source?: string | null; now?: Date; env?: Record<string, string | undefined>;
   deps?: Record<string, any>; model?: string | null; tip?: string | null; session?: string | null;
-  turns?: readonly Row[];
+  turns?: readonly Row[]; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[];
 } = {}): { head: string[]; rest: string[] } {
   const compact = source === 'compact';
   const safe = <T,>(f: () => T): T | null => {
@@ -288,6 +294,8 @@ export function orientation(root: string, { host = 'claude', source = null, now 
   if (p) head.push(sessionLine(p));
   const waits = turnsHookLine(turns, now);
   if (waits) head.push(waits);
+  if (edits > 0 || takenBack > 0) head.push(editsSessionLine(edits, takenBack));
+  if (damaged.length) head.push(editsDamagedLine(damaged));
   if (p?.lanes) head.push(lanesHookLine(p.lanes));
   // the rest of the progress line: the plan count, the clock, the critic round, open review ids, how the checks ran
   const facts = p ? progressParts(p).facts : [];
@@ -402,7 +410,11 @@ export async function handle(ctx: {
       } catch {
         turns = [];
       }
-      const o = orientation(ctx.root, { host: ctx.host, source, now, env, deps, model: modelOf(ctx.payload), tip, session: payloadSession(ctx.payload), turns });
+      // the owner's wiki edit requests no hand-over covered (sent while no wait ran), take-backs apart, and the ones that
+      // no longer read
+      const { asked, back } = editsCounts(await waitingEdits(ctx.root));
+      const damaged = await damagedEdits(ctx.root);
+      const o = orientation(ctx.root, { host: ctx.host, source, now, env, deps, model: modelOf(ctx.payload), tip, session: payloadSession(ctx.payload), turns, edits: asked, takenBack: back, damaged });
       head = fitLines(o.head, room);
       rest = fitLines(o.rest, room - head.length - (head ? 1 : 0));
       if (tip && rest.includes(tip)) markSaidOnce(ctx.root, 'copilotEffort', now);

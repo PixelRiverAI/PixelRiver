@@ -2,7 +2,7 @@
 import type { PlaytestDefinition } from './playtest-core.js';
 import type { EditorDefinition, KnobOptions, KnobSchema, KnobValues } from './editor-core.js';
 
-export type { ActionSpec, BotPrivileges, BotSpec, Clock, HumanizeOptions, ObjectiveSpec, PlaytestApi, PlaytestDefinition, PlaytestState } from './playtest-core.js';
+export type { ActionSpec, BotPrivileges, BotSpec, Clock, HumanizeOptions, ObjectiveSpec, PlaytestApi, PlaytestDefinition, PlaytestState, SoundHook } from './playtest-core.js';
 export type {
   BuiltInValueType, ControlContext, ControlSpec, Curve, EditorApi, EditorDefinition, EditorView, EntitiesProvider, EntityBox,
   EntityTypeSpec, Gradient, KnobOptions, KnobSchema, KnobValues, ObjectAction, ObjectMenuItem, ObjectMenuPlace, PanelDoc, PanelItem, PanelSpec, PanelStep, Range, ReadoutSpec,

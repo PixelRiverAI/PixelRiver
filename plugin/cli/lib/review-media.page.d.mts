@@ -47,9 +47,20 @@ export interface ModelKitParts {
   frameModel(T: unknown, camera: unknown, controls: unknown, obj: unknown): unknown;
   modelStats(obj: unknown, gltf: unknown, size: unknown): ModelStats;
   disposeModel(obj: unknown): void;
+  /** Fill `el` with the preview of the model at path `p` (a cube until it is made). */
   fillThumb(el: HTMLElement, p: string): void;
+  /**
+   * Make the preview of `f` in its turn; once made, every element whose `data-model` is its path is filled and gets the
+   * event `pixelriver-still`.
+   */
   wantThumb(f: ModelFile): void;
+  /** The facts of the model whose preview is made (its triangles and size), else null. */
+  thumbStats(p: string): ModelStats | null;
   dropThumbs(): void;
+  /**
+   * Stop making previews and give their renderer back: a preview being made is dropped unmarked (a later wantThumb makes
+   * it), and nothing begun before the stop opens a renderer after it.
+   */
   stopThumbs(): void;
 }
 /** modelKit's type, kept outside its text: the function is sent as source text. */
@@ -74,6 +85,10 @@ export interface ReviewView {
   key?(k: string): boolean;
   goTo?(at: unknown): void;
   select?(a: number, b: number): void;
+  /**
+   * What it shows now: `loaded` once its item has loaded and, for a model, a video or a font, `failed` once it cannot
+   * (the viewer or the browser refused it), so a caller waiting for it to load stops waiting.
+   */
   state(): unknown;
   snap(): unknown;
 }
@@ -87,6 +102,18 @@ export interface ReviewMediaParts {
   thumbEl(im: object): HTMLElement;
   paintWaveThumb(im: object): void;
   hasWave(n: number): boolean;
+  /** How the times of a sound of this length (in seconds) are said, wherever they are named. */
+  soundTimes(d: number): SoundTimes;
+}
+/**
+ * The times of one sound, said one way: `at` a moment's number ("12"), `text` it with its unit ("12 ms"), `span` a
+ * range whose ends never read alike ("10–14 ms"), `unit` the unit after the number (" ms", " s", or none for a clock).
+ */
+export interface SoundTimes {
+  unit: string;
+  at(t: number): string;
+  text(t: number): string;
+  span(t0: number, t1: number): string;
 }
 /** reviewMedia's type, kept outside its text: the function is sent as source text. */
 export type ReviewMediaFn = (K: ReviewKit, M: ModelKitParts, host: ReviewMediaHost) => ReviewMediaParts;

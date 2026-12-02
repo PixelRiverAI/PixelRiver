@@ -1087,7 +1087,7 @@ export function captureWarnings(d: { dpr?: number; canvas?: { cssWidth: number; 
 }
 
 /** The kinds of step whose wall time is simulation (frames stepped, or input fed over frames). */
-const SIM_STEPS = new Set(['tick', 'watch', 'keys', 'click', 'tap', 'drag', 'pad', 'pointer', 'viewport', 'visibility', 'act', 'inject', 'snapshot', 'restore', 'stage']);
+const SIM_STEPS = new Set(['tick', 'watch', 'keys', 'click', 'tap', 'drag', 'pad', 'pointer', 'viewport', 'visibility', 'act', 'inject', 'snapshot', 'restore', 'stage', 'editor']);
 
 /** timingSplit's answer: the parts of a run's wall time, `otherMs` only with a total. */
 type TimingSplit = { loadMs: number; firstFrameMs: number | null; compileMs: number | null; simMs: number; simFrames: number; readbackMs: number; shots: number; otherMs?: number };

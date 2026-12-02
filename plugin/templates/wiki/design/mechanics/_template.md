@@ -17,9 +17,9 @@ TODO(pixelriver): the exact rules as a player would discover them, including edg
 
 ## Tuning values
 
-| Parameter | Value | Unit | Notes |
+| Knob | Value | Unit | Notes |
 |---|---|---|---|
-| TODO(pixelriver): every number that shapes the feel (durations, speeds, costs, multipliers), one row per code constant named as in the code (THROW_COOLDOWN); a value design/controls.md already gives is linked, not repeated | | | |
+| TODO(pixelriver): every number that shapes the feel (durations, speeds, costs, multipliers), one row each naming its knob: the constant name or key path the code uses (THROW_COOLDOWN, throw.cooldown), whose value lives in `defineKnobs` so the owner tunes it live in the play window's Tune (pixelriver-build references/pixelriver-editor.md §1); a value that must stay a constant says "not a knob: <why>" in its Notes; a value design/controls.md already gives is linked, not repeated | | | |
 
 ## Interactions
 

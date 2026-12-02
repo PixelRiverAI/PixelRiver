@@ -1,7 +1,7 @@
 ---
 type: Verification
 title: Verification
-description: "How to run and check {{title}}: playtest commands, the playtest kit's state fields, declared objectives, committed scenarios with what each proves, setup scenarios, and known flaky areas."
+description: "How to run and check {{title}}: playtest commands, the playtest kit's state fields, what the game declares to the editor, declared objectives, committed scenarios with what each proves, setup scenarios, and known flaky areas."
 tags: [tech, verification, playtest, testing, scenarios]
 status: draft
 generated: { by: "{{generated_by}}", at: "{{datetime}}" }
@@ -18,6 +18,10 @@ TODO(pixelriver): first line `playtest kit: yes`, `playtest kit: n/a (no binding
 ## Playtest state
 
 TODO(pixelriver): the fields the game's `definePlaytest({ state })` returns (`state().game`: scene, score, lives/health, level/wave, player position, paused, sfxPlayed…) and its `entities` ids, with their meaning; the playtest kit must not exist in production builds. A game without the kit (`playtest kit: n/a …`): the fields its dev-only `window.__pixelriver.state()` hook returns instead (same kinds of fields); the hook must not exist in production builds either.
+
+## Editor
+
+TODO(pixelriver): what the game declares to the PixelRiver Editor, as `pixelriver editor` prints it (pixelriver-build references/pixelriver-editor.md §1): the knob sets (every feel row of /design/feel.md and /design/controls.md names a knob), the entity types with their items, the readouts, the labelled test actions, and the committed scenario whose `editor` steps prove they act on play. A game with nothing placed answers lint editor-no-types here with the "entity types" n/a line and its reason, in the form that reference gives. A game without the kit (a "playtest kit: n/a" line above) has no editor: say so in one line.
 
 ## Declared objectives
 
