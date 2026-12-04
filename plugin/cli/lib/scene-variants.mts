@@ -21,12 +21,16 @@
 //
 // Writes .pixelriver/scene/<scene>/variants/<stamp>/: the shots (<shot>.png is the base), crops/<variant>/ (measureScene's
 // crop pairs), sheet.png (one row per region: lead | base | each variant with its closeness) and variants.json.
+//
+// A run takes its turn at the game's browser (browser-run.mts takeBrowserTurn), as its --hide and --bisect passes do
+// (scene-hide.mts): it waits while the scenario gate or another browser run of the game runs, then records itself from
+// the build until its browser closes, so neither run's shots are the other's stalls.
 import { targetArtDir } from './game-targets.mts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { editingHelpers, helpersEditing } from './editing-helpers.mts';
 import { editingText } from './tracks.mts';
-import { NO_KIT_STATIC_NOTE, resolveKitTarget, runScript, runStep, servesFiles } from './kit-driver.mts';
+import { checkKitTarget, NO_KIT_STATIC_NOTE, resolveKitTarget, runScript, runStep, servesFiles } from './kit-driver.mts';
 import { CliError, count as countOf, escapeLine } from './output.mts';
 import { toPosix } from './paths.mts';
 import { probeRenderer } from './page-watch.mts';
@@ -38,6 +42,9 @@ import { SCENE_DIR, measureScene, rendererInfo, sceneTarget } from './scene-stor
 import { stageKitRefusal } from './kit-copy.mts';
 import { composeGrid } from './sheet.mts';
 import { errorMessage, field } from './guards.mts';
+import { takeBrowserTurn } from './browser-run.mts';
+import type { BrowserWaitSeams } from './browser-run.mts';
+import { GATE_RUN_ENV } from './gate-run.mts';
 import type { Page } from 'playwright';
 import { pageApply, pageKitCall } from './scene-variants.page.mjs';
 
@@ -59,7 +66,7 @@ export const SAME_MEAN = 1;
 /** The most --ticks a variants run takes. */
 export const MAX_TICKS = 600;
 const EVAL_TIMEOUT_MS = 15_000;
-const KNOB_ID_RE = /^[A-Za-z_$][\w$-]*(?:\.[A-Za-z_$0-9][\w$-]*)+$/;
+export const KNOB_ID_RE = /^[A-Za-z_$][\w$-]*(?:\.[A-Za-z_$0-9][\w$-]*)+$/;
 
 const fail = (message: string, code: string, fix?: string) => new CliError(message, 1, { error: { code, ...(fix ? { fix } : {}) } });
 const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
@@ -298,7 +305,7 @@ export async function shootVariants({ page, ctx, step, file }: AtShot, { variant
     shots.push({ name: 'base again', role: 'repeat', file: await shoot('variant-base-again') });
     // the base moves on its own: a third shot measures how far that reaches outside where the first two differ
     // both are screenshot files: the hook's own shot and shoot()'s, each a successful screenshot step's path.join
-    // (kit-driver.mts:2047, handed to onShot at kit-driver.mts:2424; its StepResult leaves file unknown)
+    // (kit-driver.mts runStepOnce's case 'screenshot', given to onShot by runScript; its StepResult types file unknown)
     if (!sameBytes(shots[0].file as string, shots[1].file as string)) {
       await prepare();
       await advance();
@@ -508,7 +515,7 @@ export function rankVariants(shot: { shots: any[]; knobs?: any[] }, score: (file
     }
     knobEffects.push({ id: k.id, pairs, same, effect: pairs === 0 ? 'untested' : same === pairs ? 'none' : same ? 'partial' : 'shows', ...(coerced.length ? { coerced } : {}) });
   }
-  // a ranked row took score()'s overall and regions (the Object.assign at scene-variants.mts:481)
+  // a ranked row took score()'s overall and regions (the Object.assign at scene-variants.mts:488)
   const ranked = rows.filter((r) => r.status === 'ranked').sort((a, b) => b.overall! - a.overall! || a.name.localeCompare(b.name));
   ranked.forEach((r, i) => {
     r.rank = i + 1;
@@ -518,7 +525,7 @@ export function rankVariants(shot: { shots: any[]; knobs?: any[] }, score: (file
     const b = baseScore.regions[i].closeness;
     let best = { name: 'base', closeness: b };
     for (const r of ranked) {
-      // a ranked row's regions: score()'s (scene-variants.mts:481)
+      // a ranked row's regions: score()'s (scene-variants.mts:488)
       const c = r.regions![i]?.closeness;
       if (c != null && (best.closeness == null || c > best.closeness)) best = { name: r.name, closeness: c };
     }
@@ -526,7 +533,7 @@ export function rankVariants(shot: { shots: any[]; knobs?: any[] }, score: (file
   });
   const top = ranked[0] ?? null;
   // a gain under the noise (at least one point of closeness: the regions are whole numbers) is no gain
-  // a ranked row's overall: score()'s (scene-variants.mts:481)
+  // a ranked row's overall: score()'s (scene-variants.mts:488)
   const best = top && top.overall! - baseScore.overall >= Math.max(1, Math.ceil(noisePoints)) ? top : null;
   const back = after ? delta(B, frameOf(after)) : null;
   const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -537,7 +544,7 @@ export function rankVariants(shot: { shots: any[]; knobs?: any[] }, score: (file
     ranked: ranked.map((r) => r.name),
     perRegion,
     knobEffects,
-    // best is a ranked row: its overall is score()'s (scene-variants.mts:481)
+    // best is a ranked row: its overall is score()'s (scene-variants.mts:488)
     best: best ? { name: best.name, knobs: best.knobs, overall: best.overall, gain: best.overall! - baseScore.overall } : null,
     after: back ? { share: back.share, back: sameFrame(back, noise) } : null,
   };
@@ -631,7 +638,7 @@ export function readRecipe(root: string, scene: { capture?: { script?: string; s
 }
 
 /**
- * runScript's atResult in runVariants (kit-driver.mts:2424): what onShot returned (the step that failed before the
+ * runScript's atResult in runVariants (kit-driver.mts runScript): what onShot returned (the step that failed before the
  * shot, else shootVariants' result), or { error } when onShot threw. Typed as shootVariants' result with those two
  * beside it: the failedBefore and error forms hold no shots, notes or knobs, and runVariants returns on them before it
  * reads those.
@@ -651,12 +658,19 @@ type VariantsRanked = ReturnType<typeof rankVariants> & { ok: true; sheet?: stri
 export type VariantsReport = VariantsHead & { durationMs: number } & (VariantsFailed | VariantsRanked);
 
 /**
- * Run the variants: the recipe up to its shot in one page load, the shots, the scores and the files.
+ * Run the variants: the recipe up to its shot in one page load, the shots, the scores and the files. Once its knobs,
+ * recipe, Playwright and target (kit-driver.mts checkKitTarget: what resolveKitTarget refuses with nothing served, as a
+ * Babylon Lite game, a --url that is not http(s) or a --dir that is not there) are checked it takes its turn at the
+ * game's browser (browser-run.mts takeBrowserTurn: `say` gets the wait's lines, `browserWait` is its test seams): it
+ * waits while the scenario gate or another browser run of the game runs (up to 15 min, then refused: browser-busy, with
+ * no run folder made and nothing started), then records itself from the build until its browser closes and the build's
+ * server stops, on error too. Inside the gate that holds the gate record (`env` GATE_RUN_ENV: its commit's hooks) it
+ * never waits.
  */
 export async function runVariants(opts: {
     root: string; cwd: string; id: string; scene: any; knobs: Array<{ id: string; values: any[] }>; max?: number;
     gpu?: boolean; ticks?: number | null; seed?: number | null; target?: Record<string, any>; out?: string | null; now?: Date;
-    env?: Record<string, string | undefined>; resolvePw?: (dir: string) => any;
+    env?: Record<string, string | undefined>; resolvePw?: (dir: string) => any; say?: (line: string) => void; browserWait?: BrowserWaitSeams;
   }): Promise<VariantsReport> {
   const { root, cwd, id, scene, knobs, max = DEFAULT_MAX_VARIANTS, gpu = false, ticks = null, target = {}, now = new Date(), env = process.env } = opts;
   const started = Date.now();
@@ -682,9 +696,22 @@ export async function runVariants(opts: {
   if (editing.length) notes.push(`the build includes the unstaged edits of ${editingText(editing)}: rerun once they are in if a rank leans on those files`);
   const pw = (opts.resolvePw ?? resolvePlaywright)(t.dir ? path.resolve(cwd, t.dir) : root);
   if (!pw) throw fail(`Playwright is not resolvable from the game: ${PLAYWRIGHT_INSTALL_STEPS}`, 'variants-playwright');
-  const outDir = runFolder(root, id, now, opts.out ?? null);
+  // what the target refuses with nothing served is refused at once, never after the wait
+  const where = { dir: t.dir, url: t.url, cmd: t.cmd, port: t.port, preview: t.preview };
+  checkKitTarget(cwd, where);
   const seed = opts.seed ?? recipe.parsed.seed ?? 1;
-  const kitTarget = await resolveKitTarget({ cwd, dir: t.dir, url: t.url, cmd: t.cmd, port: t.port, preview: t.preview, reuseBuild: t.reuseBuild, env });
+  // its turn at the game's browser, held from the build (or the dev server) until the browser closes and the server
+  // stops, given back on error too; a refusal after the wait makes no run folder
+  const releaseRun = await takeBrowserTurn(root, { command: `pixelriver scene variants ${id}` }, { say: opts.say, inside: env[GATE_RUN_ENV] ?? null, ...opts.browserWait });
+  let outDir: string;
+  let kitTarget: Awaited<ReturnType<typeof resolveKitTarget>>;
+  try {
+    outDir = runFolder(root, id, now, opts.out ?? null);
+    kitTarget = await resolveKitTarget({ cwd, ...where, reuseBuild: t.reuseBuild, env });
+  } catch (err) {
+    releaseRun();
+    throw err;
+  }
   notes.push(...(kitTarget.notes ?? []));
   let browser = null;
   let run = null;
@@ -708,6 +735,7 @@ export async function runVariants(opts: {
   } finally {
     if (browser) await browser.close().catch(() => {});
     await kitTarget.stop().catch(() => {});
+    releaseRun();
   }
   const rh = rendererHead(renderer, gpu);
   if (rh.note) notes.push(rh.note);
@@ -728,7 +756,7 @@ export async function runVariants(opts: {
     skipped: run?.stoppedAt?.skipped ?? [],
     notes,
   };
-  // what onShot above returned, or { error } (VariantsAt); runScript sets it with stoppedAt (kit-driver.mts:2423-2424),
+  // what onShot above returned, or { error } (VariantsAt); runScript sets it with stoppedAt (kit-driver.mts runScript),
   // and before the stoppedAt check below it is read only through r &&
   const r = run?.atResult as VariantsAt;
   // a static folder that answered as a kit build (a playtest-mode build): the server's "the kit never installs" is moot
@@ -787,7 +815,7 @@ export function writeVariantSheet(outDir: string, ranking: ReturnType<typeof ran
     if (!lead) continue;
     const row = [{ img: lead, label: `${region} lead` }, { img: read('base', `c-${region}.png`) ?? lead, label: `base ${ranking.base.regions[i].closeness ?? '-'}` }];
     for (const name of order) {
-      // order names only rows of ranking.variants (its ranked names and the other variants' names, scene-variants.mts:775)
+      // order names only rows of ranking.variants (the `const order` above: its ranked names and the other variants')
       const v = ranking.variants.find((x) => x.name === name)!;
       const img = read(name, `c-${region}.png`);
       if (!img) continue;
@@ -850,10 +878,10 @@ export function variantsText(rep: VariantsTextReport) {
   if (rep.skipped?.length) lines.push(`stopped at the shot: ${countOf(rep.skipped.length, 'later step')} skipped (${rep.skipped.slice(0, 4).join('; ')}${rep.skipped.length > 4 ? '; …' : ''})`);
   if (!rep.ok) {
     if (rep.refused === 'unknown-knob') {
-      // an unknown-knob refusal carries the ids (shootVariants, scene-variants.mts:252; runVariants passes them on)
+      // an unknown-knob refusal carries the ids (shootVariants, scene-variants.mts:259; runVariants passes them on)
       lines.push(`REFUSED: no knob ${rep.unknown!.join(', ')} in the game's editor${rep.known?.length ? ` (it has ${rep.known.slice(0, 20).join(', ')}${rep.known.length > 20 ? ', …' : ''})` : ' (it declares no knobs)'}`);
       lines.push('declare what you tune toward the lead, e.g. const L = defineKnobs({ falls: { foam: { value: \'#b4bdc6\', whilePaused: true, onChange: (v) => setFoam(v) } } }, { name: \'look\' }) (pixelriver-build references/pixelriver-editor.md)');
-      // a read-only refusal carries the ids (shootVariants, scene-variants.mts:254; runVariants passes them on)
+      // a read-only refusal carries the ids (shootVariants, scene-variants.mts:261; runVariants passes them on)
     } else if (rep.refused === 'read-only') lines.push(`REFUSED: ${rep.readOnly!.join(', ')} ${rep.readOnly!.length === 1 ? 'is' : 'are'} read-only knobs`);
     else if (rep.refused === 'no-kit') lines.push('REFUSED: the page has no playtest kit (window.__playtest): run it on the dev server or --preview (pixelriver kit add)');
     else if (rep.refused === 'no-editor') lines.push('REFUSED: the playtest kit has no editor (window.__playtest.editor): update the kit (pixelriver kit add) so defineKnobs reaches it');
@@ -879,10 +907,10 @@ export function variantsText(rep: VariantsTextReport) {
   const named = rep.base.named;
   const regionCount = rep.base.regions.length;
   lines.push(`ranking (closeness 0-100 against the lead, higher is closer; overall = the mean over ${regionCount} ${named ? 'named regions' : 'thirds (no named regions)'}):`);
-  // its callers are the base and ranked rows: both carry score()'s regions (scene-variants.mts:481)
+  // its callers are the base and ranked rows: both carry score()'s regions (scene-variants.mts:488)
   const cell = (row: { regions?: Score['regions'] }) => row.regions!.map((x) => `${x.name} ${x.closeness ?? '-'}`).join('  ');
   for (const name of rep.ranked) {
-    // ranked names rows of variants, each with score()'s overall (rankVariants, scene-variants.mts:481)
+    // ranked names rows of variants, each with score()'s overall (rankVariants, scene-variants.mts:488)
     const v = rep.variants.find((x) => x.name === name)!;
     lines.push(`  #${v.rank} ${v.name}  ${knobsText(v.knobs, ' ')}  overall ${v.overall} (${signed(r1(v.overall! - rep.base.overall))})  ${cell(v)}`);
   }

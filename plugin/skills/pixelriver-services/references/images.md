@@ -1,6 +1,7 @@
-# Images: the Images API options and Codex's own image tool
+# Images: the Images API options, Codex's own image tool and `pixelriver http --out`
 
-Read before making images with `pixelriver image` beyond a plain PNG, and in Codex when there is no OpenAI key.
+Read before making images with `pixelriver image` beyond a plain PNG, in Codex when there is no OpenAI key, and when
+`pixelriver http --out` writes an image or refuses one (`no-image`).
 Art rules and prompts: `pixelriver-target-art`.
 
 ## `pixelriver image` options (OpenAI Images API)
@@ -9,7 +10,11 @@ Art rules and prompts: `pixelriver-target-art`.
   `gpt-image-2.6-sunburst` (the default: detail, consistency across edits) and `gpt-image-2.6-flare` (`--fast`).
 - **Format:** the `--out` extension picks it: `.png` (default), `.webp`, `.jpg`, `.gif` (animated), `.svg` (vector).
 - **`--transparent`:** PNG, WebP or GIF. The models cap opaque pixels at alpha 250-254, so `pixelriver image`
-  raises them to 255 and says `alpha raised` (a sprite would otherwise be faintly see-through).
+  raises them to 255 and says `alpha raised` (a sprite would otherwise be faintly see-through). Each file delivered
+  is checked, since a model may ignore or refuse the request: its `deliveredBackground` (in `--json`'s `delivered`,
+  the sidecar's outputs and its provenance record) is `transparent`, `opaque` or `not checked` (a WebP with alpha:
+  its pixels are not read, so look at it). An opaque file is a `not-transparent` warning whose fix says what to do
+  next; never use it as a sprite as it is. The sidecar's `transparent` and `backgroundAsked` are only the request.
 - **`--quality low|medium|high|xhigh|max`:** `low` for drafts and bake-off candidates; compare higher settings
   for finals. **`--complexity low|medium|high`:** how much the model plans before drawing (default `high`; `low`
   suits a focused edit such as a recolour; no extra fee).
@@ -51,3 +56,25 @@ capabilities` shows `host … yes`: you can make images on the user's Codex sign
    an OpenAI key (`pixelriver keys add openai`) and use `pixelriver image`.
 
 Image turns use the Codex usage limits 3-5 times faster than other turns.
+
+## An image from `pixelriver http --out`
+
+An `--out` ending in `.png`, `.webp`, `.jpg` (or `.jpeg`) or `.gif` holds only an image. The answer is written beside
+it first and moved in only once it is one, so an answer without an image never replaces a file already there.
+
+- **A JSON answer:** the images it holds, in any vendor's shape (OpenAI's `data[].b64_json`, Gemini's `inlineData`
+  parts, a data URL, a base64 field), are decoded into the `--out` (`x-1.png`, `x-2.png`… for several), each with
+  its own provenance record (it describes the image, not the JSON). The request an answer echoes back (under
+  `input`, `inputs`, `request`, `params` or `parameters`: a Replicate prediction, a Meshy task) is never taken for
+  the result. Image data of another type inside JSON (an SVG data URL) is refused (`no-image`): ask the API for
+  PNG, JPEG, WebP or GIF output.
+- **Another type than the name says:** the image gets its type's extension (`x.png` → `x.webp`), with a warning;
+  a raw `image/svg+xml` answer that holds an `<svg` element goes to `x.svg`. When a file is at that name already, it
+  is left as it was and the image goes beside the asked name (`x.png.webp`, then `x.png.2.webp`…), with a warning:
+  an `--out` named `x.webp` writes over it.
+- **Bytes that start like no PNG, JPEG, WebP or GIF:** with a binary `image/*` content type (AVIF, BMP) they are
+  written to the `--out` as sent, with a warning naming that type; with a content type that is not an image, or none
+  (an error page sent as `application/octet-stream`), they are refused (`no-image`) and kept as `x.png.bin`.
+- **No image:** a link to one (the fix gives the `pixelriver http <provider> GET <link> --out` that fetches it), a
+  job (poll it with `--until`, then fetch the result), an error page or other text is refused (`no-image`), and the
+  answer is kept beside as `x.png.json` (`x.png.txt` for text). An empty answer is refused with nothing kept.

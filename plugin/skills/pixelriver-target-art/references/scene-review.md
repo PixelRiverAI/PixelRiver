@@ -119,6 +119,15 @@ so the next scene starts from what worked. A lens stays open until its fresh rev
   editor's knobs (`defineKnobs`, pixelriver-build references/pixelriver-editor.md): declare what you tune toward the lead with
   `whilePaused: true` and an `onChange` that reaches the material, uniform or light. Never hand-roll a probe that
   rewrites served code or runs variants through eval: the knobs survive source edits and hot reloads, a probe does not.
+  Like a scene packet, a variants run (`--hide` and `--bisect` too) and a fit wait their turn at the game's browser (up
+  to 15 min, then refused: `browser-busy`), and the game's other browser runs wait for them.
+- **Fit.** When the values to try are many or interact, `pixelriver scene fit <scene> --config
+  pixelriver/targets/fits/<scene>.json` searches up to four knobs (a range with a step, or a few values) toward the lead
+  on a frozen build: a change counts only above the measured noise and with no named region dropping past its limit;
+  the winner is checked once on validation scenes with captures of their own, and every knob goes back. It edits
+  nothing. `--apply <proposal.json>` writes an eligible proposal into the knobs' JSON file sink and refuses when anything
+  it was measured on changed (it starts no browser and never waits). A closer number is evidence for a tuning change,
+  not an accepted round: open the sheet, then measure and review the scene as usual.
 - **Hide and measure** (three.js). `--hide "<name or path>"` hides objects of the scene the game draws (the three
   probe's handle; no rewritten source) and scores the frame like a variant; `--bisect <region|frame>` hides halves of
   the scene graph, following what brings that region closer to the lead, until it names the one object that blanks it

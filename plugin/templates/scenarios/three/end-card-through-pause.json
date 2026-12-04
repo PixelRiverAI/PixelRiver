@@ -1,0 +1,18 @@
+{
+  "name": "end-card-through-pause",
+  "proves": "Template example (keep it; point its \"win\" step at the game's own end of a run: the last hit, the last pickup, the clock at zero): pause waits for the end card. Esc pressed in the end beat, after the run has ended and before its victory card shows, is refused (GameAdapter.runOver in core/flow.ts), so play is not paused there and the card arrives with the run's result and the best score it saves. A pause in that moment would hold the card back, and a Restart or Quit from it would drop both. The scenario sets the end beat itself (the tuning.feel.endDelayMs knob at the starter's 900 ms), so a game tuned to a shorter one, 0 included, still has a beat to press Esc in",
+  "inject": "near-win",
+  "seed": 1,
+  "steps": [
+    { "tick": 1 },
+    { "editor": { "knob": "tuning.feel.endDelayMs", "value": 900 } },
+    { "act": "win" },
+    { "keys": { "press": ["Escape"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }, { "path": "game.paused", "op": "==", "value": false }] } },
+    { "watch": { "event": "victory", "maxFrames": 600 } }
+  ],
+  "expect": {
+    "events": [{ "name": "victory" }],
+    "state": [{ "path": "game.scene", "op": "==", "value": "victory" }]
+  }
+}

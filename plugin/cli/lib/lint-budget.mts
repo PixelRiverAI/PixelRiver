@@ -218,15 +218,17 @@ export function windowMoved(project: Project): Finding[] {
     severity: 'warning',
     message: `pixelriver/project.json budget.${key} is ${value}${what}, with no user approval recorded: only the user moves the quality window earlier; set it back (pixelriver project set budget.${key}=null), or, if the user asked for it, record their words (pixelriver project set budget.${key}=${value} --user-approved "<the user's words>")`,
   });
-  const check = (key: string, value: unknown, def: number) => {
+  // `what`: the default it moved before (lastRoundAt's is 60% of the budget, which `pixelriver budget` does not list as its
+  // value under 2 hours: one critic round has no window, so it lists 0)
+  const check = (key: string, value: unknown, def: number, what = 'its derived default') => {
     if (typeof value !== 'number' || value >= def) return;
     if (approvalsOf(project).some((a) => a.key === key && typeof a.value === 'number' && a.value <= value)) return;
-    warn(key, value, ` (${fmtClock(value)} budget time), before its derived default (${fmtClock(def)})`);
+    warn(key, value, ` (${fmtClock(value)} budget time), before ${what} (${fmtClock(def)})`);
   };
   check('floorAt', b.floorAt, Math.round(total * QUALITY_FLOOR_AT));
   const caps = deriveCaps(b);
   const last = b.caps?.lastRoundAt;
-  if (typeof last === 'number' && last < total) check('caps.lastRoundAt', last, Math.round(total * LAST_ROUND_AT));
+  if (typeof last === 'number' && last < total) check('caps.lastRoundAt', last, Math.round(total * LAST_ROUND_AT), '60% of the budget');
   // a round that needs more time left must start sooner: past its default, criticRoundMinLeft opens the window earlier
   const minLeft = b.caps?.criticRoundMinLeft;
   if (caps.overridden.includes('criticRoundMinLeft')) {

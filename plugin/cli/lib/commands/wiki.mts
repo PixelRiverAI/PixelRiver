@@ -96,15 +96,28 @@ function runIndex({ cwd }: Ctx) {
   return { data: { wiki: w.rel, written }, text: written.length ? `rewrote ${count(written.length, 'index file')}: ${written.join(', ')}` : 'indexes already up to date' };
 }
 
+/**
+ * One lint run of the wiki at `cwd`, and its views: `text({ rule })` is what `pixelriver wiki lint --rule <name>`
+ * prints of that run, `text()` the default view. A caller that needs many views of a big wiki lints it once.
+ */
+export async function lintRun(cwd: string, { strict = false, finishing = false }: { strict?: boolean; finishing?: boolean } = {}) {
+  const w = resolveWiki(cwd);
+  const r = await lintWiki(w.wikiRoot, { strict, ...(finishing ? { finishing: true } : {}) });
+  const clean = r.errors.length === 0;
+  const hooks = hooksStatus(w.root); // whether the PixelRiver hooks run here, or the trust hint
+  return {
+    data: { wiki: w.rel, clean, ...r, hooks },
+    exitCode: clean ? 0 : 1,
+    text: ({ all = false, rule = null }: { all?: boolean; rule?: string | null } = {}) => formatLint(w.rel, r, hooksLine(hooks), { all, rule }),
+  };
+}
+
 async function runLint({ cwd, flags }: Ctx) {
   if (flags.rule === true) usage('--rule needs a rule name (the one in [brackets] on a lint line, e.g. --rule orphan)');
   const rule = typeof flags.rule === 'string' ? flags.rule.trim().replace(/^\[|\]$/g, '') : null;
   if (rule === '') usage('--rule needs a rule name (the one in [brackets] on a lint line, e.g. --rule orphan)');
-  const w = resolveWiki(cwd);
-  const r = await lintWiki(w.wikiRoot, { strict: flags.strict === true, ...(flags.finishing === true ? { finishing: true } : {}) });
-  const clean = r.errors.length === 0;
-  const hooks = hooksStatus(w.root); // whether the PixelRiver hooks run here, or the trust hint
-  return { data: { wiki: w.rel, clean, ...r, hooks }, text: formatLint(w.rel, r, hooksLine(hooks), { all: flags.all === true, rule }), exitCode: clean ? 0 : 1 };
+  const run = await lintRun(cwd, { strict: flags.strict === true, finishing: flags.finishing === true });
+  return { data: run.data, text: run.text({ all: flags.all === true, rule }), exitCode: run.exitCode };
 }
 
 /**
@@ -193,7 +206,7 @@ function formatLint(rel: string, r: LintView, hooks: string | null = null, { all
     `${rel}: ${r.errors.length + r.warnings.length === 0 ? 'clean' : `${count(r.errors.length, 'error')}, ${count(r.warnings.length, 'warning')}`}`,
     `${count(s.pages, 'page')} · ${count(s.drafts, 'draft')} · ${count(s.openQuestions, 'open question')} · ${count(s.todos, 'unfilled marker')}`,
     r.stage?.stage === 'finishing'
-      ? `stage: ${r.stage.raw || 'finishing'} (${r.stage.from}): the done-gate rules are errors (asset pages, evidence, critic log, design depth, target match)`
+      ? `stage: ${r.stage.raw || 'finishing'} (${r.stage.from}): the done-gate rules are errors (asset pages, evidence, critic log, design depth, target match, art trial)`
       : r.stage?.raw === 'interviewing'
         ? `stage: interviewing, the design round (${r.stage.from}); the build's rules apply as the wiki fills, and at Finishing run "pixelriver project set stage=finishing" (or pixelriver wiki lint --finishing) so the done-gate rules become errors`
         : `stage: building (${r.stage?.from ?? 'default'}); at Finishing run "pixelriver project set stage=finishing" (or pixelriver wiki lint --finishing) so the done-gate rules become errors`,
@@ -335,11 +348,11 @@ export function isCalendarDay(s: unknown) {
 }
 
 /** Flags of `pixelriver wiki tick` (besides the global --json and --cwd). */
-const TICK_VALUES = new Set(['note', 'gap', 'covers', 'cwd']);
+const TICK_VALUES = new Set(['note', 'gap', 'na', 'covers', 'cwd']);
 const TICK_BOOLEANS = new Set(['json', 'all-open', 'help']);
 
 /**
- * `pixelriver wiki tick <page> [<item>…] [--evidence <ref…>] [--note "<what it shows>"] [--covers <files>] [--gap "<reason>"] [--all-open]`,
+ * `pixelriver wiki tick <page> [<item>…] [--evidence <ref…>] [--note "<what it shows>"] [--covers <files>] [--gap "<reason>"] [--na "<why>"] [--all-open]`,
  * read from the raw argv: --evidence takes every value up to the next flag.
  * @param raw everything after `pixelriver`
  */
@@ -371,7 +384,7 @@ export function parseTickArgs(raw: string[]) {
   const toks = !found ? [] : end < 0 ? [...rest, ...early] : [...rest.slice(0, end), ...early, ...rest.slice(end)];
   const positionals = [];
   const evidence = [];
-  const flags: { note?: string; gap?: string; covers?: string; cwd?: string; json?: true; 'all-open'?: true; help?: true } = {};
+  const flags: { note?: string; gap?: string; na?: string; covers?: string; cwd?: string; json?: true; 'all-open'?: true; help?: true } = {};
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
     if (t === '--') {
@@ -393,10 +406,10 @@ export function parseTickArgs(raw: string[]) {
       flags[name] = true;
       continue;
     }
-    if (!TICK_VALUES.has(name)) usage(`pixelriver wiki tick does not take --${name.slice(0, 40)} (it takes --evidence, --note, --covers, --gap, --all-open and --json)`);
+    if (!TICK_VALUES.has(name)) usage(`pixelriver wiki tick does not take --${name.slice(0, 40)} (it takes --evidence, --note, --covers, --gap, --na, --all-open and --json)`);
     const value = eq >= 0 ? t.slice(eq + 1) : toks[++i];
     if (value === undefined || /^--[^-]/.test(value)) usage(`--${name} needs a value`);
-    if (name === 'note' || name === 'gap' || name === 'covers' || name === 'cwd') flags[name] = value;
+    if (name === 'note' || name === 'gap' || name === 'na' || name === 'covers' || name === 'cwd') flags[name] = value;
   }
   return { page: positionals[0], items: positionals.slice(1), evidence, flags };
 }
@@ -515,7 +528,10 @@ function chosenItems(wikiRoot: string, page: string, a: ReturnType<typeof parseT
 
 async function runTick({ cwd, rawArgv, argv }: Ctx) {
   const a = parseTickArgs(rawArgv ?? ['wiki', 'tick', ...argv]);
-  if (!a.page) usage('Usage: pixelriver wiki tick <page> [<item text | #n | #n-m>…] (--evidence <scenario:<name> | capture:<name> | path | value>… [--note "<what it shows>"] | --gap "<reason>" [--all-open])');
+  if (!a.page) usage('Usage: pixelriver wiki tick <page> [<item text | #n | #n-m>…] (--evidence <scenario:<name> | capture:<name> | path | value>… [--note "<what it shows>"] | --gap "<reason>" [--all-open] | --na "<why it does not apply>")');
+  const na = a.flags.na;
+  if (na !== undefined && (a.evidence.length || a.flags.gap !== undefined || a.flags['all-open'])) usage('--na marks the items as not applying to this game, --evidence ticks them and --gap (or --all-open) records them as known gaps: give one of them');
+  if (na !== undefined && (a.flags.note !== undefined || a.flags.covers !== undefined)) usage('--note and --covers go with --evidence, not --na');
   const w = resolveWiki(cwd);
   let rel = null;
   try {
@@ -523,7 +539,7 @@ async function runTick({ cwd, rawArgv, argv }: Ctx) {
   } catch {
     rel = null; // tickItems gives the usage error
   }
-  const writing = a.items.length > 0 || a.flags['all-open'] === true;
+  const writing = a.items.length > 0 || a.flags['all-open'] === true || na !== undefined;
   // a tick with no items only lists them: it writes nothing
   const chosen = writing ? chosenItems(w.wikiRoot, a.page, a) : null;
   const isPlan = rel === 'plan.md';
@@ -548,7 +564,7 @@ async function runTick({ cwd, rawArgv, argv }: Ctx) {
   const { tickItems } = await import('../wiki-records.mts');
   let r;
   try {
-    r = tickItems(w.root, w.wikiRoot, a.page, { items: a.items, evidence: a.evidence, note: a.flags.note, gap: a.flags.gap, allOpen: a.flags['all-open'] === true, covers: a.flags.covers ?? [] });
+    r = tickItems(w.root, w.wikiRoot, a.page, { items: a.items, evidence: a.evidence, note: a.flags.note, gap: a.flags.gap, na, allOpen: a.flags['all-open'] === true, covers: a.flags.covers ?? [] });
   } catch (err) {
     if (err instanceof CliError && err.code === 1 && /^nothing was ticked\b/.test(err.message)) await refused();
     throw err;
@@ -559,7 +575,7 @@ async function runTick({ cwd, rawArgv, argv }: Ctx) {
     for (const it of r.items) lines.push(`  #${it.n} [${it.ticked ? 'x' : it.mark === ' ' ? ' ' : it.mark}] ${it.text.slice(0, 140)}`);
     return { data: { wiki: w.rel, page: r.page, items: r.items.map(({ n, ticked, mark, claim, text, index }) => ({ n, ticked, mark, claim, text, line: index + 1 })) }, text: lines.join('\n') };
   }
-  const what = a.evidence.length ? 'ticked with evidence' : 'recorded as left open';
+  const what = a.evidence.length ? 'ticked with evidence' : na !== undefined ? 'marked n/a (not applying to this game)' : 'recorded as left open';
   const lines = r.changed.length
     ? [`${where}: ${count(r.changed.length, 'item')} ${what}:`, ...r.changed.map((c) => `  #${c.n} (line ${c.line}): ${c.after.trim().slice(0, 200)}`)]
     : [`${where}: nothing to change (${a.items?.length === 1 ? 'the item already says' : 'the items already say'} that)`];
@@ -706,7 +722,7 @@ async function runSync({ cwd, flags }: Ctx) {
   const r = await syncWiki(w.root, { only });
   const lines = r.changes.length ? [`${w.rel}: ${count(r.changes.length, 'page')} written from the records (indexes updated):`, ...r.changes.map((c) => `  ${c.page}: ${c.what}`)] : [`${w.rel}: nothing to change: the records already match`];
   for (const n of r.notes) lines.push(`note: ${n}`);
-  if (r.changes.length) lines.push('review the changed pages (git diff), then "pixelriver wiki lint"');
+  if (r.changes.length) lines.push('review the changed pages (git diff)');
   return { data: { ...r }, text: lines.join('\n') };
 }
 
@@ -912,10 +928,14 @@ async function runLearn({ cwd, argv, flags }: Ctx) {
   const r = appendLearning(w.root, w.wikiRoot, entry);
   buildIndexes(w.wikiRoot);
   appendLog(w.wikiRoot, `Learning recorded on learnings.md: ${r.heading}`, { kind: 'Update' });
-  const notes = missing.length ? `\nnote: ${missing.join(', ')} not found in the project (kept as written)` : '';
+  const notes = missing.length ? [`note: ${missing.join(', ')} not found in the project (kept as written)`] : [];
+  // a file the starter gave the game: its trap may be PixelRiver's, which only --pixelriver brings to the maintainers
+  const { starterFiles, starterNote } = await import('../learnings-store.mts');
+  const starter = entry.pixelriver ? null : await starterFiles(projectIfAny(w.root), entry.files, { root: w.root });
+  if (starter?.files.length) notes.push(starterNote(starter, `${w.rel}/learnings.md:${r.line}`));
   return {
-    data: { wiki: w.rel, ...r, files: entry.files },
-    text: `added "${r.heading}" to ${w.rel}/learnings.md:${r.line} (newest first${r.replaced ? '; it replaces the "None yet." placeholder' : ''}) and logged it in log.md${notes}`,
+    data: { wiki: w.rel, ...r, files: entry.files, ...(starter?.files.length ? { starter } : {}) },
+    text: [`added "${r.heading}" to ${w.rel}/learnings.md:${r.line} (newest first${r.replaced ? '; it replaces the "None yet." placeholder' : ''}) and logged it in log.md`, ...notes].join('\n'),
   };
 }
 

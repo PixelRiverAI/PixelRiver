@@ -2,8 +2,9 @@
 // skills/*/references/**/*.md of this installed PixelRiver) by name, whole or one section of it, so a subagent or workflow
 // prompt, another host and a later session get the full text of the installed version without a path. With no name it
 // lists them: name, skill, first line and size. `recipes/<id>` for an atlas style that has no recipe says so (exit 0)
-// and names `pixelriver styles show <id>`, the style's whole method.
-import { readFileSync, readdirSync } from 'node:fs';
+// and names `pixelriver styles show <id>`, the style's whole method. A skill's own name is refused with how to load the
+// skill and its references.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import path from 'node:path';
 import { nearestCommand } from '../help.mts';
@@ -146,6 +147,16 @@ async function recipeLessStyle(name: string): Promise<{ id: string; name: string
   }
 }
 
+/**
+ * The skill of the plugin at `pluginRoot` that `name` names (`pixelriver-wiki`, `pixelriver:pixelriver-wiki`, typed
+ * with a leading `/` or `$`): a folder under skills/ that holds a SKILL.md. Null for any other name.
+ */
+function skillNamed(name: string, pluginRoot: string = PLUGIN_ROOT): string | null {
+  const k = key(name).replace(/^[/$]/, '').replace(/^pixelriver:/, '');
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(k)) return null;
+  return existsSync(path.join(pluginRoot, 'skills', k, 'SKILL.md')) ? k : null;
+}
+
 /** @param ctx */
 export async function run(ctx: CommandContext) {
   const [name, ...extra] = ctx.argv;
@@ -166,6 +177,14 @@ export async function run(ctx: CommandContext) {
       if (section !== undefined) throw new CliError(`${style.id} has no recipe, so no section of one: pixelriver styles show ${style.id} is its whole method`, 2, { error: { code: 'guide-no-recipe', fix: `pixelriver styles show ${style.id}` } });
       const text = `${style.id} (${style.name}) has no recipe: pixelriver styles show ${style.id} is its whole method (how PixelRiver builds it, its defaults, tells and value key). The general method for any style: pixelriver guide style-recipes; art drawn in code: pixelriver guide code-art.\n`;
       return { data: { name: `recipes/${style.id}`, style: style.id, recipe: null, next: `pixelriver styles show ${style.id}`, text }, text };
+    }
+    // a skill's own name: guide prints references, and a skill loads through the host (a helper told to run
+    // `pixelriver guide pixelriver-wiki` searched the whole disk after a bare "no reference is named")
+    const skill = skillNamed(name);
+    if (skill) {
+      const own = refs.filter((r) => r.skill === skill).map((r) => r.name);
+      const list = own.length ? `its references (pixelriver guide <name> prints one): ${own.slice(0, 10).join(', ')}${own.length > 10 ? `, ${own.length - 10} more in pixelriver guide` : ''}` : 'it has no references';
+      throw new CliError(`${skill} is a skill, not a reference; ${list}`, 2, { error: { code: 'guide-is-skill', fix: `load pixelriver:${skill} with your host's skill tool (Codex: open its SKILL.md) and follow it`, skill, references: own } });
     }
     const near = nearestCommand(key(name), refs.map((r) => key(r.name)));
     const containing = key(name) ? refs.filter((r) => key(r.name).includes(key(name))).map((r) => r.name).slice(0, 6) : [];

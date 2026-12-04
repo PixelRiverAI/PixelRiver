@@ -277,7 +277,7 @@ function boundedJson(name: string, value: unknown): unknown {
 type SpendLine = { at: string; provider: string; capability?: string; method?: string; path?: string; status?: number; usage?: unknown;
   credits?: number; usd?: number; estimated?: boolean; basis?: string; purpose?: string; taskId?: string;
   estimate?: { credits?: number; usd?: number }; settled?: { credits?: number; usd?: number };
-  replaces?: { taskId?: string; at?: string; why: string }; unclear?: string };
+  replaces?: { taskId?: string; at?: string; why: string }; unclear?: string; refused?: string };
 
 /** A provider task (job) id on a ledger line: letters, digits and `._:-`, at most 128 characters. */
 const LEDGER_TASK_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -285,6 +285,8 @@ const LEDGER_TASK_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const WHY_RE = /^[a-z][a-z-]{0,31}$/;
 /** An `unclear` outcome code ("timeout", "network-error", "http-5xx", "answer-lost", …). */
 const UNCLEAR_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** A `refused` vendor error code (Rodin's API_INSUFFICIENT_FUNDS, or `body-error`). */
+const REFUSED_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 /** `{ credits?, usd? }` with the finite figures of `o` (numeric strings too), or null when it has none. */
 function figuresOf(o: unknown): { credits?: number; usd?: number } | null {
@@ -317,7 +319,7 @@ export function spendFigures(e: Record<string, any>): { estimate: { credits?: nu
 /**
  * Append one call to `.pixelriver/spend.jsonl`. Only the known fields are kept (never headers or bodies):
  * `{ at, provider, capability, method, path, status, usage?, credits?, usd?, estimated?, basis?, purpose?, taskId?,
- * estimate?, settled?, replaces?, unclear? }`. `at` defaults to now; `credits` and `usd` accept numeric strings;
+ * estimate?, settled?, replaces?, unclear?, refused? }`. `at` defaults to now; `credits` and `usd` accept numeric strings;
  * `estimated: true` (kept only next to a figure) marks them as PixelRiver's estimate, with `basis` saying how it was made.
  * `usage` must be a plain object and `purpose` and `basis` strings, each at most 4 KB when serialized (otherwise a
  * CliError).
@@ -326,7 +328,8 @@ export function spendFigures(e: Record<string, any>): { estimate: { credits?: nu
  * PixelRiver's estimate) and `settled` (`{ credits?, usd? }`, the vendor's figure) keep both views, and when they are given
  * `credits` / `usd` hold the settled figure, else the estimate (`estimated: true`); `replaces`
  * (`{ taskId?, at?, why }`) links a retry or a regeneration to the call it replaced (`at`: that call's ledger time);
- * `unclear` names an outcome that leaves open whether the vendor ran (and charged) the call. Lines without
+ * `unclear` names an outcome that leaves open whether the vendor ran (and charged) the call; `refused` is the error
+ * code of a 2xx answer that refused the request (the card's limits.bodyError: Rodin's 201 with error). Lines without
  * these fields stay readable (spendFigures).
  * @param [opts] `noLinks` (gateway
  *   mode): refuse when `.pixelriver` or `spend.jsonl` is a symbolic link or junction
@@ -335,7 +338,7 @@ export function appendSpend(projectRoot: string, entry: {
     at?: string; provider: string; capability?: string; method?: string; path?: string; status?: number;
     usage?: object; credits?: number | string; usd?: number | string; estimated?: boolean; basis?: string; purpose?: string;
     taskId?: string; estimate?: { credits?: number; usd?: number } | null; settled?: { credits?: number; usd?: number } | null;
-    replaces?: { taskId?: string; at?: string; why?: string } | null; unclear?: string;
+    replaces?: { taskId?: string; at?: string; why?: string } | null; unclear?: string; refused?: string;
   }, { redact, now, noLinks = false }: { redact?: (text: string) => string; now?: Date | number | string; noLinks?: boolean } = {}) {
   if (!isRecord(entry) || typeof entry.provider !== 'string' || !entry.provider.trim()) {
     throw cliErr('a spend entry needs a provider', 'ledger-invalid', 'pass { provider, capability, method, path, status, … }');
@@ -386,6 +389,7 @@ export function appendSpend(projectRoot: string, entry: {
     if (link.taskId || link.at) rec.replaces = { ...link, why: typeof r.why === 'string' && WHY_RE.test(r.why) ? r.why : 'retry' };
   }
   if (typeof entry.unclear === 'string' && UNCLEAR_RE.test(entry.unclear)) rec.unclear = entry.unclear;
+  if (typeof entry.refused === 'string' && REFUSED_RE.test(entry.refused)) rec.refused = entry.refused;
   const root = path.resolve(projectRoot);
   ensureScratch(root, { noLinks });
   if (noLinks) assertNoLinkInChain(root, ['.pixelriver', path.basename(projectPaths(root).ledgerFile)]);
@@ -506,11 +510,13 @@ const READ_METHODS = new Set(['GET', 'HEAD']);
 
 /**
  * What a ledger line is: `priced` (it carries a usd or credits figure), `poll` (a GET or HEAD: a job status poll, a
- * download, a model list; not billed), `failed` (the vendor refused or never answered: a non-2xx status, no status
- * for a sent request, or a judge session that exited non-zero) or `unpriced` (a successful billable call with no
- * figure: its cost is unknown, never zero).
+ * download, a model list; not billed), `failed` (the vendor refused or never answered: a non-2xx status, a 2xx
+ * that refused the request (`refused`) and charged nothing, no status for a sent request, or a judge session that
+ * exited non-zero) or `unpriced` (a successful billable call with no figure: its cost is unknown, never zero).
  */
 export function callClass(e: Record<string, any>): 'priced' | 'poll' | 'failed' | 'unpriced' {
+  const charged = (num(e.usd) ?? 0) > 0 || (num(e.credits) ?? 0) > 0;
+  if (typeof e.refused === 'string' && e.refused && !charged) return 'failed';
   if (num(e.usd) !== undefined || num(e.credits) !== undefined) return 'priced';
   const method = typeof e.method === 'string' ? e.method.toUpperCase() : '';
   if (READ_METHODS.has(method)) return 'poll';

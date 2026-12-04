@@ -57,26 +57,27 @@ Unknown top-level keys are refused; a capability may carry extra keys (section 2
 | `plans` | array of objects |  |  |
 | `plans[].id` | string | yes |  |
 | `plans[].label` | string |  |  |
-| `plans[].api` | boolean |  | false when this plan does not include the API or key route the card uses (a key on it cannot make these calls): pixelriver services setup then never offers it as the free tier. |
+| `plans[].api` | boolean |  | false when this plan does not include the API or key route the card uses (a key on it cannot make these calls): pixelriver services setup then never offers it as the free tier, except for a sign-in route (an mcp-remote capability whose hosted server signs in with the vendor account), which works on it. |
 | `commonAccount` | boolean or integer |  | true, or a rank (1 = the most widely held), for an account many users already hold (a general AI or developer platform): pixelriver services setup always asks about it for the needs it covers, and a ranked general AI account leads its checklist. |
 | `docs` | object |  |  |
-| `limits` | object |  | How the broker paces calls to this account (outside the approval hash): concurrent, busy, planLimit, noCredits, refused (section 2). |
+| `limits` | object |  | How the broker paces calls to this account (outside the approval hash): concurrent, bodyError, busy, planLimit, noCredits, refused (section 2). |
+| `limits.bodyError` | string |  | A dot path in a successful (2xx) JSON answer where the vendor puts the error of a request it refused (Rodin's 201 with `error`): when it holds a value the call fails like an error status, read through the rules below with that 2xx status, and its ledger line is marked `refused`. |
 | `limits.concurrent` | integer |  | At most this many keyed POSTs in flight at once across every process on the machine (a queue under the PixelRiver home). 1 to 100. |
 | `limits.note` | string |  |  |
 | `limits.busy` | array of objects |  | Answers that mean "too many requests in flight right now": the broker waits and sends again, then reports `busy`, never a rate-limit stop. 1 to 16. |
-| `limits.busy[].status` | integer or array of integers | yes | 400-599 |
+| `limits.busy[].status` | integer or array of integers | yes | 400-599; a 2xx status only with `limits.bodyError` |
 | `limits.busy[].match` | string | yes | The vendor error code, matched as a whole word anywhere in the error body.; pattern `^[A-Za-z0-9_.:-]{1,100}$` |
 | `limits.busy[].fix` | string |  | What to do instead. |
 | `limits.planLimit` | array of objects |  | Refusals that mean the plan does not include the feature or format: `plan-limit`, the key is not marked invalid and nothing says stop. 1 to 16. |
-| `limits.planLimit[].status` | integer or array of integers | yes | 400-599 |
+| `limits.planLimit[].status` | integer or array of integers | yes | 400-599; a 2xx status only with `limits.bodyError` |
 | `limits.planLimit[].match` | string | yes | The vendor error code, matched as a whole word anywhere in the error body.; pattern `^[A-Za-z0-9_.:-]{1,100}$` |
 | `limits.planLimit[].fix` | string |  | The formats or tier the plan allows. |
 | `limits.noCredits` | array of objects |  | Answers that mean the account is out of credits whatever their status (ElevenLabs' 401 `quota_exceeded`), read before a 401/403 counts as a refused key: `no-credits`, the hold starts, the key is not marked invalid. 1 to 16. |
-| `limits.noCredits[].status` | integer or array of integers | yes | 400-599 |
+| `limits.noCredits[].status` | integer or array of integers | yes | 400-599; a 2xx status only with `limits.bodyError` |
 | `limits.noCredits[].match` | string | yes | The vendor error code, matched as a whole word anywhere in the error body.; pattern `^[A-Za-z0-9_.:-]{1,100}$` |
 | `limits.noCredits[].fix` | string |  | Not read here: the fix follows the project's out-of-credits policy. |
 | `limits.refused` | array of objects |  | Refusals of what the request asks for (ElevenLabs' 400 `bad_prompt`: a music prompt naming an artist): `prompt-refused`, the key is not marked invalid, nothing says stop. 1 to 16. |
-| `limits.refused[].status` | integer or array of integers | yes | 400-599 |
+| `limits.refused[].status` | integer or array of integers | yes | 400-599; a 2xx status only with `limits.bodyError` |
 | `limits.refused[].match` | string | yes | The vendor error code, matched as a whole word anywhere in the error body.; pattern `^[A-Za-z0-9_.:-]{1,100}$` |
 | `limits.refused[].fix` | string | yes | How to reword the request ("describe the style; never name artists, bands or shows"). |
 | `limits.refused[].suggestion` | string |  | A dot path in the error body (`detail.data.prompt_suggestion`) whose text, when the vendor sends one, is quoted after the fix as its suggested rewrite. |
@@ -106,7 +107,7 @@ Unknown top-level keys are refused; a capability may carry extra keys (section 2
 | `capabilities[].cost` | object |  |  |
 | `capabilities[].cost.tier` | `free` \| `free-tier` \| `paid` \| `subscription` |  | free (nothing to pay), free-tier (a free plan, free credits or a trial, then paid), paid (pay per use or prepaid credits), subscription (a paid plan, or a quota that comes with one). From the sourced cost note; pixelriver services setup orders and labels suggestions by it. |
 | `capabilities[].cost.note` | string |  | Prices as the vendor states them, in dollars or credits ("$30 per 1M image output tokens", "$15 per 1M characters", "$0.04 per image", "$0.006 per minute", "40 credits per second", "200 credits per generation"; model ids at the start of a ";" clause scope its rates). pixelriver http and pixelriver image estimate each successful call from it (marked estimated in the spend ledger): tokens from the answer's usage, characters from the text sent, seconds from the answer's usage or cost.measure, a per-call rate only when nothing else priced it. A note with no such rate leaves the call unpriced; tier free with no rate prices it at $0. |
-| `capabilities[].cost.measure` | object |  | Where the request body says how long the output is: { "seconds": "duration_seconds" } or { "milliseconds": ["music_length_ms", "composition_plan.sections[].duration_ms"] } (the first path that holds a number; [] sums over an array). Used with per-second and per-minute rates. |
+| `capabilities[].cost.measure` | object |  | Where the request body says how long the output is: { "seconds": "duration_seconds" } or { "milliseconds": ["music_length_ms", "composition_plan.chunks[].duration_ms"] } (the first path that holds a number; [] sums over an array). Used with per-second and per-minute rates. |
 | `capabilities[].cost.table` | array |  | Prices that depend on the endpoint and the request options (Meshy, Tripo): rows { "method": "POST", "path": "/openapi/v1/image-to-3d", "when": { "<body dot path>": value or [values] }, "unless": { ... }, "credits" or "usd": N, "add": true, "perItem": "<body array path>" }. A row matches the method, the URL path and every when field of the JSON body (null matches a field left out: write a vendor default as null beside its value; a string ending in * is a prefix, "P1-*"), unless the body also matches every field of its unless (same shape as when). The first matching row without add is the price; every matching add row adds a surcharge; perItem multiplies a row by that array's length. A table row wins over the note; a call no base row matches is priced by the note. Keep note for people. |
 | `capabilities[].cost.source` | URL |  | https, or http for 127.0.0.1 / localhost / [::1] only |
 | `capabilities[].cost.checked` | string |  |  |
@@ -196,8 +197,11 @@ the request asks for (`{ "status": 400, "match": "bad_prompt", "fix": "describe 
 name artists, bands or shows", "suggestion": "detail.data.prompt_suggestion" }`): `prompt-refused`
 with that fix and the vendor's suggested rewrite when its answer holds one; the key stays valid. A
 capability's `limits.ranges` (`{ "duration_seconds": [0.5, 30] }`) refuses a body value outside the
-vendor's documented bounds before anything is sent (`out-of-range`). Write them from the vendor's
-API reference and error docs, like every other fact.
+vendor's documented bounds before anything is sent (`out-of-range`). `bodyError` names where a vendor
+that answers a refused request with a 2xx puts the error (Rodin: `"error"`, in an HTTP 201): such an
+answer is never a success; the rules above match it with its 2xx status (`{ "status": [200, 201],
+"match": "API_INSUFFICIENT_FUNDS" }` under `noCredits`), and anything else is `http-error`. Write them
+from the vendor's API reference and error docs, like every other fact.
 
 **`plans`.** Plan ids the key page asks about when the API cannot tell; `license.byPlan` is keyed by
 them (`*` for any plan). With the plan unknown, the most restrictive entry applies. `api: false`
@@ -283,6 +287,10 @@ as `DISABLE_TELEMETRY: "true"`), registered after the server name (`claude mcp a
 <name> -e K=V -- <command>`; before the name, Claude's `-e` takes the name as another variable);
 `match` recognizes it among servers the user already set up (a URL host or a package substring of
 3+ characters).
+A key card whose hosted server signs the user in with the vendor account (`mcp.url`, `mcp.auth: "oauth"`) can add a
+**sign-in route**: an `mcp-remote` capability (`<id>.<name>-mcp`, after the http one, with its own license, cost tier
+and notes). Status asks for a login there, never the key; setup offers it beside the key route, on a plan with
+`api: false` too (`pixelriver services show meshy`). Without such a capability the server is only for `connect`.
 
 ## 3. What needs the user's approval again
 

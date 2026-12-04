@@ -316,10 +316,11 @@ export function sameNumber(wiki: number, code: number, unit: string = '') {
 /**
  * The rows of a page's feel tables: tables with a Value column under a feel heading ("Feel parameters", "Tuning values")
  * or whose first column is Parameter / Constant / Tunable. Fenced code, managed blocks and TODO(pixelriver) rows are skipped.
- * `cell` and `raw` are the name and value cells as written; `heading` the section the table sits in; `defined` is
- * passed to rowNames. The one row parser: lint, the owners engine (wiki-owners.mts) and the gate-commit check use it.
+ * `cell` and `raw` are the name and value cells as written; `heading` the section the table sits in; `text` the row's
+ * whole line; `defined` is passed to rowNames. The one row parser: lint, the owners engine (wiki-owners.mts) and the
+ * gate-commit check use it.
  */
-export function feelRows(page: { path: string; body: string; bodyLine: number }, defined: { has(name: string): boolean } | null = null): Array<{ line: number; label: string; cell: string; names: string[]; value: string; raw: string; unit: string; heading: string }> {
+export function feelRows(page: { path: string; body: string; bodyLine: number }, defined: { has(name: string): boolean } | null = null): Array<{ line: number; label: string; cell: string; names: string[]; value: string; raw: string; unit: string; heading: string; text: string }> {
   const lines = fenceBlanked(bodyLines(page).join('\n'));
   const rows = [];
   let heading = '';
@@ -349,6 +350,7 @@ export function feelRows(page: { path: string; body: string; bodyLine: number },
         raw: cells[valueCol] ?? '',
         unit: unitCol > 0 ? plain(cells[unitCol] ?? '') : '',
         heading: plain(heading),
+        text: lines[j],
       });
     }
     i = j - 1;
@@ -698,8 +700,9 @@ export const unitContext = (row: { unit?: string | null; value?: string | null }
 
 /**
  * tuning-drift (a warning while building, an error at Finishing): a feel row's value differs from the number its
- * constant has in src/. tuning-unnamed (a warning): feel rows that name no constant src/ defines, one finding per
- * page. fact-duplicated (a warning): constants given a value on two pages, one finding per page that repeats them.
+ * constant has in src/. tuning-unnamed (a warning while building, an error at Finishing; an onboarded game: a warning):
+ * feel rows that name no constant src/ defines, one finding per page; a row that says "not in code: <why>" is answered.
+ * fact-duplicated (a warning): constants given a value on two pages, one finding per page that repeats them.
  * Drift and naming are checked once src/ holds code.
  */
 function tuningRules(ctx: LintContext, pages: LintPage[]): Finding[] {
@@ -719,13 +722,18 @@ function tuningRules(ctx: LintContext, pages: LintPage[]): Finding[] {
   return out;
 }
 
+/** A feel row the code holds no value for, said so: "not in code: <why>" anywhere on its line. */
+const NOT_IN_CODE_RE = /\bnot in code\s*:\s*[^\s|]/i;
+
 /** tuning-drift and tuning-unnamed for one page's feel rows. */
 function rowDrift(ctx: LintContext, page: LintPage, rows: ReturnType<typeof feelRows>, consts: ReturnType<typeof codeConstants>): Finding[] {
   const out: Finding[] = [];
   const unnamed = [];
   for (const row of rows) {
+    // a row the code holds no value for, said so: never unnamed (a name it gives is still compared)
+    const answered = NOT_IN_CODE_RE.test(row.text);
     if (!row.names.length) {
-      unnamed.push({ line: row.line, text: `"${clip(row.label, 40)}"` });
+      if (!answered) unnamed.push({ line: row.line, text: `"${clip(row.label, 40)}"` });
       continue;
     }
     const values = rowValues(row, { comparable: true });
@@ -750,16 +758,18 @@ function rowDrift(ctx: LintContext, page: LintPage, rows: ReturnType<typeof feel
         message: `${name} is ${w} here, but ${d.file}:${d.line} sets ${d.value}${kept}${known.length > 1 ? ` (${known.length} definitions in src/, none ${w})` : ''}: write the value the game uses (${d.saved ? 'or set the knob to the row in the Tune tab and keep it' : 'or change the code to the row'}), so the wiki and the game agree${atFinishing(ctx)}`,
       });
     });
-    if (missing.length) unnamed.push({ line: row.line, text: missing.join(', ') });
+    if (missing.length && !answered) unnamed.push({ line: row.line, text: missing.join(', ') });
   }
   if (unnamed.length) {
+    // an error at Finishing, except in an onboarded game, whose feel tables are the owner's
+    const strict = ctx.finishing && ctx.project?.mode !== 'existing';
     const list = unnamed.slice(0, 8).map((u) => `${u.text} (line ${u.line})`).join(', ') + (unnamed.length > 8 ? `, … ${unnamed.length - 8} more` : '');
     out.push({
       path: page.path,
       line: unnamed[0].line,
       rule: 'tuning-unnamed',
-      severity: 'warning',
-      message: `${countOf(unnamed.length, 'feel row')} ${unnamed.length === 1 ? 'names' : 'name'} no constant src/ defines: ${list}: give each tunable a knob in defineKnobs, so the owner can tune it live, and name it in the row's first cell by its constant name or key path (\`player.maxSpeed\`, or the set's name first: \`tuning.player.maxSpeed\`); a value that must stay a code constant: its constant name, and "not a knob: <why>" on its row; or rename the row after the knob or constant the code uses, so tuning stays traceable`,
+      severity: strict ? 'error' : 'warning',
+      message: `${countOf(unnamed.length, 'feel row')} ${unnamed.length === 1 ? 'names' : 'name'} no constant src/ defines: ${list}: give each tunable a knob in defineKnobs, so the owner can tune it live, and name it in the row's first cell by its constant name or key path (\`player.maxSpeed\`, or the set's name first: \`tuning.player.maxSpeed\`); a value that must stay a code constant: its constant name, and "not a knob: <why>" on its row; a value the code does not hold: "not in code: <why>" on its row; or rename the row after the knob or constant the code uses, so tuning stays traceable${strict ? atFinishing(ctx) : ''}`,
     });
   }
   return out;

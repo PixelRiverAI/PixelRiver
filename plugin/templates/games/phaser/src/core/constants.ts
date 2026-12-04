@@ -54,7 +54,11 @@ export const UI_SHAPE = {
   buttonShadow: 'none',
   /** e.g. '0 0 24px #ffd16699' for a glowing title. */
   titleShadow: 'none',
-  /** Blur behind pause/settings/end panels, e.g. '6px'. */
+  /**
+   * Blur behind the pause, settings and end panels. Keep '0px' over the WebGL canvas: a backdrop blur re-reads
+   * the canvas every frame, which starves software rendering (a machine without a GPU, the headless playtests) and
+   * stalls their screenshots. The panels' 60% fill already sets the menus apart from the game.
+   */
   backdropBlur: '0px',
 };
 

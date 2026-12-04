@@ -5,16 +5,19 @@
   "homepage": "https://stability.ai",
   "auth": {
     "kind": "api-key",
-    "fields": [{ "name": "key", "label": "API key" }],
+    "fields": [{ "name": "key", "env": "STABILITY_API_KEY", "label": "API key" }],
     "headers": { "Authorization": "Bearer {key}" },
     "apiHosts": ["api.stability.ai"],
     "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
-    "check": { "method": "GET", "url": "https://api.stability.ai/v1/user/balance", "valid": [200], "invalid": [401, 403] }
+    "check": { "method": "GET", "url": "https://api.stability.ai/v1/user/balance", "valid": [200], "invalid": [401, 403] },
+    "balance": { "method": "GET", "url": "https://api.stability.ai/v1/user/balance", "valid": [200], "invalid": [401, 403], "extract": { "credits": "credits" } }
   },
   "docs": {
     "llmsTxt": "https://docs.stability.ai/llms.txt",
     "docsMcp": "https://docs.stability.ai/mcp",
-    "pricing": "https://platform.stability.ai/pricing"
+    "pricing": "https://docs.stability.ai/pricing.md",
+    "balance": "https://docs.stability.ai/api-reference/user/account-balance.md",
+    "audio": "https://docs.stability.ai/api-reference/stable-audio/text-to-audio.md"
   },
   "capabilities": [
     {
@@ -30,8 +33,8 @@
         "source": "https://stability.ai/terms-of-service",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "free-tier", "note": "credits at $0.01 each; Stable Image Core costs 3 credits; 25 free credits (read from a community README and third parties: the official pricing page renders only with JavaScript and could not be read)", "source": "https://platform.stability.ai/pricing" },
-      "notes": "Stable Image Ultra and Core, SD3.5. Cheap bulk props.",
+      "cost": { "tier": "free-tier", "note": "credits at $0.01 each: Stable Image Ultra 8 credits per image; Stable Image Core 3 credits per image; SD3.5 Large 6.5 credits per image; SD3.5 Large Turbo 4 credits per image; SD3.5 Medium 3.5 credits per image; SD3.5 Flash 2.5 credits per image; a new account gets 25 free credits", "source": "https://docs.stability.ai/pricing.md", "checked": "2026-12-03" },
+      "notes": "Stable Image Ultra and Core, SD3.5 Large, Large Turbo, Medium and Flash. Cheap bulk props.",
       "status": "active"
     },
     {
@@ -47,20 +50,41 @@
         "source": "https://stability.ai/terms-of-service",
         "checked": "2026-10-13"
       },
-      "notes": "Remove background, outpaint, search and replace, upscale, sketch and recolor (feature list from a community MCP README): useful utilities for any art pipeline.",
-      "cost": { "tier": "free-tier", "note": "paid from the same credits as stability.image-gen (the official pricing page renders only with JavaScript and could not be read)", "source": "https://platform.stability.ai/pricing" },
+      "notes": "Remove background, search and replace, inpaint, outpaint, erase object, search and recolor, replace background and relight; upscalers (fast, conservative, creative); control by sketch, structure, style guide and style transfer: useful utilities for any art pipeline.",
+      "cost": { "tier": "free-tier", "note": "credits at $0.01 each: remove background, search and replace, inpaint, erase object and search and recolor 5 credits each; outpaint 4 credits; replace background and relight 8 credits; fast upscale 2 credits, conservative upscale 40 credits, creative upscale 60 credits; sketch, structure and style guide 5 credits each, style transfer 8 credits", "source": "https://docs.stability.ai/pricing.md", "checked": "2026-12-03" },
+      "status": "active"
+    },
+    {
+      "id": "stability.music-gen",
+      "kind": "music-gen",
+      "provides": ["music", "sfx"],
+      "traits": ["music-heavy"],
+      "surface": "http",
+      "endpoints": ["POST /v2beta/audio/stable-audio/text-to-audio", "POST /v2beta/audio/stable-audio-2/text-to-audio", "GET /v2beta/audio/results/*"],
+      "docs": "https://docs.stability.ai/api-reference/stable-audio/text-to-audio.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Stability's FAQ allows commercial use of Stable Audio output as long as it infringes no one's copyright; the terms of service assign outputs to you", "source": "https://docs.stability.ai/faq.md" } },
+        "source": "https://docs.stability.ai/faq.md",
+        "checked": "2026-12-03"
+      },
+      "cost": { "tier": "free-tier", "note": "credits at $0.01 each: Stable Audio 3.0 8 credits per generation; Stable Audio 2.5 8 credits per generation; failed generations are free", "source": "https://docs.stability.ai/pricing.md", "checked": "2026-12-03" },
+      "notes": "Stable Audio 3.0 (model stable-audio-3): POST https://api.stability.ai/v2beta/audio/stable-audio/text-to-audio, up to 6 minutes (duration up to 380 s, default 190), 44.1 kHz stereo, mp3 or wav; it answers 202 with an id: poll GET /v2beta/audio/results/<id>. Stable Audio 2.5 (stable-audio-2.5, up to 3 minutes) is POST /v2beta/audio/stable-audio-2/text-to-audio. Stability says the models are trained on licensed material. Music beds and longer sound effects.",
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://stability.ai/terms-of-service",
     "https://stability.ai/news/license-update",
     "https://stability.ai/license",
     "https://docs.stability.ai/llms.txt",
-    "https://github.com/tadasant/mcp-server-stability-ai",
-    "https://learn.microsoft.com/en-us/connectors/stabilityaiip/"
+    "https://docs.stability.ai/pricing.md",
+    "https://docs.stability.ai/api-reference/user/account-balance.md",
+    "https://docs.stability.ai/api-reference/stable-audio/text-to-audio.md",
+    "https://docs.stability.ai/api-reference/stable-audio-2/text-to-audio.md",
+    "https://docs.stability.ai/faq.md"
   ],
-  "notes": "Bearer key; the env var name is not documented (STABILITY_API_KEY is only a convention). The key check (GET /v1/user/balance) is taken from a third-party connector and a probe that answered 401 without a key. The Stable Audio API exists, but its paths and whether the community license covers API output are not verified, so audio is left out of this card. Self-hosted Stability weights use the community license: free under $1M annual revenue, and SF3D requires a visible Powered by Stability AI notice."
+  "notes": "Bearer key; the official code samples read STABILITY_API_KEY. The key check and the balance are the official GET /v1/user/balance (credits: the account's or organization's credit balance). 3D through the API costs 10 credits (Stable Fast 3D) or 4 (SPAR3D). Self-hosted Stability weights use the community license: free under $1M annual revenue, and SF3D requires a visible Powered by Stability AI notice."
 }

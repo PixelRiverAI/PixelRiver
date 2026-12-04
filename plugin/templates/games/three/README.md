@@ -39,8 +39,8 @@ never downgrade TypeScript.
 
 - [ ] `PALETTE` and `FONTS` in `src/core/constants.ts` from `art/direction.md` (load web fonts from
       `public/` with `@font-face`); they theme the DOM screens, lights, fog and materials.
-- [ ] `UI_SHAPE`: panel and button radius, borders, shadows, title glow, backdrop blur to match the
-      target frames.
+- [ ] `UI_SHAPE`: panel and button radius, borders, shadows and title glow to match the target frames. Keep
+      `backdropBlur` at '0px': a blur over the canvas starves software rendering and stalls the playtests' screenshots.
 - [ ] **Template defaults to replace** (none may ship; grep for each): in `index.html` the
       `<!-- Template defaults … -->` comment, `theme-color`, the grey-square favicon (a data URI) and the page
       background; the greys #1a1a1a, #1e1e1e, #202020, #262626, #2a2a2a, #2e2e2e, #383838, #5e5e5e, #7a7a7a,
@@ -76,12 +76,12 @@ never downgrade TypeScript.
 
 | File | What to do |
 |---|---|
-| `src/game/play.ts` | **The example core loop (ball, pickups, rolling mines, dash). Replace it.** Keep `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `snapshot()`, the `frozen()` hit-stop check and `input.endFrame()` at the end of `update()`. |
+| `src/game/play.ts` | **The example core loop (ball, pickups, rolling mines, dash). Replace it.** Keep `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `over` true from the run's end (the flow adapter's `runOver()`: pause waits for the end card), `snapshot()`, the `frozen()` hit-stop check and `input.endFrame()` at the end of `update()`. |
 | `src/game/models.ts` | Code-made greybox meshes and materials. Rebuild to the art direction; load glTF/textures from `public/` if the game has files. |
 | `src/game/world.ts` | Renderer (pixel ratio up to 2), lights, fog, arena, the camera that fits the arena on any screen shape (`WORLD.fit*`), screenshake, the instanced particle renderer, `pick()` (pointer → floor point) and `floatText()`. |
 | `src/game/title.ts` | Attract-mode backdrop behind the title screen. |
 | `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `WORLD`, `AUDIO`, `TUNING`: every look, sound and tuning value (`TUNING` as live knobs, saved to `src/core/tuning.json`). |
-| `src/main.ts` | The render loop, the flow adapter (title/start/pause/snapshot), title-screen control hints (keys, pad and touch for every row), the touch layout (`stick`, `dpad`, or `direct` for a game played by touching it, with no stick) and its 1-3 action buttons. |
+| `src/main.ts` | The render loop, the flow adapter (title/start/pause/snapshot, and runOver: no pause between a run's end and its end card), title-screen control hints (keys, pad and touch for every row), the touch layout (`stick`, `dpad`, or `direct` for a game played by touching it, with no stick) and its 1-3 action buttons. |
 
 Coordinates: x right, z toward the camera (screen down), y up; `input.axis().y` maps to +z.
 
@@ -194,12 +194,15 @@ editor to draw and store its Settings or a level builder in the production game 
   pause, then Space in play. Keep it: point its `dash` event at the game's main action and keep it
   passing.
 - **The done audit's behaviour script.** `pixelriver/audit/behaviour.json` runs the title, taps every setting (with a
-  reload), a dev URL override and pause on the production build: `pixelriver playtest script
+  reload), a dev URL override, pause and the pad menus on the production build: `pixelriver playtest script
   pixelriver/audit/behaviour.json --prod --sizes auto --audio-coverage` (desktop plus the phone size of the
-  recorded orientation); the touch path is `pixelriver playtest script pixelriver/audit/touch.json --prod`. Keep their
-  selectors in step with `ui.ts` and add the game's end screens. Keep each run in it shorter than the game's first threat (it
-  plays two short runs: the keys, then the taps after Quit to title), so no run ends mid-script and leaves a tap
-  without its screen; reach late screens with their own runs. `core/audio.ts` sets `<html data-music>`
+  recorded orientation); the touch path is `pixelriver playtest script pixelriver/audit/touch.json --prod`, which
+  `pixelriver audit ready` also asks for at the phone sizes of the recorded orientation. Keep their selectors in step
+  with `ui.ts` and add the game's end screens. Keep each run in it shorter than the game's first threat (it plays four
+  short runs: the keys, the taps after Quit to title, the pad, and a last one with held keys and a dash), so no run
+  ends mid-script and leaves a tap without its screen; reach late screens with their own runs. Only the last run goes
+  on: it is where the game's own round goes (the done audit's full run). Play it to the game's ending with held keys
+  and the game's actions, never with waits alone, and screenshot the ending. `core/audio.ts` sets `<html data-music>`
   (`playing`, `ducked`, `stopped`): keep it when you replace the music player, so a production run can
   see the music start and come back after a pause.
 - Pixel ratio is capped at 2 and shadows use one 1024² map: keep phones at 60 fps when adding
@@ -229,6 +232,11 @@ editor to draw and store its Settings or a level builder in the production game 
   `PAD_REST_MS` first), so a button mashed in play never restarts the run or quits.
   `pixelriver/scenarios/card-no-skip.json` presses Space and Enter as the victory card appears: point it at the game's
   end card and keep it passing.
+- **Pause waits for the end card.** From a run's end (the last hit, the last pickup, the clock at zero) to its end card
+  (`TUNING.feel.endDelayMs`) the flow adapter's `runOver()` is true and `flow.pause()` refuses, so Esc, P, the Pause
+  button, a blur or a hidden tab never hold the result back, and no Restart or Quit from that pause drops it and the
+  best score. `pixelriver/scenarios/end-card-through-pause.json` presses Esc in that moment: point its `"win"` step at
+  the game's own end of a run and keep it passing.
 - **Fades run on wall time**: the playtest kit pauses the game clock at ready, so a fade stepped by the game
   loop freezes on its first colour in every capture taken before a tick. Fade with CSS or the Web Animations
   API, or settle the fade when the kit is ready.

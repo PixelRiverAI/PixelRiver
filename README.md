@@ -103,7 +103,8 @@ The [guide](docs/guide.md) also covers the zip install, the first game, costs an
 1. **An interview** turns a rough idea ("a cozy farming game but in space") into a design: core loop, scope, playtime,
    a time budget, controls for every input device, art and audio direction.
 2. **The look is yours to pick.** While the look is open, a style round shows up to 4 named art styles in the Style
-   Browser, then **target images** (generated in-game mockups) set the visual bar.
+   Browser, then **target images** (generated in-game mockups, or with no image key one gameplay frame drawn in code)
+   set the visual bar.
 3. **A game wiki** in the repository (`pixelriver/wiki/`) keeps design and decisions across sessions. Agents read the
    page that owns a file before they change it and write back what they learn.
 4. **Starter projects** (Phaser, three.js, canvas, and Babylon.js Lite as a preview; Vite and TypeScript) come with
@@ -182,10 +183,11 @@ A new game, from the first line to done:
 <img src="docs/img/how-a-game-gets-made.svg" alt="How a game gets made, in five steps: 1, your idea; 2, the interview and the look (a style round, then target images you pick); 3, the plan, which you approve; 4, the build, milestone by milestone, with a quick check for each change and the full check at each milestone close, while you play the build and leave notes; 5, the finish: critic rounds, a done audit by an agent that did not build the game, and the ship check. Done means seen working.">
 
 While a game builds you see a task list mirrored from the plan (where the host has one), one line per finished
-milestone with a screenshot, and the critic scores after each round. When something waits on you, the agent's message
+milestone with a screenshot (under a 2-hour budget only when a production playtest of the current code exists: those
+closes run none), and the critic scores after each round. When something waits on you, the agent's message
 ends with one bold link line; `pixelriver turn` lists what waits, and the status line and Home say so too. On Claude
 Code, `pixelriver statusline setup` offers PixelRiver's progress line for the status line (`--yes` adds it to the
-game's `.claude/settings.json` after you agree).
+game's `.claude/settings.json` after you agree); it also records each session's cost, which the final note adds up.
 
 ### Game folders
 
@@ -233,8 +235,8 @@ words.
 | `pixelriver-services` | Keys, keyed calls, local apps and models, licenses, bake-offs, new service cards |
 
 Claude Code also gets the plugin's agents (`pixelriver:critic`, `pixelriver:auditor`, `pixelriver:review-lens`,
-`pixelriver:skeptic`, `pixelriver:asset-worker`, `pixelriver:wiki-scribe`, `pixelriver:recorder`,
-`pixelriver:target-scorer`, `pixelriver:scene-reviewer`), its workflows (`/pixelriver:review`,
+`pixelriver:skeptic`, `pixelriver:asset-worker`, `pixelriver:wiki-scribe`, `pixelriver:target-scorer`,
+`pixelriver:scene-reviewer`), its workflows (`/pixelriver:review`,
 `/pixelriver:critic-round`, `/pixelriver:done-audit`, `/pixelriver:asset-fanout`, `/pixelriver:target-check`) and an
 experimental monitor (`pixelriver watch`). The workflows are on by default; `/plugin configure pixelriver@pixelriver`
 turns them off as a standing preference, and each game records its own answer.
@@ -265,8 +267,11 @@ terminal the same texts print as `pixelriver: error: …`, then an `owner:` line
 
 Agents run bare `pixelriver` (on PATH in Claude Code's Bash tool), else the stable launcher
 `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs"`, which every pixelriver command keeps current. In
-PowerShell, use the path the session-start hook's `PixelRiver CLI:` line prints. Helper prompts and committed scripts
-use bare `pixelriver` or that launcher, never a versioned plugin path. To type a command yourself, run
+PowerShell, use the path the session-start hook's `PixelRiver CLI:` line prints. When its `PixelRiver CLI warning:`
+line says a bare `pixelriver` runs another PixelRiver copy, agents use what it names: the stable launcher when that runs
+this plugin, in the helper prompts they write too; else a `node` command for their own commands only. Helper prompts
+and committed scripts use bare `pixelriver` or that launcher, never a versioned plugin path, so a helper that ends up
+on the other copy runs it until you remove that copy, and the agent tells you. To type a command yourself, run
 `node "$HOME/.pixelriver/bin/pixelriver.mjs" …` once PixelRiver has run once.
 
 ```text
@@ -284,7 +289,7 @@ pixelriver scenario run --all [--commit]   the commit gate: every committed scen
 pixelriver scenario run --quick | --changed   what the pending change can reach, one size each (the rest is owed); what is owed
 pixelriver critic packet | review packet   the capture set for a critic round; the correctness review
 pixelriver audit ready                     before the done audit: the blockers already known
-pixelriver milestone close M<n>            close a milestone once its tasks are ticked and a playtest is newer than the code
+pixelriver milestone close M<n>            close a milestone once its tasks are ticked and (outside a budget under 2 hours) a playtest is newer than the code
 pixelriver wiki lint|tick|owners|brief|learn|request|note   keep the wiki true; tick with evidence; brief a helper
 pixelriver wiki edits [wait|reply] | wiki open   your edit requests from the wiki in Home; a link to a wiki page
 pixelriver image "<prompt>" --out f.png    target frames and assets (--purpose target|asset, --ref, --batch; .gif, .svg, --markup)
@@ -293,7 +298,7 @@ pixelriver targets review|wait|show        the look review: a round of target im
 pixelriver targets lock|add|set|score|check Game Targets: lock the chosen images, the detailed list, target checks and the aim
 pixelriver model check|optimize|mark       generated 3D models: check against the raw download; a smaller shipped file; grip and muzzle markers
 pixelriver sprite check|clean|frames, zoom, compare, sheet   pixel-art checks, GIF to sprite sheet, target-frame checks
-pixelriver pixel add | pixel stats <picture>   the pixel kit (pixel art drawn in code); a frame's dither, edges, value and accents against its style
+pixelriver pixel add | pixel stats <picture>   the pixel kit (pixel art drawn in code); a frame's dither, edges, value, contrast and accents against its style
 pixelriver pixel sample <picture> --at <name>=x,y   the mean hex of named points or rects of a picture: the palette taken from a target
 pixelriver fl presets|write|render|check   songs as FL Studio projects from the installed FL Studio's own presets, rendered by FL Studio
 pixelriver guide [<name>] [--section "…"]  print a PixelRiver reference by name, whole or one section; no name lists them
@@ -367,30 +372,44 @@ Known gaps:
 
 - **Hooks.** Every hook runs one program, `pixelriver hook <event>`: in Claude Code, in Copilot, and in Codex once you
   trust the hooks in `/hooks`. Outside a PixelRiver game folder it prints nothing, and it never makes a network call.
+  Two exceptions, both at session start: in an empty folder it says how to call the PixelRiver CLI where a bare
+  `pixelriver` may not run it (every host but Claude Code outside Windows), and warns when a bare `pixelriver` runs
+  another PixelRiver copy; on a Node older than 24, in any folder, it tells you and the agent
+  which Node it found and that PixelRiver cannot run until Node 24 or newer is installed.
   - At session start, and again after a fork or a compaction, it orients the agent: the services ready to use, where
-    the build stands and the time-budget clock.
+    the build stands and the time-budget clock. It warns when a bare `pixelriver` in the session's shell runs another
+    PixelRiver copy than the session's plugin.
   - Before a shell command it refuses a foreground sleep loop, a delete that goes through a link to outside the
     folder, and a build command from a session the build lease moved away from.
   - It warns about a commit outside the scenario gate, a forced `git add -f` you did not ask for, and a foreground
     scenario run that would outlast the shell call.
   - It names the wiki page that owns an edited file, records requests made during the build, briefs helpers, collects
     their learnings, and keeps a hands-off build going while plan tasks are open (one you said yes to on this
-    machine: a cloned game's own project.json switches on nothing).
+    machine: a cloned game's own project.json switches on nothing). On Claude Code, when a turn of any build ends
+    while its gate or a helper still runs, a line under the turn says what runs and that the agent carries on.
   - A question card, or a prompt only the terminal shows, is only recorded (`.pixelriver/activity.json`), so the
     status line says "your turn". No hook answers a permission prompt.
   - On Windows, Codex runs each hook through `cmd.exe` by its full path and the plugin's `bin/pixelriver.cmd`, so no
     file in the game folder can run in their place.
   - Each run also keeps the launcher in `~/.pixelriver/bin` pointing at the newest installed CLI.
-- **Outside the game folder** PixelRiver writes only `~/.pixelriver` (the launcher, key metadata without values,
+- **Outside the game folder** PixelRiver itself writes only `~/.pixelriver` (the launcher, key metadata without values,
   approvals, your yes per game folder and the games it made, cards you add, small state files, learnings from finished
   games), the OS key store and temporary folders it removes. Your host's settings change only after you say yes: an
   MCP server it connects,
   `pixelriver host setup --ultracode --yes` or `pixelriver statusline setup --yes` (the game's own
   `.claude/settings.json`).
+- **The browser for playtests.** Before a game's first playtest, the agent installs Chromium with the game's own
+  Playwright (`pixelriver playtest install-browser`) into Playwright's browser folder (`PLAYWRIGHT_BROWSERS_PATH`,
+  else `ms-playwright` in the OS cache folder), outside `~/.pixelriver`: a download of several hundred MB that takes
+  about 790 MB on disk on Windows, once per Playwright version. The command prints each folder it added and its size.
 - **The Play window** (`pixelriver play`) lets a game load and reach only its own files. A script, font or data file
-  the game asks another host for is blocked there (the window says what it blocked), so the game must bundle it.
+  the game asks another host for is blocked there (the window says what it blocked), so the game must bundle it. It
+  records the game's input from the game's load (keys, pointer, touch, gamepad and the game's menus, never typed text)
+  and keeps it with each note in `.pixelriver/play/` on your computer, beside the build that note was played on (at
+  most five builds and 2 GB per session), so `pixelriver play replay` can run it again.
 - **Network:** PixelRiver has no telemetry. It contacts a provider only for a provider command, a key check, a balance
-  read or a card's public docs; keys go only to that provider's own API hosts.
+  read or a card's public docs; keys go only to that provider's own API hosts. For a game, the agent also runs
+  `npm install` and Playwright downloads Chromium (above).
 
 ## Environment variables
 

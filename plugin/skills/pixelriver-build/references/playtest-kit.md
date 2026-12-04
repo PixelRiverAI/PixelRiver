@@ -17,7 +17,7 @@ and use `pixelriver playtest` plus ad-hoc scripts as evidence: the gate and its 
 
 Contents: 1. Install and wire · 2. Declare: `definePlaytest` · 3. The `window.__playtest` API ·
 4. Scripts · 5. Scenarios (the commit gate) · 5b. Feel: the `hit` event, bots and `pixelriver feel check` ·
-6. Recipes · 7. Gotchas
+5c. Motion: how the game moves, as feel rows · 6. Recipes · 7. Gotchas
 
 ## 1. Install and wire
 
@@ -85,6 +85,39 @@ definePlaytest({
 - Keep `state()` small, JSON-only and cheap; it is what paths in checks address (`game.*`).
 - A setup scenario runs synchronously while paused; the next tick starts from it.
 
+### Input recording: `definePlaytest({ input })`
+
+The Play window records the input of a fresh run (from the moment the game is ready; in the starters a mouse move while
+the game still loads waits and acts once the boot is over, or first when other input comes during the boot, which then
+ends the recording) and sends it with each note, so `pixelriver play replay <n>` can run it again on the build the note
+was played on. It needs the game's input adapter: the one place where its keyboard, pointer, touch, pad and menu input
+changes game state (the kit's capability `inputRecording`; without an adapter, or with an older kit, a note says why it
+has no replay). The starters have it: `input: input.recordingAdapter({ fingerprint, tolerance?, settings })` in
+`src/main.ts` (core/input.ts makes it, in dev and playtest builds only; a production build leaves it out). Keep it
+working when you change input:
+
+- Every input changes the input state in core/input.ts, never in a listener of the game's own: the canvas's taps and
+  hovers through `input.onPointer(canvas, fn)`, touch controls through `input.touchButton` / `input.touchAxis`, the DOM
+  UI's buttons, settings and highlighted row through `input.control(...)` and `input.onControl(fn)` (ui/ui.ts), the
+  pause when the player leaves (the tab hidden, the focus gone) through `input.away()` and `input.onAway(fn)`
+  (core/flow.ts). A control of your own gets `data-replay="<id>"` and goes through `input.control`; one that changes
+  no game state gets `data-replay="none"`. A click on any other control, a key typed into a text field and pointer lock
+  end the recording (the note then says why; its text and frame still save). Typed text is never recorded.
+- `fingerprint` is what a replay compares, after every 60th step and at the note: stable observations only (screen,
+  positions, counters, stable ids; nested objects become dotted names), never wall time, FPS, sound or allocation order,
+  with an absolute `tolerance` per number that may drift. An empty fingerprint is no evidence: such a game records
+  nothing.
+- `settings` (schema, read, apply) are what a replay gives the game first (the starter: its saved volumes, mute and
+  reduced shake); the player's browser storage is never copied.
+- What a replay cannot reproduce ends the recording: `reset`, `inject`, `act`, a bot, `stage`, `restore`, a live edit, a
+  resize, or a limit (36,000 frames, 50,000 inputs, 2 MB, 30 minutes). A game of your own implements the adapter's
+  contract (InputAdapter in `src/playtest/playtest-core.d.ts`): `subscribe` (each input before it acts), `seen`,
+  `dispatch` (a replayed input into the same handler), `replaying` (live input and pad hardware ignored until the
+  replay ends), `reset` (let go of everything held: as a replay starts, and as it ends, so nothing it held steers on).
+- An older game: `pixelriver kit add` refreshes the kit; its input module needs the starter's dispatcher (copy
+  core/input.ts, ui/ui.ts, ui/touch.ts and the `input:` entry of a current starter's main.ts, then re-apply the game's
+  own changes).
+
 ## 3. The `window.__playtest` API (dev builds; every call returns plain JSON)
 
 | Call | Does |
@@ -101,6 +134,7 @@ definePlaytest({
 | `sound(set?)` | The game's own mute through its `sound` hook (`definePlaytest({ sound: { muted(), mute(on) } })`): `{ ok, muted }`, `sound({ muted: true })` sets it; refused when the game registers none. The Play window's Mute and the game's follow each other through it |
 | `snapshot(name)` / `restore(name)` | Game blob + clock, counters, errors, events and RNG cursor |
 | `random()`, `reset(seed)`, `emit(name, data)`, `events(sinceSeq)` | Seeded RNG, reseed + reset hook, record / read events (512-entry ring) |
+| `motion.start({signals, events?, maxFrames?})` / `motion.stop()` / `motion.read()` | One trace of declared motion signals (§5c): sampled now and after every fixed step, with the named events; `discover().motionSignals` lists the signals (absent in older kits). A scenario's `{"motion": …}` step drives it; `motion.setup(kind)` / `motion.boundary(kind)` bracket a setup the kit cannot see (the runner's editor steps): its events are the setup's and a new segment follows |
 | `hitches({since?, clear?})` | The hitch ring: real wall ms of every animation frame (boot too) and of each step and paint a `tick` or `watch` runs on a paused clock; the latest 32 frame times and 32 hitches (50 ms or more), each with its kit frame, steps, step and paint ms and the events fired in it; wall time inside `window.__playtest` calls is the driver's and is taken off the next frame |
 
 `clock = { mode, timeScale, frame, simTimeMs, fixedDtMs, seed }`. The CLI opens pages with
@@ -175,8 +209,9 @@ build input, so a steps file never forces a rebuild, but the root stays the game
 | `{"state": true}`, `{"state": "game.score"}` | Record state (or one value) |
 | `{"expect": {...}}` | Check here (same arms as a scenario's `expect`) |
 | `{"editor": {"knob": "tuning.player.speed", "value": 600}}`, `{"editor": {"entity": <id> \| {"type", "nth"?}, "set": {…}}}`, `{"editor": {"create": "<type>", "at": {"x", "y"}}}`, `{"editor": {"remove": <entity>}}`, `{"editor": {"item": "<id>", "on": <entity>, "params"?}}`, `{"editor": {"action": "<id>", "params"?}}` | One editor operation, as the play window does it (`window.__playtest.editor`); a refusal (unknown knob, out of limits, an item not legal, no such entity) fails the step. A setup like `inject` and `stage`: play reaches the change after it ([pixelriver-editor.md](pixelriver-editor.md) §10) |
+| `{"inputs": {"file": "pixelriver/scenarios/inputs/<name>.json", "sha256": "<hex>"}}` | Replay a playtest note's recorded input (`pixelriver play export-replay`) through the game's input adapter, from the run's start (the first step, at frame 0, after a `viewport` step to the recorded size, with the recorded seed); the file's sha256 must match. It reports whether the game's observations matched the recording, never grades: the run's own `expect` is the check. Once it ends (at the recording's end, or stopped early, which fails the step) what it held is let go and the game takes live input again: the steps after it (keys, pad, a click, visibility) act on the game |
 
-Under `--prod` the kit steps (pause, resume, tick, dilate, act, bot, inject, watch, snapshot, restore, state,
+Under `--prod` the kit steps (pause, resume, tick, dilate, act, bot, inject, inputs, watch, snapshot, restore, state,
 expect, stage, editor) are refused, and `keys`, `drag`, `pad`, `pointer` and `frames` run on wall time (1/60 s a frame; a
 drag slower than planned says so: software rendering delivers pointer moves about once a frame).
 
@@ -223,8 +258,9 @@ On a machine with a GPU the gate also replays, once, each scenario that takes a 
 up to four pages, beside the run) and is not green when a frame that has detail on SwiftShader goes blank on the GPU,
 or a scenario fails only there (`gpu check:` line, naming both PNGs; the GPU ones are in the run's gpu/ folder). Parts
 drawn the same on both (a DOM HUD) are left out, and a frame that looks blank, or a scenario that fails only on the
-GPU, is taken again: each frame is looked at over wall time, until at least 2 s after the step before it and as long
-as SwiftShader took to get there, and only one blank at every look fails (for a GPU-only failure each input or check
+GPU, is taken again: each frame is looked at over the page's own wall time (held while the retake works the page, so
+a busy machine moves no fade or card past the looks), until at least 2 s after the step before it and as long as
+SwiftShader took to get there, and only one blank at every look fails (for a GPU-only failure each input or check
 waits until SwiftShader's time there), so a CSS or setTimeout splash, fade, menu or DOM card the GPU reached sooner or
 later is no failure; a frame only one GPU take saw blank, or that the retake did not reach, is `pending` (owed a
 check next run, never a failure, never ok). A scenario that went blank stays not green for `--changed`, keeps the
@@ -345,7 +381,10 @@ owner agreed hold as the game changes.
   the whole run, so one with a ceiling (`<=`, `<`, a range) leaves out every run of a set-up scenario
   (an `inject`, `stage` or `editor` step): a regression that falls on purpose is no first-timer's fall rate.
   One with only a floor (`>=`, `>`) keeps them: the combat an inject reaches counts toward `rate hit`.
-  A ceiling row whose kept runs hold none of the event, while set-up runs do, is unmeasured, not a miss. A metric that ends with
+  A ceiling row whose kept runs hold none of the event, while set-up runs do, is unmeasured, not a miss or a pass at 0.
+  A rate of 0 that would pass, or a count of 0 under a ceiling, is unmeasured too unless the row names its scenarios
+  and a stored run shows the game emits the event: name the scenarios whose play reaches it (a smoke run from the
+  title passes at 0 measuring nothing). A metric that ends with
   `in <scenario>[,<scenario>…]` is measured on those scenarios alone, every pair counted (quote a name
   with a space: `in "boss fight"`). Use it when the setup itself starts what the row measures, as the
   pack below: `gap pack_spawned -> pack_cleared in pack-clear`.
@@ -377,6 +416,53 @@ owner agreed hold as the game changes.
 
 Its inject spawns the pack (`pack_spawned`), so its contract row names it: `| gap pack_spawned ->
 pack_cleared in pack-clear | <= 15 s | seconds per pack clear |`.
+
+## 5c. Motion: how the game moves, as feel rows
+
+Jump height, time to apex, response latency, stopping distance, camera overshoot and settling time, measured from
+numeric signals the game declares and sampled after every fixed step while a scenario traces them. It measures only
+what the game declares and the events it emits: never an arbitrary game, a video or a screenshot.
+
+1. **Declare signals** in the kit definition (dev-only, like every `definePlaytest` field; a kit copy older than motion
+   traces refuses the field, so run `pixelriver kit add` first, and `pixelriver scenario check` warns). Units: `wu` (world units),
+   `px`, `deg` (continuous: unwrapped past 360), `wu/s`, `px/s`, `deg/s` (per second of game time: convert a
+   per-frame velocity), `1` (a plain number). `read()` returns a finite number, or `null` when unavailable (never 0);
+   `identity()` names the subject (a respawned player gets a new id). Both only observe: no game step, no `random()`.
+   ```ts
+   definePlaytest({ motion: { signals: {
+     'player.y': { unit: 'wu', read: () => player.y, identity: () => player.id },
+     'player.vx': { unit: 'wu/s', read: () => player.vx, identity: () => player.id },
+     'camera.x': { unit: 'wu', read: () => camera.x }, 'camera.targetX': { unit: 'wu', read: () => camera.lookAt },
+   } } });
+   ```
+   Emit the events that bound each measurement where the movement begins and ends (`jump_started`, `landed`,
+   `move_released`, `camera_retarget`, `camera_settled`).
+2. **Define checks** in `pixelriver/motion.json` (strict: an unknown field, kind, aggregate or a misspelled key is an
+   error, never a note): `{ "schemaVersion": 1, "checks": { "<id>": { "kind", "signal", "start", "maxFrames", … } } }`.
+   Kinds and their fields: `peak-displacement` (`end`, `direction` 1 or -1) and `time-to-peak` (plus `peakEpsilon`):
+   the window from `start` to the first `end`; `response-latency` (`direction`, `epsilon`, `sustainFrames`: the first
+   run of samples past epsilon); `stopping-distance` (`speedSignal` in the position's unit per second, `direction`,
+   `speedEpsilon`, `settleFrames`: the forward excursion until it stays still); `settle-time` (`targetValue`,
+   `epsilon`, `settleFrames`); `overshoot` (`targetSignal` in the same unit, `end`, `targetEpsilon`: the target must
+   hold still). `maxFrames` (1-3600) bounds each window; `aggregate` `median` (default), `max` or `min`; `minSamples`
+   (default 1). A distance comes out in its signal's unit, a time in ms.
+3. **Trace in a scenario**: `{"motion": {"start": ["jump-height", "jump-apex"]}}` before the input it measures (stage
+   or inject first: a setup cuts the trace into a new segment and its own events never count), then the input and
+   ticks, then `{"motion": "stop"}` (or the scenario's end). One trace per run, at most 8 signals; a reload or goto
+   continues it in a new segment. The trace is kept as `.pixelriver/feel/motion/<scenario>-<hash>/<run-id>.json`, linked to
+   the run's event log by its run ID.
+4. **Contract rows**: `| motion jump-height | 2.5-3.0 wu | clears the gap |`, `| motion jump-apex | 280-360 ms | … |`.
+   A distance target needs its unit, the signal's own (wu for a wu signal: never px or a speed); a time takes ms or
+   s. `pixelriver feel check` prints the value, aggregate, windows, scenario, seed, start frames and trace file.
+
+A row is MISS when a window failed (the end or the condition did not come within `maxFrames`) or the aggregate misses;
+UNMEASURED, never green, when any window is incomplete, interrupted (a setup, a reload, a second start, a new subject)
+or invalid (no sample before the start, a `null`, a read that threw or gave NaN, a jump of more than 180 deg), when
+too few are ok, when the scenario failed or the trace was truncated, and when the trace is stale: the game's source,
+the scenario file or the check in `motion.json` changed since (rerun the scenario; a changed target in the contract
+is judged again on the same trace). Times have one-frame resolution: the triggering step's sample is 0 ms. Fix a miss
+in the game; never relax the target to turn it green. An older kit says its motion rows are unmeasured until
+`pixelriver kit add` updates it.
 
 ## 6. Recipes
 

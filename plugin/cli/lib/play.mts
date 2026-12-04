@@ -23,6 +23,8 @@ import { renameWithRetry } from './services/fsutil.mts';
 import { visibleText } from './services/pages.mts';
 import { cleanText, drawMarks, markFrom } from './targets.mts';
 import { checkFilePath } from '../../kit/editor-core.js';
+import { attachRecording, noteRecording, pinnedBuilds, recordingLine, withBuildsLock } from './play-recording.mts';
+import type { parseRecordingField } from './play-recording.mts';
 import type { PlayReview } from './play-review.mts';
 
 export const PLAY_DIR = path.join('.pixelriver', 'play');
@@ -46,8 +48,8 @@ const MAX_REPLY_TEXT = 600;
 export const MAX_NOTE_ITEMS = 30;
 const MAX_THREAD = 100;
 /**
- * The largest frame a note may carry (a PNG; with base64 and form encoding it fits the play page's 16 MB form), and the
- * largest that gets its marks drawn on (pixels per side).
+ * The largest frame a note may carry (a PNG; with base64 and form encoding it fits the play page's 23 MB form beside a
+ * full input recording), and the largest that gets its marks drawn on (pixels per side).
  */
 const MAX_FRAME_BYTES = 10 * 1024 * 1024;
 const MAX_MARKED_SIDE = 4096;
@@ -119,7 +121,7 @@ export function writeJsonAtomic(file: string, value: unknown) {
  * `unchanged` is only on what buildForPlay returns, never in the file: the build came out the same as the one the
  * window plays, so that build stays, number and all.
  */
-export type PlayBuild = { n: number; dir: string; builtAt: string; ms: number; reused: boolean; cacheStale?: true; unchanged?: true };
+export type PlayBuild = { n: number; dir: string; builtAt: string; ms: number; reused: boolean; cacheStale?: true; unchanged?: true; source?: string };
 
 /**
  * A session as readSession gives it: session.json's object, whose `id` is the one asked for. Nothing else in the file is
@@ -163,7 +165,17 @@ export function updateSession<P extends Record<string, unknown>>(root: string, i
  * window serves its own build, the older sessions' builds serve nobody: `pixelriver play` calls this after its window started.
  */
 export function pruneOtherBuilds(root: string, keep: string) {
-  for (const old of sessionIds(root)) if (old !== keep) rmSync(path.join(root, PLAY_DIR, old, 'builds'), { recursive: true, force: true, maxRetries: 2 });
+  // a build a replayable note of that session keeps stays (play-recording.mts pinnedBuilds, read under the builds lock
+  // a note's write takes too); while another process holds the lock every build stays until the next prune
+  withBuildsLock(path.join(root, PLAY_DIR), () => {
+    for (const old of sessionIds(root)) {
+      if (old === keep) continue;
+      const builds = path.join(root, PLAY_DIR, old, 'builds');
+      const pinned = pinnedBuilds(path.join(root, PLAY_DIR, old));
+      if (!pinned.size) rmSync(builds, { recursive: true, force: true, maxRetries: 2 });
+      else for (const name of safeList(builds)) if (!pinned.has(Number(name))) rmSync(path.join(builds, name), { recursive: true, force: true, maxRetries: 2 });
+    }
+  }, () => {});
 }
 
 /** A new session for the project's window (its builds come from `buildForPlay`). */
@@ -466,14 +478,19 @@ export async function buildForPlay(root: string, id: string, { env = process.env
   // a forced build beside a kept one for the same inputs is served from a folder of its own (build-cache.mts: <hash>.run-…);
   // so is one whose inputs moved while it was made, and that one leaves no older entry for the inputs as they are now
   const cacheStale = reuse === false && snap.outdated !== 'moved' && /\.run-/.test(path.basename(snap.servedDir));
-  const build = { n, dir: toPosix(path.relative(root, dest)), builtAt: isoDateTime(), ms: Date.now() - started, reused: Boolean(snap.reused), ...(cacheStale ? { cacheStale } : {}) };
+  // `source`: the build cache's key, the hash of the inputs it was made from (a replay's source stamp)
+  const build = { n, dir: toPosix(path.relative(root, dest)), builtAt: isoDateTime(), ms: Date.now() - started, reused: Boolean(snap.reused), ...(cacheStale ? { cacheStale } : {}), ...(snap.key ? { source: snap.key } : {}) };
   // the build a window may still be playing stays (the page server falls back to it for files the new build lacks,
-  // such as an old build's hashed chunks requested before the window reloads); older ones go
+  // such as an old build's hashed chunks requested before the window reloads); older ones go, but for those a
+  // replayable note keeps (play-recording.mts, under the builds lock its notes' writes take too)
   const prior = readSession(root, id)?.build ?? null;
   updateSession(root, id, { build, previousBuild: prior && field(prior, 'n') !== n ? prior : null, building: null, buildError: null });
-  for (const name of safeList(buildsDir)) {
-    if (/^\d+$/.test(name) && Number(name) !== n && Number(name) !== field(prior, 'n')) rmSync(path.join(buildsDir, name), { recursive: true, force: true, maxRetries: 2 });
-  }
+  withBuildsLock(path.join(root, PLAY_DIR), () => {
+    const pinned = pinnedBuilds(sessionDir(root, id));
+    for (const name of safeList(buildsDir)) {
+      if (/^\d+$/.test(name) && Number(name) !== n && Number(name) !== field(prior, 'n') && !pinned.has(Number(name))) rmSync(path.join(buildsDir, name), { recursive: true, force: true, maxRetries: 2 });
+    }
+  }, () => {});
   return build;
 }
 
@@ -899,9 +916,11 @@ export function autoNameText(text: string): string {
 const autoName = (items: NoteItem[], subject: unknown) => autoNameText(items.find((it) => it.text)?.text ?? '') || (field(subject, 'file') ? `About ${path.posix.basename(field(subject, 'file') as string)}` : field(subject, 'object') ? `About ${field(field(subject, 'object'), 'label') || field(field(subject, 'object'), 'id')}`.slice(0, MAX_NOTE_NAME) : '');
 
 /**
- * Save a new note: notes/<n>/note.json, frame.png and, with marks, marked.png. Returns the note as `readNote` gives it.
+ * Save a new note: notes/<n>/note.json, frame.png and, with marks, marked.png. With `recording` (the window's recording
+ * field and the build it played), the note's input recording too (play-recording.mts: recording.json and the note's
+ * `recording`, the build pinned under the builds lock with the note's own write). Returns the note as `readNote` gives it.
  */
-export function writeNote(root: string, id: string, { name = '', items = [], frame = null, subject = null, context = {}, changes = null, files = null }: { name?: string; items?: NoteItem[]; frame?: Buffer | null; subject?: unknown; context?: unknown; changes?: unknown; files?: unknown }, now = new Date()) {
+export function writeNote(root: string, id: string, { name = '', items = [], frame = null, subject = null, context = {}, changes = null, files = null, recording = null }: { name?: string; items?: NoteItem[]; frame?: Buffer | null; subject?: unknown; context?: unknown; changes?: unknown; files?: unknown; recording?: { field: ReturnType<typeof parseRecordingField>; build: number | null } | null }, now = new Date()) {
   const used = noteNumbers(root, id);
   const n = (used.at(-1) ?? 0) + 1;
   if (n > MAX_NOTES) throw fail(`this session already holds ${MAX_NOTES} notes`, 'play-notes-full', 'end the session and open a new window');
@@ -915,8 +934,22 @@ export function writeNote(root: string, id: string, { name = '', items = [], fra
     if (frame.length >= 24 && frame.toString('latin1', 12, 16) === 'IHDR') note.size = { w: frame.readUInt32BE(16), h: frame.readUInt32BE(20) };
   }
   drawNoteMarks(root, dir, note);
-  writeJsonAtomic(path.join(dir, 'note.json'), note);
-  // note.json was written with this n on the line above, so readNote finds it
+  const rec = recording && recording.field.kind !== 'none' ? recording : null;
+  if (!rec) writeJsonAtomic(path.join(dir, 'note.json'), note);
+  else {
+    const session = readSession(root, id);
+    const built = [session?.build, session?.previousBuild].find((b) => field(b, 'n') === rec.build);
+    const source = typeof field(built, 'source') === 'string' ? String(field(built, 'source')) : null;
+    withBuildsLock(path.join(root, PLAY_DIR), () => {
+      note.recording = attachRecording(root, sessionDir(root, id), id, dir, rec.field, rec.build, source);
+      writeJsonAtomic(path.join(dir, 'note.json'), note);
+    }, () => {
+      const kept = attachRecording(root, sessionDir(root, id), id, dir, rec.field.kind === 'trace' ? { kind: 'status', status: 'source-unavailable', reason: 'another PixelRiver process was keeping or pruning builds, so this note\'s build was not kept', frame: rec.field.trace.final.f } : rec.field, rec.build, source);
+      note.recording = kept;
+      writeJsonAtomic(path.join(dir, 'note.json'), note);
+    });
+  }
+  // note.json was written with this n just above, so readNote finds it
   return readNote(root, id, n)!;
 }
 
@@ -1027,7 +1060,7 @@ export function parseEditorPayload(text: FormDataEntryValue | null) {
  * What is wrong with a live-editor file path (the kit's rules, never under pixelriver/, no Windows short-name segment
  * such as CLAUDE~1), or null.
  */
-function editorPathProblem(p: string) {
+export function editorPathProblem(p: string) {
   const bad = checkFilePath(p);
   if (bad) return bad;
   const parts = p.split('/');
@@ -1272,6 +1305,8 @@ export function noteText(session: PlaySession, note: PlayNote, file: ReturnType<
     const how = cap.method === 'texture' ? 'the file itself, as the player marked it' : cap.method === 'model' ? 'the model in the 3D viewer, turned and zoomed to the view the player meant' : cap.method === 'dom' ? 'the game view as the player saw it, HTML overlays included' : `the game canvas only (HTML overlays such as DOM menus are not in it: see "On screen")${cap.domWhy ? `; the full view failed: ${plain(cap.domWhy, 160)}` : ''}`;
     lines.push(`Frame: ${note.frame}${note.size ? ` (${field(note.size, 'w')}x${field(note.size, 'h')})` : ''}: ${how}. Open it.`);
   }
+  const recorded = recordingLine(noteRecording(note.recording), session.id, note.n);
+  if (recorded) lines.push(recorded);
   if (isRecord(ctx.model)) {
     const m = ctx.model;
     // the window's numbers, never trusted as text: up to three finite numbers each

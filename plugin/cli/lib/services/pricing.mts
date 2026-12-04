@@ -152,10 +152,15 @@ export function normalizeUsage(usage: unknown): Record<string, number | undefine
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
 }
 
+/**
+ * Whether a call's model is a model the note names: the same id or a longer one of its family ("gpt-5.4-2026-01-01"
+ * is "gpt-5.4"). A note's ids never hold a slash, so a vendor-prefixed id ("openai/gpt-oss-20b" on Groq or OpenRouter)
+ * is compared by what follows its last slash.
+ */
 const modelMatches = (model: string, named: string) => {
-  const a = String(model).toLowerCase();
   const b = String(named).toLowerCase();
-  return a === b || a.startsWith(`${b}-`);
+  const full = String(model).toLowerCase();
+  return [full, full.slice(full.lastIndexOf('/') + 1)].some((a) => a === b || a.startsWith(`${b}-`));
 };
 const rateModels = (r: Rate): string[] => (Array.isArray(r.models) && r.models.length ? r.models : r.model ? [r.model] : []);
 
@@ -271,7 +276,7 @@ function sentText(payload: unknown): string | null {
 
 /**
  * The number at a dot path of a JSON body; a `[]` segment sums that field over an array's items
- * (`composition_plan.sections[].duration_ms`). Numeric strings count; anything else is undefined.
+ * (`composition_plan.chunks[].duration_ms`). Numeric strings count; anything else is undefined.
  */
 export function measureAt(json: unknown, dotPath: unknown): number | undefined {
   if (typeof dotPath !== 'string' || !dotPath) return undefined;

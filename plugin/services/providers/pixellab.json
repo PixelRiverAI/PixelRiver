@@ -9,7 +9,8 @@
     "headers": { "Authorization": "Bearer {token}" },
     "apiHosts": ["api.pixellab.ai"],
     "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
-    "check": { "method": "GET", "url": "https://api.pixellab.ai/v2/balance", "valid": [200], "invalid": [401, 403] }
+    "check": { "method": "GET", "url": "https://api.pixellab.ai/v2/balance", "valid": [200], "invalid": [401, 403] },
+    "balance": { "method": "GET", "url": "https://api.pixellab.ai/v2/balance", "valid": [200], "invalid": [401, 403], "extract": { "credits": "credits.usd", "generations": "subscription.generations" } }
   },
   "docs": {
     "llmsTxt": "https://www.pixellab.ai/llms.txt",
@@ -27,18 +28,56 @@
       "docs": "https://api.pixellab.ai/v2/llms.txt",
       "runtime": "build",
       "license": {
-        "byPlan": { "*": { "commercial": true, "summary": "You own outputs; commercial use on all tiers; no training models on outputs", "source": "https://www.pixellab.ai/termsofservice" } },
+        "byPlan": { "*": { "commercial": true, "summary": "You own what you create with PixelLab, for commercial and non-commercial use; no training other models on outputs", "source": "https://www.pixellab.ai/termsofservice" } },
         "source": "https://www.pixellab.ai/termsofservice",
-        "checked": "2026-10-13"
+        "checked": "2026-12-03"
       },
       "cost": { "tier": "free-tier", "note": "free trial without a card; the free canvas is limited to a 200x200 area; tier prices not verified", "source": "https://www.pixellab.ai/llms-full.txt", "checked": "2026-10-13" },
-      "notes": "Characters with 4 or 8 directions and animations; Wang, sidescroller and isometric tilesets; transparent map objects. REST API v2 at https://api.pixellab.ai/v2 (OpenAPI spec in docs). The best pixel-art pipeline for top-down RPGs, platformers and isometric games.",
+      "notes": "Characters with 4 or 8 directions and animations; Wang, sidescroller and isometric tilesets; transparent map objects; with Pro and Pro Flash models also UI assets (/create-ui-asset, /generate-ui-v2), portraits (/portrait-character-pro), pixel fonts (/generate-font-pro, a .ttf), VFX (/vfx) and furnished rooms (/create-room). REST API v2 at https://api.pixellab.ai/v2 (OpenAPI spec in docs; official Python client: pip install pixellab). The best pixel-art pipeline for top-down RPGs, platformers and isometric games.",
+      "status": "active"
+    },
+    {
+      "id": "pixellab.sfx-gen",
+      "kind": "sfx-gen",
+      "provides": ["sfx"],
+      "traits": ["2d", "pixel-art", "retro-audio"],
+      "surface": "http",
+      "endpoints": ["POST /v2/sound-effects", "GET /v2/sound-effects/*"],
+      "docs": "https://api.pixellab.ai/v2/openapi.json",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own what you create with PixelLab, for commercial and non-commercial use; no training other models on outputs", "source": "https://www.pixellab.ai/termsofservice" } },
+        "source": "https://www.pixellab.ai/termsofservice",
+        "checked": "2026-12-03"
+      },
+      "cost": { "tier": "subscription", "note": "$0.0027 per second in credits, or 0.614 generations per second rounded up (1.6 s: 1 generation, 30 s: 19), charged only when the clip is made; needs a PixelLab subscription (the spec says tier 1 in its text and tier 2 in its 403 answer)", "measure": { "seconds": "seconds" }, "source": "https://api.pixellab.ai/v2/openapi.json", "checked": "2026-12-03" },
+      "limits": { "ranges": { "seconds": [0.5, 30] } },
+      "notes": "POST https://api.pixellab.ai/v2/sound-effects with {prompt (1 to 1,000 characters), seconds (0.5 to 30, default 2), name}: one clip per request (hits, shots, explosions, footsteps, creatures, UI clicks, ambience); it answers 202, then poll GET /v2/sound-effects/<id> every few seconds (usually 5 to 20 s). A completed clip has audio_url (WAV, no auth) and duration_ms; the docs name no host for audio_url, so fetching it through PixelRiver needs a user card that adds the exact host. 402 means not enough generations or credits.",
+      "status": "active"
+    },
+    {
+      "id": "pixellab.music-gen",
+      "kind": "music-gen",
+      "provides": ["music"],
+      "traits": ["2d", "pixel-art", "music-heavy"],
+      "surface": "http",
+      "endpoints": ["POST /v2/music", "GET /v2/music/*", "POST /v2/music/*/loop"],
+      "docs": "https://api.pixellab.ai/v2/openapi.json",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "You own what you create with PixelLab, for commercial and non-commercial use; no training other models on outputs", "source": "https://www.pixellab.ai/termsofservice" } },
+        "source": "https://www.pixellab.ai/termsofservice",
+        "checked": "2026-12-03"
+      },
+      "cost": { "tier": "subscription", "note": "$0.08 per request in credits, or 10 generations, for the two takes, charged only when they are made; needs a tier 2 subscription or higher", "source": "https://api.pixellab.ai/v2/openapi.json", "checked": "2026-12-03" },
+      "limits": { "ranges": { "length_s": [10, 360], "bpm": [60, 180], "style_weight": [0, 1] } },
+      "notes": "POST https://api.pixellab.ai/v2/music with {style (required, 1 to 1,000 characters), instrumental (default true), lyrics, auto_lyrics, length_s (10 to 360), bpm (60 to 180), exclude, style_weight (0 to 1), restyle_song_id}: two takes of a song; it answers 202, then poll GET /v2/music/<song id> every 10 s (usually 20 to 60 s, up to 2.5 minutes when busy). A completed take has audio_url (MP3, no auth) and duration_ms; the docs name no host for audio_url, so fetching it through PixelRiver needs a user card that adds the exact host. A seamless loop of a finished instrumental take: POST /v2/music/<song id>/loop.",
       "status": "active"
     }
   ],
   "mcp": { "url": "https://api.pixellab.ai/mcp", "transport": "http", "auth": "key" },
   "status": "active",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://www.pixellab.ai/mcp",
     "https://www.pixellab.ai/llms.txt",
@@ -47,5 +86,5 @@
     "https://api.pixellab.ai/v2/openapi.json",
     "https://www.pixellab.ai/termsofservice"
   ],
-  "notes": "Bearer token; no env var is documented. The official MCP server (https://api.pixellab.ai/mcp) takes the same Bearer token, so PixelRiver does not register it with Claude Code or Codex: use pixelriver http. An Aseprite plugin exists too."
+  "notes": "Bearer token; no env var is documented. GET /v2/balance reports both the USD credits (credits.usd) and the subscription generations left (subscription.generations of subscription.total). The terms (last updated 2026-10-30) allow programmatic use only through the official API. The official MCP server (https://api.pixellab.ai/mcp) takes the same Bearer token, so PixelRiver does not register it with Claude Code or Codex: use pixelriver http. An Aseprite plugin exists too."
 }

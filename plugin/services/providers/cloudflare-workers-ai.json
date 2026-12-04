@@ -40,13 +40,13 @@
       "surface": "http",
       "docs": "https://developers.cloudflare.com/workers-ai/models/clef/",
       "runtime": "server",
-      "cost": { "tier": "free-tier", "note": "clef $0.240 per 1M input tokens (21,818 Neurons per 1M); Workers AI gives 10,000 Neurons a day at no charge", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/", "checked": "2026-10-15" },
+      "cost": { "tier": "free-tier", "note": "@cf/cloudflare/clef: $0.240 per 1M input tokens (21,818 Neurons per 1M); @cf/cloudflare/clef-flash: $0.038 per 1M input tokens (3,455 Neurons); @cf/cloudflare/clef-omni: $0.150 per 1M input tokens (13,636 Neurons); Workers AI gives 10,000 Neurons a day at no charge", "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/", "checked": "2026-12-03" },
       "notes": "Clef decision models (@cf/cloudflare/clef, clef-flash, clef-omni) in the System One shape: POST https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run/@cf/cloudflare/clef with {model: clef or clef-flash, state, questions: 1 to 64 entries of type noul, choice or score}; answers come back keyed by question id. Images: up to 4 PNG, JPEG or WebP, base64 only (4 MiB each, 8 MiB in all; remote URLs are rejected). No bake-off judge template ships, because the URL needs your account id. Open weights (Apache-2.0) at https://huggingface.co/Cloudflare/clef.",
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-15",
+  "checked": "2026-12-03",
   "sources": [
     "https://developers.cloudflare.com/workers-ai/configuration/bindings/",
     "https://developers.cloudflare.com/workers-ai/platform/pricing/",

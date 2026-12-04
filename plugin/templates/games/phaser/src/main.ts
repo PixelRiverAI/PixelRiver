@@ -11,7 +11,7 @@ import { initAudio, musicState, play as playSound, sfxPlayed, SOUNDS } from './c
 import { input } from './core/input';
 import { initView, onViewChange } from './core/scale';
 import { flow } from './core/flow';
-import { store } from './core/save';
+import { SETTINGS_SCHEMA, store, type Settings } from './core/save';
 import { devScreenParam } from './core/testhook';
 import { createUI } from './ui/ui';
 import { BootScene } from './scenes/BootScene';
@@ -98,6 +98,11 @@ flow.init(
       else if (!paused && scenes.isPaused('Play')) scenes.resume('Play');
     },
     snapshot: () => playScene()?.snapshot() ?? { score: 0 },
+    // the run has ended and PlayScene's end beat plays before the end card: pause waits for the card
+    runOver: () => {
+      const scene = playScene();
+      return scene !== null && !scene.running;
+    },
   },
   ui,
   { jump: devScreenParam() },
@@ -143,10 +148,8 @@ definePlaytest({
       group: 'Test',
       hint: 'A fresh run, from play, pause or an end screen.',
       legal: () => ['play', 'pause', 'gameover', 'victory'].includes(flow.screen),
-      apply: () => {
-        if (flow.screen === 'play') flow.pause();
-        flow.restart();
-      },
+      // flow.restart() takes play too: in the moment between a run's end and its end card a pause is refused
+      apply: () => flow.restart(),
     },
     // Keyboard focus to the page, off every button (as after a click on the game): keys steps then reach the page.
     focusBody: { apply: () => ui.focusBody() },
@@ -164,4 +167,13 @@ definePlaytest({
       flow.start();
     },
   },
+  // The input adapter (dev and playtest builds; null in production): the playtest window records a fresh run's input
+  // through it, and a replay hands that input back through the same code. The fingerprint is what a replay compares:
+  // stable observations only (never wall time, FPS or sound), with a tolerance per number that may drift. A replay
+  // gives the game the recorded settings first (validated against SETTINGS_SCHEMA, so the cast below holds).
+  input: input.recordingAdapter({
+    fingerprint: () => ({ screen: flow.screen, paused: flow.paused, ...(playScene()?.snapshot() ?? {}) }),
+    tolerance: { 'player.x': 1, 'player.y': 1 },
+    settings: { schema: SETTINGS_SCHEMA, read: () => ({ ...store.data.settings }), apply: (v) => flow.useSettings({ ...store.data.settings, ...(v as Partial<Settings>) }) },
+  }),
 });

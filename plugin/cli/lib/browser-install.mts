@@ -171,11 +171,52 @@ function lockTime(lock: string): number | null {
 /** The game's Playwright as a few words: "Playwright 1.65.1 (playwright in <dir>)". */
 const named = (pw: Pick<ResolvedPlaywright, 'version' | 'package' | 'dir' | 'from'>) => `Playwright ${pw.version ?? '(version unknown)'} (${pw.package} in ${pw.dir ?? pw.from})`;
 
+/**
+ * The folders an install added to the browser folder, each with its size on disk, and their total; `before`: the build's
+ * own folders that were there before the install (a stopped install's, or a --force reinstall), with their size after
+ * it, which the total leaves out since what the install downloaded into them is unknown.
+ */
+export type AddedFolders = { dir: string; folders: { name: string; bytes: number }[]; bytes: number; before: { name: string; bytes: number }[] };
+
 export type InstallBrowserResult = {
   game: string; playwright: { package: string; version: string | null; dir: string }; build: number | null; browsersDir: string | null;
   executable: string | null; headlessShell: boolean; already: boolean; installed: boolean; withDeps: boolean; command: string[] | null; durationMs: number;
-  notes: string[];
+  added: AddedFolders | null; notes: string[];
 };
+
+/**
+ * The folders in Playwright's browser folder (not the lock or a hidden one): an empty list while the folder does not
+ * exist yet, null when it cannot be read.
+ */
+function browserFolders(dir: string): string[] | null {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== DIRLOCK && !e.name.startsWith('.')).map((e) => e.name).sort();
+  } catch (err) {
+    return err instanceof Error && 'code' in err && err.code === 'ENOENT' ? [] : null;
+  }
+}
+
+/** The bytes of the files under `dir` (links are not followed). */
+export function folderBytes(dir: string): number {
+  let total = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, e.name);
+    if (e.isDirectory()) total += folderBytes(file);
+    else if (e.isFile()) total += statSync(file).size;
+  }
+  return total;
+}
+
+/**
+ * A size as the install line shows it, in decimal units (1 MB = 1,000,000 bytes; Windows Explorer's "MB" is 1,048,576):
+ * "474 MB", "4 MB", "12 KB", "1 B". The unit is chosen after rounding, so 999,600 bytes is "1 MB", never "1000 KB".
+ */
+export function sizeText(bytes: number): string {
+  if (Math.round(bytes / 1e6) >= 1000) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (Math.round(bytes / 1e3) >= 1000) return `${Math.round(bytes / 1e6)} MB`;
+  if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} KB`;
+  return `${bytes} B`;
+}
 
 /**
  * Install the Chromium build the game's own Playwright launches, with that Playwright's own script run by this Node
@@ -240,7 +281,7 @@ export async function installBrowser({
   const base = { game, playwright, build, browsersDir, executable: before, withDeps };
   const notes: string[] = [];
   if (state.ready && !withDeps && !force) {
-    return { ...base, headlessShell: true, already: true, installed: true, command: null, durationMs: now() - started, notes };
+    return { ...base, headlessShell: true, already: true, installed: true, command: null, durationMs: now() - started, added: null, notes };
   }
 
   // another install (any Playwright on this machine) holds the browser folder while it keeps the lock's time fresh:
@@ -279,6 +320,8 @@ export async function installBrowser({
   const args = [cli, 'install', ...(withDeps ? ['--with-deps'] : []), ...(force ? ['--force'] : []), ...keep, 'chromium'];
   // no garbage collection of other builds: an install in the shared folder never removes another game's build
   const installEnv = { ...env, PLAYWRIGHT_SKIP_BROWSER_GC: '1' };
+  // the browser folder's folders before the install: the ones it adds are measured after it (the download's size)
+  const foldersBefore = browsersDir ? browserFolders(browsersDir) : null;
   const r = await run({ cmd: process.execPath, args, cwd: game, env: installEnv, timeoutMs, onLine });
   const tail = (s: string) => s.split(/\r?\n/).map((l) => l.replace(/[─-╿]/g, '').trim()).filter(Boolean).slice(-4).join(' | ');
   if (r.timedOut) {
@@ -292,10 +335,40 @@ export async function installBrowser({
   if (!after || !existsSync(after)) {
     throw new CliError(`${named(pw)}'s install ended without error, but its Chromium is still missing${after ? ` (${after})` : ''}: run ${INSTALL_BROWSER_COMMAND} --force`, 1, { error: { code: 'install-browser-missing' } });
   }
+  const dirAfter = done.build?.browsersDir ?? browsersDir;
+  const buildAfter = done.build?.build ?? build;
+  const added = addedFolders({ dir: browsersDir, dirAfter, before: foldersBefore, build: buildAfter }, notes);
   return {
-    ...base, executable: after, build: done.build?.build ?? build, browsersDir: done.build?.browsersDir ?? browsersDir, headlessShell: done.headlessShell,
-    already: false, installed: true, command: [process.execPath, ...args], durationMs: now() - started, notes,
+    ...base, executable: after, build: buildAfter, browsersDir: dirAfter, headlessShell: done.headlessShell,
+    already: false, installed: true, command: [process.execPath, ...args], durationMs: now() - started, added, notes,
   };
+}
+
+/**
+ * The folders the install added to `dir` (those not in `before`), each measured, and the build's own folders that were
+ * there before it, measured but left out of the total; or null with a note saying why the download was not measured:
+ * the browser folder was unknown, Playwright installed into another folder than the one it named before the install,
+ * the folder could not be read before or after it, or a folder could not be read.
+ */
+function addedFolders({ dir, dirAfter, before, build }: { dir: string | null; dirAfter: string | null; before: string[] | null; build: number | null }, notes: string[]): AddedFolders | null {
+  const unmeasured = (why: string) => {
+    notes.push(`the download's size was not measured: ${why}`);
+    return null;
+  };
+  if (!dir) return unmeasured("Playwright's browser folder was not known before the install");
+  if (dirAfter !== dir) return unmeasured(`Playwright installed into ${dirAfter ?? 'a folder it does not name'}, not ${dir}, the folder it named before the install`);
+  if (!before) return unmeasured(`${dir} could not be read before the install`);
+  const after = browserFolders(dir);
+  if (!after) return unmeasured(`${dir} could not be read after the install`);
+  const own = build !== null ? [`chromium-${build}`, `chromium_headless_shell-${build}`] : [];
+  try {
+    const measured = (name: string) => ({ name, bytes: folderBytes(path.join(dir, name)) });
+    const folders = after.filter((name) => !before.includes(name)).map(measured);
+    return { dir, folders, bytes: folders.reduce((n, f) => n + f.bytes, 0), before: own.filter((name) => before.includes(name) && after.includes(name)).map(measured) };
+  } catch (err) {
+    notes.push(`the download's size was not measured: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
 }
 
 /** The subfolders (one level down, not node_modules or hidden ones) that hold a package.json: where a game may sit. */
@@ -310,12 +383,21 @@ export function gameSubfolders(dir: string): string[] {
   }
 }
 
-/** The text form of an installBrowser result. */
+/** The text form of an installBrowser result: what was installed and, after a download, each folder it added and its size. */
 export function installBrowserText(r: InstallBrowserResult): string {
   const who = `Playwright ${r.playwright.version ?? '(version unknown)'} (the game's own: ${r.playwright.dir})`;
   const build = r.build !== null ? `Chromium build ${r.build}` : 'its Chromium';
   const lines = [r.already ? `${who}: ${build} is already installed, nothing to do.` : `${who}: installed ${build}${r.withDeps ? ' and the system libraries it needs' : ''}.`];
   if (r.executable) lines.push(`  browser: ${r.executable}`);
+  if (r.added?.folders.length) {
+    lines.push(`  added to ${r.added.dir}:`);
+    for (const f of r.added.folders) lines.push(`    ${f.name}: ${sizeText(f.bytes)}`);
+    lines.push(`    total: ${sizeText(r.added.bytes)}`);
+  } else if (r.added) lines.push(`  added to ${r.added.dir}: no new folder`);
+  if (r.added?.before.length) {
+    const was = r.added.before.map((f) => `${f.name} (${sizeText(f.bytes)} now)`).join(', ');
+    lines.push(`  there before this install, so what it downloaded into ${r.added.before.length === 1 ? 'it is' : 'them is'} not in the total: ${was}`);
+  }
   for (const n of r.notes) lines.push(`  note: ${n}`);
   if (!r.headlessShell) lines.push(`  note: no chromium_headless_shell-${r.build ?? '<build>'} next to it; headless runs may still fail: run ${INSTALL_BROWSER_COMMAND} --force`);
   return lines.join('\n');

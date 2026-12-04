@@ -227,7 +227,7 @@ export class Board {
 
   // --- the PixelRiver Editor (main.ts declares these hooks in defineEditor while a run is on) --------------------
 
-  /** True from the last hit or the last pickup on: no more turns, the end card follows. */
+  /** True from the last hit or the last pickup on: no more turns, the end card follows (and pause waits for it). */
   get over(): boolean {
     return this.run.over;
   }

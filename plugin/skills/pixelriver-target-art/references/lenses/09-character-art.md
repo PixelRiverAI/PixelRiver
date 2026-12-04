@@ -124,9 +124,9 @@ on the helmet edge; re-texture with `pixelriver image` using the target crop as 
 
 - **Concept and turnaround**: `pixelriver image` with the target's character crop as --ref, asking for a flat-lit
   front and side A-pose turnaround on a neutral gray background. Flat lighting is what makes image-to-3D clean.
-- **3D model**: Meshy or Tripo image-to-3D via `pixelriver http`, from the front view, with a triangle target that
-  fits the budget above and quad or remeshed topology when the service offers it. Generate gear and weapons as
-  separate models when the body comes out melted.
+- **3D model**: Meshy or Tripo image-to-3D via `pixelriver http`, from the front view, with a face target that fits
+  the budget above (Meshy: Smart Topology `meshy-t2.5` painted by `meshy-n1`, its advice for game characters; Meshy
+  7.1 remeshed for PBR maps or quads). Generate gear and weapons as separate models when the body comes out melted.
 - **Rigging**: Meshy rigging via `pixelriver http` on an A-pose humanoid returns a skinned GLB on a standard humanoid
   skeleton. Check it with `pixelriver model check` (triangles, joints, clips, height, hands, map sizes).
 - **Face budget and LODs**: request the count from the provider (Meshy `target_polycount`, Tripo `face_limit` or

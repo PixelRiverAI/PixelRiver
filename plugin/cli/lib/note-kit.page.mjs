@@ -27,7 +27,7 @@ export const noteKit = function noteKit(K, host) {
   const deleteSheet = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'del-title' });
   const discardSheet = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'discard-title' });
 
-  const snap = { open: false, edit: null, image: null, iw: 0, ih: 0, name: '', items: [], hist: [], tool: 'box', kind: 'change', subject: null, context: null, pausedByUs: false, sending: false, error: null, draft: null, sel: null, why: null };
+  const snap = { open: false, edit: null, image: null, iw: 0, ih: 0, name: '', items: [], hist: [], tool: 'box', kind: 'change', subject: null, context: null, pausedByUs: false, sending: false, error: null, draft: null, sel: null, why: null, recording: null };
   let imgEl = null;
   let uid = 0;
   const newItem = (over = {}) => ({ id: ++uid, tags: [], text: '', mark: null, ...over });
@@ -37,9 +37,9 @@ export const noteKit = function noteKit(K, host) {
   const dirty = () => noteKey() !== snap.origin;
 
   /** Open the editor: a new note, or (`edit`: its number) a sent one with its name and points. */
-  function openSnap({ image, iw, ih, context = null, pausedByUs = false, subject = null, why = null, edit = null, name = '', items = null }) {
+  function openSnap({ image, iw, ih, context = null, pausedByUs = false, subject = null, why = null, edit = null, name = '', items = null, recording = null }) {
     const first = items ? items.map((it) => newItem({ tags: [...(it.tags || [])], text: it.text || '', mark: it.mark ? JSON.parse(JSON.stringify(it.mark)) : null })) : [newItem({ tags: host.firstTags ? host.firstTags(subject) : [] })];
-    Object.assign(snap, { open: true, edit, image, iw: iw || 0, ih: ih || 0, name, items: first, hist: [], subject, context, pausedByUs, sending: false, error: null, draft: null, sel: first.length ? first[0].id : null, why });
+    Object.assign(snap, { open: true, edit, image, iw: iw || 0, ih: ih || 0, name, items: first, hist: [], subject, context, pausedByUs, sending: false, error: null, draft: null, sel: first.length ? first[0].id : null, why, recording });
     snap.origin = noteKey();
     const hint = host.hint ? host.hint(snap) : '';
     snapHint.textContent = hint || '';
@@ -420,6 +420,8 @@ export const noteKit = function noteKit(K, host) {
       if (snap.image) body.set('frame', snap.image);
       if (snap.subject) body.set('subject', JSON.stringify(snap.subject));
       body.set('context', JSON.stringify(snap.context || {}));
+      // the page's input recording of the moment, when it gave one (the playtest window; a review gives none)
+      if (snap.recording) body.set('recording', JSON.stringify(snap.recording));
     }
     const r = await post(body);
     snap.sending = false;
@@ -491,6 +493,7 @@ export const noteKit = function noteKit(K, host) {
       n.image ? h('button', { class: 'nthumb-btn', type: 'button', title: 'Open it to edit', on: { click: () => editNote(n.n) } }, h('img', { class: 'nthumb', src: host.frameUrl(n, false), alt: `Note ${n.n}`, loading: 'lazy', decoding: 'async' })) : null,
       // what the note is about: the host names it (an item under review, shown on a click), else the file
       (host.subjectChip && host.subjectChip(n)) || (n.subject && n.subject.file ? h('div', { class: 'nfile' }, ic('file', 13), h('span', { text: n.subject.file })) : null),
+      host.noteChips ? host.noteChips(n) : null,
       n.edit ? h('div', { class: 'nfile' }, ic('wand', 13), h('span', { text: `Live edits: ${n.edit.changes} ${plural(n.edit.changes, 'change')}${n.edit.files.length ? ` · wrote ${n.edit.files.join(', ')}` : ''}` })) : null,
       n.items.length ? h('ol', { class: 'npts' }, n.items.map((it, i) => h('li', { class: 'npt' },
         h('span', { class: 'mbadge sm' + (it.mark ? (it.mark.kind === 'keep' ? ' keep' : '') : ' none'), style: it.mark ? `background:${MARK[it.mark.kind]}` : null, text: String(i + 1) }),

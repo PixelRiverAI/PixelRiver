@@ -104,13 +104,13 @@ function holdButton(el: HTMLElement, action: Action): void {
     id = e.pointerId;
     capture(el, e.pointerId);
     el.classList.add('is-down');
-    input.setVirtualButton(action, true);
+    input.touchButton(action, true);
   });
   const up = (e: PointerEvent): void => {
     if (e.pointerId !== id) return;
     id = null;
     el.classList.remove('is-down');
-    input.setVirtualButton(action, false);
+    input.touchButton(action, false);
   };
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
@@ -124,13 +124,15 @@ function buildStick(root: HTMLElement): { reset: () => void; base: HTMLElement }
   let id: number | null = null;
   let cx = 0;
   let cy = 0;
-  const rest = (): void => {
+  // `live`: the finger let go (input, recorded); else the controls hid (the game's own reset)
+  const rest = (live: boolean): void => {
     id = null;
     base.classList.remove('is-active');
     base.style.left = '';
     base.style.top = '';
     knob.style.transform = '';
-    input.setVirtualAxis(0, 0);
+    if (live) input.touchAxis(0, 0);
+    else input.setVirtualAxis(0, 0);
   };
   zone.addEventListener('pointerdown', (e) => {
     if (id !== null) return;
@@ -155,15 +157,15 @@ function buildStick(root: HTMLElement): { reset: () => void; base: HTMLElement }
     }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
     const mag = Math.min(1, len / STICK_RADIUS);
-    if (mag < STICK_DEADZONE) input.setVirtualAxis(0, 0);
-    else input.setVirtualAxis(dx / STICK_RADIUS, dy / STICK_RADIUS);
+    if (mag < STICK_DEADZONE) input.touchAxis(0, 0);
+    else input.touchAxis(dx / STICK_RADIUS, dy / STICK_RADIUS);
   });
   const end = (e: PointerEvent): void => {
-    if (e.pointerId === id) rest();
+    if (e.pointerId === id) rest(true);
   };
   zone.addEventListener('pointerup', end);
   zone.addEventListener('pointercancel', end);
-  return { reset: rest, base };
+  return { reset: () => rest(false), base };
 }
 
 function buildDpad(root: HTMLElement): { reset: () => void; pad: HTMLElement } {

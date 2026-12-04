@@ -20,6 +20,7 @@
     "openapi": "https://api.replicate.com/openapi.json",
     "http": "https://replicate.com/docs/reference/http",
     "mcp": "https://replicate.com/docs/reference/mcp",
+    "skills": "https://replicate.com/docs/reference/skills",
     "pricing": "https://replicate.com/pricing"
   },
   "capabilities": [
@@ -42,14 +43,16 @@
     }
   ],
   "status": "active",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://replicate.com/docs/topics/predictions/output-files",
     "https://replicate.com/docs/reference/http",
     "https://replicate.com/docs/reference/mcp",
     "https://replicate.com/pricing",
     "https://replicate.com/terms",
-    "https://api.replicate.com/openapi.json"
+    "https://api.replicate.com/openapi.json",
+    "https://replicate.com/docs/reference/skills",
+    "https://replicate.com/docs/llms.txt"
   ],
-  "notes": "Output files are served by replicate.delivery (downloadHosts, fetched without the token) and its subdomains; a host list cannot hold a wildcard, so an output on a subdomain (such as pbxt.replicate.delivery) needs that exact host added in a user card. Output URLs expire after an hour. Official MCP: hosted at mcp.replicate.com (OAuth) or the npm package replicate-mcp (npx -y replicate-mcp); see the mcp docs. The status code for an invalid token is not documented. Through PixelRiver the card allows only predictions (create on a model or deployment, cancel) and GET reads: no file uploads and no model creation (both would store content where others could read it), so pass inputs as data URLs or public URLs. Webhook parameters are refused: poll the prediction instead. Any public model on Replicate runs its author's code on the inputs you send (thirdPartyCode): send only what you would share with that author."
+  "notes": "Output files are served by replicate.delivery (downloadHosts, fetched without the token) and its subdomains; a host list cannot hold a wildcard, so an output on a subdomain (such as pbxt.replicate.delivery) needs that exact host added in a user card. Output URLs expire after an hour. Official MCP: hosted at mcp.replicate.com (a web sign-in flow that asks for a Replicate API token) or the npm package replicate-mcp (npx -y replicate-mcp); an experimental code mode (npx -y replicate-mcp@alpha --tools=code: the model writes TypeScript that runs in a local Deno sandbox; needs Node and Deno) is local only; see the mcp docs. Official agent skills: npx skills add replicate/skills (find-models, compare-models, run-models, prompt-images, prompt-videos). The status code for an invalid token is not documented. Through PixelRiver the card allows only predictions (create on a model or deployment, cancel) and GET reads: no file uploads and no model creation (both would store content where others could read it), so pass inputs as data URLs or public URLs. Webhook parameters are refused: poll the prediction instead. Any public model on Replicate runs its author's code on the inputs you send (thirdPartyCode): send only what you would share with that author."
 }

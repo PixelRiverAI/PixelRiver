@@ -5,14 +5,20 @@
 // playtest-mode preview build (.pixelriver/preview-build/<inputs hash>/, so source edits made meanwhile never reload a run),
 // with the win rate's 95% binomial (Wilson) interval. `.pixelriver/sweeps/<name>.json` is rewritten as seeds finish (one
 // line per seed). Each sweep of a band is a tuning pass counted against the budget's `tuningPasses`, except a check:
-// `--check` (a re-measure after a change that was not tuning) or a re-run of the same build.
+// `--check` (a re-measure after a change that was not tuning) or a re-run of the same build. Once its options are
+// checked it takes its turn at the game's browser (browser-run.mts): it waits while the scenario gate or another browser
+// run of the game runs (up to 15 min, then refused: browser-busy), so neither run starves the other, and records itself
+// until its browser closes.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { budgetOf, deriveCaps } from '../budget.mts';
+import { inBrowserTurn } from '../browser-run.mts';
+import type { BrowserWaitSeams } from '../browser-run.mts';
+import { GATE_RUN_ENV } from '../gate-run.mts';
 import { ensureLocalDir } from '../build-cache.mts';
 import { field, isFiniteNumber, isInt } from '../guards.mts';
 import { BABYLON_LITE_NA, isBabylonLiteGame, KIT_NA_BABYLON } from '../kit.mts';
-import { launchBrowser, resolveKitTarget, runScript } from '../kit-driver.mts';
+import { checkKitTarget, launchBrowser, resolveKitTarget, runScript } from '../kit-driver.mts';
 import { CliError, count as countOf, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
 import { makeRunDir } from '../playtest.mts';
@@ -222,7 +228,7 @@ export function seedLine(seed: number, run: SweepRun, { win, paths }: { win: Ret
 export async function runSweep(opts: {
     cwd: string; file: string; dir?: string; seeds?: number[]; parallel?: number; win?: string; band?: string;
     summary?: string[]; name?: string; check?: boolean; reuseBuild?: boolean; url?: string; env?: Env; now?: Date;
-    resolvePlaywright?: (dir: string, o?: object) => any;
+    resolvePlaywright?: (dir: string, o?: object) => any; say?: (line: string) => void; browserWait?: BrowserWaitSeams;
   }) {
   const { cwd, file, env = process.env, now = new Date() } = opts;
   const root = findProjectRoot(cwd);
@@ -257,82 +263,91 @@ export async function runSweep(opts: {
 
   const pw = (opts.resolvePlaywright ?? resolvePlaywright)(gameDir, { game: true });
   if (!pw) throw new CliError(PLAYWRIGHT_INSTALL_HINT, 1);
-  ensureLocalDir(root);
-  const sweepsDir = path.join(root, SWEEPS_DIR);
-  mkdirSync(sweepsDir, { recursive: true });
-  const outFile = path.join(sweepsDir, `${name}.json`);
-  const logFile = path.join(sweepsDir, 'log.jsonl');
-  const runDir = makeRunDir({ cwd, now, kind: path.join('sweeps', 'runs') });
-  const started = Date.now();
+  // the frozen build: a playtest-mode preview build in its own folder (or the --url given); what that target refuses
+  // with nothing served (a --url that is not http(s), a --dir that is not there, ...) is refused at once, never after
+  // the wait
+  const where = { dir: opts.dir, url: opts.url, preview: !opts.url };
+  checkKitTarget(cwd, where);
+  return inBrowserTurn(root, { command: 'pixelriver sweep' }, () => sweep(), { say: opts.say, inside: env[GATE_RUN_ENV] ?? null, ...opts.browserWait });
 
-  // the frozen build: a playtest-mode preview build in its own folder (or the --url given)
-  const target = await resolveKitTarget({ cwd, dir: opts.dir, url: opts.url, preview: !opts.url, reuseBuild: opts.reuseBuild, env });
-  const build = field(target.build, 'key') ?? null;
-  const log = readLog(logFile);
-  const pass = passKind(log.entries, name, { check: opts.check === true, build });
-  const record: SweepRecord = {
-    name,
-    script: shown,
-    kind: pass.kind,
-    ...(pass.kind === 'tuning' ? { pass: pass.pass } : { checkOf: pass.pass, why: pass.why }),
-    cap: caps.tuningPasses ?? null,
-    status: 'running',
-    target: { url: target.url, kind: target.kind, ...(target.servedDir ? { servedDir: toPosix(path.relative(root, target.servedDir)) } : {}), ...(build ? { build } : {}) },
-    ...(win ? { win: `${win.path} ${win.op} ${JSON.stringify(win.value)}` } : {}),
-    ...(band ? { band: band.map((x) => Math.round(x * 100)) } : {}),
-    seedsPlanned: seeds.length,
-    parallel,
-    at: now.toISOString(),
-    runs: toPosix(path.relative(root, runDir)),
-    seeds: [],
-  };
-  const write = () => writeFileAtomic(outFile, sweepFileText(record));
-  write();
-  let browser: Awaited<ReturnType<typeof launchBrowser>> | null = null;
-  const runs: Array<Awaited<ReturnType<typeof runScript>> | undefined> = new Array(seeds.length);
-  try {
-    browser = await launchBrowser(pw, gameDir);
-    await pool(
-      seeds.map((seed, i) => async () => {
-        // set on the line before the pool starts (launchBrowser returns a browser or throws) and never reassigned
-        const run = await runScript(browser!, target.url, script, { outDir: runDir, seed, shotSuffix: `-s${seed}`, audio: false });
-        runs[i] = run;
-        record.seeds.push(seedLine(seed, run, { win, paths }));
-        record.seeds.sort((a, b) => a.seed - b.seed);
-        write();
-      }),
+  /** The sweep in its turn at the game's browser, its options checked: the frozen build, the seeds and the files. */
+  async function sweep() {
+    ensureLocalDir(root);
+    const sweepsDir = path.join(root, SWEEPS_DIR);
+    mkdirSync(sweepsDir, { recursive: true });
+    const outFile = path.join(sweepsDir, `${name}.json`);
+    const logFile = path.join(sweepsDir, 'log.jsonl');
+    const runDir = makeRunDir({ cwd, now, kind: path.join('sweeps', 'runs') });
+    const started = Date.now();
+
+    const target = await resolveKitTarget({ cwd, ...where, reuseBuild: opts.reuseBuild, env });
+    const build = field(target.build, 'key') ?? null;
+    const log = readLog(logFile);
+    const pass = passKind(log.entries, name, { check: opts.check === true, build });
+    const record: SweepRecord = {
+      name,
+      script: shown,
+      kind: pass.kind,
+      ...(pass.kind === 'tuning' ? { pass: pass.pass } : { checkOf: pass.pass, why: pass.why }),
+      cap: caps.tuningPasses ?? null,
+      status: 'running',
+      target: { url: target.url, kind: target.kind, ...(target.servedDir ? { servedDir: toPosix(path.relative(root, target.servedDir)) } : {}), ...(build ? { build } : {}) },
+      ...(win ? { win: `${win.path} ${win.op} ${JSON.stringify(win.value)}` } : {}),
+      ...(band ? { band: band.map((x) => Math.round(x * 100)) } : {}),
+      seedsPlanned: seeds.length,
       parallel,
-    );
-  } catch (err) {
-    // the file says the sweep stopped, never "running"
-    Object.assign(record, { status: 'aborted', error: String(field(err, 'message') ?? err).split('\n')[0].slice(0, 300), ms: Date.now() - started });
+      at: now.toISOString(),
+      runs: toPosix(path.relative(root, runDir)),
+      seeds: [],
+    };
+    const write = () => writeFileAtomic(outFile, sweepFileText(record));
+    write();
+    let browser: Awaited<ReturnType<typeof launchBrowser>> | null = null;
+    const runs: Array<Awaited<ReturnType<typeof runScript>> | undefined> = new Array(seeds.length);
     try {
-      write();
-    } catch {
-      // the write itself may be what failed: the original error is the one to report
+      browser = await launchBrowser(pw, gameDir);
+      await pool(
+        seeds.map((seed, i) => async () => {
+          // set on the line before the pool starts (launchBrowser returns a browser or throws) and never reassigned
+          const run = await runScript(browser!, target.url, script, { outDir: runDir, seed, shotSuffix: `-s${seed}`, audio: false });
+          runs[i] = run;
+          record.seeds.push(seedLine(seed, run, { win, paths }));
+          record.seeds.sort((a, b) => a.seed - b.seed);
+          write();
+        }),
+        parallel,
+      );
+    } catch (err) {
+      // the file says the sweep stopped, never "running"
+      Object.assign(record, { status: 'aborted', error: String(field(err, 'message') ?? err).split('\n')[0].slice(0, 300), ms: Date.now() - started });
+      try {
+        write();
+      } catch {
+        // the write itself may be what failed: the original error is the one to report
+      }
+      throw err;
+    } finally {
+      if (browser) await browser.close().catch(() => {});
+      await target.stop().catch(() => {});
     }
-    throw err;
-  } finally {
-    if (browser) await browser.close().catch(() => {});
-    await target.stop().catch(() => {});
+    const ran = record.seeds.filter((s) => !s.error);
+    const wins = win ? ran.filter((s) => s.win).length : null;
+    const interval = wins !== null ? wilson(wins, ran.length) : null;
+    const finished = Object.assign(record, {
+      status: 'done',
+      ms: Date.now() - started,
+      n: ran.length,
+      errors: record.seeds.length - ran.length,
+      ...(win && wins !== null ? { wins, rate: ran.length ? Math.round((wins / ran.length) * 1000) / 1000 : null, interval: interval ? interval.map((x) => Math.round(x * 1000) / 1000) : null } : {}),
+      ...(win && wins !== null && band && ran.length ? { bandVerdict: bandVerdict(wins / ran.length, interval, band) } : {}),
+      ...(paths.length ? { summary: Object.fromEntries(paths.map((p) => [p, summarize(ran.map((s) => s.summary?.[p] ?? undefined))])) } : {}),
+      notes: [...target.notes, ...sweepNotes(record, caps), ...(log.bad ? [`${toPosix(path.relative(root, logFile))}: ${countOf(log.bad, 'line')} could not be read, so ${log.bad === 1 ? 'it counts' : 'they count'} toward no tuning pass`] : [])],
+    });
+    write();
+    writeFileSync(path.join(runDir, 'report.json'), `${JSON.stringify({ ...record, seedRuns: runs.map((r, i) => ({ seed: seeds[i], ...(r ?? {}) })) }, null, 2)}\n`);
+    appendFileSync(logFile, `${JSON.stringify({ name, kind: record.kind, at: record.at, build, n: finished.n, wins: finished.wins ?? null, file: toPosix(path.relative(root, outFile)) })}\n`);
+    return { ...finished, file: outFile, report: path.join(runDir, 'report.json') };
   }
-  const ran = record.seeds.filter((s) => !s.error);
-  const wins = win ? ran.filter((s) => s.win).length : null;
-  const interval = wins !== null ? wilson(wins, ran.length) : null;
-  const finished = Object.assign(record, {
-    status: 'done',
-    ms: Date.now() - started,
-    n: ran.length,
-    errors: record.seeds.length - ran.length,
-    ...(win && wins !== null ? { wins, rate: ran.length ? Math.round((wins / ran.length) * 1000) / 1000 : null, interval: interval ? interval.map((x) => Math.round(x * 1000) / 1000) : null } : {}),
-    ...(win && wins !== null && band && ran.length ? { bandVerdict: bandVerdict(wins / ran.length, interval, band) } : {}),
-    ...(paths.length ? { summary: Object.fromEntries(paths.map((p) => [p, summarize(ran.map((s) => s.summary?.[p] ?? undefined))])) } : {}),
-    notes: [...target.notes, ...sweepNotes(record, caps), ...(log.bad ? [`${toPosix(path.relative(root, logFile))}: ${countOf(log.bad, 'line')} could not be read, so ${log.bad === 1 ? 'it counts' : 'they count'} toward no tuning pass`] : [])],
-  });
-  write();
-  writeFileSync(path.join(runDir, 'report.json'), `${JSON.stringify({ ...record, seedRuns: runs.map((r, i) => ({ seed: seeds[i], ...(r ?? {}) })) }, null, 2)}\n`);
-  appendFileSync(logFile, `${JSON.stringify({ name, kind: record.kind, at: record.at, build, n: finished.n, wins: finished.wins ?? null, file: toPosix(path.relative(root, outFile)) })}\n`);
-  return { ...finished, file: outFile, report: path.join(runDir, 'report.json') };
 }
 
 /**
@@ -386,7 +401,7 @@ export function formatSweep(r: SweepView, cwd: string) {
 const str = (flags: Record<string, string | boolean>, k: string) => (flags[k] === undefined || flags[k] === false ? undefined : flags[k] === true ? usage(`--${k} needs a value`) : String(flags[k]));
 
 /** @param ctx */
-export async function run({ argv, flags, cwd, env }: CommandContext & { env?: Env }) {
+export async function run({ argv, flags, cwd, env, stderr }: CommandContext & { env?: Env }) {
   const [file, dir, ...extra] = argv;
   if (!file) usage('pixelriver sweep needs a playtest script: pixelriver sweep <script.json> [game dir] --seeds 10 --win "game.endKind == win"');
   if (extra.length) usage(`Unexpected argument${extra.length === 1 ? '' : 's'}: ${extra.join(' ')}`);
@@ -419,6 +434,8 @@ export async function run({ argv, flags, cwd, env }: CommandContext & { env?: En
     reuseBuild: flags['reuse-build'] === true,
     url: str(flags, 'url'),
     ...(env ? { env } : {}),
+    // its wait for the game's browser says so on stderr
+    say: (line) => stderr?.write(`${line}\n`),
   });
   return { data: r, text: formatSweep(r, cwd), exitCode: r.n > 0 && !r.errors ? 0 : 1 };
 }

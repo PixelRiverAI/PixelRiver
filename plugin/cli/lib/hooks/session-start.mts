@@ -1,18 +1,19 @@
 // SessionStart handler: what a session in a PixelRiver project hears first, each fact on one line. After a
-// compaction COMPACT_LINE comes first. Then the head of the orientation: the progress line (the game, its stage, the
-// current milestone, the next task), the owner's turn (absent when nothing waits on the owner), the owner's wiki edit
+// compaction the reload line for the stage (compactLine) comes first. Then the head of the orientation: the progress
+// line (the game, its stage, the current milestone, the next task), the owner's turn (absent when nothing waits on the owner), the owner's wiki edit
 // requests no hand-over covered (a take-back the agent is not told of counted apart; absent when none waits), the ones
 // that no longer read (absent when none) and the lanes. Then what `pixelriver services status --brief
-// --hook` prints (the services brief and the budget clock, within BRIEF_MAX) and how to call the CLI from each shell.
-// Then the rest of the orientation, most important first: the
+// --hook` prints (the services brief and the budget clock, within BRIEF_MAX), how to call the CLI from each shell, and a
+// warning when a bare `pixelriver` runs another PixelRiver copy than this session's plugin. In a blank folder outside
+// any project, blankFolderStart says those last two alone. Then the rest of the orientation, most important first: the
 // progress facts (the plan count, the clock, the critic round, open review ids, how the newest checks ran), the
 // recorded consent, after a compaction the pages to reread, the effort and workflows line (with the payload's model
 // and, on Copilot, a once-per-project effort recommendation), the wiki health, every open review id past four, the
 // newest learnings, stable and superseded decisions, the task list to mirror and, at startup, how many learnings from
 // other games apply (never their titles). A yes a cloned or copied project.json names that the user has not given on
 // this machine is named before the recorded consent: it grants nothing here. No network, no probes, no spawned commands, and never a link that carries a page's token; on a services
-// failure only COMPACT_LINE after a compaction, then the orientation.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+// failure only the reload line after a compaction, then the orientation.
+import { existsSync, opendirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { budgetHookLine } from '../budget.mts';
 import { budgetFactsAt, wikiRootFor } from '../wiki.mts';
@@ -29,11 +30,14 @@ import { unconfirmedLine } from '../machine-record.mts';
 import { LEARNINGS_PAGE, parseOpenProblems } from '../wiki-learn.mts';
 import { resumeSummary } from '../resume.mts';
 import { capFor } from './index.mts';
+import { hookStage } from './stop.mts';
+import { isRecord } from '../guards.mts';
 import { damagedEdits, editsCounts, editsDamagedLine, editsSessionLine, waitingEdits } from './edit-requests.mts';
 import type { DamagedEdit } from './edit-requests.mts';
 import { loadCards } from '../services/cards.mts';
 import { BRIEF_MAX, SESSION_START_MAX, renderBrief, servicesStatus, untrustedRoots } from '../services/detect.mts';
-import { pixelriverHome } from '../services/home.mts';
+import { homePaths, pixelriverHome } from '../services/home.mts';
+import { otherBareCli, readLauncher } from '../services/launcher.mts';
 import { ensureScratch, isObj, writeJsonAtomic } from '../services/ledger.mts';
 import type { Row } from '../turns.mts';
 
@@ -81,23 +85,97 @@ export function markSaidOnce(root: string, key: string, now: Date = new Date()) 
   }
 }
 
-/**
- * What the session-start hook says first after a compaction (the skills loaded before it are gone from context):
- * host-neutral skill reloading (Codex has no Skill tool), the verify reference, the owner's rules, the status, the
- * plan and task list, what other agents wrote, and that an earlier --force set no precedent.
- */
-export const COMPACT_LINE =
-  "PixelRiver after compaction: before continuing, reload the PixelRiver skill you were following with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>; Copilot or VS Code: its skill tool or /pixelriver:...): pixelriver-build while building (while checking, also its references/verify.md), pixelriver-new-game during the interview. Then re-read AGENTS.md (the owner's rules; your summary of it may be stale), run pixelriver status, read pixelriver/wiki/plan.md (Current milestone; rebuild your host's task list from it) and the Finishing checklist if you are finishing, and reread wiki pages other agents wrote. An earlier --force is not a precedent; the quality floor still holds.";
+/** How each host reloads a skill (Codex has no Skill tool). */
+const SKILL_TOOL = "with your host's skill tool (Claude Code: Skill; Codex: open its SKILL.md, listed as pixelriver:<name>; Copilot: its skill tool or /pixelriver:...)";
+/** Claude Code gives back only the start of each skill it re-attaches (its first 5,000 tokens); guide loads references. */
+const SKILL_PARTS = 'A host may keep only a skill\'s start: load the references it names with pixelriver guide <name> --section "<heading>".';
+const OWNER_RULES = "re-read AGENTS.md (the owner's rules; your summary of it may be stale), run pixelriver status";
+const PLAN = 'read pixelriver/wiki/plan.md (Current milestone; rebuild your task list from it)';
+const NO_PRECEDENT = 'An earlier --force is not a precedent; the quality floor still holds.';
+/** The stages pixelriver-build runs (hookStage). */
+const BUILD_STAGES = new Set(['building', 'finishing', 'done']);
 
 /**
- * The session-start text for a services status: COMPACT_LINE first after a compaction, the brief in the room
- * left, the budget clock last; at most BRIEF_MAX characters.
+ * What the session-start hook says first after a compaction when the stage is not known (the skills loaded before it
+ * are gone from context): host-neutral skill reloading, both skills by stage, the verify reference, loading a skill's
+ * later parts by reference, the owner's rules, the status, the plan and task list, what other agents wrote, and that
+ * an earlier --force set no precedent. compactLine says it for the stage.
+ */
+export const COMPACT_LINE = `PixelRiver after compaction: before continuing, reload the PixelRiver skill you were following ${SKILL_TOOL}: pixelriver-build while building (while checking, also pixelriver guide verify), pixelriver-new-game during the interview. ${SKILL_PARTS} Then ${OWNER_RULES}, ${PLAN}, and reread wiki pages other agents wrote. ${NO_PRECEDENT}`;
+
+/**
+ * The line after a compaction for the stage the hooks go by (stop.mts hookStage): the interview reloads
+ * pixelriver-new-game; a build, Finishing or a done game pixelriver-build, and says pixelriver-new-game is over when
+ * `interviewHere` (it ran in this session, so the host re-attaches it too), plus the reference its next step needs
+ * (Finishing: the checklist; else verify while checking; the interview: its design round). Any other stage gets
+ * COMPACT_LINE.
+ */
+export function compactLine(stage: string, { interviewHere = false }: { interviewHere?: boolean } = {}): string {
+  const lead = 'PixelRiver after compaction: before continuing, reload';
+  if (stage === 'interviewing') return `${lead} pixelriver-new-game (the interview) ${SKILL_TOOL}. ${SKILL_PARTS} Before the design round: pixelriver guide design-round. Then ${OWNER_RULES} and reread wiki pages other agents wrote. ${NO_PRECEDENT}`;
+  if (!BUILD_STAGES.has(stage)) return COMPACT_LINE;
+  const over = interviewHere ? '; pixelriver-new-game is over, so do not follow it' : '';
+  const next = stage === 'finishing' ? 'At Finishing: pixelriver guide finishing.' : 'While checking: pixelriver guide verify.';
+  return `${lead} pixelriver-build ${SKILL_TOOL}${over}. ${SKILL_PARTS} ${next} Then ${OWNER_RULES}, ${PLAN}, and reread wiki pages other agents wrote. ${NO_PRECEDENT}`;
+}
+
+/**
+ * The stage the hooks go by in `root` (hookStage; `project` as given, else project.json); 'unknown' when it does not
+ * read. No stage yet in a new game (init writes mode "new"; the read-back sets stage=building) is the interview.
+ */
+export function stageAt(root: string, project?: Record<string, unknown> | null): string {
+  try {
+    const p = project ?? readProject(root);
+    const stage = hookStage(root, p);
+    return stage === '' && p?.mode === 'new' ? 'interviewing' : stage;
+  } catch {
+    return 'unknown'; // project.json does not read: compactLine says the line for any stage
+  }
+}
+
+/** pixelriver-new-game as the Skill tool names it, and as a slash command the user typed. */
+const NEW_GAME_SKILL = /^(?:pixelriver:)?pixelriver-new-game$/;
+const NEW_GAME_COMMAND = /<command-name>\/(?:pixelriver:)?pixelriver-new-game<\/command-name>/;
+
+/**
+ * Did this session load pixelriver-new-game (the main agent's Skill call, or the user's slash command), as the Claude
+ * Code transcript at the payload's transcript_path records it? False without a transcript or when it does not read.
+ */
+export async function newGameRanHere(payload: Record<string, unknown> | null | undefined): Promise<boolean> {
+  const file = typeof payload?.transcript_path === 'string' ? payload.transcript_path : null;
+  if (!file) return false;
+  let found = false;
+  try {
+    const { eachLine } = await import('../wiki-capture.mts');
+    eachLine(file, (line) => {
+      if (found || line === null || !line.includes('pixelriver-new-game')) return;
+      let rec: unknown;
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (!isRecord(rec) || rec.isSidechain === true) return;
+      if (rec.type === 'user') found = NEW_GAME_COMMAND.test(line);
+      const content = isRecord(rec.message) && Array.isArray(rec.message.content) ? rec.message.content : [];
+      if (rec.type === 'assistant') found = content.some((c: unknown) => isRecord(c) && c.type === 'tool_use' && c.name === 'Skill' && isRecord(c.input) && typeof c.input.skill === 'string' && NEW_GAME_SKILL.test(c.input.skill));
+    });
+  } catch {
+    return false; // no transcript to read: nothing says the interview ran here
+  }
+  return found;
+}
+
+/**
+ * The session-start text for a services status: after a compaction its line first (`line`, else compactLine for the
+ * stage in `root`), the brief in the room left, the budget clock last; at most BRIEF_MAX characters.
  * @param status servicesStatus's answer
  */
-export function hookBrief(status: { rows: any[] }, { root, compact = false, now = new Date() }: { root: string; compact?: boolean; now?: Date }) {
+export function hookBrief(status: { rows: any[] }, { root, compact = false, line, now = new Date() }: { root: string; compact?: boolean; line?: string; now?: Date }) {
   const clock = budgetHookLine(root, now, budgetFactsAt);
-  const room = BRIEF_MAX - (compact ? COMPACT_LINE.length + 1 : 0) - (clock ? clock.length + 1 : 0);
-  const body = compact ? `${COMPACT_LINE}\n${renderBrief(status, room)}` : renderBrief(status, room);
+  const lead = compact ? (line ?? compactLine(stageAt(root))) : '';
+  const room = BRIEF_MAX - (lead ? lead.length + 1 : 0) - (clock ? clock.length + 1 : 0);
+  const body = lead ? `${lead}\n${renderBrief(status, room)}` : renderBrief(status, room);
   return clock ? `${body}\n${clock}` : body;
 }
 
@@ -139,6 +217,90 @@ export function cliLine({ host = 'claude', env = process.env, platform = process
   const shell = platform === 'win32' && word.startsWith("'") ? ' in PowerShell' : '';
   return `PixelRiver CLI: ${node}${shell} (bare pixelriver works only where the host puts the plugin's bin folder on PATH).${rule.replace('one of these', 'it')}`;
 }
+
+/**
+ * One line when a bare `pixelriver` in the session's shell runs another PixelRiver copy than the session's own (this
+ * CLI, or the CLI in the host's plugin folder: CLAUDE_PLUGIN_ROOT, Codex's PLUGIN_ROOT). A copy on the user's own PATH
+ * can come first (a measured build's shell ran an older installed copy this way). A PATH lookup in Node
+ * (launcher.mts otherBareCli), no shell spawned, so folders a shell's own startup files add are not seen. Null when the
+ * copies agree or PATH holds no pixelriver.
+ * The skills give the session and its helpers bare `pixelriver` or the stable launcher, never a versioned plugin path.
+ * So when the launcher runs this session's plugin the line names it, for the subagent prompts the session writes too;
+ * PixelRiver's workflow scripts and agent definitions still tell their helpers to try bare `pixelriver` first, so the
+ * line says those run the other copy and tells the agent to tell the user. Otherwise (no launcher, one whose copy is
+ * gone, or one that runs another copy) no command a helper may be given runs this plugin: the line gives the plugin's
+ * own CLI for the session's own commands only, and tells the agent to tell the user that helpers run the other copy.
+ */
+export function otherCopyLine({ env = process.env, platform = process.platform, cliFile = path.join(CLI_ROOT, 'pixelriver.mjs'), lookup }: { env?: Record<string, string | undefined>; platform?: string; cliFile?: string; lookup?: Parameters<typeof otherBareCli>[1]['lookup'] } = {}): string | null {
+  const roots = [env.CLAUDE_PLUGIN_ROOT, env.PLUGIN_ROOT].filter((r): r is string => typeof r === 'string' && path.isAbsolute(r.trim()));
+  const own = [cliFile, ...roots.map((r) => path.join(r.trim(), 'cli', 'pixelriver.mjs'))];
+  const home = pixelriverHome(env);
+  const other = otherBareCli(own, { env, platform, home, ...(lookup ? { lookup } : {}) });
+  if (!other) return null;
+  const pluginOf = (cli: string) => path.resolve(cli, '..', '..');
+  const mine = pluginOf(cliFile);
+  const runs = other.cliPath ? `another PixelRiver copy (${pluginOf(other.cliPath)})` : `${other.file} (first on PATH)`;
+  const lead = `PixelRiver CLI warning: a bare pixelriver here runs ${runs}, not this session's plugin (${mine})`;
+  // what the launcher runs: a pixelriver found in the launcher's folder is read as the launcher (bareCli), compared
+  // with the session's own CLI the same way the bare one is; null when that is this session's plugin
+  const { launcher } = homePaths(home);
+  const asLauncher = { env, platform, home, lookup: () => launcher };
+  const viaLauncher = readLauncher(launcher) ? otherBareCli(own, asLauncher) : undefined;
+  if (viaLauncher === null) return `${lead}: call the stable launcher instead, node ${shellPath(launcher, platform)}, in the subagent prompts you write too. PixelRiver's workflows and agent definitions tell their helpers to try bare pixelriver first, so those helpers run that copy until the user removes it: tell the user.`;
+  // a launcher whose copy is gone runs nothing (it says so and exits); one that runs the bare one's copy is told apart
+  // by otherBareCli's own comparison (links resolved, case folded on Windows and macOS), never by the paths as written
+  const working = viaLauncher?.cliPath && existsSync(viaLauncher.cliPath) ? viaLauncher.cliPath : null;
+  const sameCopy = working !== null && other.cliPath !== null && otherBareCli([other.cliPath], asLauncher) === null;
+  const launcherRuns = !working ? ', and there is no working stable launcher' : sameCopy ? ', and so does the stable launcher' : `, and the stable launcher runs another (${pluginOf(working)})`;
+  return `${lead}${launcherRuns}: use node ${shellPath(cliFile, platform)} for your own commands only. Helpers get bare pixelriver or the launcher, never a plugin path, so they run that copy until the user removes it: tell the user.`;
+}
+
+/** Entries a blank folder may hold besides dot entries (pixelriver detect counts them as neither code nor context). */
+const JUNK_NAMES = new Set(['thumbs.db', 'desktop.ini']);
+
+/**
+ * Whether `dir` holds nothing but dot entries (.git, .claude) and OS junk; false when it cannot be read. Stricter than
+ * pixelriver detect, which walks the tree and also calls a folder with only empty subfolders blank: this reads one
+ * folder and stops at its first other entry, so a hook in a large folder stays fast and says nothing.
+ */
+export function blankFolder(dir: string): boolean {
+  let d;
+  try {
+    d = opendirSync(dir);
+  } catch {
+    return false;
+  }
+  try {
+    for (let e = d.readSync(); e; e = d.readSync()) if (!e.name.startsWith('.') && !JUNK_NAMES.has(e.name.toLowerCase())) return false;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    d.closeSync();
+  }
+}
+
+/**
+ * The session start outside a PixelRiver project: in a blank folder only (blankFolder: where a new game starts, before
+ * pixelriver init), the CLI line and the other-copy line, so the session hears which CLI runs before its first
+ * command. As in a game folder, Claude Code outside Windows gets no CLI line (cliLine: its Bash tool runs a bare
+ * pixelriver from the plugin's bin folder), only the other-copy line when that applies. Null elsewhere, and when
+ * neither line applies: the hook stays silent. `deps` (the dispatcher's, as handle gets them): platform,
+ * launcherExists and which, each used only when it has that type.
+ */
+export function blankFolderStart({ host, cwd, env = process.env, deps = {} }: { host: string; cwd: string; env?: Record<string, string | undefined>; deps?: Record<string, unknown> }): { context: string } | null {
+  if (!blankFolder(cwd)) return null;
+  const platform = typeof deps.platform === 'string' ? deps.platform : process.platform;
+  const { launcherExists, which } = deps;
+  const exists = typeof launcherExists === 'function' ? { exists: (p: string) => launcherExists(p) === true } : {};
+  const lookup = typeof which === 'function' ? { lookup: (name: string) => found(which(name)) } : {};
+  const lines = [cliLine({ host, env, platform, ...exists }), otherCopyLine({ env, platform, ...lookup })];
+  const said = lines.filter((l): l is string => Boolean(l));
+  return said.length ? { context: said.join('\n') } : null;
+}
+
+/** An injected PATH lookup's answer: the path it found, or null. */
+const found = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
 /** What tests may inject into servicesStatus: through the command's deps (`pixelriver services status`), through ctx.deps here. */
 export const STATUS_DEPS = Object.freeze(['which', 'exists', 'listDir', 'probeHttp', 'run', 'runVersion', 'readClaude', 'readCodex', 'readOther', 'isDir', 'userHome', 'platform', 'timeoutMs', 'deepTimeoutMs', 'appPathOpts']);
@@ -375,23 +537,30 @@ export async function handle(ctx: {
   const deps = ctx.deps ?? {};
   const source = typeof ctx.payload?.source === 'string' ? ctx.payload.source : null;
   const compact = source === 'compact';
+  // after a compaction: the reload line for the stage, and whether this session ran the interview (the host re-attaches
+  // pixelriver-new-game then too)
+  const stage = compact ? stageAt(ctx.root, ctx.project) : '';
+  const reload = compact ? compactLine(stage, { interviewHere: BUILD_STAGES.has(stage) && (await newGameRanHere(ctx.payload)) }) : '';
   let text = null;
   try {
     const home = pixelriverHome(env);
     const cards = deps.cards ?? loadCards({ home, projectRoot: ctx.root });
     const injected = Object.fromEntries(HOOK_STATUS_DEPS.filter((k) => deps[k] !== undefined).map((k) => [k, deps[k]]));
     const status = await servicesStatus({ cards, home, projectRoot: ctx.root, exclude: untrustedRoots(ctx.payload?.cwd ?? ctx.root), env, hook: true, host: ctx.host, ...injected });
-    text = hookBrief(status, { root: ctx.root, compact, now: ctx.now });
+    text = hookBrief(status, { root: ctx.root, compact, line: reload, now: ctx.now });
   } catch {
-    text = compact ? COMPACT_LINE : null;
+    text = compact ? reload : null;
   }
   // after a compaction the reload line leads; the services text follows the orientation's head
-  const lead = compact && text !== null ? COMPACT_LINE : '';
-  let base = lead && text !== null ? text.slice(COMPACT_LINE.length).replace(/^\n/, '') : text ?? '';
+  const lead = compact && text !== null ? reload : '';
+  let base = lead && text !== null ? text.slice(reload.length).replace(/^\n/, '') : text ?? '';
   if (text !== null) {
     const line = cliLine({ host: ctx.host, env, ...(deps.platform ? { platform: deps.platform } : {}), ...(deps.launcherExists ? { exists: deps.launcherExists } : {}) });
     if (line && text.length + 1 + line.length <= SESSION_START_MAX) base = base ? `${base}\n${line}` : line;
   }
+  // a bare pixelriver that runs another copy than this session's plugin: said after the CLI line, whatever the services did
+  const other = otherCopyLine({ env, ...(deps.platform ? { platform: deps.platform } : {}), ...(typeof deps.which === 'function' ? { lookup: deps.which } : {}) });
+  if (other) base = base ? `${base}\n${other}` : other;
   const fixed = [lead, base].filter(Boolean).join('\n');
   // the orientation's own room: ORIENTATION_MAX, within SESSION_CONTEXT_MAX and the dispatcher's SessionStart cap
   const cap = Math.min(SESSION_CONTEXT_MAX, deps.sessionCap ?? capFor('SessionStart'));

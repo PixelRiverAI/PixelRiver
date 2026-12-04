@@ -151,7 +151,8 @@ export function validateHostCard(card: unknown): string[] {
     else {
       if (e.env !== undefined && !(Array.isArray(e.env) && e.env.every((n) => ENV_NAME_RE.test(n)))) errors.push('effort.env: must be a list of environment variable names');
       if (e.config !== undefined && !CONFIG_READERS.includes(e.config)) errors.push(`effort.config: must be one of ${CONFIG_READERS.join(', ')}`);
-      for (const k of ['measured', 'measuredNote', 'change']) if (e[k] !== undefined && !isStr(e[k])) errors.push(`effort.${k}: must be a text`);
+      if (e.measured !== undefined && !isStr(e.measured) && !(Array.isArray(e.measured) && e.measured.length > 0 && e.measured.every(isStr))) errors.push('effort.measured: must be a text or a list of texts');
+      for (const k of ['measuredNote', 'change']) if (e[k] !== undefined && !isStr(e[k])) errors.push(`effort.${k}: must be a text`);
     }
   }
   if (card.settings !== undefined && !CONFIG_READERS.includes(card.settings)) errors.push(`settings: must be one of ${CONFIG_READERS.join(', ')}`);
@@ -604,6 +605,12 @@ function configSource(reader: string | undefined, ctx: Ctx): { get: (key: string
 
 // ------------------------------------------------------------------------------------------------ profile parts
 
+/** The effort levels PixelRiver builds were measured at on a card (`effort.measured`: one level or a list). */
+function measuredLevels(card: Card): string[] {
+  const m: unknown = card.effort?.measured;
+  return typeof m === 'string' ? [m] : Array.isArray(m) ? m.filter((v): v is string => typeof v === 'string') : [];
+}
+
 function readEffort(card: Card, ctx: Ctx, config: Config) {
   for (const name of card.effort?.env ?? []) {
     const v = envValue(ctx.env, name).toLowerCase();
@@ -884,7 +891,7 @@ export function detectHost({ env = process.env, tools = null, cwd = process.cwd(
     versionStatus: versionStatus(version, card.checked),
     supported: supportOf(card),
     ...readEffort(card, ctx, config),
-    measuredEffort: card.effort?.measured ?? null,
+    measuredEffort: measuredLevels(card),
     effortNote: null,
     ...ultracode,
     ...workflows,
@@ -901,7 +908,8 @@ export function detectHost({ env = process.env, tools = null, cwd = process.cwd(
     ...(config.broken().length ? { settingsErrors: config.broken() } : {}),
     ...(hintIgnored ? { hintIgnored: shown(hintIgnored) } : {}),
   };
-  if (profile.effort && card.effort?.measuredNote && profile.effort !== card.effort.measured) profile.effortNote = card.effort.measuredNote;
+  // a session at a measured level (Claude: xhigh or high) is not nudged; any other level, or an unreadable one, hears the note
+  if (profile.effort && card.effort?.measuredNote && !profile.measuredEffort.includes(profile.effort)) profile.effortNote = card.effort.measuredNote;
   if (!profile.effort && card.effort?.measuredNote) profile.effortNote = card.effort.measuredNote;
   profile.rung = orchestrationRung(profile, toolList);
   return profile;
@@ -951,7 +959,7 @@ export function profileLine(p: ReturnType<typeof detectHost>) {
 
 /**
  * The effort and workflows line the session-start hook and `pixelriver status` print, for example
- * `effort medium (PixelRiver builds were measured at xhigh + Ultracode); ultracode unknown unless the "Ultracode is on"
+ * `effort medium (PixelRiver builds were measured at xhigh + Ultracode and at high); ultracode unknown unless the "Ultracode is on"
  * reminder shows; workflows: allowed by your answer at 22:41`.
  */
 export function effortLine(p: ReturnType<typeof detectHost>) {

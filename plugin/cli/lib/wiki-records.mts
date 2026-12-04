@@ -9,20 +9,22 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import path from 'node:path';
 import { styled, textStyle } from './eol.mts';
 import { normalizeText, parseFrontmatter } from './frontmatter.mts';
-import { isIsoDateTime, isoDateTime } from './dates.mts';
-import { errorCode, errorMessage, field, isFiniteNumber, isInt } from './guards.mts';
+import { isIsoDateTime, isoDateTime, stampForPath } from './dates.mts';
+import { readAgentRuns } from './agent-ledger.mts';
+import { AUDIT_NOTES_RE, isAuditorRun, notesStartMs, readAuditStops, type AuditStop } from './hooks/subagent-stop.mts';
+import { errorCode, errorMessage, field, isFiniteNumber, isInt, isRecord } from './guards.mts';
 import { CliError, count } from './output.mts';
 import { LOCK_DIR, withLock } from './wiki-learn.mts';
 import { toPosix } from './paths.mts';
 import { readProject } from './project.mts';
 import { grantedProject } from './machine-record.mts';
-import { IDLE_AFTER_DONE, approvalsOf, budgetOf, budgetReport } from './budget.mts';
+import { IDLE_AFTER_DONE, approvalsOf, budgetClock, budgetOf, budgetReport } from './budget.mts';
 import { SCENARIOS_DIR } from './kit.mts';
 import { parseJsonText, parseScenario } from './scenario-spec.mts';
 import { evidenceIndex, freshnessStamp, kindOf, outcomeIn, refsIn, resolveRef, scenarioRuns, shortTime, unknownKinds, SCENARIO_RUNS_DIR } from './evidence.mts';
 import {
   ASSET_DIR, BUILD_TIME_LINE_RE, CHECKBOX_RE, CHECKLIST_PAGES, CRITIC_BAR, CRITIC_DIMENSIONS, FUTURE_SLACK_MS, HEADING_RE, LIST_ITEM_RE, OPEN_OK_RE, aspectCovered, auditRecord,
-  budgetFacts, buildIndexes, bulkOpenCover, checklistItems, contentRoster, criticBarOf, criticLog, criticReading, fenceBlanked, roundScores, gitCall, headCommit, labelLeadSource, lineOfKey, loadBundle, normalizePagePath,
+  budgetFacts, buildIndexes, bulkOpenCover, checklistItems, contentRoster, criticBarOf, criticLog, criticReading, fenceBlanked, roundScores, gitCall, headCommit, labelLeadSource, lineOfKey, loadBundle, mapsGamepad, normalizePagePath,
   projectAspects, rangeFiles, sectionOf, uncoveredShipped, wikiRootFor, wikiStampTimes,
 } from './wiki.mts';
 import { claimOf, computeLanes, criticSummary, dimLabel, forcedStage, planOutline, readOrchestration, waivedText } from './progress.mts';
@@ -34,6 +36,7 @@ import { wikiHealth } from './wiki-owners.mts';
 import { ASSET_BLOCK_START, recordsUnder, writeAssetPage, writeFilesPage } from './services/asset-page.mts';
 import { readAllAssetMeta, symlinkInChain } from './services/provenance.mts';
 import { audioKindOf } from './aspect-names.mts';
+import { FEEL_LATEST } from './feel.mts';
 
 // ---------------------------------------------------------------------------------------------
 // Pages: read and write a page's text as it is (line endings kept), never through a link.
@@ -248,22 +251,21 @@ type TickRest = Parameters<typeof tickItemsUnlocked> extends [string, ...infer R
 
 /**
  * `pixelriver wiki tick`: tick checklist items with their evidence (`- [x] <claim> — evidence: <refs>[: <note>] (as of <sha>[;
- * covers: <files> #<digest>])`), or record them as known gaps (`- [ ] <claim> — left open: <reason>`). With no selector
- * and no `allOpen`, it lists the items. The evidence must exist (references resolve, paths exist) or nothing is written.
- * A wrapped item becomes one line. The freshness stamp names the commit the tick was made at (with git) and the files
- * `covers` names (files or folders in the project), so lint shows the tick as historical once they change.
- * @param {string} wikiRoot
- * @param {string} page bundle-relative page ("plan.md", "polish/juice.md"; ".md" may be left out)
- * @param {{ items?: string[], evidence?: string[], note?: string, gap?: string, allOpen?: boolean, covers?: string[]|string, commit?: string|null }} opts
- *   `commit` (tests) replaces the git lookup of HEAD
- *   `notes`: what the evidence check could not prove (a kind PixelRiver does not check, a test whose run it does not record)
+ * covers: <files> #<digest>])`), record them as known gaps (`- [ ] <claim> — left open: <reason>`), or mark them as not
+ * applying to this game (`na`: `- [ ] <claim> — n/a: <why>`, which lint and the plan's count take as closed, never as a
+ * gap). With no selector and no `allOpen`, it lists the items. The evidence must exist (references resolve, paths exist)
+ * or nothing is written. A wrapped item becomes one line. The freshness stamp names the commit the tick was made at
+ * (with git) and the files `covers` names (files or folders in the project), so lint shows the tick as historical once
+ * they change. `page` is bundle-relative ("plan.md", "polish/juice.md"; ".md" may be left out); `commit` (tests)
+ * replaces the git lookup of HEAD; the result's `notes` say what the evidence check could not prove (a kind PixelRiver
+ * does not check, a test whose run it does not record).
  */
 export function tickItems(projectRoot: string, ...rest: TickRest): { page: string; items: ReturnType<typeof pageItems>; changed: Array<{ n: number; line: number; before: string; after: string }>; notes: string[] } {
   // one tick at a time per project: parallel ticks of the same page must not lose a box
   return withLock(path.join(projectRoot, LOCK_DIR, 'wiki-tick.lock'), () => tickItemsUnlocked(projectRoot, ...rest), { what: String(rest[1] ?? 'the page') });
 }
 
-function tickItemsUnlocked(projectRoot: string, wikiRoot: string, page: string, { items: selectors = [], evidence = [], note, gap, allOpen = false, covers = [], commit }: { items?: string[]; evidence?: string[]; note?: string; gap?: string; allOpen?: boolean; covers?: string[] | string; commit?: string | null } = {}) {
+function tickItemsUnlocked(projectRoot: string, wikiRoot: string, page: string, { items: selectors = [], evidence = [], note, gap, na, allOpen = false, covers = [], commit }: { items?: string[]; evidence?: string[]; note?: string; gap?: string; na?: string; allOpen?: boolean; covers?: string[] | string; commit?: string | null } = {}) {
   let rel: string;
   try {
     rel = normalizePagePath(page);
@@ -275,13 +277,16 @@ function tickItemsUnlocked(projectRoot: string, wikiRoot: string, page: string, 
   const items = pageItems(p.text);
   const ev = evidence.map((e) => String(e).trim()).filter(Boolean);
   const gapText = typeof gap === 'string' ? stripGapLead(gap.trim().replace(/\s+/g, ' ')) : null;
+  const naText = typeof na === 'string' ? stripGapLead(na.trim().replace(/\s+/g, ' ')) : null;
   if (!selectors.length && !allOpen) {
-    if (ev.length || gapText) throw new CliError('name the item: its text (a unique part of it) or #n; pixelriver wiki tick <page> lists them', 2);
+    if (ev.length || gapText || naText !== null) throw new CliError('name the item: its text (a unique part of it) or #n; pixelriver wiki tick <page> lists them', 2);
     return { page: rel, items, changed: [], notes: [] };
   }
+  if (naText !== null && (ev.length || gapText !== null || allOpen)) throw new CliError('--na marks an item as not applying to this game, --evidence ticks it and --gap (or --all-open) records it as a known gap: give one of them', 2);
   if (ev.length && gapText !== null) throw new CliError('--evidence ticks an item and --gap records it as a known gap: give one of them', 2);
-  if (!ev.length && gapText === null) throw new CliError('say what proves it (--evidence <scenario:<name> | capture:<name> | unit:<test file>[#<name>] | browser:<script> | boot:<script> | device:<check> | owner:<area> | perf:<hitch.json> | path | measured value>…) or why it is left open (--gap "<reason>")', 2);
+  if (!ev.length && gapText === null && naText === null) throw new CliError('say what proves it (--evidence <scenario:<name> | capture:<name> | unit:<test file>[#<name>] | browser:<script> | boot:<script> | device:<check> | owner:<area> | perf:<hitch.json> | path | measured value>…), why it is left open (--gap "<reason>") or why it does not apply (--na "<why>")', 2);
   if (gapText !== null && gapText.length < 3) throw new CliError('--gap needs the reason in words ("past the time budget, see the final note")', 2);
+  if (naText !== null && naText.length < 3) throw new CliError('--na needs the reason in words ("pixelriver budget says the fun pass is off")', 2);
   if (allOpen && gapText === null) throw new CliError('--all-open records every open item as a known gap: it needs --gap "<reason>"', 2);
   if (allOpen && selectors.length) throw new CliError('--all-open takes no item selector', 2);
   const coverList = (Array.isArray(covers) ? covers : String(covers ?? '').split(',')).map((c) => String(c).trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')).filter(Boolean);
@@ -307,7 +312,9 @@ function tickItemsUnlocked(projectRoot: string, wikiRoot: string, page: string, 
   // bottom-up, so the line numbers of the items above stay right
   for (const it of [...chosen].sort((a, b) => b.index - a.index)) {
     const claim = it.claim.replace(/\s*[—–-]+\s*$/, '');
-    const after = ev.length ? `${it.bullet}[x] ${claim} — evidence: ${ev.map(quotedUnit).join('; ')}${noteText ? `: ${noteText}` : ''}${stamp ? ` ${stamp}` : ''}` : `${it.bullet}[ ] ${claim} — left open: ${gapText}`;
+    const after = ev.length
+      ? `${it.bullet}[x] ${claim} — evidence: ${ev.map(quotedUnit).join('; ')}${noteText ? `: ${noteText}` : ''}${stamp ? ` ${stamp}` : ''}`
+      : naText !== null ? `${it.bullet}[ ] ${claim} — n/a: ${naText}` : `${it.bullet}[ ] ${claim} — left open: ${gapText}`;
     const before = lines.slice(it.index, it.end + 1).join('\n');
     if (before === after) continue;
     lines.splice(it.index, it.end - it.index + 1, after);
@@ -833,7 +840,8 @@ export function assetNewWarnings(projectRoot: string, wikiRoot: string, rel: str
  * The build clock: `start` (pixelriver/project.json `budget.startedAt`, the time `pixelriver budget` counts from, else `created`),
  * `end` (`budget.doneAt`, written by `pixelriver project set stage=done`, else `now`), the budget in hours (`budget.hours`),
  * minutes not counted (`budget.pausedMinutes`: halts, by reason in `budget.pauses`) and the minutes elapsed from start
- * to end.
+ * to end, counted as the budget clock counts them (budget.mts budgetClock: whole minutes, rounded down), so the note
+ * says the minute `pixelriver project set stage=done` printed.
  */
 export function buildClock(project: Record<string, any>, now: Date = new Date()) {
   const b = project?.budget && typeof project.budget === 'object' && !Array.isArray(project.budget) ? project.budget : {};
@@ -844,8 +852,9 @@ export function buildClock(project: Record<string, any>, now: Date = new Date())
   const endMs = doneAt ? Date.parse(doneAt) : now.getTime();
   const hours = Number(b.hours);
   const paused = Number(b.pausedMinutes ?? b.paused_minutes ?? 0);
-  const pausedMin = Number.isFinite(paused) && paused > 0 ? Math.round(paused) : 0;
-  const elapsedMin = start ? Math.max(0, Math.round((endMs - Date.parse(start)) / 60_000) - pausedMin) : null;
+  const pausedRaw = Number.isFinite(paused) && paused > 0 ? paused : 0;
+  const pausedMin = Math.round(pausedRaw);
+  const elapsedMin = start ? Math.max(0, Math.floor((endMs - Date.parse(start)) / 60_000 - pausedRaw)) : null;
   return { start, end: doneAt ?? isoDateTime(now), hours: Number.isFinite(hours) && hours > 0 ? hours : null, pausedMin, elapsedMin };
 }
 
@@ -1174,13 +1183,40 @@ export async function portOpen(port: number, timeoutMs = 500) {
 }
 
 /**
+ * Claude Code's print mode (`claude -p`) and Agent SDK runs, by CLAUDE_CODE_ENTRYPOINT (sdk-cli, sdk-ts, sdk-py). Two
+ * limits stop a dev server started there as a background command before the owner plays: each background command has
+ * a deadline (10 minutes by default in a print run: a measured build's server was stopped at it), and the background
+ * shells end with the run (print mode waits for them at most CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS). Interactive Claude
+ * Code may stop a background command at a longer deadline too (30 minutes by default where it applies; not verified),
+ * so the interactive start says to check the URL before any restart, and the note's Where line names the command.
+ * A stop may leave the server holding its port (Windows), so a restart while the URL answers fails.
+ */
+const RUN_BOUND_ENTRYPOINTS = new Set(['sdk-cli', 'sdk-ts', 'sdk-py']);
+
+/** Whether this run's background shells end with it (RUN_BOUND_ENTRYPOINTS). */
+export function backgroundEndsWithRun(env: Record<string, string | undefined>): boolean {
+  const entry = env.CLAUDE_CODE_ENTRYPOINT;
+  return typeof entry === 'string' && RUN_BOUND_ENTRYPOINTS.has(entry.trim());
+}
+
+/**
+ * What the owner runs to play where the agent cannot leave the server running: "`npm run dev` in <folder>, then <URL>
+ * (if it already answers, just open it)"; without a "dev" script, the start command tech/stack.md names.
+ */
+function ownerStart(projectRoot: string, dev: string | null, url: string | null) {
+  const cmd = dev ? `\`${dev}\`` : 'the start command tech/stack.md names (package.json has no "dev" script)';
+  return `${cmd} in ${projectRoot}, then ${url ? `${url} (if it already answers, just open it)` : 'the address it prints'}`;
+}
+
+/**
  * Where the owner plays the game and how it starts: the port (pixelriver/project.json `port`, else the
  * .claude/launch.json one), its URL, whether it answers now, the dev command and, when it is not running, `how` to
  * start it: the host's preview tool where the host card declares one (`preview`, a sentence) or the host is the Claude
  * desktop app (a sentence naming .claude/launch.json only when a configuration there has the port), otherwise the dev
- * command as a background command; then the URL.
+ * command as a background command; then the URL. With `endsWithRun` (backgroundEndsWithRun), `how` says not to start
+ * it and to give the owner the command and the URL instead.
  */
-export async function gameLaunch(projectRoot: string, { probe = portOpen, host = null }: { probe?: (port: number) => Promise<boolean>; host?: { host?: string; card?: Record<string, any> } | null } = {}) {
+export async function gameLaunch(projectRoot: string, { probe = portOpen, host = null, endsWithRun = false }: { probe?: (port: number) => Promise<boolean>; host?: { host?: string; card?: Record<string, any> } | null; endsWithRun?: boolean } = {}) {
   const project = readProject(projectRoot);
   const configs = launchConfigs(projectRoot);
   const port = validPort(project?.port) ?? configs.find((c) => c.port)?.port ?? null;
@@ -1196,7 +1232,9 @@ export async function gameLaunch(projectRoot: string, { probe = portOpen, host =
   const dev = devCommand(projectRoot);
   const config = configs.find((c) => c.port === port && c.name)?.name ?? null;
   let how = null;
-  if (!running) {
+  if (!running && endsWithRun) {
+    how = `this run's background shells end with it (Claude Code -p or the Agent SDK), so do not start the server: give the owner ${ownerStart(projectRoot, dev, url)}`;
+  } else if (!running) {
     const background = dev ? `run \`${dev}\` as a background command (do not wait for it to exit)` : 'start the dev server as a background command (package.json has no "dev" script: tech/stack.md says how the game runs)';
     const card = host?.card?.preview;
     let preview = typeof card === 'string' && card.trim() ? card.trim() : typeof card?.how === 'string' ? card.how.trim() : host?.host === 'claude-desktop' && config ? `start the preview from .claude/launch.json ("${config}") with the host's preview tool` : null;
@@ -1207,7 +1245,7 @@ export async function gameLaunch(projectRoot: string, { probe = portOpen, host =
     const then = url ? `, then open ${url} to check it loads` : ': no dev port is recorded (pixelriver/project.json port), so read the address the server prints';
     how = preview ? `${preview}; if that is not available, ${background}${then}` : `${background}${then}`;
   }
-  return { port, url, running, dev, config, how };
+  return { port, url, running, dev, config, how, endsWithRun };
 }
 
 /** The design/controls.md input map as plain lines: "Move: WASD / Arrows; gamepad Left stick / D-pad; touch …". */
@@ -1324,6 +1362,44 @@ export function usageText(projectRoot: string) {
   return `about ${used}% of a week (${both}; other sessions in that time count too)`;
 }
 
+/**
+ * The build's cost so far from the per-session totals `pixelriver statusline` recorded (.pixelriver/usage.json
+ * `sessions`): "this build has used about $X at API list price, from Claude Code's status line (N sessions)". Null when
+ * no session cost is recorded (the status line is not set up, or the host gives no cost): never an estimate.
+ */
+export function costText(projectRoot: string): string | null {
+  let u: unknown;
+  try {
+    u = JSON.parse(readFileSync(path.join(projectRoot, USAGE_FILE), 'utf8'));
+  } catch {
+    return null;
+  }
+  const sessions = isRecord(u) && isRecord(u.sessions) ? Object.values(u.sessions) : [];
+  const costs = sessions.map((s) => field(s, 'costUsd')).filter((c): c is number => isFiniteNumber(c) && c >= 0);
+  if (!costs.length) return null;
+  const total = costs.reduce((a, b) => a + b, 0);
+  return `this build has used ${total < 0.01 ? 'less than $0.01' : `about $${total.toFixed(2)}`} at API list price, from Claude Code's status line (${count(costs.length, 'session')})`;
+}
+
+/**
+ * Each row of the last full feel check (.pixelriver/feel/latest.json) whose target changed during the build, as
+ * "rate jump >= 20 (was >= 2, set by agent)": its first recorded target, and "set by agent" in a hands-off build.
+ */
+export function feelTargetsChanged(projectRoot: string): string[] {
+  let latest: unknown;
+  try {
+    latest = JSON.parse(readFileSync(path.join(projectRoot, FEEL_LATEST), 'utf8'));
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const r of isRecord(latest) && Array.isArray(latest.rows) ? latest.rows : []) {
+    if (!isRecord(r) || typeof r.metric !== 'string' || typeof r.target !== 'string' || typeof r.targetWas !== 'string') continue;
+    out.push(`${r.metric} ${r.target} (was ${r.targetWas}${r.targetBy === 'agent' ? ', set by agent' : ''})`);
+  }
+  return out;
+}
+
 /** How a check ran: "review 2: subagents, 3 agents (fallback: workflows not opted in)". */
 function ranAsText(o: ReturnType<typeof orchestrations>[number]) {
   const mode = o.mode === 'single' ? 'single agent' : o.mode;
@@ -1347,15 +1423,272 @@ function closedWithoutScenario(projectRoot: string) {
   }
 }
 
+/** Where the done audit's notes and records are (commands/critic.mts AUDIT_DIR) and where playtest runs go. */
+const AUDIT_NOTES_DIR = path.join('.pixelriver', 'audit');
+const PLAYTEST_RUNS_DIR = path.join('.pixelriver', 'playtest');
+/** A run folder's name as makeRunDir stamps it (stampForPath: local time to the second; "-2" for a second run that second). */
+const RUN_STAMP_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d{1,2})?$/;
+/**
+ * Run stamps in an audit's notes, with the folder right before one when it has one (group 1):
+ * ".pixelriver/playtest/20261203-082336/report.json", "reports 20261203-081536/081717"; a stamp under another folder
+ * (.pixelriver/scenarios/, .pixelriver/perf/) is another kind of run.
+ */
+const CITED_RUN_RE = /(?:([\w.-]+)[\\/])?\b(\d{8})-(\d{6}(?:-\d{1,2})?)((?:\/\d{6}(?:-\d{1,2})?)+)?(?!\d)/g;
+/** The auditor's last line (agents/auditor.md): "Elapsed: 4.7 of 10 min". */
+const NOTES_ELAPSED_RE = /\belapsed\b\W*(\d+(?:\.\d+)?)\s*(?:min(?:utes?)?\s*)?(?:of|\/)\s*(\d+(?:\.\d+)?)\s*min/i;
+/** A line that opens with a check's number ("- 6 A full run: …"): no "Elapsed:" line, whatever it says (commands/critic.mts NOTE_HEAD_RE). */
+const CHECK_LINE_RE = /^\s?(?:[|>]\s*)*(?:[-*+]\s+)?(?:check\s*)?\d{1,2}(?![\d:])(?!\s+(?:of|out of|min|minutes?|seconds?|s|ms|px)\b|\s*[%/])/i;
+/** The mark the lead puts on its own line in an audit's notes ("- 9 Evidence (lead): pass"; commands/critic.mts LEAD_MARK_RE). */
+const LEAD_MARK_RE = /\(\s*lead\s*\)/i;
+/** An overall result line in the notes: "Result: no blocker in checks 1-8", "**Result:** pass". */
+const NOTES_RESULT_RE = /^\s*(?:[-*+]\s+)?(?:\*\*|__)?result\b[^:\n]{0,40}:/i;
+/** The ledger's times are whole seconds, and a file's change time trails the write: this close to a run's ends is in it. */
+const RUN_EDGE_SLACK_MS = 2000;
+/** The longest time box an auditor gets (agents/auditor.md: agentMinutes, 10 or 15). */
+const AUDITOR_BOX_MAX_MIN = 15;
+/** A script folder named after an auditor (its own scratch folder, "auditor-a00be43/tab-and-end.json"). */
+const AUDITOR_FOLDER_RE = /^(?:re-?)?auditor(?:[-_.]|$)/i;
+
+/** When a run started (ms), from its run folder's stamp (local time, as audit-ready.mts reads it); null for no stamp. */
+function runStartMs(name: string): number | null {
+  const m = RUN_STAMP_RE.exec(name);
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  const at = new Date(y, mo - 1, d, h, mi, s);
+  // a stamp no clock shows (month 13, a time a daylight-saving change skips) is no start
+  return stampForPath(at) === name.slice(0, 15) ? at.getTime() : null;
+}
+
+/**
+ * A playtest run as the note names it, from its report.json: `what` ("a production run of behaviour.json at desktop and
+ * phone-landscape"; null when the report cannot be read) and `script`, the script path it ran (forward slashes), else null.
+ */
+function runReport(projectRoot: string, stamp: string): { what: string | null; script: string | null } {
+  let report: unknown;
+  try {
+    report = JSON.parse(readFileSync(path.join(projectRoot, PLAYTEST_RUNS_DIR, stamp, 'report.json'), 'utf8').replace(/^﻿/, ''));
+  } catch {
+    return { what: null, script: null };
+  }
+  if (!isRecord(report)) return { what: null, script: null };
+  const sizes = (Array.isArray(report.sizes) ? report.sizes : []).flatMap((s: unknown) => {
+    const id = field(s, 'id') ?? field(field(s, 'size'), 'id');
+    return typeof id === 'string' ? [id] : [];
+  });
+  const at = sizes.length ? ` at ${andList([...new Set(sizes)])}` : '';
+  if (typeof report.script === 'string') {
+    const script = report.script.replace(/\\/g, '/');
+    const mode = typeof report.mode === 'string' ? `${report.mode} ` : '';
+    return { what: `a ${mode}run of ${path.posix.basename(script)}${at}`, script };
+  }
+  const production = Boolean(report.build) || field(report.target, 'kind') === 'production-build' || report.buildRecipe === 'static';
+  return { what: `a ${production ? 'production ' : ''}playtest${at}`, script: null };
+}
+
+/** The auditors' runs in .pixelriver/agents.jsonl: name, start, end (its done time, else its box) and the done time (ms). */
+function auditorLedgerSpans(projectRoot: string): Array<{ name: string; from: number; to: number; done: number | null }> {
+  let runs: ReturnType<typeof readAgentRuns> = [];
+  try {
+    runs = readAgentRuns(projectRoot);
+  } catch {
+    runs = [];
+  }
+  return runs.flatMap((r) => {
+    const started = r.startedAt;
+    if (!isAuditorRun(r) || typeof started !== 'string' || !isIsoDateTime(started)) return [];
+    const from = Date.parse(started);
+    const end = [r.doneAt, r.stoppedAt, r.supersededAt].find((t): t is string => typeof t === 'string' && isIsoDateTime(t));
+    const done = end === undefined ? null : Date.parse(end);
+    return [{ name: r.name, from, to: done ?? from + (typeof r.box === 'number' && r.box > 0 ? r.box : AUDITOR_BOX_MAX_MIN) * 60_000, done }];
+  });
+}
+
+/** The last overall result line among `lines`, as the note quotes it, or null. */
+function notesResultLine(lines: string[]): string | null {
+  const line = lines.filter((l) => NOTES_RESULT_RE.test(l)).at(-1);
+  return line === undefined ? null : clipText(line.replace(/^\s*[-*+]\s+/, '').replace(/[*_]{2}/g, '').trim(), 160);
+}
+
+/**
+ * The auditor's own lines of a notes file (references/done-audit.md, Record; as commands/critic.mts auditNotes reads
+ * them): up to its last "Elapsed:" line that is no check's line, without the lines the lead marked "(lead)". `usedMin`:
+ * the minutes that line says it used, or null with no such line (the lines then run to the file's end).
+ */
+function auditorLines(text: string): { lines: string[]; usedMin: number | null } {
+  const all = text.split(/\r?\n/);
+  const end = all.findLastIndex((l) => NOTES_ELAPSED_RE.test(l) && !LEAD_MARK_RE.test(l) && !CHECK_LINE_RE.test(l.replace(/[`*_]/g, '')));
+  const lines = (end < 0 ? all : all.slice(0, end + 1)).filter((l) => !LEAD_MARK_RE.test(l));
+  const elapsed = end < 0 ? null : NOTES_ELAPSED_RE.exec(all[end]);
+  return { lines, usedMin: elapsed ? Number(elapsed[1]) : null };
+}
+
+/**
+ * Are the auditor's lines in the file `now` as its copy at its stop has them? Lines compare without emphasis, spacing or
+ * blank lines. With no "Elapsed:" line in the copy the auditor's lines end where it stopped, so lines after them are the
+ * lead's and change nothing.
+ */
+function auditorLinesKept(copy: string, now: string): boolean {
+  const key = (lines: string[]) => lines.map((l) => l.replace(/[`*_]/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const kept = auditorLines(copy);
+  const a = key(kept.lines);
+  const b = key(auditorLines(now).lines);
+  return a.every((l, i) => b[i] === l) && (kept.usedMin === null || b.length === a.length);
+}
+
+/** One of the final note's result items: its label and its text. */
+type AuditResultItem = { label: string; text: string };
+
+/**
+ * The done audit as the final note says it, from its notes (.pixelriver/audit/notes.md, notes-2.md, reaudit-*.md), the
+ * copy of each that the SubagentStop hook kept at its auditor's stop (hooks/subagent-stop.mts keepAuditorNotes) and the
+ * agent ledger.
+ * `runs`: each playtest run the auditor's notes cite or that started while an auditor ran, with what it ran, at which
+ * sizes and who ran it: the auditor when the run's own script sits in an auditor's folder, or it started while an
+ * auditor ran (from .pixelriver/agents.jsonl, which ends a run at its done time; else the start time at the top of its
+ * notes), else the lead. A cited run whose report cannot be read is named as such.
+ * `results`: per notes file, the auditor's own last result line (its lines: auditorLines), from the copy of that file
+ * (the same start at its top) kept at its auditor's stop, with what changed in the auditor's lines since; the lead's
+ * lines below them or marked "(lead)" change nothing. With no copy, the file's line: the auditor's while the file last
+ * changed during an auditor's run, or when it stands above the auditor's "Elapsed:" line (the notes changing after the
+ * auditor stopped is said); else the notes' line whose writer is not known. Null with no notes.
+ */
+export function auditRunsText(projectRoot: string): { runs: string; results: AuditResultItem[] } | null {
+  const dir = path.join(projectRoot, AUDIT_NOTES_DIR);
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir).filter((n) => AUDIT_NOTES_RE.test(n));
+  } catch {
+    names = []; // no audit folder
+  }
+  const stops = readAuditStops(projectRoot);
+  const files: Array<{ file: string; now: { text: string; mtimeMs: number }; copy: AuditStop | null }> = [];
+  for (const name of names) {
+    let now: { text: string; mtimeMs: number };
+    try {
+      now = { text: readFileSync(path.join(dir, name), 'utf8'), mtimeMs: statSync(path.join(dir, name)).mtimeMs };
+    } catch {
+      continue; // gone since the listing
+    }
+    const file = toPosix(path.join(AUDIT_NOTES_DIR, name));
+    // the copy of this audit's file (the same start at its top; one from an earlier audit is another file's), from the
+    // first auditor to stop after writing it: a later stop's copy may hold lines the lead wrote meanwhile
+    const start = notesStartMs(now.text);
+    const copy = start === null ? null : stops.filter((s) => s.file === file && s.notesStart === start).sort((a, b) => a.stoppedAt - b.stoppedAt)[0] ?? null;
+    files.push({ file, now, copy });
+  }
+  if (!files.length) return null;
+  const isFirst = (f: string) => path.posix.basename(f).startsWith('notes');
+  files.sort((a, b) => (isFirst(a.file) === isFirst(b.file) ? a.now.mtimeMs - b.now.mtimeMs : isFirst(a.file) ? -1 : 1));
+  let folders: string[] = [];
+  try {
+    folders = readdirSync(path.join(projectRoot, PLAYTEST_RUNS_DIR));
+  } catch {
+    folders = [];
+  }
+  const ran = new Set(folders);
+  const ledger = auditorLedgerSpans(projectRoot);
+  const spans: Array<{ from: number; to: number }> = [...ledger];
+  const cited = new Set<string>();
+  const results: AuditResultItem[] = [];
+  const hms = (ms: number) => isoDateTime(new Date(ms)).slice(11, 19);
+  for (const { file, copy, now } of files) {
+    // the auditor's words: its copy's lines, else the file's (auditorLines: the lead's lines left out)
+    const text = copy ? copy.text : now.text;
+    const own = auditorLines(text);
+    for (const m of own.lines.join('\n').matchAll(CITED_RUN_RE)) {
+      // a stamp under another folder is no playtest run; a bare one names a run only when that run folder is there
+      if (m[1] !== undefined && m[1] !== 'playtest') continue;
+      for (const stamp of [`${m[2]}-${m[3]}`, ...(m[4] ?? '').split('/').filter(Boolean).map((t) => `${m[2]}-${t}`)]) {
+        if (m[1] === 'playtest' || ran.has(stamp)) cited.add(stamp);
+      }
+    }
+    const from = notesStartMs(text);
+    if (from !== null) {
+      // with no "Elapsed:" line, until the auditor stopped (its copy) or the file last changed, within the longest box
+      const to = own.usedMin !== null ? from + (own.usedMin + 1) * 60_000 : Math.min(copy ? copy.stoppedAt : now.mtimeMs, from + AUDITOR_BOX_MAX_MIN * 60_000);
+      // the ledger's start and done time are the auditor's own: the notes' estimate counts only where none covers it
+      if (!ledger.some((s) => s.done !== null && s.from <= to && from <= s.to)) spans.push({ from, to });
+    }
+    const line = notesResultLine(own.lines);
+    if (copy) {
+      const at = `as ${copy.name} left it at ${hms(copy.stoppedAt)} UTC`;
+      let changed = '';
+      if (!auditorLinesKept(copy.text, now.text)) {
+        const later = notesResultLine(auditorLines(now.text).lines);
+        changed = later === line
+          ? '; the auditor\'s lines in the file were changed after it stopped, not this one'
+          : later === null
+            ? '; the auditor\'s lines in the file were changed after it stopped and now hold no result line'
+            : `; the auditor's lines in the file were changed after it stopped, and their last result line is now "${later}"`;
+      }
+      results.push({ label: 'The auditor\'s result line', text: `${line === null ? `none: the auditor left no result line in ${file} (${at})` : `"${line}" (${file}, ${at})`}${changed}` });
+      continue;
+    }
+    if (line === null) continue;
+    const t = now.mtimeMs;
+    const ended = ledger.map((s) => s.to).filter((x) => x < t);
+    if (!ledger.length) {
+      results.push({ label: 'The audit notes\' result line', text: `"${line}" (${file}); no auditor run is recorded in .pixelriver/agents.jsonl, so who wrote it is not known` });
+    } else if (ledger.some((s) => s.from - RUN_EDGE_SLACK_MS <= t && t <= s.to + RUN_EDGE_SLACK_MS)) {
+      results.push({ label: 'The auditor\'s result line', text: `"${line}" (${file}, last changed while the auditor ran)` });
+    } else if (!ended.length) {
+      results.push({ label: 'The audit notes\' result line', text: `"${line}" (${file}, last changed before the auditor started)` });
+    } else if (own.usedMin !== null) {
+      // above the auditor's last line: the lead writes below it (its short-form checks under 2 h), so a later change is
+      // said, not taken as the lead's
+      results.push({ label: 'The auditor\'s result line', text: `"${line}" (${file}, above the auditor's Elapsed line); the notes changed after the auditor stopped (at ${hms(t)} UTC; its run ended at ${hms(Math.max(...ended))} UTC), and no copy of them from its stop was kept` });
+    } else {
+      results.push({ label: 'The audit notes\' result line', text: `"${line}" (${file}); the file changed at ${hms(t)} UTC, after the auditor's run ended (${hms(Math.max(...ended))} UTC), and no copy of it from the auditor's stop was kept, so this line may be the lead's` });
+    }
+  }
+  // a run's own evidence first: a script in an auditor's folder (named after its ledger run, or "auditor-…")
+  const auditors = new Set(ledger.map((s) => s.name.toLowerCase()));
+  const inAuditorFolder = (script: string | null) => script !== null && script.split('/').slice(0, -1).some((seg) => auditors.has(seg.toLowerCase()) || AUDITOR_FOLDER_RE.test(seg));
+  const during = (t: number | null) => t !== null && spans.some((s) => s.from <= t && t <= s.to);
+  const runs = [...new Set([...cited, ...folders.filter((f) => during(runStartMs(f)))])]
+    .map((stamp) => ({ stamp, start: runStartMs(stamp), ...runReport(projectRoot, stamp) }))
+    .sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || (a.stamp < b.stamp ? -1 : 1));
+  const said = (rs: typeof runs) => andList(rs.map((r) => `${r.what ?? 'a run whose report.json cannot be read'} (${r.stamp})`));
+  if (!runs.length) return { runs: 'the audit notes cite no playtest run, and none started while an auditor ran', results };
+  const mine = runs.filter((r) => inAuditorFolder(r.script) || during(r.start));
+  const rest = runs.filter((r) => !mine.includes(r));
+  const unknown = 'no auditor run in .pixelriver/agents.jsonl, no start time at the top of the notes';
+  if (!spans.length && !mine.length) return { runs: `who ran each is not recorded (${unknown}): ${said(runs)}`, results };
+  const others = !rest.length ? '' : spans.length ? `; its notes cite the lead's runs: ${said(rest)}` : `; who ran the others is not recorded (${unknown}): ${said(rest)}`;
+  return { runs: `the auditor ran ${mine.length ? said(mine) : 'no playtest of its own'}${others}`, results };
+}
+
 /** Most asked-for items and checklist lines the note lists one by one. */
 const MAX_LISTED = 12;
 
 /**
- * The note's "Where it stands" items: Works, Looks and Owner apart (progress.mts computeLanes), then which
- * lane is open. A core loop the owner never judged says so plainly ("you haven't played the core loop yet"), unless
- * the owner's play reports were counted (as `pixelriver status` counts them: the plan's outline and log.md).
+ * How a build stands at done on a time budget with a lane open: "done under the 1-hour time budget with Looks open
+ * (11 of 13 below the bar)", "done past the 4-hour time budget …" when it was done after the budget (as the note's
+ * first line counts it: within or past), "done on the …" when the clock is not known. Null unless the stage is done, a
+ * budget is set and a lane is open (a stand-in is no open lane). Looks says how many critic dimensions are below the
+ * bar, else its lane's own words.
  */
-function lanesItems(projectRoot: string, project: ReturnType<typeof readProject>, pages: BundlePage[]) {
+function doneStanding(project: ReturnType<typeof readProject>, open: string[], looksText: string, scores: ReturnType<typeof lastCriticScores>, now: Date): string | null {
+  const b = budgetOf(project);
+  if (project?.stage !== 'done' || !b || !open.length) return null;
+  const scored = scores ? scores.below.filter((x) => x.score !== null).length : 0;
+  const unscored = scores ? scores.below.length - scored : 0;
+  const looks = scores && scores.below.length ? `${scored} of ${scores.rows.length} below the bar${unscored ? `, ${unscored} not scored` : ''}` : clipText(plain(looksText), 80);
+  const detail = open.includes('Looks') ? ` (${open.length > 1 ? 'Looks: ' : ''}${looks})` : '';
+  // the clock stops at budget.doneAt; the headline says "within" up to the last minute of the budget, "past" after it
+  const c = budgetClock(b, now);
+  const side = !c.known ? 'on' : c.elapsed > c.total ? 'past' : 'under';
+  return `done ${side} the ${b.hours}-hour time budget with ${andList(open)} open${detail}`;
+}
+
+/**
+ * The note's "Where it stands" items: Works, Looks and Owner apart (progress.mts computeLanes), then which
+ * lane is open; at done on a time budget with a lane open, that it is done under (or past) the budget with it open
+ * (`standing`, doneStanding: the last message's opening carries it too). A core loop the owner never judged says so
+ * plainly ("you haven't played the core loop yet"), unless the owner's play reports were counted (as `pixelriver status`
+ * counts them: the plan's outline and log.md).
+ */
+function lanesItems(projectRoot: string, project: ReturnType<typeof readProject>, pages: BundlePage[], scores: ReturnType<typeof lastCriticScores>, now: Date): { items: string[]; standing: string | null } {
   const juice = pages.find((p) => p.path === 'polish/juice.md' && !p.error);
   let reviewOpen = null;
   try {
@@ -1376,23 +1709,36 @@ function lanesItems(projectRoot: string, project: ReturnType<typeof readProject>
   const word = (x: ReturnType<typeof computeLanes>['works']) => (x.met === true ? 'met' : x.met === null ? 'stand-in' : 'open');
   const core = areaState(readVerdicts(projectRoot), CORE_LOOP).state;
   const unplayed = (core === 'unjudged' || core === 'skipped') && !(l.owner.reports !== undefined && l.owner.reports > 0) ? '; you haven\'t played the core loop yet' : '';
-  return [
-    `- **Works (tests):** ${word(l.works)}: ${sentenceEnd(l.works.text)}`,
-    `- **Looks (critics):** ${word(l.looks)}: ${sentenceEnd(l.looks.text)}`,
-    `- **Owner (your verdicts):** ${word(l.owner)}: ${sentenceEnd(`${l.owner.text}${unplayed}`)}`,
-    `- **Done needs all three:** ${l.open.length ? `open: ${l.open.join(', ')}.` : 'all three met.'}`,
-  ];
+  const standing = doneStanding(project, l.open, l.looks.text, scores, now);
+  return {
+    items: [
+      `- **Works (tests):** ${word(l.works)}: ${sentenceEnd(l.works.text)}`,
+      `- **Looks (critics):** ${word(l.looks)}: ${sentenceEnd(l.looks.text)}`,
+      `- **Owner (your verdicts):** ${word(l.owner)}: ${sentenceEnd(`${l.owner.text}${unplayed}`)}`,
+      `- **Done needs all three:** ${standing ? `${standing}.` : l.open.length ? `open: ${l.open.join(', ')}.` : 'all three met.'}`,
+    ],
+    standing,
+  };
 }
+
+/** The launch facts the note's Play it lines read (gameLaunch, or a test's own). */
+type NoteLaunch = { url: string | null; running?: boolean | null; dev?: string | null } | null;
 
 /**
  * The `## Final note` section text: the plain-language final report. Its first line says how the build ended
  * (a forced finish first), then Where it stands (the Works, Looks and Owner lanes and which is open), Play it
- * (URL, whether it ran, controls), What you asked for, Critic scores (all
- * 13 under display names; changes built after the last round marked unrated), Not proven (known gaps, findings closed
- * without a regression scenario), Awaiting your judgment, Overrides and additions after done, and Time and spend
- * (build time against the budget, spend, Claude usage where readable, how each check ran).
+ * (URL, whether it ran, controls, the done audit's Gamepad line), What you asked for, Critic scores (all
+ * 13 under display names; changes built after the last round marked unrated), Not proven (known gaps, who ran the done
+ * audit's runs and the auditor's own result line, findings closed without a regression scenario), Awaiting your
+ * judgment, Overrides and additions after done, and Time and spend (build time against the budget, spend, Claude usage
+ * where readable, Claude Code's cost where recorded, how each check ran).
  */
-export function finalNoteText(projectRoot: string, { now = new Date(), spend = null, launch = null }: { now?: Date; spend?: string | null; launch?: { url: string | null; running?: boolean | null; dev?: string | null } | null } = {}) {
+export function finalNoteText(projectRoot: string, opts: { now?: Date; spend?: string | null; launch?: NoteLaunch } = {}) {
+  return finalNoteParts(projectRoot, opts).text;
+}
+
+/** finalNoteText's text, and `standing`: done under a time budget with a lane open (doneStanding), else null. */
+function finalNoteParts(projectRoot: string, { now = new Date(), spend = null, launch = null }: { now?: Date; spend?: string | null; launch?: NoteLaunch } = {}): { text: string; standing: string | null } {
   const project = readProject(projectRoot);
   const wikiRoot = wikiRootFor(projectRoot, project);
   const pages = loadBundle(wikiRoot);
@@ -1413,10 +1759,18 @@ export function finalNoteText(projectRoot: string, { now = new Date(), spend = n
   const after = afterDoneText(projectRoot, project);
   const closed = closedWithoutScenario(projectRoot);
   const usage = usageText(projectRoot);
+  const cost = costText(projectRoot);
   const ran = orchestrations(projectRoot);
   const lan = lanCommand(projectRoot);
   const phone = lan ? [`- **On a phone:** on the same Wi-Fi, stop the dev server and run \`${lan}\`, then open the Network address it prints (the first time, Windows may ask to let Node.js through the firewall: allow private networks).`] : [];
-  const out = ['## Final note', '', headline(project, pages, now, scores, projectRoot), '', '### Where it stands', '', ...lanesItems(projectRoot, project, pages), '', '### Play it', '', `- **Where:** ${where}`, ...phone, `- **Controls:** ${controls ? sentenceEnd(controls) : 'see design/controls.md (no input map table to read).'}`];
+  const lanes = lanesItems(projectRoot, project, pages, scores, now);
+  const out = ['## Final note', '', headline(project, pages, now, scores, projectRoot), '', '### Where it stands', '', ...lanes.items, '', '### Play it', '', `- **Where:** ${where}`, ...phone, `- **Controls:** ${controls ? sentenceEnd(controls) : 'see design/controls.md (no input map table to read).'}`];
+  // the done audit's Gamepad line, as tested (references/done-audit.md, Record): the controls above name the pad
+  const verification = pages.find((p) => p.path === 'tech/verification.md' && !p.error);
+  const record = verification ? auditRecord(verification.body) : null;
+  const controlsPage = pages.find((p) => p.path === 'design/controls.md' && !p.error);
+  if (record?.gamepad) out.push(`- **Gamepad:** ${sentenceEnd(record.gamepad)}`);
+  else if (record?.result && controlsPage && mapsGamepad(controlsPage.body)) out.push('- **Gamepad:** the done audit records no Gamepad line, so how the pad was tested is not known.');
   out.push('', '### What you asked for', '');
   if (asked.length) {
     for (const a of asked.slice(0, MAX_LISTED)) out.push(`- ${clipText(a, 160)}`);
@@ -1433,6 +1787,12 @@ export function finalNoteText(projectRoot: string, { now = new Date(), spend = n
     if (scores.built.length) out.push(`- **Built after round ${scores.round}, not rated by a critic:** ${sentenceEnd(scores.built.join(' '))}`);
   } else out.push('- No critic round was logged.');
   out.push('', '### Not proven', '', `- **Known gaps:** ${sentenceEnd(knownGaps(pages, project, now, scores))}`);
+  // who ran what the done audit judged, and the auditor's own words (a report must not lend the lead's runs to it)
+  const audit = auditRunsText(projectRoot);
+  if (audit) {
+    out.push(`- **Done audit runs:** ${sentenceEnd(audit.runs)}`);
+    for (const r of audit.results) out.push(`- **${r.label}:** ${sentenceEnd(r.text)}`);
+  }
   if (closed.length) {
     const why = (f: ReturnType<typeof closedWithoutScenario>[number]) => (f.status === 'not a defect' ? 'not a defect' : 'fixed, but no test could script it');
     // the row's cell says "unscriptable: <why> (`file:line`)" or "not a defect: <measured>"
@@ -1442,12 +1802,15 @@ export function finalNoteText(projectRoot: string, { now = new Date(), spend = n
   out.push('', '### Awaiting your judgment', '');
   if (judgment.length) for (const j of judgment.slice(0, MAX_LISTED)) out.push(`- ${j}`);
   else out.push('- Nothing is marked "(user judgment)" in the plan: play it and say what to change.');
+  const feelChanged = feelTargetsChanged(projectRoot);
+  if (feelChanged.length) out.push(`- **Feel targets changed during the build:** ${sentenceEnd(feelChanged.slice(0, MAX_LISTED).join('; '))}`);
   out.push('', '### Overrides and additions after done', '', `- **Overrides:** ${overrides.length ? sentenceEnd(overrides.join('; ')) : 'none.'}`, `- **After done:** ${after.length ? sentenceEnd(after.join('; ')) : 'nothing.'}`);
   out.push('', '### Time and spend', '', buildTimeItem(project, now), `- **Spend (\`pixelriver services spend\`):** ${spend ? roundMoney(spend.replace(/\s+/g, ' ').trim()) : 'no paid calls are recorded'}`);
   if (usage) out.push(`- **Claude usage:** ${sentenceEnd(usage)}`);
+  if (cost) out.push(`- **Claude Code cost:** ${sentenceEnd(cost)}`);
   if (ran.length) out.push(`- **Checks ran as:** ${sentenceEnd(ran.map(ranAsText).join('; '))}`);
   out.push('');
-  return out.join('\n');
+  return { text: out.join('\n'), standing: lanes.standing };
 }
 
 /** The headings of a page body (fences blanked): `[{ i, level, title }]`. */
@@ -1536,7 +1899,7 @@ function refreshBuildTime(p: ReturnType<typeof readPage>, project: ReturnType<ty
  * not stopped yet (no budget.doneAt), so the time is counted to now.
  * `launch` (gameLaunch): the URL and whether the game answered, for the note's Play it lines.
  */
-export function finalNote(projectRoot: string, { now = new Date(), spend = null, replace = false, write = true, refreshTime = false, launch = null }: { now?: Date; spend?: string | null; replace?: boolean; write?: boolean; refreshTime?: boolean; launch?: Awaited<ReturnType<typeof gameLaunch>> | NonNullable<Parameters<typeof finalNoteText>[1]>['launch'] } = {}): { page: 'game.md'; text: string; written: boolean; replaced: boolean; draftReplaced?: string; refreshed?: boolean; headline?: string | null; running: boolean } {
+export function finalNote(projectRoot: string, { now = new Date(), spend = null, replace = false, write = true, refreshTime = false, launch = null }: { now?: Date; spend?: string | null; replace?: boolean; write?: boolean; refreshTime?: boolean; launch?: Awaited<ReturnType<typeof gameLaunch>> | NoteLaunch } = {}): { page: 'game.md'; text: string; written: boolean; replaced: boolean; draftReplaced?: string; refreshed?: boolean; headline?: string | null; running: boolean; standing?: string | null } {
   if (refreshTime && replace) throw new CliError('--refresh-time rewrites only the clock lines (the first line and Build time) and --replace the whole note: give one of them', 2);
   const project = readProject(projectRoot);
   const b = budgetOf(project);
@@ -1548,8 +1911,8 @@ export function finalNote(projectRoot: string, { now = new Date(), spend = null,
     const pages = loadBundle(wikiRoot);
     return { ...refreshBuildTime(p, project, now, write, headline(project, pages, now, lastCriticScores(pages, project, projectRoot), projectRoot)), running };
   }
-  const text = finalNoteText(projectRoot, { now, spend, launch });
-  if (!write) return { page: 'game.md', text, written: false, replaced: false, running };
+  const { text, standing } = finalNoteParts(projectRoot, { now, spend, launch });
+  if (!write) return { page: 'game.md', text, written: false, replaced: false, running, standing };
   const p = readPage(wikiRoot, 'game.md');
   if (p.error) throw new CliError(`game.md: its frontmatter does not parse (${p.error.message}): fix it first`, 1);
   const lines = p.body.split('\n');
@@ -1570,7 +1933,7 @@ export function finalNote(projectRoot: string, { now = new Date(), spend = null,
     else lines.push(...(lines.length && lines.at(-1)!.trim() ? [''] : []), ...add, '');
   }
   writePage(p, p.head + lines.join('\n'));
-  return { page: 'game.md', text, written: true, replaced: Boolean(have), ...(draft !== null ? { draftReplaced: draft } : {}), running };
+  return { page: 'game.md', text, written: true, replaced: Boolean(have), ...(draft !== null ? { draftReplaced: draft } : {}), running, standing };
 }
 
 /**
@@ -1674,9 +2037,11 @@ async function shipReport(projectRoot: string, project: Record<string, any> | nu
  * `pixelriver wiki note final` as the command runs it: where the game runs and how to start it (gameLaunch; the host profile
  * from host.mts picks the start instructions), the note (finalNote with that launch), the wiki health line, the ship
  * check (`ship`, shipReport; not with `refreshTime`, which rewrites the clock lines only) and `next`: the lines
- * printed after the note (start the game, the health line, the ship check with its weight line, waiver list and
+ * printed after the note (start the game, or, where the run's background shells end with it (backgroundEndsWithRun),
+ * give the owner the command and the URL; the health line, the ship check with its weight line, waiver list and
  * commit-gate reasons, then the opening of the agent's last message to the owner: "<Title> is done and running at
- * <URL>"). `deps.probe`, `deps.host`, `deps.health`, `deps.shipCheck` and `deps.gitCall` replace the port check, the
+ * <URL>", or at done under a time budget with a lane open "<Title> is done under the 1-hour time budget with Looks open
+ * (11 of 13 below the bar), and running at <URL>"). `deps.probe`, `deps.host`, `deps.health`, `deps.shipCheck` and `deps.gitCall` replace the port check, the
  * host profile, the health line, the ship check and the git read (tests).
  */
 export async function finalNoteReport(projectRoot: string, { now = new Date(), spend = null, replace = false, write = true, refreshTime = false, env = process.env, deps = {} }: {
@@ -1695,7 +2060,7 @@ export async function finalNoteReport(projectRoot: string, { now = new Date(), s
       host = null;
     }
   }
-  const launch = await gameLaunch(projectRoot, { probe: deps.probe ?? portOpen, host });
+  const launch = await gameLaunch(projectRoot, { probe: deps.probe ?? portOpen, host, endsWithRun: backgroundEndsWithRun(env) });
   const r = finalNote(projectRoot, { now, spend, replace, write, refreshTime, launch });
   let health = null;
   try {
@@ -1706,15 +2071,24 @@ export async function finalNoteReport(projectRoot: string, { now = new Date(), s
   const project = readProject(projectRoot);
   const title = typeof project?.title === 'string' && project.title.trim() ? project.title.trim() : 'The game';
   const next = [];
-  if (launch.running) next.push(`the game answers at ${launch.url}: it is running for the owner`);
-  else next.push(`the game is not running${launch.url ? ` at ${launch.url}` : ''}: start it for the owner now: ${launch.how}`);
+  const at = launch.url ? ` at ${launch.url}` : '';
+  if (launch.running && launch.endsWithRun) next.push(`the game answers${at} now, but this run's background shells end with it: give the owner ${ownerStart(projectRoot, launch.dev, launch.url)}`);
+  else if (launch.running) next.push(`the game answers${at}: it is running for the owner`);
+  else if (launch.endsWithRun) next.push(`the game is not running${at}: ${launch.how}`);
+  // a background shell that stops later (a host limit) may leave its server up: a second start fails on the held port
+  else next.push(`the game is not running${at}: start it for the owner now: ${launch.how}${launch.url ? `; if that shell stops later, check ${launch.url} first: while it answers, the server still runs, so do not start another` : ''}`);
   if (health) next.push(health);
   const ship = refreshTime ? null : await shipReport(projectRoot, project, deps);
   if (ship) next.push(...ship.lines);
   if (!refreshTime) {
     const first = r.text.split('\n').find((l, i) => i > 0 && l.trim()) ?? '';
-    const state = /^Not done yet\b/.test(first) ? 'is not done yet; it runs' : 'is done and running';
-    next.push(`your last message to the owner opens with "${title} ${state} at ${launch.url ?? '<the address the dev server prints>'}", then the note's first line ("${clipText(first, 160)}") and its sections in plain words${launch.running ? '' : '; start the game first'}`);
+    const done = !/^Not done yet\b/.test(first);
+    // done under a time budget with a lane open says so in its first words, never a bare "is done"
+    const isDone = done && r.standing ? `is ${r.standing}` : 'is done';
+    const opening = launch.endsWithRun
+      ? `${title} ${done ? isDone : 'is not done yet'}: to play it, run ${launch.dev ? `\`${launch.dev}\`` : '<the start command tech/stack.md names>'} in ${projectRoot} and open ${launch.url ?? 'the address it prints'}`
+      : `${title} ${done ? `${isDone}${r.standing ? ',' : ''} and running` : 'is not done yet; it runs'} at ${launch.url ?? '<the address the dev server prints>'}`;
+    next.push(`your last message to the owner opens with "${opening}", then the note's first line ("${clipText(first, 160)}") and its sections in plain words${launch.running || launch.endsWithRun ? '' : '; start the game first'}`);
   }
   return { ...r, launch, health, ...(ship ? { ship } : {}), next };
 }

@@ -628,7 +628,7 @@ export function handFindings(rig: ReturnType<typeof rigOf>, want: { holds?: stri
       out.push({
         level: 'warning',
         code: 'no-finger-bones',
-        message: `its hands stop at the wrist (${names}: no finger joints), and it holds ${want.holds}${want.from?.holds ? ` (${want.from.holds})` : ''}: an open rest-pose hand can never close on a grip, so the held object floats beside a flat palm. Re-rig with finger bones (Blender Rigify through pixelriver run --app blender, or AccuRIG or Mixamo by hand), or generate the character with its hands in loose fists and fit the prop to the fist, or swap in a hand-holding-the-object mesh; then measure it with pixelriver hold check`,
+        message: `its hands stop at the wrist (${names}: no finger joints), and it holds ${want.holds}${want.from?.holds ? ` (${want.from.holds})` : ''}: an open rest-pose hand can never close on a grip, so the held object floats beside a flat palm. Re-rig with finger bones (a Meshy model: Meshy rigging with include_fingers: true; else Blender Rigify through pixelriver run --app blender, or AccuRIG or Mixamo by hand), or generate the character with its hands in loose fists and fit the prop to the fist, or swap in a hand-holding-the-object mesh; then measure it with pixelriver hold check`,
       });
     } else {
       out.push({ level: 'note', code: 'no-finger-bones', message: `its hands stop at the wrist (${names}: no finger joints): it cannot close a hand on anything; if it ever holds one, write "Holds: <the held model's file name>" on its asset page (Holds: sidearm, for sidearm.glb), under its own entry on a page that lists several models` });

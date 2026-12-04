@@ -51,5 +51,24 @@ export function stageKitRefusal(root: string, staging: string[]): CliError | nul
   return new CliError(`${who} ${staging.length === 1 ? 'stages its' : 'stage their'} cast (a stage step), but the game's kit copy predates stage() (its ${dir}/playtest-core.js): the page would fail at that step, so nothing ran`, 1, { error: { code: 'kit-stage', fix: `${kitAddCommand(dir)} (refreshes the kit copy), then run it again` } });
 }
 
+/**
+ * Whether the game's kit copy knows motion traces (definePlaytest({ motion }), the motion.* calls): true, false (an
+ * older copy: its scenarios' motion steps play on with their motion rows unmeasured, and a game that declares motion
+ * signals throws while it loads) or null (no copy). Read like kitStage.
+ */
+export function kitMotion(root: string): { has: boolean | null; dir: string | null } {
+  const dirs = kitCopyDirs(root);
+  if (!dirs.length) return { has: null, dir: null };
+  const knows = (dir: string) => {
+    try {
+      return /DEF_KEYS\s*=\s*\[[^\]]*['"]motion['"]/.test(readFileSync(path.join(root, ...dir.split('/'), 'playtest-core.js'), 'utf8'));
+    } catch {
+      return false;
+    }
+  };
+  const i = dirs.findIndex(knows);
+  return i >= 0 ? { has: true, dir: dirs[i] } : { has: false, dir: dirs[0] };
+}
+
 /** Does a parsed script or scenario stage its cast (a stage step, its setup included)? */
 export const stagesCast = (spec: { setup?: { kind?: unknown }[]; steps?: { kind?: unknown }[] } | null | undefined) => [...(spec?.setup ?? []), ...(spec?.steps ?? [])].some((s) => s?.kind === 'stage');

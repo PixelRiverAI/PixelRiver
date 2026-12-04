@@ -18,8 +18,17 @@ const MAX_TIME_SCALE = LIMITS.maxTimeScale;
 const MAX_STAGE_JSON = 8000;
 /** Wall-clock wait before a screenshot (the game clock stays paused): DOM overlays animate in on wall time. */
 const DEFAULT_SETTLE_MS = 250;
-/** Longest `wait` step (wall time, ms). */
-const MAX_WAIT_MS = 60_000;
+/**
+ * Longest `wait` step (wall time, ms), and of a `--keys` "wait:ms" (playtest.mts parseKeyToken): a 60-second round and
+ * its end screens in one wait, as long as the longest `until`. A script runs a wait as it is; a committed scenario's
+ * waits must leave room inside its own cap (SCENARIO_TIMEOUT_MS), which parseScenario holds them to.
+ */
+export const MAX_WAIT_MS = 120_000;
+/**
+ * A committed scenario's wall-time cap (kit-driver runScenario ends one past it): its page load and every step
+ * together. Its waits must add up to less (parseScenario), as a wait on the paused clock only lets wall time pass.
+ */
+export const SCENARIO_TIMEOUT_MS = 60_000;
 /** An `until` step's default and longest wall-time timeout (ms), and its shortest. */
 const UNTIL_TIMEOUT_MS = 30_000;
 const MAX_UNTIL_MS = 120_000;
@@ -37,9 +46,9 @@ const FRAME_MS = 1000 / 60;
  * bumpers, triggers, Back/Select, Start/Options, the stick clicks, the d-pad.
  */
 export const PAD_BUTTONS = Object.freeze(['a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'select', 'start', 'ls', 'rs', 'up', 'down', 'left', 'right']);
-export const STEP_KINDS = ['pause', 'resume', 'tick', 'dilate', 'act', 'inject', 'keys', 'watch', 'until', 'snapshot', 'restore', 'screenshot', 'state', 'expect', 'click', 'tap', 'blur', 'reload', 'wait', 'goto', 'storage', 'viewport', 'drag', 'visibility', 'pad', 'pointer', 'bot', 'stage', 'editor'];
+export const STEP_KINDS = ['pause', 'resume', 'tick', 'dilate', 'act', 'inject', 'keys', 'watch', 'until', 'snapshot', 'restore', 'screenshot', 'state', 'expect', 'click', 'tap', 'blur', 'reload', 'wait', 'goto', 'storage', 'viewport', 'drag', 'visibility', 'pad', 'pointer', 'bot', 'stage', 'editor', 'inputs', 'motion'];
 /** Steps that need the playtest kit (refused by `playtest script --prod`, which runs the production build without it). */
-export const KIT_STEPS = ['pause', 'resume', 'tick', 'dilate', 'act', 'inject', 'watch', 'until', 'snapshot', 'restore', 'state', 'expect', 'bot', 'stage', 'editor'];
+export const KIT_STEPS = ['pause', 'resume', 'tick', 'dilate', 'act', 'inject', 'watch', 'until', 'snapshot', 'restore', 'state', 'expect', 'bot', 'stage', 'editor', 'inputs', 'motion'];
 /**
  * The operations of an `editor` step: what the playtest window's Tweaks tab and Edit mode do, through the same editor API
  * (window.__playtest.editor), so a scenario proves the editor surface acts on play.
@@ -51,7 +60,8 @@ export type EditorRef = string | number | { type: string; nth: number };
 const ENTITY_SET_FIELDS = ['x', 'y', 'w', 'h', 'rotation', 'props'];
 const COMPARE_OPS = ['==', '!=', '>=', '<=', '>', '<'];
 const SPEC_FIELDS = ['name', 'proves', 'inject', 'seed', 'sizes', 'steps', 'expect', 'hitch'];
-const SCRIPT_FIELDS = ['seed', 'sizes', 'steps', 'name', 'proves', 'inject', 'expect', 'hitch'];
+// idle: a behaviour script's reason its player rightly gives no input for a while (pixelriver audit ready, audit-ready.mts)
+const SCRIPT_FIELDS = ['seed', 'sizes', 'steps', 'name', 'proves', 'inject', 'expect', 'hitch', 'idle'];
 /** A scenario's `hitch` field: true, or { events?: [names], repeat?: boolean } (pixelriver perf hitch plays it in real time). */
 const HITCH_FIELDS = ['events', 'repeat'];
 const EXPECT_FIELDS = ['events', 'objectives', 'counters', 'countersAtMost', 'state', 'holds'];
@@ -106,12 +116,19 @@ export const STEP_SHAPES = Object.freeze([
   '"blur"                                      unfocus the focused element (keys then go to the page, not a button); it waits 2',
   '                                            animation frames first, so a focus the page scheduled (a menu\'s next-frame focus) lands before it',
   '"reload"                                    reload the page, keeping localStorage (the game restarts)',
-  '{"wait": ms}                                wall time (up to 60000): on a paused clock the game does not advance (the run says so)',
+  `{"wait": ms}                                wall time (up to ${MAX_WAIT_MS}): on a paused clock the game does not advance (the run says so);`,
+  `                                            a committed scenario's waits add up to less than its ${SCENARIO_TIMEOUT_MS / 1000} s cap`,
   '{"goto": {"query": {"lang": "fr"}, "path"?: "/"}}   load the page again with query parameters (storage kept)',
   '{"storage": true} | {"storage": "key"}      record localStorage',
   '{"screenshot": "name"} | {"screenshot": {"name": "n", "settleMs": 0-5000}}   PNG (named <name>-<size>.png with sizes)',
   '{"state": true} | {"state": "game.score"} | {"state": {"path": "game.score"}}   record state',
   '{"expect": {...}}                           check here (the arms of a scenario expect)',
+  '{"inputs": {"file": "pixelriver/scenarios/inputs/<name>.json", "sha256": "<hex>"}}   replay a recorded run of a playtest note',
+  '                                            (pixelriver play export-replay) through the game input adapter, from the start',
+  '                                            of the run (first, at frame 0, at the recorded size); it reports, never grades',
+  '{"motion": {"start": ["jump-height"], "maxFrames"?: n}} | {"motion": "stop"}   trace the signals and events those',
+  '                                            pixelriver/motion.json checks read, sampled after every fixed step from here until',
+  '                                            "stop" or the end of the scenario (scenarios only; start it before the input it measures)',
 ]);
 
 export class SpecError extends Error {}
@@ -510,6 +527,14 @@ export function parseStep(raw: unknown, at = 'step'): { kind: string } & Record<
       return padStep(v, here);
     case 'pointer':
       return pointerHoldStep(v, here);
+    case 'inputs': {
+      // a recorded run's input fixture (play-replay.mts export): project-relative, with the content hash it was made with
+      if (!isRecord(v)) fail(`${here} must be { "file": "pixelriver/scenarios/inputs/<name>.json", "sha256": "<64 hex>" }`);
+      onlyFields(v, ['file', 'sha256'], here);
+      if (typeof v.file !== 'string' || !/^[\w.-]+(\/[\w.-]+)*\.json$/.test(v.file) || v.file.split('/').includes('..')) fail(`${here}.file must be a project-relative .json path (forward slashes, no ..)`);
+      if (typeof v.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(v.sha256)) fail(`${here}.sha256 must be the file's sha256 (64 lowercase hex)`);
+      return { kind, file: v.file, sha256: v.sha256 };
+    }
     case 'storage': {
       if (v === true) return { kind };
       const key = isRecord(v) ? (onlyFields(v, ['key'], here), v.key) : v;
@@ -547,6 +572,8 @@ export function parseStep(raw: unknown, at = 'step'): { kind: string } & Record<
     }
     case 'expect':
       return { kind, expect: parseExpect(v, here) };
+    case 'motion':
+      return motionStepOf(v, here);
     default:
       return fail(`${at}: unsupported step`);
   }
@@ -554,6 +581,28 @@ export function parseStep(raw: unknown, at = 'step'): { kind: string } & Record<
 
 /** A parsed step (parseStep). */
 export type ParsedStep = ReturnType<typeof parseStep>;
+
+/** A motion check's id, as pixelriver/motion.json names it. */
+const MOTION_CHECK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * A motion step: {"motion": {"start": ["<check>", …], "maxFrames"?: n}} starts the run's trace of what those checks
+ * read; {"motion": "stop"} stops it (the scenario's end stops it too).
+ */
+function motionStepOf(v: unknown, here: string) {
+  if (v === 'stop') return { kind: 'motion', op: 'stop' };
+  if (!isRecord(v)) fail(`${here} must be {"start": ["<check>", …], "maxFrames"?: n} or "stop" (the checks are pixelriver/motion.json's)`);
+  onlyFields(v, ['start', 'maxFrames'], here);
+  const ids = v.start;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 64) fail(`${here}.start must be a list of 1 to 64 check ids from pixelriver/motion.json, e.g. ["jump-height"]`);
+  const checks: string[] = [];
+  for (const [i, id] of ids.entries()) {
+    if (typeof id !== 'string' || !MOTION_CHECK_ID.test(id)) fail(`${here}.start[${i}] must be a check id (letters, digits, . _ -; got ${JSON.stringify(id)})`);
+    if (checks.includes(id)) fail(`${here}.start names "${id}" twice`);
+    checks.push(id);
+  }
+  return { kind: 'motion', op: 'start', checks, ...(v.maxFrames === undefined ? {} : { maxFrames: intIn(v.maxFrames, 1, LIMITS.maxSteps, `${here}.maxFrames`) }) };
+}
 
 /** Run `fn`, keeping its SpecError's message in `errors` (undefined then), so one file's every error is reported at once. */
 function gather<T>(errors: string[], fn: () => T): T | undefined {
@@ -749,6 +798,11 @@ export function parseScenario(raw: unknown, at = 'scenario') {
       errors.push(`${at}.steps[${i}]: "${s.kind}" runs the game on wall time, so a committed scenario would not replay exactly; use tick or watch (scripts may use ${WALL_TIME_STEPS.join(' and ')})`);
     }
   });
+  // its waits come out of its own cap, the load and every other step included: waits that fill it can only time out
+  const waited = steps.reduce((n, s) => n + (s?.kind === 'wait' && typeof s.ms === 'number' ? s.ms : 0), 0);
+  if (waited >= SCENARIO_TIMEOUT_MS) {
+    errors.push(`${at}.steps: its waits add up to ${waited} ms, and a scenario runs for at most ${SCENARIO_TIMEOUT_MS} ms with its load and every step, so it would time out: wait less (a wait on the paused clock only lets wall time pass; tick or watch advance the game). A playtest script may wait up to ${MAX_WAIT_MS} ms`);
+  }
   const required = `${at}.expect is required: a scenario that expects nothing proves nothing`;
   if (raw.expect === undefined) errors.push(required);
   const expect = raw.expect === undefined ? undefined : gather(errors, () => parseExpect(raw.expect, `${at}.expect`));
@@ -780,7 +834,7 @@ function parseHitch(v: unknown, at = 'hitch'): { events: string[] | null; repeat
 /** Steps that advance the game on wall time: fine in scripts, refused in committed scenarios. */
 export const WALL_TIME_STEPS = ['resume', 'dilate'];
 /** Steps that advance the simulation or feed it real input (a rotation or a tab switch is input the game handles). */
-const DRIVING_STEPS = ['tick', 'keys', 'act', 'watch', 'click', 'tap', 'drag', 'viewport', 'visibility', 'pad', 'pointer'];
+const DRIVING_STEPS = ['tick', 'keys', 'act', 'watch', 'click', 'tap', 'drag', 'viewport', 'visibility', 'pad', 'pointer', 'inputs'];
 
 /**
  * A scenario that proves something must reach its outcome through play: after its last setup
@@ -811,8 +865,8 @@ export function fileSafeName(n: string) {
   return String(n).replace(/[^\p{L}\p{N}_ .-]/gu, '_').replace(/^\./, '_');
 }
 
-/** A parsed playtest script (parseScript): its steps, and the seed, sizes, name and proves it gives. */
-export type ParsedScript = { steps: ParsedStep[]; seed?: number; sizes?: string[]; name?: string; proves?: string };
+/** A parsed playtest script (parseScript): its steps, and the seed, sizes, name, proves and idle reason it gives. */
+export type ParsedScript = { steps: ParsedStep[]; seed?: number; sizes?: string[]; name?: string; proves?: string; idle?: string };
 
 /**
  * A playtest script: an array of steps, or { seed?, sizes?, steps }. A scenario file is a script too: its `name` and
@@ -831,6 +885,7 @@ export function parseScript(raw: unknown, at = 'script'): ParsedScript {
   if (raw.sizes !== undefined) out.sizes = parseSizesField(raw.sizes, `${at}.sizes`);
   if (raw.name !== undefined) out.name = name(raw.name, `${at}.name`);
   if (raw.proves !== undefined) out.proves = name(raw.proves, `${at}.proves`);
+  if (raw.idle !== undefined) out.idle = name(raw.idle, `${at}.idle`);
   return out;
 }
 
@@ -1009,11 +1064,13 @@ export function describeStep(s: ParsedStep) {
     case 'until': return `until ${s.objective ? `objective ${s.objective}` : s.event ? `event ${s.event}` : `${s.state.path} ${s.state.op} ${s.state.path2 ?? JSON.stringify(s.state.value)}`} (≤ ${Math.round(s.timeoutMs / 100) / 10} s wall time)`;
     case 'state': return s.path ? `state ${s.path}` : 'state';
     case 'expect': return 'expect';
+    case 'motion': return s.op === 'stop' ? 'motion stop' : `motion start ${s.checks.join(', ')}`;
     case 'click':
     case 'tap': return `${s.kind} ${s.selector !== undefined ? s.selector : `(${s.x}, ${s.y})`}${s.frames !== 1 ? ` then ${count(s.frames, 'frame')}` : ''}`;
     case 'wait': return `wait ${s.ms} ms`;
     case 'goto': return `goto ${s.path ?? ''}${Object.keys(s.query ?? {}).length ? `?${new URLSearchParams(s.query).toString()}` : ''}`;
     case 'storage': return s.key ? `storage ${s.key}` : 'storage';
+    case 'inputs': return `inputs ${s.file}`;
     case 'drag': {
       const at = (p: Record<string, unknown>) => (p.selector !== undefined ? p.selector : `(${p.x}, ${p.y})`);
       return `drag ${at(s.from)} -> ${at(s.to)}${s.via?.length ? ` via ${count(s.via.length, 'point')}` : ''} in ${s.ms} ms${s.pointer ? ` (${s.pointer})` : ''}${s.frames !== 1 ? ` then ${count(s.frames, 'frame')}` : ''}`;

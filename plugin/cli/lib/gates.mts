@@ -6,16 +6,17 @@
 //     the final note says "not judged by you"). Art drawn in code and reference-only families never wait.
 //   art trial: a family whose method makes 3D models waits for an accepted `## Art trial` entry that covers it
 //     (art/direction.md, model.mts parseArtTrial); while none is accepted, one such family per run may go ahead as the
-//     representative, so the trial itself can be made.
+//     representative, so the trial itself can be made. With no trial recorded, `trialNotNeeded` says why none is
+//     needed: the section's "n/a: <reason>" line, or every given family drawn in code or reference only.
 // familyGo is kept in step with the copy in workflows/asset-fanout.js (a workflow script imports nothing).
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { readArtTrial } from './model.mts';
 import { CliError } from './output.mts';
 import { PROJECT_FILE, readProject } from './project.mts';
 import { grantedProject } from './machine-record.mts';
 import { CORE_LOOP, areaState, handsOffReason, readVerdicts } from './verdicts.mts';
-import { wikiRootFor } from './wiki.mts';
+import { artRecordState, wikiRootFor } from './wiki.mts';
 import type { Verdict } from './verdicts.mts';
 
 /**
@@ -68,6 +69,28 @@ export function familyGo(family: { name: string; method?: string }, gates: { cor
   return { go: 'trial', why: trial ? `art trial "${trial.slug}" is still pending: only the representative may be made` : 'no art trial covers it yet: make one representative first (pixelriver-target-art references/art-trial.md)' };
 }
 
+/** A method, or an n/a reason, that makes no art: reference only. */
+const REFERENCE_ONLY_RE = /\breference only\b/i;
+
+/**
+ * Why no art trial is needed, or null: the `## Art trial` section's "n/a: <reason>" (a reason that names art drawn in
+ * code reads "drawn in code"), else, when families are given and none spends (noSpendMethod), "drawn in code" (or
+ * "reference only" when every one is). Null when a family given spends: it needs its trial.
+ */
+function trialNotNeeded(wikiRoot: string, families: Array<{ name: string; method?: string }>): string | null {
+  if (families.some((f) => !noSpendMethod(f.method ?? ''))) return null;
+  let text: string | null = null;
+  try {
+    text = readFileSync(path.join(wikiRoot, 'art', 'direction.md'), 'utf8');
+  } catch {
+    text = null;
+  }
+  const record = text === null ? null : artRecordState(text, 'art trial');
+  if (record?.state === 'waived' && record.reason) return noSpendMethod(record.reason) && !REFERENCE_ONLY_RE.test(record.reason) ? 'drawn in code' : record.reason;
+  if (!families.length) return null;
+  return families.every((f) => REFERENCE_ONLY_RE.test(f.method ?? '')) ? 'reference only' : 'drawn in code';
+}
+
 const slug = (s: unknown) => String(s ?? '').toLowerCase().replace(/[`*_]/g, '').replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
 /**
@@ -86,7 +109,8 @@ export function gateStates(root: string, { families = [], env = process.env }: {
     }
   }
   const coreLoop = coreLoopGate(readVerdicts(root), { project, env });
-  const trials = readArtTrial(root, wikiRootFor(root, project)).trials.map((t) => ({ family: t.family, slug: t.slug, covers: t.covers, state: t.state }));
+  const wikiRoot = wikiRootFor(root, project);
+  const trials = readArtTrial(root, wikiRoot).trials.map((t) => ({ family: t.family, slug: t.slug, covers: t.covers, state: t.state }));
   const gates = { coreLoop, trials };
-  return { ...gates, families: families.map((f) => ({ name: f.name, method: f.method ?? '', ...familyGo(f, gates) })) };
+  return { ...gates, trialNotNeeded: trials.length ? null : trialNotNeeded(wikiRoot, families), families: families.map((f) => ({ name: f.name, method: f.method ?? '', ...familyGo(f, gates) })) };
 }

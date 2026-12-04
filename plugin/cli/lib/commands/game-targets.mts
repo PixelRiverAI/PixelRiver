@@ -3,15 +3,20 @@
 // file and adds them, links them to plan tasks (one by one with `set`, many at once with `link`), makes a target check's
 // packet for fresh scorers (`packet`), records their scores (with evidence) and the user's aim, and `check` says where it
 // stands: the weighted score, the aim, what is open, and diminishing returns.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { collectRepeated } from '../args.mts';
 import {
   addTargets, appendRound, checkTargets, linkTargets, lockTargets, MAX_GAP, readTargets, recordDecision, recordScores, setAim, setTarget, shortenGaps, STATES, TARGETS_FILE, targetArtDir,
 } from '../game-targets.mts';
 import type { Target } from '../game-targets.mts';
-import { errorMessage } from '../guards.mts';
+import { errorMessage, isRecord } from '../guards.mts';
 import { CliError, count, usage } from '../output.mts';
+import { isInsideRel, toPosix } from '../paths.mts';
+import { heldChromium, openChromium, tooLarge } from '../picture.mts';
+import type { DecodePage, OpenChromium } from '../picture.mts';
+import { encodePng } from '../png.mts';
+import { isGameFolder, PLAYWRIGHT_INSTALL_STEPS } from '../resolve-playwright.mts';
 import { capHeroScores, heroOfTarget } from '../scene-hero.mts';
 import { readScenes } from '../scene-store.mts';
 import { pngSize } from '../style-guess.mts';
@@ -29,20 +34,40 @@ export const repeated = (ctx: CommandContext, flag: string) => {
   return typeof ctx.flags[flag] === 'string' ? [ctx.flags[flag]] : [];
 };
 
-/** A JSON file the agent wrote (targets or scores), as a list. */
-function jsonList(root: string, ctx: CommandContext, what: string) {
+/** A JSON file the agent wrote (targets or scores, or a target check's output), parsed: its name as given and its value. */
+function jsonFile(ctx: CommandContext, what: string): { file: string; value: unknown } {
   const [file, ...extra] = ctx.argv;
   if (!file || extra.length) usage(`pixelriver targets ${what} takes one JSON file`);
   const full = path.resolve(ctx.cwd, file);
-  if (!existsSync(full)) throw fail(`${file} does not exist`, 'targets-file', `write the ${what === 'add' ? 'targets' : 'scores'} as a JSON list to a file first`);
-  let value;
+  if (!existsSync(full)) throw fail(`${file} does not exist`, 'targets-file', what === 'add' ? 'write the targets as a JSON list to a file first' : 'pass the target-check workflow\'s output file, or write the scores as a JSON list to a file first');
   try {
-    value = JSON.parse(readFileSync(full, 'utf8').replace(/^\uFEFF/, ''));
+    return { file, value: JSON.parse(readFileSync(full, 'utf8').replace(/^\uFEFF/, '')) };
   } catch (err) {
     throw fail(`${file} is not valid JSON (${plain(errorMessage(err), 120)})`, 'targets-file');
   }
+}
+
+/** A JSON file the agent wrote (targets or scores), as a list. */
+function jsonList(root: string, ctx: CommandContext, what: string) {
+  const { file, value } = jsonFile(ctx, what);
   if (!Array.isArray(value)) throw fail(`${file} must hold a JSON list`, 'targets-file');
   return value;
+}
+
+/**
+ * The scores in a `pixelriver targets score` file: a JSON list, or a target-check workflow's output
+ * (plugin/workflows/target-check.js), which holds the merged list as `scores` in what the workflow returned: that object
+ * itself, or a host's record of the run with it under `result` (on Claude Code the background task's output file and
+ * `<transcript>/workflows/<runId>.json`). A check that returned no scores is refused with its own error. Every score is
+ * checked when it is recorded (game-targets.mts checkScores).
+ */
+function scoresIn(file: string, value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  const ran = isRecord(value) && isRecord(value.result) ? value.result : value;
+  const error = isRecord(ran) && typeof ran.error === 'string' && ran.error.trim() ? plain(ran.error, 300) : null;
+  if (isRecord(ran) && Array.isArray(ran.scores) && (ran.scores.length || !error)) return ran.scores;
+  if (error) throw fail(`${file}: the target check returned no scores: ${error}`, 'targets-score');
+  throw fail(`${file} holds neither a JSON list of scores nor a target check's output (an object with "scores")`, 'targets-file', 'pass the target-check workflow\'s output file, or write the scores as a JSON list');
 }
 
 const number = (v: unknown, flag: string, code: string) => {
@@ -89,7 +114,95 @@ const rows = (targets: Target[]) => targets.map((t) => {
   return { id: t.id, category: t.category, importance: t.importance, state: t.state, score: s, statement: t.statement };
 });
 
-function lock(ctx: CommandContext, root: string) {
+/** An SVG's root <svg ...> tag: the first one outside comments, the XML declaration and the doctype, a quoted '>' kept inside it. */
+function svgRoot(text: string): string | null {
+  const bare = text.replace(/<!--[\s\S]*?-->/g, '').replace(/<\?[\s\S]*?\?>/g, '').replace(/<!DOCTYPE(?:[^>[]|\[[\s\S]*?\])*>/gi, '');
+  return /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(bare)?.[0] ?? null;
+}
+
+/**
+ * The size an SVG draws at: its root <svg>'s width and height in px (or bare numbers), else its viewBox's width and
+ * height, rounded to whole pixels; null when it gives neither (a size in %, em or another unit included).
+ */
+export function svgSize(text: string): { width: number; height: number } | null {
+  const tag = svgRoot(text);
+  if (!tag) return null;
+  const attr = (name: string) => new RegExp(`\\s${name}\\s*=\\s*["']\\s*([0-9]*\\.?[0-9]+)\\s*(?:px)?\\s*["']`).exec(tag);
+  const w = attr('width'), h = attr('height');
+  const box = /\sviewBox\s*=\s*["']\s*-?[0-9.]+[\s,]+-?[0-9.]+[\s,]+([0-9]*\.?[0-9]+)[\s,]+([0-9]*\.?[0-9]+)\s*["']/.exec(tag);
+  const [width, height] = w && h ? [Number(w[1]), Number(h[1])] : box ? [Number(box[1]), Number(box[2])] : [NaN, NaN];
+  const size = { width: Math.round(width), height: Math.round(height) };
+  return size.width >= 1 && size.height >= 1 ? size : null;
+}
+
+/** In the page: an SVG data URI drawn through an <img> onto a canvas of its size, its RGBA as base64. Its text is shipped: its types stay outside it. */
+type RasterProbe = (arg: { src: string; width: number; height: number }) => Promise<{ b64: string } | { error: string }>;
+const rasterInPage: RasterProbe = async ({ src, width, height }) => {
+  const img = new Image(width, height);
+  img.src = src;
+  try {
+    await img.decode();
+  } catch (e) {
+    return { error: String(e) };
+  }
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = height;
+  const g = c.getContext('2d');
+  if (!g) return { error: 'the page has no 2D canvas' };
+  try {
+    g.drawImage(img, 0, 0, width, height);
+    const d = g.getImageData(0, 0, width, height).data;
+    let s = '';
+    for (let i = 0; i < d.length; i += 0x8000) s += String.fromCharCode(...d.subarray(i, i + 0x8000));
+    return { b64: btoa(s) };
+  } catch (e) {
+    return { error: String(e) };
+  }
+};
+
+/** An SVG drawn as an image loads nothing it links to: an href or url() that is not a data: URI or a #fragment. */
+const OUTSIDE_LINK = /(?:\bhref\s*=\s*["']|\burl\(\s*["']?)\s*(?!data:|#)[^"')\s]/i;
+
+/** Why an SVG cannot be drawn as a lead (its place, its xmlns, its links; its size is svgSize's), and its fix, checked before Chromium starts; null when it can. */
+function svgRefusal(root: string, rel: string, text: string): { why: string; fix: string } | null {
+  const art = targetArtDir(root);
+  if (rel === art || rel.startsWith(`${art}/`)) return { why: `an SVG lead is kept outside ${art}/ (the lock copies the PNG it draws there, onto the state's lead)`, fix: 'keep the SVG elsewhere in the game (e.g. .pixelriver/drafts/images/) and lock it from there' };
+  const tag = svgRoot(text);
+  if (tag && !/\sxmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/.test(tag)) return { why: 'its root <svg> has no xmlns: an SVG drawn as an image does not draw without it', fix: 'add xmlns="http://www.w3.org/2000/svg" to the root <svg>' };
+  if (OUTSIDE_LINK.test(text)) return { why: 'it links to a file or address (an href or url() that is not a data: URI or a #fragment): an SVG drawn as an image loads nothing it links to', fix: 'keep it self-contained: inline each picture as a data: URI, draw text as shapes or use a font every system has' };
+  return null;
+}
+
+/**
+ * An SVG lead (a target frame drawn in code) locked as the PNG Chromium draws of it: <file>.svg.png beside the SVG
+ * (a name only this lock writes, so no other picture is written over) at the SVG's own size (svgSize), the PNG then
+ * locked as the lead. No Chromium at hand is refused with how to get it: before the game is scaffolded, after it.
+ */
+async function svgLead(root: string, rel: string, open: OpenChromium<DecodePage>): Promise<{ png: string; width: number; height: number }> {
+  const bytes = readFileSync(path.join(root, rel));
+  const text = bytes.toString('utf8');
+  const no = svgRefusal(root, rel, text);
+  if (no) throw fail(`${rel}: ${no.why}`, 'targets-image', no.fix);
+  const size = svgSize(text);
+  if (!size) throw fail(`${rel}: an SVG lead needs its size: width and height in px on its root <svg>, or a viewBox`, 'targets-image', 'give the root <svg> width="<w>" height="<h>": the frame it draws, e.g. the game\'s view');
+  const big = tooLarge(size);
+  if (big !== null) throw fail(`${rel}: ${big}`, 'targets-image');
+  const b = await open();
+  if ('why' in b) {
+    const fix = isGameFolder(root)
+      ? `in the game folder: ${PLAYWRIGHT_INSTALL_STEPS}, then lock it again`
+      : 'lock it after the scaffold (pixelriver scaffold <engine>, npm install, then pixelriver playtest install-browser); install nothing before it';
+    throw fail(`${rel}: an SVG lead is locked as the PNG Chromium draws of it, and Chromium is not at hand: ${b.why}`, 'targets-image', fix);
+  }
+  const got = await b.page.evaluate(rasterInPage, { src: `data:image/svg+xml;base64,${bytes.toString('base64')}`, ...size });
+  if ('error' in got) throw fail(`${rel} does not draw in Chromium: ${got.error}`, 'targets-image', 'open it in a browser on its own to see why; it must be well-formed XML');
+  const png = `${rel}.png`;
+  writeFileSync(path.join(root, png), encodePng({ ...size, data: new Uint8Array(Buffer.from(got.b64, 'base64')) }));
+  return { png, ...size };
+}
+
+async function lock(ctx: CommandContext & { env?: Record<string, string | undefined>; deps?: { browser?: OpenChromium<DecodePage> } }, root: string) {
   const subject = typeof ctx.flags.subject === 'string' ? ctx.flags.subject : null;
   const alternates = repeated(ctx, 'alternate');
   if (subject && alternates.length) usage('--alternate is for a game lock: a subject lock keeps every file it names (pixelriver targets lock --subject <slug> <file>…)');
@@ -102,10 +215,31 @@ function lock(ctx: CommandContext, root: string) {
   };
   const images = [...ctx.argv.map(pair), ...alternates.map((a) => ({ ...pair(a), alternate: true }))];
   const round = roundFlag(ctx);
-  const l = lockTargets(root, { subject, round, images });
+  // an SVG lead inside the project: Chromium draws it into a PNG beside it, and the PNG is the lead every check reads;
+  // a refused lock leaves none of the PNGs it drew
+  const drawn: Array<{ svg: string; png: string; width: number; height: number }> = [];
+  const held = heldChromium<DecodePage>(ctx.deps?.browser ?? (() => openChromium(root, { env: ctx.env ?? process.env, game: true })));
+  let l;
+  try {
+    try {
+      for (const img of images) {
+        const rel = toPosix(img.source);
+        if (subject || ('alternate' in img && img.alternate) || !/\.svg$/i.test(rel) || !isInsideRel(rel, path.posix) || !existsSync(path.join(root, rel))) continue;
+        const d = await svgLead(root, rel, held.open);
+        img.source = d.png;
+        drawn.push({ svg: rel, ...d });
+      }
+    } finally {
+      await held.close();
+    }
+    l = lockTargets(root, { subject, round, images });
+  } catch (err) {
+    for (const d of drawn) rmSync(path.join(root, d.png), { force: true });
+    throw err;
+  }
   const shapes = subject ? [] : l.images.filter((i) => i.state && !i.file.includes('/alternates/')).map((i) => leadShape(root, i.file)).filter((s): s is string => s !== null);
-  const text = [`Lock ${l.n} (${l.scope}${l.round ? `, round ${l.round}` : ''}): ${l.images.map((i) => i.file).join(', ')}.`, ...shapes.map((s) => `note: ${s}`), 'Next: write Game Targets from the locked images and every mark and note (pixelriver-target-art references/game-targets.md), then pixelriver targets add <targets.json>.'].join('\n');
-  return { data: { ...l, ...(shapes.length ? { notes: shapes } : {}) }, text };
+  const text = [...drawn.map((d) => `drew ${d.svg} into ${d.png} (${d.width}x${d.height}, by Chromium): the lead; redraw the SVG and lock it again to change it`), `Lock ${l.n} (${l.scope}${l.round ? `, round ${l.round}` : ''}): ${l.images.map((i) => i.file).join(', ')}.`, ...shapes.map((s) => `note: ${s}`), 'Next: write Game Targets from the locked images and every mark and note (pixelriver-target-art references/game-targets.md), then pixelriver targets add <targets.json>.'].join('\n');
+  return { data: { ...l, ...(shapes.length ? { notes: shapes } : {}), ...(drawn.length ? { drawn } : {}) }, text };
 }
 
 /** The game's view as WxH: the first size under art/direction.md "## Resolution and on-screen sizes", else null. */
@@ -338,7 +472,8 @@ function list(ctx: CommandContext, root: string) {
 
 async function score(ctx: CommandContext, root: string) {
   // a gap over MAX_GAP is shortened at a word end and said: one long line never throws away the other scores
-  const fitted = shortenGaps(jsonList(root, ctx, 'score'));
+  const { file, value } = jsonFile(ctx, 'score');
+  const fitted = shortenGaps(scoresIn(file, value));
   // a hero element's target (its region has a technique list) is capped by its judged techniques: 4 while one is
   // absent, 7 while one is partial. A score over its cap is recorded at the cap, said; the rest of the pass stands. One
   // whose techniques nobody judged keeps its score, marked unjudged, and stays open for the next check
@@ -427,6 +562,8 @@ async function packet(ctx: CommandContext & { env?: Record<string, string | unde
     ids,
     rescore: typeof ctx.flags.rescore === 'string' ? ctx.flags.rescore : null,
     env: ctx.env ?? process.env,
+    // the game run's wait for the browser, on stderr
+    say: (line) => ctx.stderr.write(`${line}\n`),
   }, ctx.deps?.targetsPacket ?? {});
   return { data: p, text: formatTargetsPacket(p, ctx.cwd) };
 }

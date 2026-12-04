@@ -8,15 +8,16 @@ license: PixelRiver License 1.1 (LICENSE at the plugin root)
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` (`--json` when you parse the output; on Windows the Bash tool has it on PATH where
-PowerShell may not). Where `pixelriver` is not found, run the stable
+Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
+on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
 launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (before the first command,
+reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
 `node "<this skill's folder>/../../cli/pixelriver.mjs"`).
 Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load sibling skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
+Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
 Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a skill's reference (no name lists them); prompts name that command, never a path into the plugin.
+`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
+name it, never a plugin path.
 
 ## Asset helper prompts
 
@@ -119,8 +120,8 @@ pixelriver image --prompt-file .pixelriver/drafts/prompts/<state>.txt --purpose 
   state's lead at `pixelriver/wiki/art/targets/<state>.png`. Then write Game Targets, the checkable list
   the plan and the target checks use: [references/game-targets.md](references/game-targets.md).
 - Images are candidates until locked (Target frames: "Pending lock (round <r>): <draft paths>").
-- **No capability:** say so once; offer a picture they have, a code-drawn mockup (canvas/SVG in
-  the palette) or a written spec; record the outcome on `art/direction.md`. A decline is fine too.
+- **No capability:** say so once; offer a picture they have, a target frame drawn in code
+  (references/code-art.md §8) or a written spec; record the outcome on `art/direction.md`. A decline is fine too.
 
 ## Matching the look (right after the pick)
 
@@ -154,8 +155,8 @@ to the game, never "regenerate the target". Open the target first, then
 in the capture but busy in the target. Re-measure after each Target-match change; a gap still above
 about 30% on density or composition stays an open item, or a known gap the user accepts, never a
 note. At Finishing the gaps go to `art/direction.md` `## Target match` (Axis | Gap | Game change);
-with Game Targets these axes score the state-frame targets, and a complete `pixelriver targets check`
-replaces that section.
+with Game Targets these axes score the state-frame targets, and once `pixelriver targets check` is
+complete, write only a link to /targets/game-targets.md there; no target frame: "n/a: no target frame".
 
 ## In-game art
 
@@ -191,7 +192,6 @@ consistent light direction, outlines, procedural animation, glow and particles. 
 Phaser, Three.js and DOM/Canvas: [references/code-art.md](references/code-art.md); for pixel art,
 [references/pixel-art.md](references/pixel-art.md) takes precedence where they differ.
 
-Either way, run an art trial before bulk production: one representative asset per family at game
-scale, accepted on `art/direction.md` `## Art trial`; for 3D
-a rigged hero, `pixelriver model check` clean, sized with `fitModel`, idle to hurt in the game camera:
-[references/art-trial.md](references/art-trial.md).
+When an art trial is needed, and what art drawn in code writes instead:
+[references/art-trial.md](references/art-trial.md); for 3D a rigged hero, `pixelriver model check`
+clean, sized with `fitModel`, idle to hurt in the game camera.

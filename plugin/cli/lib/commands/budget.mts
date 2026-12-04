@@ -49,6 +49,16 @@ function auditLines(root: string, proj: ReturnType<typeof readProject>) {
   }
 }
 
+/**
+ * "Claude Code cost: this build has used about $X at API list price, ..." when the status line recorded session costs
+ * (wiki-records.mts costText, loaded only here); nothing otherwise.
+ */
+async function costLines(root: string) {
+  const { costText } = await import('../wiki-records.mts');
+  const cost = costText(root);
+  return cost ? [`Claude Code cost: ${cost}`] : [];
+}
+
 /** The budget, its clock, the schedule, the phase caps and every derived cap (or the open-ended rules with none). */
 async function show({ cwd, argv }: Pick<CommandContext, 'cwd' | 'argv'>) {
   if (argv.length) usage('pixelriver budget show takes no arguments');
@@ -61,6 +71,7 @@ async function show({ cwd, argv }: Pick<CommandContext, 'cwd' | 'argv'>) {
   }
   const r = s.budget;
   const hostLines = hostLimitLines(r.caps, await hostProfile());
+  const cost = await costLines(root);
   const capRows = Object.entries(CAP_SPECS).map(([name, spec]) => `  ${name} = ${r.caps[name] ?? '-'}: ${spec.what}${r.caps.overridden.includes(name) ? ' (overridden)' : ''}`);
   if (!r.set) {
     const lines = [
@@ -69,14 +80,15 @@ async function show({ cwd, argv }: Pick<CommandContext, 'cwd' | 'argv'>) {
       'set one (the interview asks; hands-off, take it from the brief or "pixelriver budget suggest"):',
       '  pixelriver project set budget.hours=<h> budget.playtimeMinutes=<min> budget.by=user|brief|agent',
       ...auditLines(root, proj),
+      ...cost,
       ...hostLines,
     ];
     return { data: { root, budget: r }, text: lines.join('\n') };
   }
-  // the schedule, with the last critic round's window and the quality floor in their places
+  // the schedule, with the last critic round's window (none due while the critic pass is waived) and the quality floor
   const rows = r.schedule.map((p) => ({ at: p.by, line: `  ${p.id.padEnd(9)} by ${fmtClock(p.by)}  ${p.target}` }));
   const win = lastRoundWindow(r.caps, r.clock);
-  if (r.caps.criticMaxRounds >= 2 && win) {
+  if (r.caps.criticMaxRounds >= 2 && win && !r.floor.exception.waived) {
     rows.push({ at: win.from, line: `  ${`round ${r.caps.criticMaxRounds}`.padEnd(9)} from ${fmtClock(win.from)}  the last critic round, started by ${fmtClock(win.by)} (budget.caps.lastRoundAt; a round needs ${r.caps.criticRoundMinLeft} min left: criticRoundMinLeft), so it rates the shipped game; earlier rounds as soon as they fit` });
   }
   const floorSet = r.floor.overridden ? `, set: the default is ${fmtClock(r.floor.defaultAt)}` : '';
@@ -84,11 +96,12 @@ async function show({ cwd, argv }: Pick<CommandContext, 'cwd' | 'argv'>) {
   const lines = [
     ...budgetLines(r),
     ...auditLines(root, proj),
+    ...cost,
     ...hostLines,
     'schedule (budget minutes from the start, paused time left out):',
     ...rows.sort((a, b) => a.at - b.at).map((row) => row.line),
     `phase caps for ${fmtHours(r.hours)} (minutes): ${r.phaseCaps.map((p) => `${p.phase} ${p.minutes}`).join(' · ')}`,
-    'caps (PixelRiver derives them from the budget; the agent may override one with a logged reason: pixelriver project set budget.caps.<name>=<value>; moving the quality window earlier, budget.caps.lastRoundAt or budget.floorAt below its default or budget.caps.criticRoundMinLeft raised past it, takes --user-approved "<the user\'s words>"):',
+    'caps (PixelRiver derives them from the budget; the agent may override one with a logged reason: pixelriver project set budget.caps.<name>=<value>; moving the quality window earlier, budget.floorAt below its default (70%), budget.caps.lastRoundAt below 60% of the budget or budget.caps.criticRoundMinLeft raised past its default, takes --user-approved "<the user\'s words>"):',
     ...capRows,
   ];
   return { data: { root, budget: r }, text: lines.join('\n') };

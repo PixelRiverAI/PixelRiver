@@ -64,8 +64,13 @@ export type GateRun = {
   pid: number;
   /** The process start time (ms since the epoch), to tell this process from a later one that reused its pid. */
   processStartedAt: number;
-  /** When the run began (its command's start, before any wait for the record) and when it last said it is alive (ISO). */
+  /**
+   * When the run began (its command's start, before any wait: for the game's browser and for the record; of two quick
+   * checks the newer is told by it), when it took the record (the time its run counts from: what has run so far and
+   * when its estimate ends) and when it last said it is alive (ISO).
+   */
   began: string;
+  heldSince: string;
   at: string;
   /** The command line as typed (`scenario run --all --commit -m "…"`), clipped. */
   command: string;
@@ -99,6 +104,8 @@ function parse(value: unknown): GateRun | null {
     pid,
     processStartedAt: typeof v.processStartedAt === 'number' && Number.isFinite(v.processStartedAt) ? v.processStartedAt : NaN,
     began,
+    // a record an older CLI wrote has only `began`, taken when it went for the record
+    heldSince: typeof v.heldSince === 'string' && Number.isFinite(Date.parse(v.heldSince)) ? v.heldSince : began,
     at,
     command,
     outDir: typeof v.outDir === 'string' ? v.outDir : null,
@@ -273,8 +280,9 @@ export function raiseWhenLast({ raise = endBySignal, listenerCount = (sig: strin
  * checked, that does not parse, or that is this very process's, is taken over. `inside` (GATE_RUN_ENV of this process):
  * a run started by the run that holds the record (its commit's pre-commit hook) runs inside it, with a handle that
  * changes nothing. `kind` is what the run is (`named` when not given). `began`: when the command started (ISO; a quick
- * check that waited for the record keeps its own start, so a newer check can tell it is older), else now. A run that
- * takes the record drops a pre-empt request left for an earlier holder.
+ * check that waited for the record keeps its own start, so a newer check can tell it is older), else now; `heldSince`
+ * is always now, when this run takes the record. A run that takes the record drops a pre-empt request left for an
+ * earlier holder.
  */
 export function startGateRun(root: string, info: { command: string; kind?: GateRunKind; outDir?: string | null; estimateSec?: number | null; sessionId?: string | null; agentId?: string | null; inside?: string | null; began?: string }, deps: GateRunDeps = {}): { held: GateRunRead } | { handle: GateRunHandle } {
   const now = deps.now ?? Date.now;
@@ -286,6 +294,7 @@ export function startGateRun(root: string, info: { command: string; kind?: GateR
     pid,
     processStartedAt: startedAt,
     began: info.began ?? t,
+    heldSince: t,
     at: t,
     command: info.command.length > 200 ? `${info.command.slice(0, 199)}…` : info.command,
     outDir: info.outDir ?? null,
@@ -501,12 +510,15 @@ export const hhmm = (iso: string) => {
 
 const reportOf = (outDir: string) => path.posix.join(outDir.split(path.sep).join('/'), 'report.json');
 
-/** "gate running since 14:05 (about 7 min; report: .pixelriver/gate/r3/report.json)". */
+/**
+ * "gate running since 14:05 (4 min so far, about 7 min in all; report: .pixelriver/gate/r3/report.json)", from when it
+ * took the record (`heldSince`): a wait for the game's browser before it is no run time.
+ */
 export function gateRunText(run: GateRunRead, { now = Date.now() }: { now?: number } = {}): string {
-  const ranMin = Math.max(0, Math.round((now - Date.parse(run.began)) / 60_000));
+  const ranMin = Math.max(0, Math.round((now - Date.parse(run.heldSince)) / 60_000));
   const est = run.estimateSec ? `, about ${Math.max(1, Math.round(run.estimateSec / 60))} min in all` : '';
   const report = run.outDir ? `; report: ${reportOf(run.outDir)}` : '';
-  return `gate running since ${hhmm(run.began)} (${ranMin} min so far${est}${report})`;
+  return `gate running since ${hhmm(run.heldSince)} (${ranMin} min so far${est}${report})`;
 }
 
 /**
@@ -518,16 +530,17 @@ export function heldGateText(run: GateRunRead): string {
   const commits = /(?:^|\s)--commit(?:\s|=|$)/.test(run.command) ? '; it commits on its own when green' : '';
   const report = run.outDir ? `; its report will be ${reportOf(run.outDir)}` : '; its report folder is not picked yet (pixelriver status shows it once it is)';
   const quiet = run.fresh ? '' : ` (its process is alive but its heartbeat stopped ${run.ageSec} s ago)`;
-  return `a gate started ${hhmm(run.began)} is still running (pid ${run.pid}: ${run.command})${quiet}${commits}${report}: wait for it, do not start it again`;
+  return `a gate started ${hhmm(run.heldSince)} is still running (pid ${run.pid}: ${run.command})${quiet}${commits}${report}: wait for it, do not start it again`;
 }
 
 /**
  * Why a quick check does not pre-empt a full gate (kind all or named): "a full gate is running until about 14:12: run
- * the quick check after it", from when it began and its estimate. Before the run has an estimate there is no end to
- * give, so it says when the gate started: "a full gate is running (started 14:05, no estimate yet): run the quick check
- * after it". Which run it is goes in the refusal's details (`held`). One sentence with no full stop (a CliError message).
+ * the quick check after it", from when it took the record (`heldSince`: its wait for the game's browser is no run
+ * time) and its estimate. Before the run has an estimate there is no end to give, so it says when the gate started: "a
+ * full gate is running (started 14:05, no estimate yet): run the quick check after it". Which run it is goes in the
+ * refusal's details (`held`). One sentence with no full stop (a CliError message).
  */
 export function fullGateText(run: GateRunRead): string {
-  const when = run.estimateSec ? ` until about ${hhmm(new Date(Date.parse(run.began) + run.estimateSec * 1000).toISOString())}` : ` (started ${hhmm(run.began)}, no estimate yet)`;
+  const when = run.estimateSec ? ` until about ${hhmm(new Date(Date.parse(run.heldSince) + run.estimateSec * 1000).toISOString())}` : ` (started ${hhmm(run.heldSince)}, no estimate yet)`;
   return `a full gate is running${when}: run the quick check after it`;
 }

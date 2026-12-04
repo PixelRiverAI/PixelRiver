@@ -12,14 +12,19 @@ import { ensureScene, loadScenes, setScene } from '../scene-store.mts';
 import { DEFAULT_MAX_VARIANTS, MAX_TICKS, MAX_VARIANTS, parseKnobSpec, runVariants, variantsText } from '../scene-variants.mts';
 import { visibleText } from '../services/pages.mts';
 import { targetFlags } from './playtest.mts';
+import type { BrowserWaitSeams } from '../browser-run.mts';
+import type { resolvePlaywright } from '../resolve-playwright.mts';
 import type { CommandContext } from './index.mts';
 
 /** Flags of `scene variants` that never take a value (also in SCENE_BOOLEANS: ./scene.mts, ./index.mts). */
 export const VARIANTS_BOOLEANS = Object.freeze(['gpu', 'preview', 'reuse-build']);
 const VALUES = Object.freeze(['knob', 'max', 'ticks', 'script', 'shot', 'seed', 'url', 'cmd', 'port', 'dir', 'out', 'hide', 'bisect', 'shots']);
 const GLOBAL_FLAGS = Object.freeze(['json', 'cwd', 'help']);
-/** The command's context: `env` is a test seam (the environment the dev server and Playwright are found in). */
-type VariantsContext = CommandContext & { env?: Record<string, string | undefined> };
+/**
+ * The command's context: `env` and `deps` are test seams (the environment the dev server and Playwright are found in;
+ * the run's Playwright and its wait for the game's browser).
+ */
+type VariantsContext = CommandContext & { env?: Record<string, string | undefined>; deps?: { resolvePlaywright?: typeof resolvePlaywright; browserWait?: BrowserWaitSeams } };
 const plain = (s: unknown, max = 200) => visibleText(String(s ?? '').replace(/\s+/g, ' ')).slice(0, max);
 /** A flag of `scene variants` that takes a value (kept in step with VALUES). */
 type ValueFlag = 'knob' | 'max' | 'ticks' | 'script' | 'shot' | 'seed' | 'url' | 'cmd' | 'port' | 'dir' | 'out' | 'hide' | 'bisect' | 'shots';
@@ -89,14 +94,15 @@ export async function cmdVariants(ctx: VariantsContext) {
     }
   }
   const gpu = f.gpu === true || gpuWanted(ctx.env ?? process.env);
-  const rep = await runVariants({ root, cwd: ctx.cwd, id, scene, knobs, max, gpu, ticks, seed, target, out: typeof f.out === 'string' ? path.resolve(ctx.cwd, f.out) : null, env: ctx.env ?? process.env });
+  // its wait for the game's other browser runs says so on stderr
+  const rep = await runVariants({ root, cwd: ctx.cwd, id, scene, knobs, max, gpu, ticks, seed, target, out: typeof f.out === 'string' ? path.resolve(ctx.cwd, f.out) : null, env: ctx.env ?? process.env, say: (line) => ctx.stderr?.write(`${line}\n`), resolvePw: ctx.deps?.resolvePlaywright, browserWait: ctx.deps?.browserWait });
   const text = [...lines, variantsText(rep)].join('\n');
   return { data: rep, text, exitCode: rep.ok ? 0 : 1 };
 }
 
 /** `--hide` / `--bisect` (../scene-hide.mts): one page load of the recipe, objects of the three.js scene hidden and measured. */
 async function cmdHide(ctx: VariantsContext, { hides, knobs }: { hides: string[]; knobs: number }) {
-  // cmdHide's only caller, cmdVariants, ran checkFlags on these flags (scene-variants.mts:54)
+  // cmdHide's only caller, cmdVariants, ran checkFlags(ctx.flags) on these flags before it called cmdHide
   const f = ctx.flags as CheckedFlags;
   const [id] = ctx.argv;
   if (knobs) usage('--hide and --bisect measure objects of the scene, --knob tunes values: give one of them per run');
@@ -122,6 +128,6 @@ async function cmdHide(ctx: VariantsContext, { hides, knobs }: { hides: string[]
     } else scene = { ...scene, capture: { script: script ?? scene.capture.script, shot: f.shot ?? scene.capture.shot } };
   }
   const seed = whole(f, 'seed', 0, 4294967295);
-  const rep = await runHide({ root, cwd: ctx.cwd, id, scene, hides: hides.map(parseHide), bisect: typeof f.bisect === 'string' ? f.bisect : null, gpu: f.gpu === true || gpuWanted(ctx.env ?? process.env), seed, target, out: typeof f.out === 'string' ? path.resolve(ctx.cwd, f.out) : null, env: ctx.env ?? process.env, ...(maxShots ? { maxShots } : {}) });
+  const rep = await runHide({ root, cwd: ctx.cwd, id, scene, hides: hides.map(parseHide), bisect: typeof f.bisect === 'string' ? f.bisect : null, gpu: f.gpu === true || gpuWanted(ctx.env ?? process.env), seed, target, out: typeof f.out === 'string' ? path.resolve(ctx.cwd, f.out) : null, env: ctx.env ?? process.env, ...(maxShots ? { maxShots } : {}), say: (line) => ctx.stderr?.write(`${line}\n`), resolvePw: ctx.deps?.resolvePlaywright, browserWait: ctx.deps?.browserWait });
   return { data: rep, text: [...lines, hideText(rep)].join('\n'), exitCode: rep.ok ? 0 : 1 };
 }

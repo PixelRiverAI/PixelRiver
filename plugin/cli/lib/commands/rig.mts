@@ -47,8 +47,9 @@ export async function rigCheck(opts: RigCheckOptions) {
   const started = Date.now();
   const frames = opts.frames ?? RIG_FRAMES;
   const loadMs = opts.loadMs ?? 20_000;
-  // every run openProbeRun returns has its page, reloaded and stop set (probe-page.mts:93, :107 and :117 come before
-  // each of its returns; a failed setup throws): the `!`s on them below rest on that
+  // every run openProbeRun returns has its page, reloaded and stop set (probe-page.mts: it sets run.stop before its
+  // try, and run.page and run.reloaded in it before any `return run`; a failed setup throws): the `!`s below rest on
+  // that
   const run = await (opts.openRun ?? openProbeRun)({ ...opts, kind: 'rig' });
   let report = null;
   let reloaded = null;
@@ -142,7 +143,7 @@ export function formatRigCheck(r: Awaited<ReturnType<typeof rigCheck>>, cwd: str
 }
 
 /** @param ctx */
-export async function run({ argv, flags, cwd, env, deps }: CommandContext & { env?: Record<string, string | undefined>; deps?: { resolvePlaywright?: Parameters<typeof openProbeRun>[0]['resolvePlaywright'] } }) {
+export async function run({ argv, flags, cwd, stderr, env, deps }: CommandContext & { env?: Record<string, string | undefined>; deps?: { resolvePlaywright?: Parameters<typeof openProbeRun>[0]['resolvePlaywright']; browserWait?: Parameters<typeof openProbeRun>[0]['browserWait'] } }) {
   const [sub, ...extra] = argv;
   if (sub !== 'check') usage(`pixelriver rig needs a subcommand: check${sub ? ` (got "${String(sub).slice(0, 40)}")` : ''}`);
   if (extra.length) usage(`pixelriver rig check takes no positional arguments (got "${String(extra[0]).slice(0, 40)}"): the game folder goes in --dir`);
@@ -163,7 +164,10 @@ export async function run({ argv, flags, cwd, env, deps }: CommandContext & { en
     loadMs: intFlag(flags, 'load-ms', 0, 300_000, undefined),
     gpu: flags.gpu === true ? true : undefined,
     closeups: closeups === 'all' ? 'all' : true,
+    // its wait for the game's other browser runs (probe-page.mts openProbeRun) says so on stderr
+    say: (line) => stderr?.write(`${line}\n`),
     ...(deps?.resolvePlaywright ? { resolvePlaywright: deps.resolvePlaywright } : {}),
+    ...(deps?.browserWait ? { browserWait: deps.browserWait } : {}),
   });
   return { data: r, text: formatRigCheck(r, cwd), ...(r.ok ? {} : { exitCode: 1 }) };
 }

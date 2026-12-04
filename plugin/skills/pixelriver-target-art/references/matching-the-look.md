@@ -143,7 +143,10 @@ assets were made: …") and the final report lists it as a process miss.
 
 Look, Methods and Decision are written when the art is planned; Winner after the decision and
 Still differs from the art trial (until then each says "pending (art trial)"), and Still differs
-again at Finishing beside `## Target match`. A decision without a bake-off (a clear fit, `decide`,
+again at Finishing beside `## Target match`, from an in-game capture. Art drawn in code has no art trial: Winner
+names the code that draws it, and Still differs comes from an in-game capture beside the target (or the written
+direction) at the milestone close; until then "pending (critic round: drawn in code, no art trial)", never
+"pending (art trial)". A decision without a bake-off (a clear fit, `decide`,
 a user's pick in `ask`) is recorded where a bake-off pick writes it, so later sessions keep the
 source: `pixelriver project set aspects.<aspect>.source=<capability> aspects.<aspect>.mode=<mode> aspects.<aspect>.decidedBy=agent:decide`
 (`human` when the user chose), and `pixelriver wiki new assets/<aspect>.md --type Asset --title "<name>"`

@@ -157,7 +157,7 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   reported, images returned, else a per-call rate) and marks it estimated, in dollars or, for a
   credit provider such as ElevenLabs, in credits. A note with no readable rate, or a call with
   nothing to count (music whose length the model picks; a Meshy or Tripo endpoint or model the
-  table does not name, such as Tripo rigging), leaves the call
+  table does not name, such as Tripo's image models), leaves the call
   unpriced (`pixelriver services spend` counts those apart and never treats them as free). The capability
   comes from the endpoint and the body (`bodyMarks`); a `--capability` for another endpoint gives way
   with a warning. A GET or HEAD that matches no capability's endpoints (a voice list, a balance read,
@@ -170,7 +170,7 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   the vendor's limit (a `busy` answer is waited out and sent again, up to 3 times).
 - **Result files on unlisted hosts.** `rodin` and `leonardo` list no `downloadHosts` (their docs
   name none), `tripo` lists only `tripo-data.rg1.data.tripo3d.com` and `openapi-dl.data.tripo3d.com` (seen in live
-  answers), and
+  answers), `pixellab` lists none for its sound effects and music (the `audio_url` host is not documented), and
   `replicate` lists `replicate.delivery` but not its subdomains (no wildcards): such a result URL is
   `host-not-allowed`. Refresh the card with the exact host from a live answer and have the user
   approve it; never `curl` it.
@@ -265,3 +265,7 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   (not cached) and takes the newest id its pattern matches (by the list's date field, else by the
   version numbers in the id): a vendor that lists a deprecated model as newer would get it.
   Check the decision page, which names the model used.
+- **OpenAI speech.** OpenAI's text-to-speech models (`tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`) are
+  scheduled to shut down on 2027-01-06, and their replacement works only through the Realtime API,
+  which PixelRiver does not drive to render voice files: `openai.voice-tts` is marked deprecated,
+  and new voice lines come from ElevenLabs or a local voice model.

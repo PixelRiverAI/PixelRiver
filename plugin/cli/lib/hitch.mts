@@ -16,7 +16,8 @@ import { launchWebgl, makeRunDir } from './playtest.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import { findProjectRoot } from './project.mts';
 import { toPosix } from './paths.mts';
-import { editorStepRun, isViteProject, kitUrl, resolveKitTarget, runStep } from './kit-driver.mts';
+import { checkKitTarget, editorStepRun, isViteProject, kitUrl, resolveKitTarget, runStep } from './kit-driver.mts';
+import type { KitTargetOptions } from './kit-driver.mts';
 import { GL_PROBE_SCRIPT, PAD_INIT_SCRIPT, probeRenderer, rendererLine, watchPage } from './page-watch.mts';
 import { loadScenarios, selectScenarioNames, targetRecord } from './scenarios.mts';
 import { describeStep, fileSafeName } from './scenario-spec.mts';
@@ -27,6 +28,9 @@ import { gameState } from './wiki.mts';
 import { detectKitEngine } from './kit.mts';
 import { latestHitch, newestGameChange, scenarioList } from './hitch-report.mts';
 import { errorMessage, isFiniteNumber } from './guards.mts';
+import { inBrowserTurn } from './browser-run.mts';
+import type { BrowserWaitSeams } from './browser-run.mts';
+import { GATE_RUN_ENV } from './gate-run.mts';
 // the functions whose text ships into the page, typed by hitch.page.d.mts (which also declares the sampler's window
 // global, window.__pixelriverHitch)
 import { hitchCallProbe, hitchSampler, resourcesProbe, settledAt } from './hitch.page.mjs';
@@ -939,8 +943,8 @@ export async function playRealTime(page: Page, spec: RealTimeSpec, { play, outDi
       }
       let r;
       if (step.kind === 'tick') {
-        // a tick step's n is a whole number: parseStep gives it from intIn (scenario-spec.mts:356), and every spec played
-        // here is one loadScenarios parsed (scenarios.mts:99)
+        // a tick step's n is a whole number: parseStep gives it from intIn (scenario-spec.mts), and every spec played
+        // here is one loadScenarios parsed (with parseScenario, scenarios.mts)
         await sleep(Math.round((step.n as number) * FRAME_MS));
         r = { ok: true };
       } else if (step.kind === 'act') r = await hitchCall(page, 'act', [step.id, step.params]);
@@ -1322,14 +1326,14 @@ export function hitchInput(root: string, { renderer, budget, loadEvents, notes, 
  * The first session's boot and Play are the report's. `scenarios` (--scenario) picks the scenarios to play, and only
  * those; with none, every scenario with a `hitch` field. `rounds` (--rounds, 1 to MAX_ROUNDS) plays every session that
  * many times, each in a fresh browser, so a spike that comes and goes shows as one; with none given, a session whose
- * first round had a gameplay spike plays once more (on a GPU), and the report says whether the spike came back.
+ * first round had a gameplay spike plays once more (on a GPU), and the report says whether the spike came back. Once
+ * its options and what its target refuses with nothing served (kit-driver.mts checkKitTarget) are checked it takes its
+ * turn at the game's browser (browser-run.mts inBrowserTurn: `say` gets the wait's lines, `browserWait` is its test
+ * seams): it waits while the scenario gate or another browser run of the game runs (up to 15 min, then refused:
+ * browser-busy), so its frame times are never another run's stalls, and records itself until it ends.
  */
-export async function perfHitch(opts: {
-    cwd: string; scenarios?: string[]; start?: string; size?: string; url?: string; cmd?: string; port?: number;
-    preview?: boolean; prod?: boolean; reuseBuild?: boolean; software?: boolean; dir?: string; out?: string; env?: Record<string, string | undefined>;
-    now?: Date; resolvePlaywright?: Function; rounds?: number;
-  }) {
-  const { cwd, env = process.env, now = new Date() } = opts;
+export async function perfHitch(opts: PerfHitchOpts) {
+  const { cwd, env = process.env } = opts;
   const root = findProjectRoot(cwd);
   const gameDir = opts.dir ? path.resolve(cwd, opts.dir) : root;
   let viewport = DEFAULT_VIEWPORT;
@@ -1357,10 +1361,30 @@ export async function perfHitch(opts: {
   const prodNote = prodSkipped.length ? prodSkipNote(prodSkipped) : null;
   const pw = (opts.resolvePlaywright ?? resolvePlaywright)(gameDir, { game: true });
   if (!pw) throw new CliError(PLAYWRIGHT_INSTALL_HINT, 1);
-  const outDir = makeRunDir({ out: opts.out, cwd, now, kind: 'perf' });
   // the default target: a playtest-mode preview build (production code, with the kit), never the dev server's modules
   const preview = opts.preview ?? (!opts.url && !opts.cmd && !opts.prod && isViteProject(gameDir));
-  const target = await resolveKitTarget({ cwd, dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview, prod: opts.prod, reuseBuild: opts.reuseBuild, env });
+  const where = { dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview, prod: opts.prod };
+  // what the target refuses with nothing served (a Babylon Lite game, a --url that is not http(s), ...) is refused at
+  // once, never after the wait
+  checkKitTarget(cwd, where);
+  return inBrowserTurn(root, { command: 'pixelriver perf hitch' }, () => hitchRun(opts, { root, gameDir, viewport, plays, prodSkipped, prodNote, pw, where }), { say: opts.say, inside: env[GATE_RUN_ENV] ?? null, ...opts.browserWait });
+}
+
+/** What `pixelriver perf hitch` takes (perfHitch). */
+type PerfHitchOpts = {
+  cwd: string; scenarios?: string[]; start?: string; size?: string; url?: string; cmd?: string; port?: number;
+  preview?: boolean; prod?: boolean; reuseBuild?: boolean; software?: boolean; dir?: string; out?: string; env?: Record<string, string | undefined>;
+  now?: Date; resolvePlaywright?: Function; rounds?: number; say?: (line: string) => void; browserWait?: BrowserWaitSeams;
+};
+
+/**
+ * perfHitch in its turn at the browser, its options and target checked: the build, the cold sessions and the report.
+ * `where`: the target perfHitch checked (resolveKitTarget's options).
+ */
+async function hitchRun(opts: PerfHitchOpts, { root, gameDir, viewport, plays, prodSkipped, prodNote, pw, where }: { root: string; gameDir: string; viewport: Viewport; plays: ReturnType<typeof hitchPlays>; prodSkipped: string[]; prodNote: string | null; pw: ResolvedPlaywright; where: KitTargetOptions }) {
+  const { cwd, env = process.env, now = new Date() } = opts;
+  const outDir = makeRunDir({ out: opts.out, cwd, now, kind: 'perf' });
+  const target = await resolveKitTarget({ cwd, ...where, reuseBuild: opts.reuseBuild, env });
   if (target.kind === 'static') {
     // served as-is (no dev script, no Vite): the kit never installs, so a kit run would only wait for it
     await target.stop().catch(() => {});

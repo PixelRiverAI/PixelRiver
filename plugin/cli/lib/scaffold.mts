@@ -403,6 +403,23 @@ function readProjectOrThrow(root: string) {
   }
 }
 
+/**
+ * Where pixelriver/project.json's stage stands before the build: `unset` (missing, null or blank) or `interviewing`;
+ * null at building, finishing or done, and for any other value (a hand-written word the stage readers take as they find
+ * it). The interview ends with stage=building and the pixelriver-build skill loaded, and an agent that went from the
+ * interview straight to code (a hands-off one-shot that handed the design pages to a helper) did neither. Lint and the
+ * hooks read an unset stage as building once plan.md has a ticked task, and stage=interviewing as the interview (after
+ * a compaction the session-start hook reloads pixelriver-new-game), so they never say it: the stack scaffold's next steps
+ * and the milestone close do (START_BUILD).
+ */
+export function stageBeforeBuild(stage: unknown): 'unset' | 'interviewing' | null {
+  if (stage === undefined || stage === null || (typeof stage === 'string' && !stage.trim())) return 'unset';
+  return typeof stage === 'string' && stage.trim().toLowerCase() === 'interviewing' ? 'interviewing' : null;
+}
+
+/** The step that starts the build by its skill while the stage is before it (stageBeforeBuild). */
+export const START_BUILD = "pixelriver project set stage=building, and load the pixelriver-build skill with your host's skill tool (Codex: open its SKILL.md) unless it is loaded";
+
 /** Refuse an unknown --orientation and a --short outside the range. */
 function checkViewFlags({ orientation, pixelShort }: { orientation?: string; pixelShort?: number }) {
   if (orientation !== undefined && !ORIENTATIONS.includes(orientation)) {
@@ -755,8 +772,13 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   if (!hasProject) {
     notes.push(`No ${toPosix(PROJECT_FILE)} here: this scaffold set up no scenarios gate, no done-audit scripts and no project.json stack, engine or port. Run pixelriver init first (the first next step).`);
   }
+  // the stack scaffold is M1's first command: a stage still before the build (read before this run's project set, which
+  // sets no stage) means nothing has started the build by its skill yet
+  const before = project ? stageBeforeBuild(project.stage) : null;
+  const startBuild = before ? `${START_BUILD}: M1 runs by it (${toPosix(PROJECT_FILE)} ${before === 'unset' ? 'has no stage yet' : 'still says stage=interviewing'})` : null;
   const next = [
     ...(initFirst ? [initFirst] : []),
+    ...(startBuild ? [startBuild] : []),
     `${TYPESCRIPT_LOOKUP}   (newest stable TypeScript: the "latest" dist-tag only, never a beta, rc or next tag, never a remembered version)`,
     'npm install',
     `${TYPESCRIPT_INSTALL}   (the template does not pin TypeScript; install exactly what the lookup printed)`,
@@ -767,7 +789,7 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
           `Read README.md, then replace the example core loop (${coreLoop}) with the game; keep the screens, settings, pause and restart wiring, the playtest kit (the loop, definePlaytest, random, emit) and its editor surface (README.md, The editor surface: the feel values as knobs in defineKnobs, each placed kind of thing an entity type with its items, readouts, labelled test actions), replacing the example's declarations with the game's as you build, never dropping them (pixelriver guide pixelriver-editor).`,
           CREDITS_STEP,
           scenarios.length
-            ? `pixelriver scenario run --all   (${scenarios.join(', ')} pass${scenarios.length === 1 ? 'es' : ''}; replace example-win.json with the game's own scenarios, one per Asked-for item; keep one-press-one-action.json green and point its counter at the game's main action; keep card-no-skip.json green and point it at the game's end card${scenarios.some((f) => f.endsWith('/editor-surface.json')) ? "; keep editor-surface.json green and point its editor steps at the game's own knobs, entity types, items and test actions" : ''}${scenarios.some((f) => f.endsWith('/input-devices.json')) ? `; keep input-devices.json green (a touch tap and pad A each drive the main action at ${phone}) and volume-slider.json (the pad steps a focused slider)` : ''})`
+            ? `pixelriver scenario run --all   (${scenarios.join(', ')} pass${scenarios.length === 1 ? 'es' : ''}; replace example-win.json with the game's own scenarios, one per Asked-for item; keep one-press-one-action.json green and point its counter at the game's main action; keep card-no-skip.json green and point it at the game's end card${scenarios.some((f) => f.endsWith('/end-card-through-pause.json')) ? "; keep end-card-through-pause.json green (Esc between a run's end and its end card is refused) and point its \"win\" step at the game's own end of a run" : ''}${scenarios.some((f) => f.endsWith('/editor-surface.json')) ? "; keep editor-surface.json green and point its editor steps at the game's own knobs, entity types, items and test actions" : ''}${scenarios.some((f) => f.endsWith('/input-devices.json')) ? `; keep input-devices.json green (a touch tap and pad A each drive the main action at ${phone}) and volume-slider.json (the pad steps a focused slider)` : ''})`
             : 'Write scenarios in pixelriver/scenarios/ (one per Asked-for item), then: pixelriver scenario run --all',
         ]
       : [

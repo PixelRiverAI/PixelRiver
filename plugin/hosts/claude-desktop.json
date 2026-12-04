@@ -13,8 +13,8 @@
   "effort": {
     "env": ["CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL"],
     "config": "claude-settings",
-    "measured": "xhigh",
-    "measuredNote": "PixelRiver builds were measured at xhigh + Ultracode",
+    "measured": ["xhigh", "high"],
+    "measuredNote": "PixelRiver builds were measured at xhigh + Ultracode and at high",
     "change": "the Effort menu (Ctrl+Shift+E) or /effort, where Ultracode is a toggle"
   },
   "settings": "claude-settings",

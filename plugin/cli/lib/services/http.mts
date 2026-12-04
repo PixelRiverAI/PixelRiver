@@ -1749,13 +1749,14 @@ async function readInline(res: Response, { sniffJson = false, url, env, ms, reda
  * when it throws, nothing is written.
  * @returns `json`: the parsed body (unredacted) when it was JSON
  */
-async function writeOut(res: Response, file: string, { ct, needles, redact, redactBody = redact, maxBytes, url, env, ms, cancel = null, guard, inspect = null }: { ct: string; needles: ReturnType<typeof needlesFor>; redact: Redact; redactBody?: Redact; maxBytes: number; url: URL; env: Env; ms: number; cancel?: AbortSignal | null; guard: PathGuard; inspect?: ((tmpFile: string, opts: { json: unknown }) => void) | null }): Promise<{ bytes: number; json: any }> {
+async function writeOut(res: Response, file: string, { ct, needles, redact, redactBody = redact, maxBytes, url, env, ms, cancel = null, guard, inspect = null, shown = file }: { ct: string; needles: ReturnType<typeof needlesFor>; redact: Redact; redactBody?: Redact; maxBytes: number; url: URL; env: Env; ms: number; cancel?: AbortSignal | null; guard: PathGuard; inspect?: ((tmpFile: string, opts: { json: unknown }) => void) | null; shown?: string }): Promise<{ bytes: number; json: any }> {
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     await discard(res);
     throw tooLarge(maxBytes);
   }
-  const unwritable = (err: unknown) => brokerError('file-unwritable', `${oneLine(file)} could not be written (${errorCode(err) || 'error'})`, { fix: 'pass an --out path in a writable directory' });
+  // `shown` is the --out the user named, when `file` is the answer staged beside it (`stagedAnswer`)
+  const unwritable = (err: unknown) => brokerError('file-unwritable', `${oneLine(shown)} could not be written (${errorCode(err) || 'error'})`, { fix: 'pass an --out path in a writable directory' });
   const dir = path.dirname(file);
   const tmpFile = path.join(dir, `.${path.basename(file)}.${randomBytes(4).toString('hex')}.part`);
   const removeTmp = () => {
@@ -1889,7 +1890,7 @@ async function writeOut(res: Response, file: string, { ct, needles, redact, reda
   }
 }
 
-/** An --out path for an image: a JSON answer holding data[].b64_json is decoded into it. */
+/** An --out path for an image: the answer lands beside it and moves in only as an image, decoded from JSON when one holds it (`settleImageOut`). */
 const IMAGE_OUT_RE = /\.(png|webp|jpe?g|gif)$/i;
 /** Capability kinds that generate images. */
 const IMAGE_KIND_RE = /^(?:image-gen|image-edit|sprite|texture)/;
@@ -2094,23 +2095,114 @@ function imageMagic(bytes: Buffer) {
 }
 
 /**
+ * Each string of a JSON answer, in document order, with the image mime type of the part it is the data of (an
+ * `inlineData`/`inline_data` part: `mimeType`, `mime_type`, `media_type` or `contentType` image/*), until `visit` returns
+ * true; a key `skip` names is not entered. The one walk `holdsImage` (the image-scope gate, which enters every key) and
+ * `jsonImages` (--out, which skips the request an answer echoes) read an answer by.
+ */
+function someJsonString(value: unknown, visit: (s: string, mime: string | null) => boolean, skip: RegExp | null = null, depth: number = 0, seen: { n: number } = { n: 0 }): boolean {
+  if (depth > 32 || ++seen.n > 200_000) return false;
+  if (typeof value === 'string') return visit(value, null);
+  if (Array.isArray(value)) return value.some((v) => someJsonString(v, visit, skip, depth + 1, seen));
+  if (!isRecord(value)) return false;
+  const mime = value.mimeType ?? value.mime_type ?? value.media_type ?? value.contentType;
+  const data = value.data;
+  const part = typeof mime === 'string' && /^image\//i.test(mime) && typeof data === 'string' && data.length > 64 ? { mime, data } : null;
+  if (part && visit(part.data, part.mime)) return true;
+  return Object.entries(value).some(([k, v]) => !(part && k === 'data') && !skip?.test(k) && someJsonString(v, visit, skip, depth + 1, seen));
+}
+
+/**
+ * The keys under which an answer echoes the request it was made from (a Replicate prediction's and a Meshy task's
+ * `input`, others' `inputs`, `request`, `params`, `parameters`): the input image is there, as a data URL or a link, and
+ * is not what the call made.
+ */
+const ECHO_KEY_RE = /^(?:input|inputs|request|params|parameters)$/i;
+
+/**
  * Does a JSON answer hold an image itself (not a link to one): a `data:image/` URL, an `inlineData`/`inline_data` part
  * with an image mime type, or a base64 string whose bytes start like a PNG, JPEG, GIF or WebP (also after a prefix such
  * as whitespace, `data: ` or another data URL type: `textHoldsImage`)? Any vendor's shape.
  */
-function holdsImage(value: unknown, depth: number = 0, seen: { n: number } = { n: 0 }): boolean {
-  if (depth > 32 || ++seen.n > 200_000) return false;
-  if (typeof value === 'string') {
-    if (/^\s*data:image\//i.test(value)) return true;
-    if (value.length < 64) return false;
-    if (/^[A-Za-z0-9+/_-]{24}/.test(value) && imageMagic(Buffer.from(value.slice(0, 24).replace(/-/g, '+').replace(/_/g, '/'), 'base64'))) return true;
-    return textHoldsImage(value, { sse: false });
+function holdsImage(value: unknown): boolean {
+  return someJsonString(value, (s, mime) => {
+    if (mime !== null || /^\s*data:image\//i.test(s)) return true;
+    if (s.length < 64) return false;
+    if (/^[A-Za-z0-9+/_-]{24}/.test(s) && imageMagic(Buffer.from(s.slice(0, 24).replace(/-/g, '+').replace(/_/g, '/'), 'base64'))) return true;
+    return textHoldsImage(s, { sse: false });
+  });
+}
+
+/** Base64 (either alphabet, padded or not) as bytes, or null when the text is not base64. Whitespace is dropped. */
+function base64Bytes(text: string) {
+  const t = text.replace(/\s+/g, '');
+  return t.length >= 8 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(t) ? Buffer.from(t, 'base64') : null;
+}
+
+/** A base64 data URL anywhere in a string: its declared type and its payload. */
+const IMAGE_DATA_URL_RE = /data:([a-z0-9.+-]+\/[a-z0-9.+-]+)?(?:;[^;,\s]*)*?;base64,\s*([A-Za-z0-9+/_=-]+)/i;
+/** A base64 run that starts like a PNG, JPEG, GIF or WebP at a word boundary (as `textHoldsImage` finds one). */
+const B64_IMAGE_RUN_RE = /(?<![A-Za-z0-9+/=_-])(?:iVBORw0KGgo|\/9j\/|_9j_|R0lGOD|UklGR)[A-Za-z0-9+/_-]{40,}={0,2}/;
+
+/**
+ * The image one string of a JSON answer holds, read as `holdsImage` reads it: the data of an image part (its declared
+ * type), the whole string as base64, a data URL, or a base64 run that starts like an image; decoded, with the type it
+ * declares (null when nothing declares one). Null when the string holds none of these.
+ */
+function imageInString(s: string, mime: string | null): { bytes: Buffer; declared: string | null } | null {
+  const url = IMAGE_DATA_URL_RE.exec(s);
+  if (mime !== null) {
+    const bytes = base64Bytes(url ? url[2] : s);
+    return bytes ? { bytes, declared: mime.toLowerCase() } : null;
   }
-  if (Array.isArray(value)) return value.some((v) => holdsImage(v, depth + 1, seen));
-  if (!isRecord(value)) return false;
-  const mime = value.mimeType ?? value.mime_type ?? value.media_type ?? value.contentType;
-  if (typeof mime === 'string' && /^image\//i.test(mime) && typeof value.data === 'string' && value.data.length > 64) return true;
-  return Object.values(value).some((v) => holdsImage(v, depth + 1, seen));
+  if (s.length < 32) return null;
+  const whole = base64Bytes(s);
+  if (whole && imageMagic(whole)) return { bytes: whole, declared: null };
+  const urlBytes = url ? base64Bytes(url[2]) : null;
+  if (url && urlBytes) return { bytes: urlBytes, declared: url[1] ? url[1].toLowerCase() : null };
+  const run = B64_IMAGE_RUN_RE.exec(s);
+  const runBytes = run ? base64Bytes(run[0]) : null;
+  return runBytes && imageMagic(runBytes) ? { bytes: runBytes, declared: null } : null;
+}
+
+/**
+ * The images a JSON answer holds itself, in any vendor's shape (`holdsImage`'s reading: Gemini's inlineData parts,
+ * OpenAI's data[].b64_json or a Responses result, a data URL, a bare base64 field), in order, outside the request it
+ * echoes (ECHO_KEY_RE): `images` are the PNG, JPEG, WebP and GIF ones (by their bytes), `other` the declared types of
+ * image data that is none of those.
+ */
+function jsonImages(json: unknown): { images: Array<{ bytes: Buffer; type: ImageType }>; other: string[] } {
+  const images: Array<{ bytes: Buffer; type: ImageType }> = [];
+  const other: string[] = [];
+  someJsonString(json, (s, mime) => {
+    const found = imageInString(s, mime);
+    const type = found ? imageType(found.bytes) : null;
+    // a data URL that is not base64 (`data:image/svg+xml,<svg…`) still names its type
+    const declared = found ? found.declared : (/^\s*data:(image\/[a-z0-9.+-]+)/i.exec(s)?.[1]?.toLowerCase() ?? null);
+    if (found && type) images.push({ bytes: found.bytes, type });
+    else if (declared?.startsWith('image/')) other.push(declared);
+    return false;
+  }, ECHO_KEY_RE);
+  return { images, other: [...new Set(other)] };
+}
+
+/**
+ * The http(s) URLs in a JSON answer whose path ends like an image file (`…/out-0.webp?sig=…`), in order, outside the
+ * request it echoes (ECHO_KEY_RE: an input image's link is not the result).
+ */
+function imageLinks(json: unknown): string[] {
+  const links: string[] = [];
+  someJsonString(json, (s) => {
+    if (/^https?:\/\/\S+$/i.test(s)) {
+      try {
+        if (IMAGE_OUT_RE.test(new URL(s).pathname)) links.push(s);
+      } catch {
+        // not a URL after all
+      }
+    }
+    return false;
+  }, ECHO_KEY_RE);
+  return links;
 }
 
 function imageScopeError({ why = '', fix }: { why?: string; fix?: string } = {}) {
@@ -2118,17 +2210,65 @@ function imageScopeError({ why = '', fix }: { why?: string; fix?: string } = {})
     fix: fix ?? 'write the image to .pixelriver/drafts/images/ for a target frame (--out), or draw the game art in code; a call that makes no image names its capability with --capability',
   });
 }
-const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
-
-/** The base64 images of an Images-API-style answer (`data[].b64_json`), in order. */
-function b64Images(json: unknown) {
-  const data = Array.isArray(field(json, 'data')) ? (field(json, 'data') as unknown[]) : []; // Array.isArray of the same read
-  return data.map((d) => (isRecord(d) && typeof d.b64_json === 'string' ? d.b64_json.replace(/\s+/g, '') : null)).filter((s) => s && B64_RE.test(s)) as string[]; // the filter drops the nulls
-}
+/** The image types an --out named as an image may hold: each with its MAGIC signature and the extension a file of it gets. */
+const IMAGE_TYPES = Object.freeze([
+  { type: 'image/png', magic: 'png', ext: '.png' },
+  { type: 'image/jpeg', magic: 'jpeg', ext: '.jpg' },
+  { type: 'image/webp', magic: 'webp', ext: '.webp' },
+  { type: 'image/gif', magic: 'gif', ext: '.gif' },
+] as const);
+type ImageType = (typeof IMAGE_TYPES)[number];
 
 /** The image type of some bytes by their signature (MAGIC: PNG, JPEG, WebP, GIF), or null. */
-function imageKind(b: Buffer) {
-  return ['png', 'jpeg', 'webp', 'gif'].map((k) => (MAGIC[k](b) ? `image/${k}` : null)).find(Boolean) ?? null;
+function imageType(b: Buffer): ImageType | null {
+  return IMAGE_TYPES.find((t) => MAGIC[t.magic](b)) ?? null;
+}
+
+/** An SVG answer's type and the extension its file gets (it has no signature: its content type and an `<svg` element say it). */
+const SVG_TYPE = Object.freeze({ type: 'image/svg+xml', ext: '.svg' });
+
+/** `file` when its extension names the image type, else the same name with that type's extension (x.png → x.webp). */
+function namedFor(file: string, type: { type: string; ext: string }) {
+  if (mimeFor(file) === type.type) return file;
+  const ext = path.extname(file);
+  return `${file.slice(0, file.length - ext.length)}${type.ext}`;
+}
+
+/** Is anything (a file, a folder, a link, a dangling one too) at this path? */
+function occupied(real: string) {
+  try {
+    lstatSync(real);
+    return true;
+  } catch {
+    return false; // nothing there, or a folder that cannot be read: the rename then fails and says so
+  }
+}
+
+/**
+ * Where an image of `type` goes for the name `asked`: `asked` itself when its extension names the type; else the name
+ * of its type (x.png → x.webp) while nothing is there, and when something is, `asked` with the type's extension added
+ * (x.png.webp, then x.png.2.webp…). A file the user did not name is never replaced: `left` is the one that was there.
+ */
+function placeImage(asked: string, type: { type: string; ext: string }, guard: PathGuard): { file: string; left: string | null } {
+  const named = namedFor(asked, type);
+  if (named === asked) return { file: named, left: null };
+  // a sibling is looked at in the approved directory of the asked name, never guarded as a write target itself: a link
+  // there (to a share, or outside the project) is a name in the way, taken like any other file, not a refused call
+  const dir = path.dirname(guard.write(asked));
+  const taken = (name: string) => occupied(path.join(dir, path.basename(name)));
+  if (!taken(named)) return { file: named, left: null };
+  for (let n = 1; ; n += 1) {
+    const file = `${asked}${n === 1 ? '' : `.${n}`}${type.ext}`;
+    if (!taken(file)) return { file, left: named };
+  }
+}
+
+/**
+ * Where the answer to an image --out is written first: a hidden file beside it (`.x.png.<random>.answer`), moved into
+ * place only once it holds an image (`settleImageOut`), so an answer with none never replaces a file already there.
+ */
+function stagedAnswer(file: string) {
+  return path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(4).toString('hex')}.answer`);
 }
 
 /** out.png for one image; out-1.png, out-2.png… for several (as pixelriver image names them). */
@@ -2140,21 +2280,20 @@ function decodedNames(file: string, count: number) {
 }
 
 /**
- * Write each decoded image next to `file` (a temp file in the approved directory, then a rename), after the guard
- * approves its path again and its bytes hold no credential form. With several images the JSON written at `file`
- * first is removed (each image has its own name).
- * @returns the image files, in order
+ * Write each decoded image as `file` names it (a temp file in the approved directory, then a rename), after the guard
+ * approves its path again and its bytes hold no credential form: out.png, or out-1.png, out-2.png… for several, each
+ * under its own type's extension when the name says another, never over a file already there (`placeImage`).
+ * @returns the image files, in order: the name written, the name asked for, the image's type and the file left as it was
  */
-function writeDecodedImages(file: string, images: string[], { guard, needles }: { guard: PathGuard; needles: ReturnType<typeof needlesFor> }): string[] {
+function writeDecodedImages(file: string, images: Array<{ bytes: Buffer; type: ImageType }>, { guard, needles }: { guard: PathGuard; needles: ReturnType<typeof needlesFor> }) {
   const names = decodedNames(file, images.length);
-  const written: string[] = [];
-  for (const [i, b64] of images.entries()) {
-    const bytes = Buffer.from(b64, 'base64');
+  const written: Array<{ file: string; asked: string; type: ImageType; left: string | null }> = [];
+  for (const [i, { bytes, type }] of images.entries()) {
     const hit = findNeedle(bytes, needles);
     if (hit) {
       throw brokerError('secret-in-response', `a decoded image holds the ${hit} credential (in some encoding), so it was not written`, { fix: 'do not ask the API to echo the key; repeat the request without that' });
     }
-    const target = names[i];
+    const { file: target, left } = placeImage(names[i], type, guard);
     const real = guard.write(target);
     const tmp = path.join(path.dirname(real), `.${path.basename(target)}.${randomBytes(4).toString('hex')}.part`);
     try {
@@ -2168,16 +2307,130 @@ function writeDecodedImages(file: string, images: string[], { guard, needles }: 
       }
       throw brokerError('file-unwritable', `${oneLine(target)} could not be written (${errorCode(err) || 'error'})`, { fix: 'pass an --out path in a writable directory' });
     }
-    written.push(target);
-  }
-  if (names.length > 1 && !names.includes(file)) {
-    try {
-      rmSync(guard.write(file), { force: true });
-    } catch {
-      // the JSON copy is clutter, not a problem
-    }
+    written.push({ file: target, asked: names[i], type, left });
   }
   return written;
+}
+
+/**
+ * An --out named as an image (IMAGE_OUT_RE) holds an image, whatever the vendor answered. `staged` holds the answer as
+ * `writeOut` wrote it (`stagedAnswer`: beside `file`, never at it), `json` the answer parsed (undefined when it was not
+ * JSON or too large to parse). The staged answer is always moved or removed:
+ *   - A JSON answer's own images (`jsonImages`: any vendor's shape, outside the request it echoes) are decoded into
+ *     `file` (`writeDecodedImages`); image data of another type (an SVG data URL) is refused.
+ *   - A binary image body is moved to `file`, under its own type's extension when the name says another (x.png →
+ *     x.webp); an SVG body (its content type, an `<svg` element) to x.svg. A file already at that other name is left
+ *     as it was, and the image goes beside `file` instead (x.png.webp: `placeImage`).
+ *   - A binary body of no type PixelRiver reads by its bytes is moved to `file` as the vendor sent it when its content
+ *     type says an image PixelRiver has no signature for (AVIF, BMP), with a warning naming that type; one that says
+ *     PNG, JPEG, WebP or GIF without its signature is refused below (its type is false).
+ *   - An answer that holds no image (a link to one, a job, an error, a page, a stream, bytes that say no image type) is
+ *     kept beside `file` (x.png.json, x.png.txt, x.png.bin) and a `no-image` refusal is returned, for the caller to
+ *     throw once the call is booked: a file already at `file` stays as it was. An empty answer is refused, nothing kept.
+ * A file written under another name than asked, and a file left as it was, are said in `warnings`.
+ */
+function settleImageOut({ file, staged, json, ct, bytes, guard, needles, redact, scoped, cardId, status, warnings }: {
+  file: string; staged: string; json: unknown; ct: string; bytes: number; guard: PathGuard; needles: ReturnType<typeof needlesFor>; redact: Redact;
+  scoped: boolean; cardId: string; status: number; warnings: string[];
+}): { files: string[]; type: string | null; decoded: number; refusal: CliError | null } {
+  // set once the staged answer is moved into place or kept beside; until then it is removed on the way out
+  let placed = false;
+  /** Move the staged answer to `to`, through the guard. */
+  const move = (to: string) => {
+    try {
+      renameWithRetry(guard.write(staged), guard.write(to));
+    } catch (err) {
+      if (err instanceof CliError) throw err;
+      placed = true; // the paid answer stays where it is, and the error names it
+      throw brokerError('file-unwritable', `${oneLine(to)} could not be written (${errorCode(err) || 'error'}), so the answer is still at ${oneLine(staged)}`, { fix: 'pass an --out path in a writable directory' });
+    }
+    placed = true;
+    return to;
+  };
+  const renamed = (moved: Array<{ file: string; asked: string; type: { type: string; ext: string }; left: string | null }>) => {
+    const other = moved.filter((m) => m.file !== m.asked);
+    if (!other.length) return;
+    const types = [...new Set(other.map((m) => m.type.type))].join(' and ');
+    warnings.push(`the image${other.length === 1 ? ' is' : 's are'} ${types}, not ${mimeFor(file)}, so ${other.length === 1 ? 'it was' : 'they were'} written as ${other.map((m) => path.basename(m.file)).join(', ')}`);
+    const left = other.flatMap((m) => (m.left ? [path.basename(m.left)] : []));
+    if (!left.length) return;
+    // the --out that writes over them: the asked name with their type's extension
+    const outs = [...new Set(other.flatMap((m) => (m.left ? [path.basename(namedFor(file, m.type))] : [])))].join(' or ');
+    warnings.push(`${left.join(', ')} ${left.length === 1 ? 'was already there and is left as it was' : 'were already there and are left as they were'} (an --out named ${outs} writes over ${left.length === 1 ? 'it' : 'them'})`);
+  };
+  const refusal = (why: string, fix: string, kept: string | null) => ({
+    files: [],
+    type: null,
+    decoded: 0,
+    refusal: brokerError('no-image', `${why}, so nothing was written to ${oneLine(file)}${kept ? `; the answer is kept at ${oneLine(kept)}` : ''}`, { status, fix, ...(kept ? { kept } : {}) }),
+  });
+  const shown = redact(oneLine(ct.split(';')[0].trim())).slice(0, 100);
+  try {
+    if (json !== undefined) {
+      const { images, other } = jsonImages(json);
+      if (images.length) {
+        // whatever the capability, a decoded image answer under PIXELRIVER_IMAGE_SCOPE=targets is a target or a draft only
+        if (scoped) throw imageScopeError();
+        const written = writeDecodedImages(file, images, { guard, needles });
+        renamed(written);
+        return { files: written.map((w) => w.file), type: written[0].type.type, decoded: written.length, refusal: null };
+      }
+      const link = imageLinks(json)[0];
+      const kept = move(`${file}.json`);
+      if (link) {
+        const url = oneLine(link).slice(0, 2000);
+        return refusal(`the answer links the image (${url}) instead of holding it`, `fetch the image itself: pixelriver http ${cardId} GET "${url}" --out "${oneLine(file)}"`, kept);
+      }
+      if (other.length) {
+        return refusal(`the answer holds image data that is not a PNG, JPEG, WebP or GIF (${other.join(', ')})`, `ask the API for PNG, JPEG, WebP or GIF output (its output format option), or read the answer at ${oneLine(kept)}`, kept);
+      }
+      return refusal('the answer is JSON that holds no image', `read ${oneLine(kept)}: when it names a job, poll it with --until and fetch the result with --out ${oneLine(file)}; a JSON answer goes to an --out ending in .json`, kept);
+    }
+    const type = imageType(headOf(staged, 16));
+    if (type) {
+      const { file: to, left } = placeImage(file, type, guard);
+      renamed([{ file: move(to), asked: file, type, left }]);
+      return { files: [to], type: type.type, decoded: 0, refusal: null };
+    }
+    if (bytes === 0) return refusal('the answer is empty', 'repeat the request; when it stays empty, check it against the API docs', null);
+    if (shown.toLowerCase() === SVG_TYPE.type && /<svg[\s>]/i.test(headOf(staged, 16_384).toString('utf8'))) {
+      const { file: to, left } = placeImage(file, SVG_TYPE, guard);
+      renamed([{ file: move(to), asked: file, type: SVG_TYPE, left }]);
+      return { files: [to], type: SVG_TYPE.type, decoded: 0, refusal: null };
+    }
+    if (isTextual(ct)) {
+      const isJson = isJsonType(ct);
+      const kept = move(`${file}${isJson ? '.json' : '.txt'}`);
+      if (isJson && bytes > MAX_INLINE_BYTES) {
+        return refusal(`the answer is JSON too large to read here (over ${Math.round(MAX_INLINE_BYTES / 1024 ** 2)} MiB)`, 'ask for fewer or smaller images (n, size), or pass an --out ending in .json', kept);
+      }
+      const why = isJson ? 'the answer says JSON but does not parse' : `the answer is ${shown}, not ${/^image\//i.test(shown) ? 'a PNG, JPEG, WebP or GIF' : 'an image'}`;
+      return refusal(why, `read ${oneLine(kept)} for what the vendor sent (an error page or a stream: drop "stream": true); an answer that is not a PNG, JPEG, WebP or GIF goes to an --out named after its type`, kept);
+    }
+    // bytes that start like no image PixelRiver reads: an image only when the answer says so (AVIF, BMP, TIFF), else
+    // an error page or an archive sent untyped, which must not replace a good image
+    if (!/^image\//i.test(shown)) {
+      const kept = move(`${file}.bin`);
+      return refusal(`the answer does not start like a PNG, JPEG, WebP or GIF and ${shown ? `its content-type is ${shown}` : 'has no content-type'}`, `read ${oneLine(kept)} for what the vendor sent (an error page, an archive); an image of another type goes to an --out named after its type`, kept);
+    }
+    // a type PixelRiver reads by its signature, which these bytes lack: the declared type is false (an error page sent
+    // as image/png), so it must not replace a good image either
+    if (IMAGE_TYPES.some((t) => t.type === shown.toLowerCase())) {
+      const kept = move(`${file}.bin`);
+      return refusal(`the answer says ${shown} but does not start like one`, `read ${oneLine(kept)} for what the vendor sent (an error page sent as an image)`, kept);
+    }
+    move(file);
+    warnings.push(`${path.basename(file)} does not start like a PNG, JPEG, WebP or GIF (the answer's content-type is ${shown}): look at what it holds before using it; an image of another type goes to an --out named after its type`);
+    return { files: [file], type: null, decoded: 0, refusal: null };
+  } finally {
+    if (!placed) {
+      try {
+        rmSync(staged, { force: true });
+      } catch {
+        // best effort: a hidden file beside the --out
+      }
+    }
+  }
 }
 
 /**
@@ -2423,11 +2676,14 @@ export function licenseNotice(card: LoadedCard, license: ReturnType<typeof licen
  *
  * Returns `{ status, json?, text?, file?, files?, bytes?, meta?, metas?, decoded?, contentType?, notice?, usage?, credits?,
  * polled?, warning? }` (`meta` is the provenance sidecar path; `files`, `metas` and `decoded` when a JSON image answer was
- * decoded into image files). Throws `CliError(message, 1|2, { error: { code, message, status?, fix?, … } })`
- * with code `not-connected`, `unreviewed-card`, `provider-mismatch`, `invalid-key`, `no-credits`, `plan-limit`,
- * `prompt-refused`, `rate-limited` (`retryAfter` seconds), `busy`, `network-blocked`, `network-error`, `timeout`,
+ * decoded into image files; `file` names another extension than `out` when the image is of another type, x.png → x.webp
+ * or x.svg, or x.png.webp when a file is at x.webp already).
+ * Throws `CliError(message, 1|2, { error: { code, message, status?, fix?, … } })` with code `not-connected`,
+ * `unreviewed-card`, `provider-mismatch`, `invalid-key`, `no-credits`, `plan-limit`, `prompt-refused`, `rate-limited` (`retryAfter` seconds), `busy`, `network-blocked`, `network-error`, `timeout`,
  * `aborted` (the caller's `signal`), `host-not-allowed`, `http-error`, `too-large`, `secret-in-response`,
- * `undecoded-response`, `binary-response`, `path-not-allowed`, `image-scope`, `unclear-retry`, `in-flight`, the card
+ * `undecoded-response`, `binary-response`, `no-image` (an image `out` the answer held no image for: a file already at
+ * `out` stays as it was, and the answer is kept beside it, `kept`, unless it was empty), `path-not-allowed`,
+ * `image-scope`, `unclear-retry`, `in-flight`, the card
  * restrictions' `param-denied`, `param-check-failed` and `endpoint-not-allowed`, the gateway's `url-not-allowed` and
  * `url-check-failed`, or a usage code (exit 2, `out-of-range` among them). Every call the vendor
  * answered is in the spend ledger, with the last status it sent; the result (or the thrown error) then carries a
@@ -2462,7 +2718,7 @@ type BrokerOptions = {
   snapshotBalance?: boolean; resend?: boolean; replaces?: unknown;
 };
 type Estimate = ReturnType<typeof priceCall>;
-type SpendExtra = { taskId?: string; replaces?: { taskId?: string; at?: string; why?: string } | null; unclear?: string };
+type SpendExtra = { taskId?: string; replaces?: { taskId?: string; at?: string; why?: string } | null; unclear?: string; refused?: string };
 type SpendRecorder = (status: number | null | undefined, usage?: Record<string, unknown>, estimate?: Estimate, extra?: SpendExtra) => void;
 type Condition = { path: string; values: string[] } | null;
 type CallState = { status: number | null; flipped: boolean };
@@ -2635,6 +2891,7 @@ async function brokerCall({
           taskId: extra.taskId,
           replaces: extra.replaces ?? link ?? undefined,
           unclear: extra.unclear,
+          refused: extra.refused,
           at: loggedAt,
         },
         { redact, noLinks: scratchNoLinks === true },
@@ -2875,15 +3132,30 @@ async function respond(ctx: RespondCtx) {
       state.flipped = true;
       markState('valid');
     }
-    if (!untilCond && !failCond) break;
+    // a card whose vendor answers a refused request with a 2xx and the error in the body (limits.bodyError): a JSON
+    // answer is read here so that error is never taken for a success
+    const errorAt = bodyErrorPath(card);
+    const checkBody = errorAt !== null && method !== 'HEAD' && !NO_BODY.has(res.status) && isJsonType(contentTypeOf(res)) && !undecodedCoding(res);
+    if (!untilCond && !failCond && !checkBody) break;
     const text = await readInline(res, { url: finalUrl, ...io });
     let json;
     try {
       json = JSON.parse(text);
     } catch {
-      throw brokerError('http-error', 'the response is not JSON, so --until / --fail-on cannot be checked', { status: res.status, fix: 'poll a JSON status endpoint' });
+      if (untilCond || failCond) throw brokerError('http-error', 'the response is not JSON, so --until / --fail-on cannot be checked', { status: res.status, fix: 'poll a JSON status endpoint' });
+      // read only for the body check: the answer goes on as it came (its text, its status and headers)
+      res = new Response(text, { status: res.status, headers: res.headers });
+      break;
     }
     inline = { text, json };
+    const refused = errorAt !== null && checkBody ? bodyErrorOf(json, errorAt) : null;
+    if (errorAt !== null && refused !== null) {
+      const failure = await statusFailure(res, { card, cred, sentKey, redact, now, markState, relay, projectRoot, text, slotLimit, cap, checkKey, bodyError: { path: errorAt, value: refused } });
+      record(res.status, extractUsage(card, json, redact), null, { refused: REFUSED_CODE_RE.test(refused) ? refused : 'body-error' });
+      if (failure.details?.error?.code === 'no-credits' && sentKey && onNoCredits) onNoCredits(res.status);
+      throw failure;
+    }
+    if (!untilCond && !failCond) break;
     const failed = conditionHit(failCond, json);
     // conditionHit finds nothing without a condition, so failCond is set here
     if (failed !== undefined) {
@@ -2928,6 +3200,8 @@ async function respond(ctx: RespondCtx) {
     });
   }
   let regenerates: { taskId?: string; why?: string } | null = null;
+  // set when an image --out got no image (`settleImageOut`): thrown after the bookkeeping below
+  let refusal: CliError | null = null;
   const ct = contentTypeOf(res);
   const result: Record<string, unknown> = { status: res.status };
   if (untilCond) result.polled = polled;
@@ -2944,7 +3218,14 @@ async function respond(ctx: RespondCtx) {
     // a draft or target path (by name and by real path); checked before the file is moved into place (`scopeInspector`)
     const scoped = imageScopeTargets(env) && !outTargetOrDraft(out, projectRoot, guard.rootReal);
     const inspect = scoped ? scopeInspector({ card, method, ct: inline ? ct || 'application/json' : ct }) : null;
-    const written = await writeOut(source, out.file, { ct: inline ? ct || 'application/json' : ct, needles: needlesFor(secrets), redact, redactBody: makeRedactor(secrets, { backstop: false }).redact, maxBytes, url: finalUrl, env, ms: timeoutMs, cancel, guard, inspect });
+    // the credential's forms only, no sk- backstop: what writeOut writes, and what images are decoded from (a base64url
+    // image may hold `sk-…`)
+    const redactBody = makeRedactor(secrets, { backstop: false }).redact;
+    // An --out named as an image gets the answer beside it (`stagedAnswer`), and holds it only once it is an image
+    // (`settleImageOut`): an answer with none never replaces a file already there.
+    const imageOut = IMAGE_OUT_RE.test(out.file);
+    const dest = imageOut ? stagedAnswer(out.file) : out.file;
+    const written = await writeOut(source, dest, { ct: inline ? ct || 'application/json' : ct, needles: needlesFor(secrets), redact, redactBody, maxBytes, url: finalUrl, env, ms: timeoutMs, cancel, guard, inspect, shown: out.file });
     result.file = out.file;
     result.bytes = written.bytes;
     if (ct) result.contentType = redact(oneLine(ct)).slice(0, 200);
@@ -2954,42 +3235,35 @@ async function respond(ctx: RespondCtx) {
     if (scoped) {
       const makesImages = (Array.isArray(card.capabilities) ? card.capabilities : []).some((c: unknown) => IMAGE_KIND_RE.test(String(field(c, 'kind') ?? '')));
       if ((isRecord(json) || Array.isArray(json) ? holdsImage(json) : false) || (makesImages && /^image\//i.test(ct ?? ''))) {
-        rmSync(out.file, { force: true });
+        rmSync(dest, { force: true });
         throw imageScopeError();
       }
     }
-    // An image answer in JSON (data[].b64_json, as the OpenAI Images API returns) written to an image path: the
-    // images themselves are written (out.png, or out-1.png, out-2.png… for several) and recorded, not the JSON.
+    // An image --out: a JSON answer's own images, in any vendor's shape, are decoded into it (out.png, or out-1.png,
+    // out-2.png… for several) and recorded, not the JSON; an answer that holds none is kept beside it and refused once
+    // the call is booked.
     let files = [out.file];
-    if (IMAGE_OUT_RE.test(out.file) && isRecord(json)) {
-      const images = b64Images(redactJson(json, redact));
-      // whatever the capability, a decoded image answer under PIXELRIVER_IMAGE_SCOPE=targets is a target or a draft only
-      if (images.length && scoped) {
-        rmSync(out.file, { force: true });
-        throw imageScopeError();
-      }
-      if (images.length) {
-        files = writeDecodedImages(out.file, images, { guard, needles: needlesFor(secrets) });
+    if (imageOut) {
+      const settled = settleImageOut({
+        file: out.file, staged: dest, json: json === undefined ? undefined : redactJson(json, redactBody), ct, bytes: written.bytes, guard, needles: needlesFor(secrets),
+        redact, scoped, cardId: card.id, status: res.status, warnings,
+      });
+      files = settled.files;
+      refusal = settled.refusal;
+      if (files.length) {
         result.file = files[0];
         result.bytes = statSync(files[0]).size;
-        if (files.length > 1) result.files = files;
-        result.decoded = files.length;
-        const kind = imageKind(readFileSync(files[0]).subarray(0, 16));
-        result.contentType = kind ?? mimeFor(out.file);
-        if (kind && kind !== mimeFor(out.file)) warnings.push(`the decoded image is ${kind}, but ${path.basename(out.file)} names another type: rename it or ask the API for that format`);
-      } else {
-        warnings.push(`the answer is JSON with no data[].b64_json image, so ${path.basename(out.file)} holds that JSON, not an image`);
+        if (settled.type) result.contentType = settled.type;
       }
-    } else if (IMAGE_OUT_RE.test(out.file) && json === undefined && isJsonType(ct)) {
-      warnings.push(written.bytes > MAX_INLINE_BYTES
-        ? `the JSON answer was too large to decode here (over ${Math.round(MAX_INLINE_BYTES / 1024 ** 2)} MiB), so ${path.basename(out.file)} holds that JSON, not an image: ask for fewer or smaller images`
-        : `the answer says JSON but does not parse, so ${path.basename(out.file)} holds that text, not an image`);
+      if (files.length > 1) result.files = files;
+      if (settled.decoded) result.decoded = settled.decoded;
     }
-    if (out.inside) {
+    // a refused answer wrote no image: nothing to record
+    if (!refusal && out.inside) {
       const license = licenseFor(cap, cred?.plan ?? null);
       // a file another task made before: this call regenerates it (the ledger links the two, for the final asset's cost)
       try {
-        const before = isNonEmpty(projectRoot) ? readAssetMeta(projectRoot, out.file) : null;
+        const before = isNonEmpty(projectRoot) ? readAssetMeta(projectRoot, files[0]) : null;
         const madeBy = taskOrigin({ json, url, card, projectRoot, method }).taskId;
         if (before && before.provider === card.id && isNonEmpty(before.taskId) && madeBy && before.taskId !== madeBy) regenerates = { taskId: before.taskId, why: 'regenerate' };
       } catch {
@@ -3026,7 +3300,7 @@ async function respond(ctx: RespondCtx) {
       );
       result.meta = metas[0];
       if (metas.length > 1) result.metas = metas;
-    } else {
+    } else if (!refusal) {
       warnings.push('the file is outside the project, so no provenance record was written');
     }
   } else {
@@ -3094,6 +3368,8 @@ async function respond(ctx: RespondCtx) {
       // bookkeeping only
     }
   }
+  // an image --out the answer held no image for: refused now that the call is in the ledger (and its task remembered)
+  if (refusal) throw refusal;
   if (usage) {
     result.usage = usage;
     if (typeof usage.credits === 'number') result.credits = usage.credits;
@@ -3157,6 +3433,33 @@ function busyWaitMs(tries: number, retryAfter: unknown, nowMs: number) {
 }
 
 /** An error answer's body (capped), or '' when it cannot be read. */
+/** A vendor error code as a ledger line's `refused` keeps it (else `body-error`). */
+const REFUSED_CODE_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
+
+/** The card's `limits.bodyError`: where a 2xx JSON answer holds the error of a request the vendor refused, or null. */
+function bodyErrorPath(card: LoadedCard) {
+  const at = isRecord(card.limits) ? card.limits.bodyError : undefined;
+  return typeof at === 'string' && at !== '' ? at : null;
+}
+
+/**
+ * The error a 2xx answer holds at `at` (Rodin's 201 `{ "error": "API_INSUFFICIENT_FUNDS", "message": … }`), as text,
+ * or null when that field is absent, null, false or empty (a success).
+ */
+function bodyErrorOf(json: unknown, at: string) {
+  const v = extractPath(json, at);
+  if (v === undefined || v === null || v === false || v === '') return null;
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || v === true) return String(v);
+  if (isRecord(v)) {
+    if (!Object.keys(v).length) return null;
+    for (const key of ['code', 'type', 'message']) if (typeof v[key] === 'string' && v[key]) return v[key];
+    return 'error';
+  }
+  if (Array.isArray(v)) return v.length ? 'error' : null;
+  return null;
+}
+
 async function readErrorText(res: Response) {
   try {
     return (await readCapped(res, MAX_ERROR_BYTES)).text;
@@ -3224,7 +3527,7 @@ function promptRefused(card: LoadedCard, status: number, rule: Record<string, un
  * other 429 is `rate-limited`. Under a "stop" policy (services.<id>.onOutOfCredits, else services.onOutOfCredits) both
  * no-credits and invalid-key say stop. `text` is the body when already read.
  */
-async function statusFailure(res: Response, { card, cred, sentKey, redact, now, markState, relay, projectRoot, text: given = null, busy = null, slotLimit = null, cap = null, checkKey = null }: { card: LoadedCard; cred: ResolvedCredential | null; sentKey: boolean; redact: Redact; now: () => number; markState: (state: CredentialMeta['state']) => void; relay: RelayContext | undefined; projectRoot: string | null | undefined; text?: string | null; busy?: { tries: number; waitedMs: number } | null; slotLimit?: number | null; cap?: Record<string, unknown> | null; checkKey?: (() => Promise<string | null>) | null }) {
+async function statusFailure(res: Response, { card, cred, sentKey, redact, now, markState, relay, projectRoot, text: given = null, busy = null, slotLimit = null, cap = null, checkKey = null, bodyError = null }: { card: LoadedCard; cred: ResolvedCredential | null; sentKey: boolean; redact: Redact; now: () => number; markState: (state: CredentialMeta['state']) => void; relay: RelayContext | undefined; projectRoot: string | null | undefined; text?: string | null; busy?: { tries: number; waitedMs: number } | null; slotLimit?: number | null; cap?: Record<string, unknown> | null; checkKey?: (() => Promise<string | null>) | null; bodyError?: { path: string; value: string } | null }) {
   const status = res.status;
   const text = typeof given === 'string' ? given : await readErrorText(res);
   const snippet = errorSnippet(text, contentTypeOf(res), redact);
@@ -3289,6 +3592,13 @@ async function statusFailure(res: Response, { card, cred, sentKey, redact, now, 
       status,
       ...(retryAfter !== null ? { retryAfter } : {}),
       fix: 'wait, then retry; poll less often (--every)',
+    });
+  }
+  if (bodyError) {
+    const named = redact(oneLine(normalizeText(bodyError.value))).slice(0, 100);
+    return brokerError('http-error', `${card.id} refused the request: its answer is HTTP ${status}, but ${bodyError.path} says ${named}${said}`, {
+      status,
+      fix: `${vendorSays}not a success: fix the request against the API docs${docs}, or ask the user about the account; the same request is refused again`,
     });
   }
   const what = status >= 300 && status < 400 ? ' (a redirect without a Location)' : '';

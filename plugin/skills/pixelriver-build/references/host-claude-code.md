@@ -25,18 +25,18 @@ haven't opted into that" and the check falls back to one agent).
   opt-in: treat it as a standing preference only.
 - `CLAUDE_CODE_DISABLE_WORKFLOWS`, `disableWorkflows: true` or `enableWorkflows: false` turn
   workflows off; the host line then says `workflows: disabled`.
-- Hands-off showcase builds: offer `pixelriver host setup --ultracode` (prints what it would write), and
+- Hands-off showcase builds, never Tiny (it ran at high): offer `pixelriver host setup --ultracode` (prints what it would write), and
   run it with `--yes` only after the user agrees. It takes effect in a new session.
 
 ## The shipped workflows
 
 | Workflow | Args | Agents |
 |---|---|---|
-| Correctness review | `pixelriver review packet` writes `review-workflow.js`: run it with the Workflow tool's `scriptPath` (run live), or the `pixelriver:review` plugin workflow with `{"packet": "<the absolute path of .pixelriver/review/r<n>>", "round": <n>}` (plus `"recheck": true` after `--recheck`) | 1 reader, 3 lenses, batched skeptics, 1 recorder; under 10 unless the packet allows more |
+| Correctness review | `pixelriver review packet` writes `review-workflow.js`: run it with the Workflow tool's `scriptPath` (run live), or the `pixelriver:review` plugin workflow with `{"packet": "<the absolute path of .pixelriver/review/r<n>>", "round": <n>}` (plus `"recheck": true` after `--recheck`) | 1 reader, 3 lenses, batched skeptics; under 10 unless the packet allows more |
 | `/pixelriver:critic-round` | `{"packet": "<the absolute path of .pixelriver/critic/r<n>>", "round": <n>}`; optional `critics`, `minutes`, `focus` | 1 reader, 1-3 critics, at most 6 |
 | `/pixelriver:done-audit` | optional `{"commit": "<sha>", "minutes": <n>}`; a re-audit: `{"recheck": "<the fix>", "checks": [<numbers>], "round": <k>}` (k: the re-audit's number) | 1 reader, 1 auditor, at most 4 |
 | `/pixelriver:asset-fanout` | `{"families": ["<name>" or {"name", "goal", "files", "method"}], "minutes": <n>}`; optional `"game"` (the game's absolute folder) and `"gates"` (the output of `pixelriver gates --json`). Families named in args are the whole batch; one the planner leaves out (every one, when the planner returns nothing) starts only with a `"method"` of its own in args, from the Look breakdown; with no readable gates only families that spend nothing start | 1 planner, one worker per family, at most 9 |
-| `/pixelriver:target-check` | `{"packet": "<the absolute path of .pixelriver/targets/check-<n>>"}` (from `pixelriver targets packet`); optional `scorers`, `minutes`, `scope` | 1 reader, 1-3 `pixelriver:target-scorer` agents, at most 6 |
+| `/pixelriver:target-check` | `{"packet": "<the absolute path of .pixelriver/targets/check-<n>>"}` (from `pixelriver targets packet`); optional `scorers`, `minutes`, `scope` | 1 reader, 1-3 `pixelriver:target-scorer` agents, at most 5 |
 
 Each of the five also takes `"game": "<the game's absolute folder>"`: workflow agents start in the
 session's folder, so when that is not the game, pass it (or the packet as an absolute path), and a
@@ -46,6 +46,12 @@ Prefer the packet's `review-workflow.js`; the `pixelriver:review` plugin workflo
 permission rule blocks returns "Allow Agent(pixelriver:…)": ask the user to allow it. In `-p` runs the
 host needs `Workflow(pixelriver:*)` allow rules. While a workflow runs, its journal is
 `<transcript>/subagents/workflows/<runId>/journal.jsonl`: read it once at box end.
+
+A workflow writes no files: the review and the target check return their result. Pass the run's output file to
+`pixelriver review log --round <n> --from <file>`, or as `<output>` in the target check's `recordCommand`
+(`pixelriver targets score <file>`): the task output file named when a run starts in the background, or
+`<transcript>/workflows/<runId>.json` (the runId is in the Workflow tool's result). Both hold the returned value under
+`result`, and both commands check it before they write anything.
 
 ## Subagents: the pixelriver agents
 
@@ -61,7 +67,6 @@ Background Agent-tool subagents need no opt-in (the host allows 20 at once and 3
 | `pixelriver:wiki-scribe` | mechanical wiki records | medium |
 | `pixelriver:target-scorer` | a target check scorer | inherits |
 | `pixelriver:scene-reviewer` | one lens group of a scene packet (its `workflow.js`) | inherits |
-| `pixelriver:recorder` | writes result.json verbatim | low |
 
 Their bodies carry the brief, time box and partial-results rules; your prompt still names the brief
 path, the owned files and the notes file. Set the Agent tool's `effort` only as this table says;
@@ -79,10 +84,12 @@ turn: the task notification wakes the session.
   the final report at done: what is playable and where (the URL), at the bar or not, and the
   known-gap count from the final note, then your closing message. `game.md` `## Final note` stays
   the record.
-- **Files:** SendUserFile for the capture sheet at milestone close and the final screenshots.
+- **Files:** SendUserFile for the capture sheet at milestone close (when the close has one: under a 2-hour budget
+  only a current production playtest gives one) and the final screenshots.
 - **Push:** PushNotification (a deferred tool: load it with ToolSearch `select:PushNotification`).
 - **Starting the game:** the desktop preview tool where listed (it reads `.claude/launch.json`,
-  which `pixelriver scaffold` writes); else a background `npm run dev` you stop by its own handle.
+  which `pixelriver scaffold` writes); else a background `npm run dev` you stop by its own handle; under `claude -p`,
+  give the owner the command and the URL instead (the run's background shells end with it).
 - **Sessions:** `start_session` only for a separate follow-up after done (a phone port, another art
   pass, a music bake-off): an own_initiative card with use_worktree and a cheaper effort; user_asked
   only when the owner asks for parallel games. Never split one game's checkout across sessions.
@@ -100,8 +107,9 @@ turn: the task notification wakes the session.
   call's timeout), PostToolUse (the owning wiki page of an edited
   file), UserPromptSubmit (records a mid-build request), SubagentStart (the wiki brief for helpers),
   SubagentStop (copies `Learning:`/`Wiki:` lines to the inbox from a helper's final text or its
-  SubagentHandback report), Stop (keeps a hands-off build going: one continuation per stop; a stop
-  that follows a continuation, `stop_hook_active`, goes through), TaskCompleted (refuses a task that
+  SubagentHandback report; at a done auditor's stop, keeps its notes as it left them in
+  `.pixelriver/audit/at-stop.jsonl` for the final note), Stop (keeps a hands-off build going: one
+  continuation per stop; a stop that follows a continuation, `stop_hook_active`, goes through), TaskCompleted (refuses a task that
   matches an unticked plan.md task), and Notification and PostToolUseFailure (they record a prompt only
   the terminal shows, its answer, or a failed call: the owner's turn says approve or answer it there; a
   question card's PreToolUse does the same). No hook output in

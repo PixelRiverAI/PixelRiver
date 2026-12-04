@@ -14,15 +14,16 @@ word for word, in `pixelriver/sources/brief.md`), **the wiki** (your synthesis, 
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` (`--json` when you parse the output; on Windows the Bash tool has it on PATH where
-PowerShell may not). Where `pixelriver` is not found, run the stable
+Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
+on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
 launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (before the first command,
+reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
 `node "<this skill's folder>/../../cli/pixelriver.mjs"`).
 Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load sibling skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
+Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
 Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a skill's reference (no name lists them); prompts name that command, never a path into the plugin.
+`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
+name it, never a plugin path.
 
 ## Query: when to read
 
@@ -86,7 +87,9 @@ so; when you find the answer, file it back into the right page.
   `assets/<family>.md` page; a decided bake-off writes `assets/<aspect>.md`, and `pixelriver wiki sync`
   writes the files, records and prompts of every recorded shipped file (you write what records
   cannot: the Integration and why the method fits).
-- **Generated records: never hand-maintain them, never script them.** Tick with
+- **Generated records: never hand-maintain them, never generate their content by script.** Record commands that
+  need no reading in between go in one shell call joined with `&&` (several ticks, say; PowerShell 5.1 has no `&&`:
+  use the Bash tool). Tick with
   `pixelriver wiki tick <page> "<item text>|#n" --evidence <ref…> [--note "<what it shows>"]` (it refuses
   missing evidence), record a gap with `--gap "<reason>"` (`--all-open`: every open item).
   `pixelriver wiki sync` rewrites the scenario table on `tech/verification.md`, the asset pages'
@@ -104,25 +107,27 @@ so; when you find the answer, file it back into the right page.
 - **Open questions:** a bullet per new gap; once answered, move the answer into the page body and
   delete the bullet, or strike it: `- ~~Question?~~ Answered <date>: <answer>`.
 - Keep `game.md` Current status and `plan.md` checkboxes true.
-- After a batch of writes: `pixelriver wiki index` (rebuilds each `index.md`), then
-  `pixelriver wiki log "<what changed and why, in your words>"` (`--kind Update|Creation|Decision`).
+- At the end of a change outside a build: `pixelriver wiki index && pixelriver wiki log "<what changed and why, in
+  your words>" && pixelriver wiki lint` (`--kind Update|Creation|Decision` on the log), then fix every lint error;
+  during a build `pixelriver milestone close` indexes, logs and lints.
 - **Owner edit requests** (Home): [references/edit-requests.md](references/edit-requests.md).
 
-## Lint: at the end of each change or milestone, and before saying "done"
+## Lint: at milestone close, at the end of a change, at Finishing 6
 
-`pixelriver wiki lint` → fix **every error** (clean = 0 errors). Its lint-drift rules check the wiki
+During a build `pixelriver milestone close` lints; outside one, lint once at the end of a change.
+`pixelriver wiki lint` → fix **every error**. Its lint-drift rules check the wiki
 against the game: `code-path-missing` (a project path the wiki cites that does not exist),
-`tuning-drift` (a feel row whose value differs from src/), `decision-superseded`,
+`tuning-drift` (a feel row whose value differs from src/), `tuning-unnamed` (a feel row naming no src/
+constant, no "not in code: <why>"; onboarded: a warning), `decision-superseded`,
 `asset-file-missing`, `decision-unfiled` and `bakeoff-open` are warnings while building and
 errors at Finishing, like the done-gate rules (asset pages, `evidence-missing`, the critic log,
-the target match, `placeholder-left`);
-`tuning-unnamed`, `fact-duplicated`, `rule-override`, `entity-stale`, `learnings-empty` and
-`wiki-size` stay warnings. Fix code-path-missing and tuning-drift findings, or list each one left
+the target match, `placeholder-left`, `art-record-placeholder`: Art trial or Target match still the template line);
+`fact-duplicated`, `rule-override`, `entity-stale`, `learnings-empty` and `wiki-size` stay warnings. Fix code-path-missing and tuning-drift findings, or list each one left
 in the hand-off. Finishing: `pixelriver project set stage=finishing` or `pixelriver wiki lint --finishing`.
 `pixelriver wiki gate` shows only the process rules (stage, budget, critic, done audit). Every rule and
 its fix: [references/okf.md](references/okf.md) section 6. Then read for what no tool sees:
-controls and commands that contradict the code, stale status, entities in the code with no page,
-answered questions still open. Log it: `pixelriver wiki log "Lint: <result>" --kind Lint`.
+controls and commands the code contradicts, stale status, entities in code with no page,
+answered questions still open.
 
 ## Page format (OKF v0.2)
 

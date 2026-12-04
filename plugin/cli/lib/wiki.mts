@@ -18,7 +18,7 @@ import { SHIPPED_SOURCE_DIRS, isUnderDirs, readAllAssetMeta } from './services/p
 import { projectPaths } from './services/home.mts';
 import { AUDIO_KINDS, audioKindOf } from './aspect-names.mts';
 import type { BudgetClock } from './budget.mts';
-import { CRITIC_MAX_ROUNDS, budgetReport, citesBudget, earlyFinishRule, fmtClock, fmtHours, forcedEntry, forcedReasonKind, forcedReasonProblem, nextCriticRound } from './budget.mts';
+import { CRITIC_MAX_ROUNDS, FILLED_ROW, budgetReport, citesBudget, earlyFinishRule, fmtClock, fmtHours, forcedEntry, forcedReasonKind, forcedReasonProblem, nextCriticRound } from './budget.mts';
 import { artInTime, evidenceIndex, freshnessOf, kindOf, latestEntryFor, refsIn, resolveRef, SCENARIO_RUNS_DIR, LATEST_DIR, shortTime, STAMP_RE } from './evidence.mts';
 
 const OKF_VERSION = '0.2';
@@ -754,7 +754,7 @@ function forcedReason(project: Record<string, unknown> | null, stage: string, wi
  * (the floor is judged on today's clock, and a pause or more hours recorded after a stage set at the floor move it
  * later). While the game is not done, the warnings
  * milestone-late while a plan milestone is past its "(by H:MM)" target with tasks open; budget-finish once Finishing
- * is due (87.5% of the budget) and the stage is still building; past-budget once the budget is used up.
+ * is due (finishingMinute: 87.5% of the budget, under 2 h 15 min before the end but not before 70%) and the stage is still building; past-budget once the budget is used up.
  */
 function checkBudget(budget: ReturnType<typeof budgetReport>, { errors = [], warnings, stage, plan, project = null, wikiRoot = null }: { errors?: Issue[]; warnings: Issue[]; stage: ReturnType<typeof projectStage>; plan: BundlePage | null; project?: Record<string, unknown> | null; wikiRoot?: string | null }) {
   const c = budget?.set ? budget.clock : null;
@@ -826,11 +826,11 @@ export function lateMilestones(plan: BundlePage | null, clock: BudgetClock | nul
 }
 
 /**
- * Record rules: paperwork about the build, not how it plays. Under a time budget, once Finishing is due (87.5%) or the
+ * Record rules: paperwork about the build, not how it plays. Under a time budget, once Finishing is due (finishingMinute) or the
  * budget is past, they are warnings that point at the done audit's "Known gaps:" line (records are fixed if quick, else
  * known gaps: they never block done). Errors stay errors for what guards behaviour and truth: the stage and the done
- * audit's Result, critic-log-missing while round 1 still fits, placeholder-left, status-stale, and the wiki's integrity
- * (frontmatter, links, template markers, standard pages).
+ * audit's Result, critic-log-missing while round 1 still fits, placeholder-left, art-record-placeholder (one line answers
+ * it), status-stale, and the wiki's integrity (frontmatter, links, template markers, standard pages).
  */
 const BUDGET_RECORD_RULES = Object.freeze([
   'evidence-missing', 'evidence-stale', 'tick-uncited', 'checklist-open',
@@ -1177,7 +1177,8 @@ function mandatoryItems(block: string[]) {
 /**
  * The critic rounds of a page body: `[{ n, line, mandatory: string[]|null, unreadable, scores: Map<dim, { name, score,
  * last, line }>, unscored: Set<dim> }]` in round order (dim from `canonDim`), plus `couldNotRaise` (dimensions with a
- * filled "Could not raise" row: Tried and Why in words, the Measured result in words or numbers), `bar` (the highest
+ * filled "Could not raise" row: Tried and Why in words, the Measured result in words or numbers), `couldNotRaiseShort`
+ * (dimensions whose row is there but not filled: its line and the cells that fall short), `bar` (the highest
  * "Bar: N" line, else null) and `na` (the reason of an "n/a: <reason>" line in the section, else null). Every table of a
  * round is read; its score column is "Score"/"Rating", else the column named after the round ("R2", "Round 2"). Two
  * rows for one dimension (aliases) keep the LOWER score. A row with no score from 0 to 10 is `unscored`. Null when the
@@ -1202,6 +1203,8 @@ export function criticLog(body: string) {
   const couldNotRaise = new Set<string>();
   /** dimension → its filled Could-not-raise row's "Why" text */
   const couldNotRaiseWhy = new Map<string, { why: string, line: number }>();
+  /** dimension → its Could-not-raise row that does not count yet: the cells that fall short (FILLED_ROW), as written */
+  const couldNotRaiseShort = new Map<string, { line: number, cells: Array<{ label: string, text: string }> }>();
   let bar: number | null = null;
   let na: string | null = null;
   const heads: { i: number, depth: number, title: string }[] = [];
@@ -1285,17 +1288,22 @@ export function criticLog(body: string) {
           const t = cellContent(r.cells[tried]);
           const m = cellContent(r.cells[measured]);
           const w = cellContent(r.cells[why]);
+          const dim = canonDim(r.cells[0]);
           if (t.words >= 2 && (m.number || m.words >= 2) && w.words >= 2) {
-            const dim = canonDim(r.cells[0]);
             couldNotRaise.add(dim);
             couldNotRaiseWhy.set(dim, { why: r.cells[why] ?? '', line: r.line });
+            couldNotRaiseShort.delete(dim);
+          } else if (dim && !couldNotRaise.has(dim)) {
+            // a row that is there but does not count yet: which cells fall short, as written
+            const short = [['Tried', t.words < 2, tried], ['Measured result', !m.number && m.words < 2, measured], ['Why', w.words < 2, why]] as const;
+            couldNotRaiseShort.set(dim, { line: r.line, cells: short.filter(([, fails]) => fails).map(([label, , col]) => ({ label, text: (r.cells[col] ?? '').replace(/[*_`]/g, '').trim() })) });
           }
         }
       }
     }
   });
   rounds.sort((a, b) => a.n - b.n);
-  return { line: start, rounds, couldNotRaise, couldNotRaiseWhy, bar, na };
+  return { line: start, rounds, couldNotRaise, couldNotRaiseWhy, couldNotRaiseShort, bar, na };
 }
 
 /** pixelriver/project.json critic.bar as a number, else NaN. */
@@ -1313,12 +1321,17 @@ export function criticBarOf(project: Record<string, unknown> | null, log: Return
 /**
  * The last critic round by its number (as lint reads the rounds, not in file order), for the quality floor (budget.mts
  * floorException): `{ n, bar, below }`, `below` the 13 dimensions it scores under the bar (`score`) or not at all
- * (`score: null`). Null when no round is logged.
+ * (`score: null`). With no round logged: null, or round 0 with nothing below and `waived` (the reason) when the critic
+ * pass is waived and the waiver is accepted (`criticWaiverAt`, through `criticReading`).
  */
-export function criticLastRound(log: ReturnType<typeof criticLog>, project: Record<string, any> | null, { capped = new Map<string, string>(), scoped }: { capped?: ReadonlyMap<string, string>; scoped?: string[] | null } = {}) {
+export function criticLastRound(log: ReturnType<typeof criticLog>, project: Record<string, any> | null, { capped = new Map<string, string>(), scoped, waived = null }: { capped?: ReadonlyMap<string, string>; scoped?: string[] | null; waived?: string | null } = {}) {
   if (!log) return null;
   const last = log.rounds?.at(-1);
-  if (!last) return null;
+  if (!last) {
+    if (waived === null) return null;
+    const none: Array<{ dim: string; score: number | null }> = [];
+    return { n: 0, bar: criticBarOf(project, log), below: none, capped: [], carried: [], couldNotRaise: [], waived };
+  }
   const bar = criticBarOf(project, log);
   const below = [];
   const held: Array<{ dim: string; score: number | null; quote: string }> = [];
@@ -1373,11 +1386,11 @@ export function criticRoundScope(log: ReturnType<typeof criticLog>, projectRoot:
 
 /**
  * How a project's critic rounds are read: the dimensions its brief caps (`briefCapsAt`: dimension → the user's quoted
- * words) and the scope of the last round (`criticRoundScope`).
+ * words), the scope of the last round (`criticRoundScope`) and an accepted waiver of the pass (`criticWaiverAt`).
  */
-export function criticReading(projectRoot: string | null, project: Record<string, unknown> | null, log: ReturnType<typeof criticLog>): { capped: Map<string, string>; scoped: string[] | null } {
+export function criticReading(projectRoot: string | null, project: Record<string, unknown> | null, log: ReturnType<typeof criticLog>): { capped: Map<string, string>; scoped: string[] | null; waived: string | null } {
   const lastN = log?.rounds.at(-1)?.n;
-  return { capped: briefCapsAt(projectRoot, project), scoped: typeof lastN === 'number' ? criticRoundScope(log, projectRoot, lastN) : null };
+  return { capped: briefCapsAt(projectRoot, project), scoped: typeof lastN === 'number' ? criticRoundScope(log, projectRoot, lastN) : null, waived: criticWaiverAt(projectRoot, project, log) };
 }
 
 /**
@@ -1411,7 +1424,8 @@ const CRITIC_SHAPE_RE = /\b(?:one[- ]?shot|vertical[- ]slice|polish(?:ed)?|full 
 
 /**
  * Is "n/a: <reason>" an honest waiver of the critic pass: a reason of at least three words, and design/scope.md's
- * `## Shape of work` filled and not a one-shot, a vertical slice or a polished/full game? Returns null when it is, else why not.
+ * `## Shape of work` filled and not a one-shot, a vertical slice or a polished or full (complete, finished) game?
+ * Returns null when it is, else why not.
  */
 function criticWaiverProblem(reason: string, scope: BundlePage | undefined) {
   if (cellContent(reason).words < 3) return `"n/a: ${String(reason).slice(0, 60)}" gives no reason`;
@@ -1420,6 +1434,22 @@ function criticWaiverProblem(reason: string, scope: BundlePage | undefined) {
   const text = shape.join(' ');
   if (CRITIC_SHAPE_RE.test(text)) return `design/scope.md Shape of work says "${CRITIC_SHAPE_RE.exec(text)![0]}", which needs the critic pass`;
   return null;
+}
+
+/**
+ * The reason of a project's accepted critic waiver: "## Critic pass" has no round and an "n/a: <reason>" that
+ * `criticWaiverProblem` accepts against design/scope.md. Null otherwise. The quality floor counts it as the critic pass
+ * done (budget.mts floorException). A scope page that does not read accepts no waiver (the floor holds), as briefCapsAt.
+ */
+export function criticWaiverAt(projectRoot: string | null, project: Record<string, unknown> | null, log: ReturnType<typeof criticLog>): string | null {
+  if (!projectRoot || !log || log.rounds.length || log.na === null) return null;
+  let scope: BundlePage | null;
+  try {
+    scope = readWikiPage(wikiRootFor(projectRoot, project), 'design/scope.md');
+  } catch {
+    return null;
+  }
+  return criticWaiverProblem(log.na, scope && !scope.error ? scope : undefined) === null ? log.na : null;
 }
 
 /**
@@ -1582,12 +1612,27 @@ function checkCriticLog(page: BundlePage | null, { project, projectRoot, errors,
     return;
   }
   const at = (line: number) => page.bodyLine + line;
+  // a dimension's Could not raise row that is there but does not count yet: where, and the cells that fall short (what
+  // filled means is said once per rule, below)
+  const shortRow = (dim: string) => {
+    const r = log.couldNotRaiseShort.get(dim);
+    if (!r) return '';
+    const cells = r.cells.map((c) => `${c.label} ${c.text ? `"${c.text.length > 40 ? `${c.text.slice(0, 39)}…` : c.text}"` : 'empty'}`);
+    return `; its row at ${page.path}:${at(r.line)} does not count yet (${cells.join(', ')})`;
+  };
+  // the critic-stuck and critic-below-bar issues, each of which asks for a Could not raise row: the first of each rule as
+  // lint prints it (by line; a sink holds one rule's issues) says what filled means, the rest do not repeat it
+  const rowAsked = new Map<string, Issue[]>();
+  const askRow = (list: Issue[], issue: Issue) => {
+    list.push(issue);
+    rowAsked.set(issue.rule, [...(rowAsked.get(issue.rule) ?? []), issue]);
+  };
   const { rounds } = log;
   if (!rounds.length) {
     if (gate) {
       const why = log.na === null ? null : criticWaiverProblem(log.na, scope);
       if (log.na === null || why) {
-        noLog({ path: page.path, line: at(log.line), rule: 'critic-log-missing', message: `Finishing, but "## Critic pass" has no "### Round <n>" table${why ? ` and the waiver is not accepted: ${why}` : ''}: run the critic pass (pixelriver-build references/critic-round.md); "n/a: <reason>" only when design/scope.md's Shape of work is not a one-shot, vertical slice or polished game` });
+        noLog({ path: page.path, line: at(log.line), rule: 'critic-log-missing', message: `Finishing, but "## Critic pass" has no "### Round <n>" table${why ? ` and the waiver is not accepted: ${why}` : ''}: run the critic pass (pixelriver-build references/critic-round.md); "n/a: <reason>" only when design/scope.md's Shape of work is not a one-shot, vertical slice, polished or full (complete, finished) game, and the build is not Tiny (budget.hours=1 with budget.playtimeMinutes=2, whose offer named one critic round)` });
       }
     }
     return;
@@ -1640,7 +1685,7 @@ function checkCriticLog(page: BundlePage | null, { project, projectRoot, errors,
     const lastTwo = seen.slice(-2);
     if (lastTwo.length === 2 && lastTwo.every((r) => r.scores.get(dim)!.score < CRITIC_FLOOR) && !log.couldNotRaise.has(dim)) {
       stuck.add(dim);
-      sink.push({ path: page.path, line: at(lastTwo[1].line), rule: 'critic-stuck', message: `${names.get(dim)} stayed below ${CRITIC_FLOOR} in rounds ${lastTwo[0].n} and ${lastTwo[1].n} (its last two): raise it, or record it under "### Could not raise" (Dimension | Tried | Measured result | Why it could not be raised)${enforce ? '; Finishing cannot pass without it' : ''}` });
+      askRow(sink, { path: page.path, line: at(lastTwo[1].line), rule: 'critic-stuck', message: `${names.get(dim)} stayed below ${CRITIC_FLOOR} in rounds ${lastTwo[0].n} and ${lastTwo[1].n} (its last two): raise it, or record it under "### Could not raise" (Dimension | Tried | Measured result | Why it could not be raised)${enforce ? '; Finishing cannot pass without it' : ''}${shortRow(dim)}` });
     }
     if (seen.length >= 3 && seen.every((r) => r.scores.get(dim)!.score < bar) && new Set(seen.map((r) => r.scores.get(dim)!.score)).size === 1) {
       warnings.push({ path: page.path, line: at(seen.at(-1)!.line), rule: 'critic-flat', message: `${names.get(dim)} scored ${seen[0].scores.get(dim)!.score} in all ${seen.length} critic rounds, below the bar: it never moved; list it in the final report with what was tried` });
@@ -1649,6 +1694,11 @@ function checkCriticLog(page: BundlePage | null, { project, projectRoot, errors,
   // another round: below the round cap and, under a time budget, only while one fits in the time left
   const next = nextCriticRound(budget?.caps ?? { criticMaxRounds: CRITIC_MAX_ROUNDS }, budgeted ? budget.clock : null, rounds.length);
   const row = '"### Could not raise" (Dimension | Tried | Measured result | Why it could not be raised)';
+  // under a time budget, whether filled rows would let Finishing start before the quality floor: the budget report's
+  // floor (the same rounds and rows) has every critic round spent, the exception not met yet, and a score for each
+  // dimension below the bar (a dimension with none has no row that counts), as budget.mts rowsEndWait words it
+  const f0 = budgeted ? budget.floor : null;
+  const rowsEndWait = Boolean(f0?.spent && f0.exception.round !== null && !f0.exception.applies && f0.exception.below.every((d) => d.score !== null));
   // each dimension's latest score (a dimension the last round leaves out keeps the score it last had)
   for (const dim of names.keys()) {
     // names holds only the dimensions some round scores (built from the rounds above)
@@ -1659,21 +1709,33 @@ function checkCriticLog(page: BundlePage | null, { project, projectRoot, errors,
     if (budgeted && next.notBefore != null) {
       // the last round waits for its time (budget.caps.lastRoundAt), so it rates the shipped game: fixes until then
       // past the quality floor (a lastRoundAt set later than it) it never blocks Finishing
-      (budget.floor?.passed ? warnings : sink).push({ path: page.path, line: at(s.line), rule: 'critic-below-bar', message: `${s.name} is ${s.score} ${when}, below the bar (${bar}): ${next.why}; round ${last.n + 1} leads with it ("${lead(dim)}"), or record it under ${row}` });
+      askRow(budget.floor?.passed ? warnings : sink, { path: page.path, line: at(s.line), rule: 'critic-below-bar', message: `${s.name} is ${s.score} ${when}, below the bar (${bar}): ${next.why}; round ${last.n + 1} leads with it ("${lead(dim)}"), or record it under ${row}${shortRow(dim)}` });
       continue;
     }
     if (budgeted && !next.fits) {
       // the agent and PixelRiver decided: the budget allows no further round, so the record is what is left (never blocking);
       // with no round left before the quality floor (the round cap, or the last round's window closed), the time until
-      // it goes to the last round's fixes first
+      // it goes to the last round's fixes first. Once every round is spent, filled rows let Finishing start before the
+      // floor: a condition, never a reason to stop fixing (the stage refusal says when it is open now)
       const f = budget.floor;
+      const cite = `with the budget as the why ("the time budget allows no further critic round: ${next.why}")`;
+      const waiting = f?.known && !f.passed && !budget.clock?.done;
+      const then = !waiting
+        ? `: record it under ${row}, ${cite}`
+        : rowsEndWait
+          ? `; fix the last round's items first, then record it under ${row}, ${cite}; every critic round is spent, so once each dimension below the bar has a filled row, stage=finishing may start before the quality floor (${fmtClock(f.at)} budget time)`
+          : `; fix the last round's items until the quality floor (${fmtClock(f.at)} budget time), then record it under ${row}, ${cite}`;
       // budgeted (budget.set): its report carries hours
-      const hold = f?.known && !f.passed && !budget.clock?.done ? `; fix the last round's items until the quality floor (${fmtClock(f.at)} budget time), then ` : ': ';
-      warnings.push({ path: page.path, line: at(s.line), rule: 'critic-below-bar', message: `${s.name} is ${s.score} ${when}, below the bar (${bar}), and the ${fmtHours(budget.hours!)} time budget allows no round ${last.n + 1} (${next.why})${hold}record it under ${row}, with the budget as the why ("the time budget allows no further critic round: ${next.why}")` });
+      askRow(warnings, { path: page.path, line: at(s.line), rule: 'critic-below-bar', message: `${s.name} is ${s.score} ${when}, below the bar (${bar}), and the ${fmtHours(budget.hours!)} time budget allows no round ${last.n + 1} (${next.why})${then}${shortRow(dim)}` });
       continue;
     }
     const more = next.fits ? `run round ${last.n + 1} leading with it ("${lead(dim)}")${budgeted ? ` (the time budget allows it: ${next.why})` : ''}, or ` : '';
-    sink.push({ path: page.path, line: at(s.line), rule: 'critic-below-bar', message: `${s.name} is ${s.score} ${when}, below the bar (${bar}): ${more}record it under ${row}` });
+    askRow(sink, { path: page.path, line: at(s.line), rule: 'critic-below-bar', message: `${s.name} is ${s.score} ${when}, below the bar (${bar}): ${more}record it under ${row}${shortRow(dim)}` });
+  }
+  // what filled means, once per rule: on its first issue as lint prints it (the lowest line; on a tie the first pushed)
+  for (const list of rowAsked.values()) {
+    const first = list.reduce((a, x) => ((x.line ?? 0) < (a.line ?? 0) ? x : a));
+    first.message += `; a "### Could not raise" row counts once it is ${FILLED_ROW}`;
   }
   // a Could-not-raise row that blames the time budget while the time is there (builds stopped with 96-150 min left)
   const later = budgeted && next.notBefore != null;
@@ -1689,7 +1751,8 @@ function checkCriticLog(page: BundlePage | null, { project, projectRoot, errors,
 
 // ---------------------------------------------------------------------------------------------
 // Design depth and the done audit: the signature hook (design/scope.md), the measured difficulty curve
-// (design/progression.md), the target match (art/direction.md) and the fresh-context done audit (tech/verification.md).
+// (design/progression.md), the target match and the art trial's record (art/direction.md) and the fresh-context done
+// audit (tech/verification.md).
 
 /** A section's prose lines with real content: not blank, not a heading, not a TODO(pixelriver) hint. */
 function filledLines(body: string, re: RegExp) {
@@ -1747,12 +1810,15 @@ function checkDesignDepth(pages: BundlePage[], { root, projectRoot, project, err
   // its source) or the wiki reads as done, so it never first shows up at the last step
   const aspects = project && typeof project.aspects === 'object' && project.aspects !== null && !Array.isArray(project.aspects) ? Object.entries(project.aspects) : [];
   const artIn = aspects.some(([a, rec]) => ASPECT_NAME_RE.test(a) && !audioKindOf(a) && typeof rec?.source === 'string' && rec.source && !AUDIO_SOURCE_RE.test(rec.source));
+  // Game Targets whose check is complete: the Target match section then points to them
+  let targetsChecked = false;
   if (art && frames.length && (gate || stage?.readsDone || artIn)) {
     // with Game Targets (a lock), the target checks replace the table: met once `pixelriver targets check` is complete
     const targets = projectRoot ? readTargets(projectRoot) : { ok: true, data: null };
     const match = filledRows(art.body, /^target match\b/i);
     if (!targets.ok || targets.data?.locks?.length) {
       const check = targets.ok ? checkTargets(targets.data) : null;
+      targetsChecked = Boolean(check?.complete);
       if (!check?.complete) {
         const early = gate ? '' : ` (checked at Finishing; ${stage?.readsDone ? 'the wiki reads as done' : 'the art is in'})`;
         const left = check ? [check.unscored.length ? `${count(check.unscored.length, 'accepted target')} unscored` : '', check.openFindings.length ? `${count(check.openFindings.length, 'open finding')}` : '', check.unjudged?.length ? `hero techniques unjudged on ${check.unjudged.slice(0, 3).join(', ')}${check.unjudged.length > 3 ? ', …' : ''} (the next target check or a scene round that gives their statuses judges them)` : '', check.aim.set ? (check.aim.met ? '' : `${check.aim.failing.length} below the aim`) : 'no aim set'].filter(Boolean).join(', ') : 'the Game Targets file does not read';
@@ -1761,6 +1827,19 @@ function checkDesignDepth(pages: BundlePage[], { root, projectRoot, project, err
     } else if (!match || match.rows.length < 3) {
       const early = gate ? '' : ` (checked at Finishing; ${stage?.readsDone ? 'the wiki reads as done' : 'the art is in'}: compare a capture of the running game with each target frame now)`;
       sinkFor().push({ path: art.path, rule: 'target-match-missing', message: `No "## Target match" table with at least 3 filled rows (Axis | Gap | Game change) from a capture-vs-target sheet (pixelriver compare <capture> <target>) on the gradeable axes${early}` });
+    }
+  }
+  // the template's own line left at Finishing: the art trial's always, the target match's where there is no target
+  // frame or the Game Targets check is complete (otherwise target-match-missing reads the section)
+  if (art && gate) {
+    const records: ArtRecord[] = !frames.length || targetsChecked ? ['art trial', 'target match'] : ['art trial'];
+    for (const record of records) {
+      const r = artRecordState(art.body, record);
+      if (r.state !== 'placeholder') continue;
+      const exit = record === 'art trial'
+        ? 'record each family\'s trial ("### <family>" with its "- accepted: <evidence>"), or write "n/a: <reason>" (art drawn in code: "n/a: drawn in code, no bulk spend; look judged in the critic round"; pixelriver-target-art references/art-trial.md)'
+        : frames.length ? 'the Game Targets check is complete, so replace it with a link to it, /targets/game-targets.md' : 'art/targets/ holds no target frame, so write "n/a: no target frame"';
+      sinkFor().push({ path: art.path, line: art.bodyLine + r.line, rule: 'art-record-placeholder', message: `"## ${record === 'art trial' ? 'Art trial' : 'Target match'}" still holds the template's placeholder line at Finishing: ${exit}` });
     }
   }
   // a wiki made before the audit existed, whose game.md said done before it, only gets warnings (`done` is off there)
@@ -1791,6 +1870,16 @@ function checkDesignDepth(pages: BundlePage[], { root, projectRoot, project, err
         message: `The project says done, but the last "Result:" line of tech/verification.md "## Done audit" is ${result ? `"${result}"` : 'missing'}: a fresh-context audit (pixelriver-build references/done-audit.md) must end with "Result: pass"; run it, fix what it finds, then record it`,
       });
     } else {
+      // a game whose input map binds a gamepad: the record says how the pad was tested, and the final note repeats it
+      const controls = page('design/controls.md');
+      const gamepad = auditRecord(verification!.body).gamepad;
+      if (controls && mapsGamepad(controls.body) && !(gamepad && REAL_CONTROLLER_RE.test(gamepad))) {
+        gateSink.push({
+          path: 'tech/verification.md',
+          rule: 'done-audit-gamepad',
+          message: `design/controls.md maps a gamepad, but tech/verification.md "## Done audit" has ${gamepad ? `a Gamepad line that does not say whether a real controller was tested ("${gamepad.slice(0, 80)}")` : 'no Gamepad line'}: write it as tested, ${GAMEPAD_LINE_FORM} (pixelriver-build references/done-audit.md, Record); pixelriver wiki note final repeats it`,
+        });
+      }
       // game code that landed after the audit was never audited (done-audit-stale, a warning only)
       const stale = auditStale(verification!, { root, projectRoot });
       if (stale?.files.length) {
@@ -1811,14 +1900,27 @@ function checkDesignDepth(pages: BundlePage[], { root, projectRoot, project, err
         message: `The done audit ends "Result: ${result}", but ${a.file} records it as incomplete: checks ${a.notReached.join(', ')} were not reached. A pass needs every check run: run them (one more auditor for those only, or their mechanical form yourself, past the budget too: pixelriver-build references/budget-mode.md), add a line per check to the audit's notes, and run pixelriver critic record --audit again; until then the last line is "Result: fail (checks not reached: ${a.notReached.join(', ')})"`,
       });
     }
+    // a pass written over an auditor's fail that a later line of the lead's passed, recorded as standing
+    for (const o of typeof result === 'string' && result.startsWith('pass') ? overriddenAudits(projectRoot) : []) {
+      const lines = o.auditor && o.lead ? ` (the auditor's "${o.auditor}", then the lead's "${o.lead}")` : o.auditor ? ` ("${o.auditor}")` : '';
+      const reaudit = `re-audit its fix with a fresh auditor (/pixelriver:done-audit with {"recheck": "<the fix>", "checks": [${o.id}], "round": <k>}), recorded with pixelriver critic record --audit --round <k> --checks ${o.id}`;
+      const clear = o.id <= 8
+        ? `A behaviour or security fail is a blocker: ${reaudit}`
+        : `Name it on the Known gaps: line of this section ("Known gaps: check ${o.id}: <what the auditor found>"), or fix it and cite on your line a capture or run report made after the auditor stopped, then run pixelriver critic record --audit again (a 14 or 15 fail that blocks: ${reaudit})`;
+      gateSink.push({
+        path: 'tech/verification.md',
+        rule: 'done-audit-overridden',
+        message: `The done audit ends "Result: ${result}", but ${o.file} records an auditor's fail on check ${o.id} that ${o.lead ? 'a later line of the lead\'s passes' : 'no later line passes'}${lines}: it stands. ${clear} (pixelriver-build references/done-audit.md, Record)`,
+      });
+    }
   }
 }
 
-/**
- * The done audits recorded as incomplete (pixelriver critic record --audit wrote `result: "incomplete"` and the checks
- * not reached into .pixelriver/audit/record.json, or r<k>/record.json for re-audit k): `{ file, notReached }` each.
- */
-function incompleteAudits(projectRoot: string): Array<{ file: string; notReached: number[] }> {
+/** A done audit's record.json (pixelriver critic record --audit) as the done gate reads it. */
+type AuditRecordFile = { file: string; at: number; checks: number[]; notReached: number[]; incomplete: boolean; overridden: Array<{ id: number; auditor: string | null; lead: string | null }>; failed: Array<{ id: number; auditor: string | null }> };
+
+/** The done audits' records: .pixelriver/audit/record.json, and r<k>/record.json for re-audit k; unreadable ones skipped. */
+function auditRecordFiles(projectRoot: string): AuditRecordFile[] {
   const dir = path.join(projectRoot, '.pixelriver', 'audit');
   let rounds: string[] = [];
   try {
@@ -1826,7 +1928,9 @@ function incompleteAudits(projectRoot: string): Array<{ file: string; notReached
   } catch {
     return [];
   }
-  const out: Array<{ file: string; notReached: number[] }> = [];
+  const ints = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n)) : []);
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  const out: AuditRecordFile[] = [];
   for (const rel of ['record.json', ...rounds.map((r) => `${r}/record.json`)]) {
     let rec: unknown;
     try {
@@ -1834,12 +1938,34 @@ function incompleteAudits(projectRoot: string): Array<{ file: string; notReached
     } catch {
       continue;
     }
-    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) continue;
-    const r = rec as Record<string, unknown>;
-    const ids = Array.isArray(r.notReached) ? r.notReached.filter((n): n is number => Number.isInteger(n)) : [];
-    if (r.result === 'incomplete' && ids.length) out.push({ file: `.pixelriver/audit/${rel}`, notReached: ids });
+    if (!isRecord(rec)) continue;
+    const overridden = (Array.isArray(rec.overridden) ? rec.overridden : []).flatMap((o: unknown) => (isRecord(o) && Number.isInteger(o.id) ? [{ id: Number(o.id), auditor: text(o.auditor), lead: text(o.lead) }] : []));
+    const failed = (Array.isArray(rec.failed) ? rec.failed : []).flatMap((o: unknown) => (isRecord(o) && Number.isInteger(o.id) ? [{ id: Number(o.id), auditor: text(o.auditor) }] : []));
+    out.push({ file: `.pixelriver/audit/${rel}`, at: typeof rec.at === 'string' ? Date.parse(rec.at) : NaN, checks: ints(rec.checks), notReached: ints(rec.notReached), incomplete: rec.result === 'incomplete', overridden, failed });
   }
   return out;
+}
+
+/**
+ * The done audits recorded as incomplete (pixelriver critic record --audit wrote `result: "incomplete"` and the checks
+ * not reached into .pixelriver/audit/record.json, or r<k>/record.json for re-audit k): `{ file, notReached }` each.
+ */
+function incompleteAudits(projectRoot: string): Array<{ file: string; notReached: number[] }> {
+  return auditRecordFiles(projectRoot).filter((r) => r.incomplete && r.notReached.length).map((r) => ({ file: r.file, notReached: r.notReached }));
+}
+
+/**
+ * The auditors' fails a record lists as standing (pixelriver critic record --audit `overridden`: under a later pass of
+ * the lead's; `failed`: under no later pass, lead null), less each one a later audit record cleared: a newer record (by
+ * its time) that owed that check (`checks`), did not leave it not reached and lists it under neither (a re-audit whose
+ * fresh auditor passed the fix, or the same audit recorded again once the gap was named or a newer capture cited; a
+ * re-audit that failed it again lists it, so it stays).
+ */
+function overriddenAudits(projectRoot: string): Array<{ file: string; id: number; auditor: string | null; lead: string | null }> {
+  const all = auditRecordFiles(projectRoot);
+  const cleared = (r: AuditRecordFile, id: number) => all.some((x) => x !== r && x.at > r.at && x.checks.includes(id) && !x.notReached.includes(id) && !x.overridden.some((y) => y.id === id) && !x.failed.some((y) => y.id === id));
+  const standing = (r: AuditRecordFile) => [...r.overridden, ...r.failed.map((f) => ({ ...f, lead: null }))];
+  return all.flatMap((r) => standing(r).filter((o) => !cleared(r, o.id)).map((o) => ({ file: r.file, ...o })));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1870,6 +1996,29 @@ const MID_LOOK_RE = /([.!?])\s+(?:\*\*|__)?(look|methods|decision|winner|still d
 const LOOK_PENDING_RE = /^(?:pending\b|not (?:decided|checked|known|filled|chosen|written) yet\b|tbd\b|todo\b|\?+$|[-–—.…]+$)/i;
 /** The waiver of a game with no art aspects: "n/a: <reason>", "**n/a:** …", "N/A - …", "n/a (…)", "- n/a — …". */
 const LOOK_WAIVED_RE = /^\s{0,3}(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*|__)?n\/a(?:\*\*|__)?\s*(?::|[-—–]|(?=\())\s*(?:\*\*|__)?\s*[^\s*_]/i;
+
+/** The art/direction.md sections the template opens with a placeholder line, filled by a record later. */
+export type ArtRecord = 'art trial' | 'target match';
+/** The opening words of each placeholder line (templates/wiki/art/direction.md and the built-in copy). */
+const ART_RECORD_PLACEHOLDERS: Readonly<Record<ArtRecord, string>> = Object.freeze({
+  'art trial': 'Not run yet (keep this line until the first art trial',
+  'target match': 'Not filled yet (Finishing 3; keep this line until then',
+});
+
+/**
+ * What an art/direction.md record section holds: `missing` (no such section, or nothing in it), `placeholder` (only
+ * the template's line), `waived` (an "n/a: <reason>" line; `reason` is the reason) or `filled`. `line` is the
+ * heading's index in `body`. Lint (art-record-placeholder) and `pixelriver gates` read it.
+ */
+export function artRecordState(body: string, record: ArtRecord): { state: 'missing' | 'placeholder' | 'waived' | 'filled'; line: number; reason: string | null } {
+  const sec = sectionOf(body, record === 'art trial' ? /^art trial\b/i : /^target match\b/i);
+  const content = sec ? sec.lines.map((l) => l.trim()).filter(Boolean) : [];
+  if (!sec || !content.length) return { state: 'missing', line: sec?.line ?? -1, reason: null };
+  const na = content.find((l) => LOOK_WAIVED_RE.test(l));
+  if (na) return { state: 'waived', line: sec.line, reason: na.replace(/^.*?n\/a(?:\*\*|__)?\s*[:\-—–]?\s*/i, '').replace(/[*_]/g, '').trim() };
+  const start = ART_RECORD_PLACEHOLDERS[record];
+  return { state: content.every((l) => l.replace(/^(?:[-*+]|\d+[.)])\s+/, '').startsWith(start)) ? 'placeholder' : 'filled', line: sec.line, reason: null };
+}
 /** An aspect whose name or recorded source is audio: it has no Look breakdown entry. */
 const AUDIO_SOURCE_RE = /(?:^|[.-])(?:sfx|music|voice|tts|audio|sound|sounds)(?:[.-]|$)/i;
 /** How the named lines are written: `as "- Look: …", "- Methods: …" lines`. */
@@ -2336,16 +2485,55 @@ function lastAuditResult(body: string) {
 /** "Audited commit: 1a2b3c4" (also "Commit: <sha>", "Audit commit", "Commit audited") in the Done audit section. */
 const AUDITED_COMMIT_RE = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:audited\s+commit|audit\s+commit|commit\s+audited|commit)\b\s*(?:\([^)]*\))?\s*[:=—–-]+\s*([0-9a-f]{7,40})\b/i;
 
+/** The done audit record's gamepad line: "Gamepad: emulated standard pad (…); real controller: not tested". */
+const GAMEPAD_LINE_RE = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__)?gamepad(?:\*\*|__)?\s*[:—–]\s*(?:\*\*|__)?\s*(\S.*)$/i;
+/** A gamepad line that says whether a real controller was tested ("real controller: not tested", "…: tested (device:…)"). */
+const REAL_CONTROLLER_RE = /\breal controller\s*:\s*(?:not tested|tested\b)/i;
+/** The words of the gamepad line references/done-audit.md asks for. */
+const GAMEPAD_LINE_FORM = '"Gamepad: emulated standard pad (behaviour script, pad-menu-* scenarios); real controller: not tested", or "real controller: tested (device:<what was pressed>)" only when that device evidence exists';
+
+/** An input map cell that binds nothing: n/a and its kin, a dash, or nothing. */
+const NO_BINDING_RE = /^(?:(?:n\s*\/\s*a|na|none|not supported|unsupported)\b|[-–—]*$)/i;
+
+/**
+ * Whether design/controls.md's "## Input map" maps a gamepad: a Gamepad (Pad, Controller) column with a binding in some
+ * row (not n/a, none, a dash or empty; a TODO(pixelriver) row left out).
+ */
+export function mapsGamepad(controlsBody: string): boolean {
+  const sec = sectionOf(controlsBody, /^input map\b/i, { inline: true });
+  if (!sec) return false;
+  // the gamepad column of the table being read: null before its header, -1 for a table without one
+  let col: number | null = null;
+  for (const raw of sec.lines) {
+    if (!raw.trim().startsWith('|')) {
+      col = null;
+      continue;
+    }
+    const cells = tableCells(raw).map((c) => c.replace(/[*_`]/g, '').trim());
+    if (isSeparatorRow(cells)) continue;
+    if (col === null) {
+      col = cells.findIndex((c) => /^(?:gamepads?|pads?|controllers?)\b/i.test(c));
+      continue;
+    }
+    if (col < 0 || /TODO\(pixelriver\)/.test(raw)) continue;
+    const v = cells[col] ?? '';
+    if (v && !NO_BINDING_RE.test(v)) return true;
+  }
+  return false;
+}
+
 /**
  * The `## Done audit` record: the last overall "Result:" (`result`, lower case, or null), the body line index of that
- * line (`index`, -1 when none) and the last "Audited commit: <sha>" line's sha (`commit`, or null).
+ * line (`index`, -1 when none), the last "Audited commit: <sha>" line's sha (`commit`, or null) and the last
+ * "Gamepad: …" line's text after the label (`gamepad`, or null).
  */
-export function auditRecord(body: string): { result: string | null; index: number; commit: string | null } {
+export function auditRecord(body: string): { result: string | null; index: number; commit: string | null; gamepad: string | null } {
   // an HTML comment is no record
   const lines = fenceBlanked(String(body).replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' ')));
   let result: string | null = null;
   let index = -1;
   let commit: string | null = null;
+  let gamepad: string | null = null;
   let inAudit = false;
   let level = 0;
   lines.forEach((raw, i) => {
@@ -2359,6 +2547,9 @@ export function auditRecord(body: string): { result: string | null; index: numbe
     const l = raw.replace(/[`*_]/g, '').replace(/[\u2600-\u27BF\u2B00-\u2BFF\u{1F000}-\u{1FAFF}\uFE0F]/gu, ' ');
     const c = AUDITED_COMMIT_RE.exec(l);
     if (c) commit = c[1].toLowerCase();
+    // the text as written ("pad-menu-* scenarios" keeps its star)
+    const g = GAMEPAD_LINE_RE.exec(raw);
+    if (g) gamepad = g[1].trim();
     // a line that opens with the overall result ("Result: pass", "- Overall result — FAIL", "Result (re-audit): fail");
     // a check's own result ("Check 2 result: pass") or a quoted one ("> Result: pass") is not the audit's
     const m = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:overall\s+|final\s+)?result\b\s*(?:\([^)]*\))?\s*(?:[:=—–-]+|\bis\b)\s*(pass(?:ed)?|fail(?:ed)?)\b(.*)$/i.exec(l);
@@ -2367,7 +2558,7 @@ export function auditRecord(body: string): { result: string | null; index: numbe
     result = word === 'pass' && /^\s*(?:\(?\s*)?(?:with|except)\b/i.test(m[2]) ? 'pass with exceptions' : word;
     index = i;
   });
-  return { result, index, commit };
+  return { result, index, commit, gamepad };
 }
 
 /**
@@ -2506,7 +2697,7 @@ function recipeOutsideBlocks(body: string) {
 /**
  * bakeoff-record-missing: at Finishing, a bake-off block still holding its "No provenance record for these files"
  * or "Made in code (no provenance record)" line: nothing links the winner's files to what ships, so the asset cannot be
- * made again. An error where the done-gate rules are errors (a record gap, a warning, past 87.5% of a budget); a
+ * made again. An error where the done-gate rules are errors (a record gap, a warning, from a budget's Finishing time); a
  * prompt or recipe section outside the managed blocks (the candidate files are gone, or nothing ships as a file) clears it.
  */
 function checkBakeoffRecords(page: BundlePage, sink: Issue[]) {

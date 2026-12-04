@@ -44,6 +44,9 @@ import { field } from './guards.mts';
 import { DEFAULT_VIEWPORT } from './viewports.mts';
 import { wikiRootFor } from './wiki.mts';
 import { stageKitRefusal, stagesCast } from './kit-copy.mts';
+import { takeBrowserTurn } from './browser-run.mts';
+import type { BrowserWaitSeams } from './browser-run.mts';
+import { GATE_RUN_ENV } from './gate-run.mts';
 
 /** One capture script's run: scenePacket builds it and packet.json keeps it. */
 export type CaptureRecord = { script: string; stem: string; ok: boolean; attempts: number; retries: string[]; finalScene: string | null; shots: Array<{ shot: string; file: string }>; error: string | null };
@@ -380,12 +383,15 @@ export function gameCodeDirty(git: ((args: string[]) => { status: number; stdout
 }
 
 /**
- * Make the packet.
+ * Make the packet. Once its scene and options are checked it takes its turn at the game's browser (browser-run.mts
+ * takeBrowserTurn: `say` gets the wait's lines, `browserWait` is its test seams): it waits while the scenario gate or
+ * another browser run of the game runs (up to 15 min, then refused: browser-busy), then records itself from the build
+ * until its browser closes and the build's server stops, on error too.
  */
 export async function scenePacket(opts: {
     cwd: string; scene: string; round?: number | null; lenses?: string | null; since?: string | null; gpu?: boolean;
     url?: string | null; replace?: boolean; minutes?: number | null; env?: Record<string, string | undefined>; now?: Date;
-    resolvePlaywright?: Function; probe?: any; closeupStates?: number;
+    resolvePlaywright?: Function; probe?: any; closeupStates?: number; say?: (line: string) => void; browserWait?: BrowserWaitSeams;
   }) {
   const { cwd, env = process.env, now = new Date() } = opts;
   const root = findProjectRoot(cwd);
@@ -433,14 +439,20 @@ export async function scenePacket(opts: {
   const gameDir = root;
   const pw = (opts.resolvePlaywright ?? resolvePlaywright)(gameDir, { game: true });
   if (!pw) throw new CliError(PLAYWRIGHT_INSTALL_HINT, 1);
+  const releaseRun = await takeBrowserTurn(root, { command: `pixelriver scene packet ${id}` }, { say: opts.say, inside: env[GATE_RUN_ENV] ?? null, ...opts.browserWait });
   let served;
-  if (opts.url) served = { url: opts.url, kind: 'url', stop: async () => {}, notes: [`captured from ${opts.url} as given (a frozen build is yours to serve)`] };
-  else if (isViteProject(gameDir) && existsSync(path.join(gameDir, 'node_modules'))) {
-    const p = await servePreviewBuild({ root: gameDir, env });
-    served = { url: p.url, kind: 'preview-build', stop: p.stop, notes: p.notes.slice(1) };
-  } else {
-    const t = await prepareTarget({ target: gameDir, cwd, build: true, env });
-    served = { url: t.url, kind: t.buildRecipe === 'static' ? 'static' : 'production-build', stop: t.stop, notes: t.notes };
+  try {
+    if (opts.url) served = { url: opts.url, kind: 'url', stop: async () => {}, notes: [`captured from ${opts.url} as given (a frozen build is yours to serve)`] };
+    else if (isViteProject(gameDir) && existsSync(path.join(gameDir, 'node_modules'))) {
+      const p = await servePreviewBuild({ root: gameDir, env });
+      served = { url: p.url, kind: 'preview-build', stop: p.stop, notes: p.notes.slice(1) };
+    } else {
+      const t = await prepareTarget({ target: gameDir, cwd, build: true, env });
+      served = { url: t.url, kind: t.buildRecipe === 'static' ? 'static' : 'production-build', stop: t.stop, notes: t.notes };
+    }
+  } catch (err) {
+    releaseRun();
+    throw err;
   }
   notes.push(...served.notes);
   const gpu = Boolean(opts.gpu ?? gpuWanted(env));
@@ -507,6 +519,7 @@ export async function scenePacket(opts: {
   } finally {
     if (browser) await browser.close().catch(() => {});
     await served.stop().catch(() => {});
+    releaseRun();
     rmSync(work, { recursive: true, force: true });
   }
 

@@ -34,7 +34,7 @@
         "checked": "2026-10-13"
       },
       "cost": { "tier": "free-tier", "note": "the hosted MCP spends your Recraft plan credits (the Studio balance): free users get a limited credit allowance, paid plans a monthly allowance with top-ups", "source": "https://www.recraft.ai/docs/mcp-reference/remote-server.md", "checked": "2026-10-15" },
-      "notes": "Raster images and native SVG vectors, with a style taken from 1 to 10 reference images. Good for UI, icons, logos and scalable art.",
+      "notes": "Raster images and native SVG vectors with Recraft V4.1 (the default model; V3 is the previous generation), with a style taken from 1 to 10 reference images. Good for UI, icons, logos and scalable art.",
       "status": "active"
     },
     {
@@ -60,7 +60,7 @@
   ],
   "mcp": { "url": "https://mcp.recraft.ai/mcp", "transport": "http", "auth": "oauth" },
   "status": "active",
-  "checked": "2026-10-15",
+  "checked": "2026-12-03",
   "sources": [
     "https://www.recraft.ai/docs",
     "https://www.recraft.ai/docs/mcp-reference/remote-server.md",
@@ -68,5 +68,5 @@
     "https://www.recraft.ai/docs/plans-and-billing/commercial-rights-and-ownership",
     "https://www.recraft.ai/docs/llms.txt"
   ],
-  "notes": "Connect the hosted MCP (OAuth: the host logs you in) with pixelriver services connect recraft. The local npm MCP server is archived. There is also an OpenAI-SDK-compatible REST API with RECRAFT_API_TOKEN; its host is not on this card (add a user card from the docs to use it through pixelriver http). A free-plan image stays Recraft's even after an upgrade, so make shipping assets on a paid plan."
+  "notes": "Connect the hosted MCP (OAuth: the host logs you in) with pixelriver services connect recraft. The local npm MCP server is archived. There is also an OpenAI-SDK-compatible REST API with RECRAFT_API_TOKEN, paid from prepaid API units rather than plan credits ($1 = 1,000 units; you own API images and may use them commercially, except to train AI models). Its default model is V4.1: per image V4.1 $0.035 raster and $0.08 vector, V4.1 Pro $0.21 and $0.30, V4.1 Flash V2 $0.007 (raster), V4 $0.04 and $0.08, V3 $0.04 and $0.08; vectorize $0.01, background removal $0.01, crisp upscale $0.004, creative upscale $0.25 (checked 2026-12-03). Its host is not on this card (add a user card from the docs to use it through pixelriver http). A free-plan image stays Recraft's even after an upgrade, so make shipping assets on a paid plan."
 }

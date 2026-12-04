@@ -11,15 +11,16 @@ Those are opposite ends of one word, so every claim carries its rung.
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` (`--json` when you parse the output; on Windows the Bash tool has it on PATH where
-PowerShell may not). Where `pixelriver` is not found, run the stable
+Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
+on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
 launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (before the first command,
+reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
 `node "<this skill's folder>/../../cli/pixelriver.mjs"`).
 Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load sibling skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
+Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
 Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a skill's reference (no name lists them); prompts name that command, never a path into the plugin.
+`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
+name it, never a plugin path.
 
 ## The evidence ladder
 
@@ -58,7 +59,7 @@ Options (all in `pixelriver playtest --help`): `--keys "Enter,Space"` (Playwrigh
 `pixelriver critic packet --round <n>`; scripts, sizes and audio evidence: references/playtest.md; slow captures and hitches: `pixelriver perf probe`, `perf hitch` (section 8). Prefer
 these commands over starting servers yourself; stop any dev server you do start. If Playwright or
 Chromium is missing: `npm i -D playwright`, then `pixelriver playtest install-browser` in the game folder (never
-a bare `npx` install; ~150 MB the first time: run it in the background).
+a bare `npx` install; a download of several hundred MB the first time: run it in the background).
 
 Read `.pixelriver/playtest/<timestamp>/report.json`:
 

@@ -510,10 +510,13 @@ export function forcedStage(project: ReturnType<typeof readProject> | null, repo
 
 /**
  * "forced: stage=finishing at 117 of 240 min, 51 min before the quality floor, 10 of 13 below 8; say keep going to use
- * the time": while the quality floor is still ahead, it ends with what the owner can say.
+ * the time": while the quality floor is still ahead, it ends with what the owner can say. A waived critic pass (round
+ * 0 with `waived`) reads "critic pass waived".
  */
 export function forcedText(forced: { stage: string; atMin: number | null; reason: string | null }, budget: { total?: number; elapsed?: number | null; floorAt?: number | null } | null | undefined, criticLast: ReturnType<typeof budgetFacts>['criticLast']) {
-  const below = criticLast ? `${criticLast.below.length} of ${CRITIC_DIMENSIONS.length} below ${criticLast.bar}` : 'no critic round logged';
+  const below = !criticLast ? 'no critic round logged'
+    : criticLast.waived ? 'critic pass waived'
+      : `${criticLast.below.length} of ${CRITIC_DIMENSIONS.length} below ${criticLast.bar}`;
   const floorAt = budget?.floorAt;
   const when = forced.atMin !== null
     ? `at ${forced.atMin} of ${budget?.total ?? '?'} min${isFiniteNumber(floorAt) && floorAt > forced.atMin ? `, ${floorAt - forced.atMin} min before the quality floor` : ''}`
@@ -766,7 +769,9 @@ export type Lane = { met: boolean|null, text: string, reports?: number };
 /**
  * Works, Looks and Owner, apart ("29 tests pass" is not "the game is good"): Works from the newest full scenario
  * run and the open review findings, Looks from the last critic round, Owner from the owner's verdicts (verdicts.mts;
- * hands-off with no core-loop verdict: "not judged by you", met null). Done needs all three met, or says which is open.
+ * hands-off with no core-loop verdict: "not judged by you", met null). Done needs all three met, or says which is open;
+ * a build marked done on a time budget with a lane open is done under (or past) the budget with that lane open, and the
+ * final note and its last message say so (wiki-records.mts doneStanding).
  * @param [opts] `outline` and `logText` (log.md) date the
  *   core loop, so the Owner lane counts only the owner's reports since then (owner-reports.mts reportsFor)
  */

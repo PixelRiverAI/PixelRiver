@@ -11,7 +11,7 @@ import { PROJECT_FILE, findProjectRoot, readProject } from '../project.mts';
 import { grantedView } from '../machine-record.mts';
 import { formatHookOutput } from '../hooks/index.mts';
 import { detectHostCard } from '../host.mts';
-import { COMPACT_LINE, STATUS_DEPS, hookBrief } from '../hooks/session-start.mts';
+import { COMPACT_LINE, STATUS_DEPS, compactLine, hookBrief, stageAt } from '../hooks/session-start.mts';
 import { ID_RE, THIRD_PARTY_CODE_WARNING, cardJsonSchema, findCapability, loadCards, runsThirdPartyCode, securityHash } from '../services/cards.mts';
 import { GATEWAY_ID, HOSTS, SCOPES, hostCommand } from '../services/connect.mts';
 import { checkAppPath, programNameList, readAppPathsFile, removeAppPath, setAppPath } from '../services/apppaths.mts';
@@ -195,7 +195,8 @@ async function status(ctx: SubCtx) {
     if (hook) return { data: result, text: hookText(hookBrief(result, { root: projectRoot!, compact }), format), textOnly: true };
     return { data: result, text: ctx.flags.brief === true ? renderBrief(result) : statusText(result) };
   } catch (err) {
-    if (compact) return { data: null, text: hookText(COMPACT_LINE, format), textOnly: true };
+    // the reload line for the stage (no session transcript here, so it never says the interview is over)
+    if (compact && projectRoot) return { data: null, text: hookText(compactLine(stageAt(projectRoot)), format), textOnly: true };
     if (hook) return { data: null, silent: true };
     throw err;
   }

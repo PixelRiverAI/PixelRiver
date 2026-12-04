@@ -123,7 +123,8 @@ then I build it milestone by milestone. You can play it at any point.
 
 1. What ends a night badly: only the dawn clock, or something in the dark too?
    Or I'll go with the clock only.
-2. About 4 hours of building for a 5-minute first playthrough; or 2 h / 3 min, or 8 h / 15 min.
+2. About 4 hours of building for a 5-minute first playthrough; or Tiny (1 h / 1-2 min), 2 h / 3 min,
+   or 8 h / 15 min.
    Or I'll go with 4 h / 5 min.
 3. Do you have a picture of the look you want? If not, I make target images and you mark what
    you like. Or I'll make them.

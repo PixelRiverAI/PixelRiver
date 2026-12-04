@@ -28,7 +28,7 @@ import { getVersion, isInsideRel, PLUGIN_ROOT, toPosix } from './paths.mts';
 import { pictureWords } from './picture.mts';
 import type { Picture, PictureFormat } from './picture.mts';
 import { encodePng } from './png.mts';
-import { ACCENT_NEAR, PALE_NOTE, RESERVED_SHAPE, STRONG, accentShares, isSignalColour, isStrong, readReservedSignals, repeatingOrdered } from './compare.mts';
+import { ACCENT_NEAR, PALE_NOTE, RESERVED_SHAPE, STRONG, accentShares, isSignalColour, isStrong, labOf, lumaPlane, readReservedSignals, repeatingOrdered, rmsContrast } from './compare.mts';
 import type { ReservedSignal } from './compare.mts';
 import { findProjectRoot, nearestProjectRoot, PROJECT_FILE } from './project.mts';
 import { artGridOf, exactArtPixels, measurePicture, upscaleFit } from './style-guess.mts';
@@ -612,8 +612,9 @@ export type ArtSize = { ok: boolean; why: string | null };
  * the near-black share and the thirds it shows a frame flattened to mid values to meet a mean),
  * `thirds` the mean luminance of the top, middle and bottom third of its rows (each against the key's cap and floor
  * when it names them: [0, cap], [floor, cap] or a floor as its least),
- * `saturation` their mean saturation (HSV, 0-1; information only), `colours` their count, checked only at the art's
- * own size (`why` when not). `applied` is false for a picture with no opaque pixels or fewer than FRAME_ROWS rows (a
+ * `saturation` their mean saturation (HSV, 0-1; information only), `contrast` their RMS contrast (the standard deviation
+ * of luminance 0-1, as pixelriver compare reads it) and `lightness` their CIE L* p10, p90 and the spread between
+ * (information), `colours` their count, checked only at the art's own size (`why` when not). `applied` is false for a picture with no opaque pixels or fewer than FRAME_ROWS rows (a
  * sprite or a crop: the key is for whole frames), `note` saying which. `ok` is whether every checked part is in the
  * key (null when none applies), `fails` what is not and `hints` what to do about each, in the direction it is off and
  * in words for the key's `level` (dark, mid or bright; null without a key).
@@ -623,6 +624,7 @@ export type ValueStats = {
   pixels: number; applied: boolean; note: string | null;
   luminance: Banded; nearBlack: Banded & { below: number }; bright: { value: number; from: number };
   thirds: { top: Banded; middle: Banded; bottom: Banded }; saturation: number;
+  contrast: number; lightness: { p10: number; p90: number; spread: number };
   colours: { value: number; min: number | null; verdict: 'in' | 'below' | 'info' | 'not-checked'; why: string | null };
   ok: boolean | null; fails: string[]; hints: string[];
   /** Whether the applied key holds the mean alone (no near-black or thirds part): a frame flattened to mid values meets it too (MEAN_ALONE). */
@@ -665,6 +667,99 @@ export const KEY_HINTS: Readonly<Record<KeyLevel, Readonly<{ bright: string; dar
 export const KEY_THIRDS_HINT = 'a third of the rows is brighter than its cap: darken the large areas that fill it (not its small lights) and keep the light in the other thirds; a generated target: ask for that part of the frame darker';
 /** What to do about a third of the rows under its floor, for every key. */
 export const KEY_THIRDS_DARK_HINT = 'a third of the rows is darker than its floor: light the large areas that fill it (a lit sky, a sunlit ground) with real light and keep its shadows as masses, never a tint over the layer; a generated target: ask for that part of the frame lighter';
+
+/** CIE L* (0-100) of an sRGB colour, cached by colour: a frame holds few colours and many pixels. */
+function lightnessCache(): (r: number, g: number, b: number) => number {
+  const seen = new Map<number, number>();
+  return (r, g, b) => {
+    const k = (r << 16) | (g << 8) | b;
+    let v = seen.get(k);
+    if (v === undefined) {
+      v = labOf([r, g, b]).L;
+      seen.set(k, v);
+    }
+    return v;
+  };
+}
+
+/** The p10 and p90 of the opaque pixels' CIE L* (the value at index floor(p x (n - 1)), in 0.1 steps) and the spread between. */
+export function lightnessSpread(img: { width: number; height: number; data: Uint8Array | Uint8ClampedArray }): { p10: number; p90: number; spread: number } {
+  const lightness = lightnessCache();
+  const hist = new Uint32Array(1001);
+  let n = 0;
+  for (let i = 0; i < img.data.length; i += 4) {
+    if (img.data[i + 3] < 128) continue;
+    hist[Math.min(1000, Math.max(0, Math.round(lightness(img.data[i], img.data[i + 1], img.data[i + 2]) * 10)))] += 1;
+    n += 1;
+  }
+  if (!n) return { p10: 0, p90: 0, spread: 0 };
+  const at = (f: number) => {
+    const want = Math.floor(f * (n - 1));
+    let seen = 0;
+    for (let v = 0; v < hist.length; v++) {
+      seen += hist[v];
+      if (seen > want) return v / 10;
+    }
+    return 100;
+  };
+  const p10 = at(0.1), p90 = at(0.9);
+  return { p10, p90, spread: Math.round((p90 - p10) * 10) / 10 };
+}
+
+/** The least L* an item stands apart from what is around it: the value plan's (pixelriver-target-art code-art.md §1). */
+export const SEPARATION_MIN = 20;
+
+/**
+ * An item's separation: `item` and `ring` their mean L* (null without an opaque pixel), `ringArea` the ring's pixels
+ * inside the picture (opaque or not), `value` the item's pixels' mean L* distance from the ring's mean, `apart` the
+ * share (0-1) of them SEPARATION_MIN or more from it, and the verdict (information: a gameplay object's least).
+ */
+export type Separation = { item: number | null; ring: number | null; ringPx: number; ringArea: number; value: number | null; apart: number | null; verdict: 'in' | 'below' | 'info' };
+
+/**
+ * One --item's separation: each of its rect's opaque pixels against the mean CIE L* of a ring around the rect (a band a
+ * quarter of its shorter side wide, at least 2 px, clipped to the image), pixel by pixel, so a dark outline around a
+ * light fill reads as far as each of them stands (a mean of the item against the ring's would meet in the middle).
+ * `value` is their mean distance, held to SEPARATION_MIN (null when the item or the ring holds no opaque pixel). A box
+ * drawn tight around the item reads it best: what the box holds beside the item counts as the item.
+ */
+export function itemSeparation(img: { width: number; height: number; data: Uint8Array | Uint8ClampedArray }, r: { x: number; y: number; w: number; h: number }): Separation {
+  const lightness = lightnessCache();
+  const band = Math.max(2, Math.ceil(Math.min(r.w, r.h) / 4));
+  const x0 = Math.max(0, r.x - band), y0 = Math.max(0, r.y - band);
+  const x1 = Math.min(img.width, r.x + r.w + band), y1 = Math.min(img.height, r.y + r.h + band);
+  const inside = (x: number, y: number) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+  const opaqueL = (x: number, y: number) => {
+    const p = (y * img.width + x) * 4;
+    return img.data[p + 3] < 128 ? null : lightness(img.data[p], img.data[p + 1], img.data[p + 2]);
+  };
+  let ringArea = 0, ringN = 0, ringSum = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    if (inside(x, y)) continue;
+    ringArea += 1;
+    const l = opaqueL(x, y);
+    if (l === null) continue;
+    ringN += 1;
+    ringSum += l;
+  }
+  const ringMean = ringN ? ringSum / ringN : null;
+  let inN = 0, inSum = 0, dist = 0, apart = 0;
+  for (let y = Math.max(0, r.y); y < Math.min(img.height, r.y + r.h); y++) for (let x = Math.max(0, r.x); x < Math.min(img.width, r.x + r.w); x++) {
+    const l = opaqueL(x, y);
+    if (l === null) continue;
+    inN += 1;
+    inSum += l;
+    if (ringMean === null) continue;
+    const d = Math.abs(l - ringMean);
+    dist += d;
+    if (d >= SEPARATION_MIN) apart += 1;
+  }
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  const base = { item: inN ? r1(inSum / inN) : null, ring: ringMean === null ? null : r1(ringMean), ringPx: band, ringArea };
+  if (!inN || ringMean === null) return { ...base, value: null, apart: null, verdict: 'info' };
+  const value = r1(dist / inN);
+  return { ...base, value, apart: apart / inN, verdict: value >= SEPARATION_MIN ? 'in' : 'below' };
+}
 
 /** The value of an image (its opaque pixels) against a value key. */
 export function valueStats(img: K.Image, choice: { key: ValueKey | null; why: string }, artSize: ArtSize): ValueStats {
@@ -726,6 +821,7 @@ export function valueStats(img: K.Image, choice: { key: ValueKey | null; why: st
     key: key ? { state: key.state, source: key.source, text: key.value.text } : null, why: choice.why, level,
     pixels: n, applied: kv !== null, note,
     luminance, nearBlack, bright: { value: n ? light / n : 0, from: BRIGHT_FROM }, thirds, saturation: n ? sat / n : 0,
+    contrast: rmsContrast(lumaPlane(img)), lightness: lightnessSpread(img),
     colours: { value: colours.size, min, verdict: colourVerdict, why: colourVerdict === 'not-checked' ? artSize.why : null },
     ok: kv !== null ? fails.length === 0 : null, fails, hints,
     meanAlone: kv !== null && kv.luminance !== undefined && kv.nearBlack === undefined && kv.thirds === undefined && kv.thirdsMin === undefined,
@@ -758,10 +854,11 @@ export type PixelStats = {
    * --item: each named item's rect (clipped to the measured image) with its kit share against its own band when one
    * was given (else information), its rel, cov and speckle shares and opaque pixels, and `saturated` its pixels of
    * HSV saturation >= 35% and luminance >= 50 (on the picture's own colours: a hero's accents read without a carried light),
-   * in the order given. `share` is its width and height as a share (0-1) of the measured frame's: an element's size in
+   * and `separation` its L* apart from a ring around it (itemSeparation, on the picture's own colours), in the order
+   * given. `share` is its width and height as a share (0-1) of the measured frame's: an element's size in
    * the frame, compared by number (w and h are in the measured image's pixels: art pixels once it is on its art grid).
    */
-  items: Array<{ name: string; x: number; y: number; w: number; h: number; share: { width: number; height: number }; kit: Banded; rel: number; cov: number; speckle: number; px: number; saturated: number }>;
+  items: Array<{ name: string; x: number; y: number; w: number; h: number; share: { width: number; height: number }; kit: Banded; rel: number; cov: number; speckle: number; px: number; saturated: number; separation: Separation }>;
   /**
    * The warm light: `warm` the share of the frame's opaque pixels lit warm (R > B + 30, luminance > 45, on the picture's
    * own colours) against a cap: the game's own (a `- Light budget: …` line on art/direction.md), else the style's
@@ -1022,7 +1119,7 @@ export function pixelStats(file: string, { cwd, picture, height = null, rect = n
     rect: area ? { ...area, ...K.ditherIn(st, area) } : null,
     items: named.map((it) => {
       const d = K.ditherIn(st, it.rect);
-      return { name: it.name, ...it.rect, share: { width: it.rect.w / img.width, height: it.rect.h / img.height }, kit: banded(d.kit, lossy === null ? it.band : null), rel: d.rel, cov: d.cov, speckle: d.sp, px: d.px, saturated: saturatedIn(valueImg, it.rect) };
+      return { name: it.name, ...it.rect, share: { width: it.rect.w / img.width, height: it.rect.h / img.height }, kit: banded(d.kit, lossy === null ? it.band : null), rel: d.rel, cov: d.cov, speckle: d.sp, px: d.px, saturated: saturatedIn(valueImg, it.rect), separation: itemSeparation(valueImg, it.rect) };
     }),
     light: warmLight(valueImg, style.moody, ownBudget),
     accents: accentsOf(valueImg, directionAccents(cwd)),
@@ -1086,11 +1183,17 @@ function valueLines(v: ValueStats): string[] {
     return `${k} ${t.value.toFixed(1)}${where}`;
   };
   const rows = `value by thirds of the rows (mean luminance): ${VALUE_THIRDS.map(third).join(', ')}`;
-  if (!v.key) return [head, rows, `value key: none (${v.why})`, ...(v.why === '--key none' ? [] : [`  a game's own key: "- Value key (<state>): <parts>" under the Palette's Key on art/direction.md, the parts: ${VALUE_KEY_GRAMMAR}`])];
+  const spread = `value spread (whole frame, information): RMS contrast ${v.contrast.toFixed(3)} (luminance 0-1, as pixelriver compare reads it), L* p10 ${v.lightness.p10.toFixed(1)}, p90 ${v.lightness.p90.toFixed(1)}, spread ${v.lightness.spread.toFixed(1)}`;
+  if (!v.key) return [head, rows, spread, `value key: none (${v.why})`, ...(v.why === '--key none' ? [] : [`  a game's own key: "- Value key (<state>): <parts>" under the Palette's Key on art/direction.md, the parts: ${VALUE_KEY_GRAMMAR}`])];
   const name = `value key ${v.key.state} (${v.key.source}: ${v.key.text})`;
-  if (v.note) return [head, rows, `${name}: ${v.note}`];
+  if (v.note) return [head, rows, spread, `${name}: ${v.note}`];
   const alone = v.meanAlone ? [`  ${MEAN_ALONE}`] : [];
-  return v.ok ? [head, rows, `${name}: in key`, ...alone] : [head, rows, `${name}: out of key: ${v.fails.join('; ')}`, ...v.hints.map((h) => `  ${h}`), ...alone];
+  return v.ok ? [head, rows, spread, `${name}: in key`, ...alone] : [head, rows, spread, `${name}: out of key: ${v.fails.join('; ')}`, ...v.hints.map((h) => `  ${h}`), ...alone];
+}
+/** An item's separation: `separation 23.4 L* from its 3 px ring (its pixels against the ring's mean 37.8; 80.0% of them 20 or more; at least 20)`. */
+function separationWords(s: Separation): string {
+  if (s.value === null || s.apart === null || s.ring === null) return `separation not measured (${s.item === null ? 'no opaque pixel in the item' : s.ringArea === 0 ? 'no ring inside the picture' : `no opaque pixel in its ${s.ringPx} px ring`})`;
+  return `separation ${s.value.toFixed(1)} L* from its ${s.ringPx} px ring (its pixels against the ring's mean ${s.ring.toFixed(1)}; ${pc(s.apart)} of them ${SEPARATION_MIN} or more; ${s.verdict === 'in' ? `at least ${SEPARATION_MIN}` : `under ${SEPARATION_MIN}, the least for a gameplay object`})`;
 }
 /** A small share to two decimals: an accent of 0.9% and one of 0.04% read apart. */
 const pc2 = (v: number) => `${(v * 100).toFixed(2)}%`;
@@ -1141,7 +1244,7 @@ export function formatPixelStats(r: PixelStats): string {
     `speckle ${pc(r.frame.speckle.value)} (information, never a gate${r.bands === 'moody' ? `: this style usually shows ${pc(speckleInfo[0])}-${pc(speckleInfo[1])}` : ''})`,
   ];
   if (r.rect) lines.push(`rect ${r.rect.x},${r.rect.y},${r.rect.w},${r.rect.h}: kit ${pc(r.rect.kit)}, rel ${pc(r.rect.rel)}, cov ${pc(r.rect.cov)}, speckle ${pc(r.rect.sp)} (${r.rect.px} px)`);
-  for (const it of r.items) lines.push(`item ${it.name} ${it.x},${it.y},${it.w},${it.h}: ${it.w}x${it.h} px of the ${r.measured.width}x${r.measured.height} ${r.measured.how === 'none' ? 'picture' : r.measured.how === 'rows' ? 'resampled frame' : 'art grid'}, ${pc(it.share.height)} of its height and ${pc(it.share.width)} of its width; kit ${line(it.kit)}, rel ${pc(it.rel)}, cov ${pc(it.cov)}, speckle ${pc(it.speckle)} (${it.px} px), saturated ${it.saturated} px`);
+  for (const it of r.items) lines.push(`item ${it.name} ${it.x},${it.y},${it.w},${it.h}: ${it.w}x${it.h} px of the ${r.measured.width}x${r.measured.height} ${r.measured.how === 'none' ? 'picture' : r.measured.how === 'rows' ? 'resampled frame' : 'art grid'}, ${pc(it.share.height)} of its height and ${pc(it.share.width)} of its width; kit ${line(it.kit)}, rel ${pc(it.rel)}, cov ${pc(it.cov)}, speckle ${pc(it.speckle)} (${it.px} px), saturated ${it.saturated} px; ${separationWords(it.separation)}`);
   lines.push(
     `rim zone: kit ${line(r.rim.rim.kit)}, rel ${line(r.rim.rim.rel)}; seam kit ${pc(r.rim.seam.kit)}`,
     `interior (inside the rim zone): kit ${line(r.rim.interiorKit)}; rim : interior ${ratioLine(r.rim.rimToInterior)}`,

@@ -2,12 +2,15 @@
 // `pixelriver agent done <name> [<name> …] [--result "<words>"]` | `pixelriver agent done --track <t>` | `pixelriver agent list`: the
 // background-agent ledger (.pixelriver/agents.jsonl) that `pixelriver status` reads for its "background:" lines. On Claude Code
 // the hooks keep it themselves (agent-auto.mts); these commands name a helper's track, box and notes, or close one the
-// host could not.
+// host could not. Closing an auditor keeps its done-audit notes as it left them, as the SubagentStop hook does.
 import { count, fail, usage } from '../output.mts';
 import { findProjectRoot, readProject } from '../project.mts';
 import { budgetOf, deriveCaps } from '../budget.mts';
 import { AGENT_NAME_RE, LEAD_TRACK, MAX_BOX_MINUTES, TRACKS, TRACK_RE, agentState, amendAgent, finishAgent, inferTrack, ledgerNotesPath, notesInProject, readAgents, startAgent, trackOf } from '../agent-ledger.mts';
 import { closeEndedRuns, harvestLate, harvestNotes } from '../agent-auto.mts';
+import { AUDIT_STOPS_FILE, keepAuditorNotes } from '../hooks/subagent-stop.mts';
+import { errorMessage } from '../guards.mts';
+import { toPosix } from '../paths.mts';
 import type { CommandContext, CommandResult } from './index.mts';
 
 const str = (flags: CommandContext['flags'], k: string): string | undefined => (flags[k] === undefined || flags[k] === false ? undefined : flags[k] === true ? usage(`--${k} needs a value`) : String(flags[k]).trim());
@@ -65,6 +68,20 @@ function runStart({ argv, flags, cwd }: CommandContext) {
   return { data: names.length === 1 ? started[0].r.record : { agents: started.map((s) => s.r.record) }, text };
 }
 
+/**
+ * An auditor this close ended: its done-audit notes as it left them (as the SubagentStop hook keeps them on Claude Code),
+ * before the lead writes its own lines into them. The clause the close's line ends with: '' for another helper.
+ */
+function keptNotes(root: string, run: Parameters<typeof keepAuditorNotes>[1]): string {
+  const where = toPosix(AUDIT_STOPS_FILE);
+  try {
+    const n = keepAuditorNotes(root, run, new Date());
+    return n ? `; its audit notes are kept as it left them (${where}), for pixelriver wiki note final` : '';
+  } catch (err) {
+    return `; its audit notes could not be kept as it left them (${where}: ${errorMessage(err)})`;
+  }
+}
+
 /** Several names close a whole wave at once (each with the same --result); one unknown name refuses them all. */
 function runDone({ argv, flags, cwd }: CommandContext) {
   const track = trackFlag(flags);
@@ -105,7 +122,7 @@ function runDone({ argv, flags, cwd }: CommandContext) {
     // a run found by its name always has a readable start; the time it ran is said only when it has one
     const ran = typeof rec.startedAt === 'string' ? ` after ${agentState(root, { ...rec, startedAt: rec.startedAt }).ranMin} of ${rec.box} min` : '';
     const inbox = harvested ? `; ${count(harvested, 'report line')} from ${rec.notes} ${harvested === 1 ? 'is' : 'are'} in the wiki inbox: pixelriver wiki inbox` : '';
-    return { r, text: r.already ? `${name} was already done (${rec.doneAt}${rec.doneBy ? `, by the ${rec.doneBy}` : ''})` : `${name} done${ran}${rec.result ? `: ${rec.result}` : ''}${inbox}` };
+    return { r, text: r.already ? `${name} was already done (${rec.doneAt}${rec.doneBy ? `, by the ${rec.doneBy}` : ''})` : `${name} done${ran}${rec.result ? `: ${rec.result}` : ''}${inbox}${keptNotes(root, rec)}` };
   });
   const text = done.map((d) => d.text).join('\n');
   // one name keeps the one-record JSON it always printed

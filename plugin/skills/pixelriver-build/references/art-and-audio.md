@@ -11,8 +11,9 @@
 - **Match the look** (`pixelriver-target-art` references/matching-the-look.md): each aspect's method
   comes from its `## Look breakdown` (one clear fit, or a bake-off of 2-3 credible methods in the
   art trial), settled when the trial ends; then close gaps inside the method, never with new
-  candidates. No bulk art before one representative asset per family is accepted
-  (`## Art trial`, pixelriver-target-art art-trial.md; 3D: rigged hero).
+  candidates. No bulk art from a paid or generated method before one representative asset per family is
+  accepted (`## Art trial`, pixelriver-target-art art-trial.md; 3D: rigged hero); art drawn in code (outside the
+  pixel studio, whose accepted frame closes the art trial) needs no trial and writes "n/a: drawn in code, no bulk spend; look judged in the critic round" there.
 - **Where each asset comes from** (`pixelriver-services`): an aspect with a recorded source
   (`pixelriver/project.json` `aspects`) keeps using it, for consistency. Otherwise, for art, take the
   method its Look breakdown found most likely to reach the deciding features; the ladder only

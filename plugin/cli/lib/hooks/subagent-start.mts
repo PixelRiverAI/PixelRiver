@@ -96,7 +96,7 @@ export function trackLine(root: string, run: { name: string; track?: string; not
 }
 
 /** PixelRiver's read-only agents (plugin/agents): they never edit the wiki, so they only report Learning:/Wiki: lines. */
-export const READ_ONLY_AGENTS = Object.freeze(['critic', 'review-lens', 'skeptic', 'auditor', 'recorder']);
+export const READ_ONLY_AGENTS = Object.freeze(['critic', 'review-lens', 'skeptic', 'auditor']);
 
 /** Is `agentType` (a payload's agent_type: "pixelriver:critic", "critic") one of PixelRiver's read-only agents? */
 export function isReadOnlyAgent(agentType: unknown) {

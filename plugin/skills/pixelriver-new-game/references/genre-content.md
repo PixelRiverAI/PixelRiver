@@ -11,7 +11,7 @@ unfinished, however polished it looks.
 
 - **Pick the closest genre** (a hybrid: the core genre's set plus the other's signature system;
   nothing fits: the generic fallback). Propose the set in round 1 as a menu with counts, at the
-  budget's tier.
+  budget's tier ("5 obstacle kinds, 3 power-ups, 3 named biomes and missions; or tell me smaller or bigger").
 - **"You decide", "just build it" or a hands-off user means the set at the budget's tier.**
   Smaller only with a design reason or the user's own numbers; bigger when the user asks for more.
 - **A named classic or "simple/basic/classic X"** is bounded by the original's rules and content,

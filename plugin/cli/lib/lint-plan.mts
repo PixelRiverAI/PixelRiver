@@ -224,7 +224,7 @@ export function milestoneUnclosed(ctx: PlanCtx, { plan, log, finishing, severity
       line: m.line,
       rule: 'milestone-unclosed',
       severity,
-      message: `${m.id}${m.title ? ` (${clip(m.title, 60)})` : ''} has every task closed but no "${m.id} done" line in log.md, and ${laterTicks ? 'a later milestone has ticked tasks' : `${since} commits have landed since its last tick`}: pixelriver milestone close ${m.id} --playable "<what the player can do now>" (it checks for a production playtest, rewrites the Current milestone and logs it)`,
+      message: `${m.id}${m.title ? ` (${clip(m.title, 60)})` : ''} has every task closed but no "${m.id} done" line in log.md, and ${laterTicks ? 'a later milestone has ticked tasks' : `${since} commits have landed since its last tick`}: pixelriver milestone close ${m.id} --playable "<what the player can do now>" (it checks for a production playtest outside a 2-hour budget, rewrites the Current milestone and logs it)`,
     });
   }
   return out;

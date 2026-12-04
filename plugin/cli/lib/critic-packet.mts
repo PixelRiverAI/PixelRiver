@@ -20,11 +20,12 @@ import { findProjectRoot, readProject } from './project.mts';
 import { budgetReport } from './budget.mts';
 import { linkBelowScratch, PLUGIN_ROOT, toPosix } from './paths.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
-import { canvasInfo, isPixelArt, launchChromium, launchWebgl, playtestProject, prepareTarget, retriedNote, stalledReason, starvedSession, starvedText, WEBGPU_INIT_SCRIPT } from './playtest.mts';
+import { canvasFiltersOf, canvasInfo, isPixelArt, launchChromium, launchWebgl, pageCostText, playtestProject, prepareTarget, readCanvasFilters, retriedNote, stalledReason, starvedSession, starvedText, WEBGPU_INIT_SCRIPT } from './playtest.mts';
+import type { CanvasFilter } from './playtest.mts';
 import { isViteProject, kitUrl, openKitPage, runScript, runStep, servePreviewBuild, waitForKit, callKit } from './kit-driver.mts';
 import { describeStep, fileSafeName } from './scenario-spec.mts';
 import type { parseScript } from './scenario-spec.mts';
-import type { Browser } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import { isBabylonLiteGame } from './kit.mts';
 import { contextOptions, orientationNotes, orientationOf, parseSizes, SizeError, sizeRecord } from './viewports.mts';
 import { AUDIO_PROBE_SCRIPT, crispnessErrors, mergeWarnings, namedSoundCoverage, pixelScale, pixelScaleText, probeRenderer, readAudioStats, SOFTWARE_RENDER_NOTE, summarizeAudio, warningsLine, watchPage } from './page-watch.mts';
@@ -43,6 +44,7 @@ import type { MixLevels } from './audio-mix.mts';
 import type { audioLevels } from './audio-levels.mts';
 import { gameAudioFiles, loadReports, newestDeclared, reportBlocks, runAudioEvidence, scanReports } from './audio-coverage.mts';
 import { capturePages, chromiumProcesses, pool } from './pool.mts';
+import { holdBrowserRun, waitForBrowser } from './browser-run.mts';
 import { CENTER_TARGET, FIND_BUTTON, FIND_MARKER, PLAY_CHECK } from './critic-packet.page.mjs';
 import type { PlayOverlay } from './critic-packet.page.mjs';
 
@@ -179,8 +181,11 @@ const noStall = (): string | null => null;
 /** A screenshot step of --start or --play: its name, file, and seconds after Start (null: before Start). */
 type ScriptShot = { name: string; file: string; at: number | null };
 const noScriptShots = (): ScriptShot[] => [];
-/** Why an opening ran again alone: the first run's reason and how it ran beside the others. */
-type RetriedAlone = { firstReason: string | null; ran: string };
+/**
+ * Why an opening or a key state ran again alone: the first run's reason, how it ran beside the others, and the CSS
+ * filters over the canvas the first run's page showed when it timed out (readCanvasFilters; only when it named any).
+ */
+type RetriedAlone = { firstReason: string | null; ran: string; canvasFilters?: CanvasFilter[] };
 const noRetried = (): RetriedAlone | null => null;
 /** One size's opening as captureOpening records it (packet.json openings[]). */
 type OpeningRecord = {
@@ -191,6 +196,8 @@ type OpeningRecord = {
   consoleErrors: ReturnType<typeof watchPage>['consoleErrors']; consoleWarnings: ReturnType<typeof watchPage>['consoleWarnings']; pageErrors: ReturnType<typeof watchPage>['pageErrors']; failedRequests: ReturnType<typeof watchPage>['failedRequests'];
   audio: ReturnType<typeof summarizeAudio> | null; canvas: { x: number; y: number; width: number; height: number; pixelWidth: number; pixelHeight: number } | null; pixelScale: ReturnType<typeof pixelScale> | null;
   stalled: string | null; retriedAlone: RetriedAlone | null; error: string | null; lastFrameNonBlank?: boolean | null;
+  /** The CSS filters over the canvas the stalled page showed (readCanvasFilters; only when it named any). */
+  canvasFilters?: CanvasFilter[];
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
@@ -806,9 +813,12 @@ export async function captureOpening(browser: Browser, url: string, vp: Viewport
   // the --play loop (drivePlay) is told to stop in `finally` too: a shot that throws must not leave it running
   const stopPlay = { done: false };
   let driving: Promise<void> | null = null;
+  // the page, for the catch: one that timed out is asked for the CSS filters over its canvas before it closes
+  let opened: Page | null = null;
   try {
     await ctx.addInitScript({ content: AUDIO_PROBE_SCRIPT });
     const page = await ctx.newPage();
+    opened = page;
     const watch = watchPage(page);
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     try {
@@ -1118,8 +1128,14 @@ export async function captureOpening(browser: Browser, url: string, vp: Viewport
     const msg = String(errorMessage(err) ?? err).split('\n')[0];
     rec.error = msg;
     // a page that loaded and then timed out (a screenshot on a starved renderer, a page that stopped answering) stalled:
-    // its load is fine, and the packet runs it again alone before it counts
-    if (rec.loadOk && CAPTURE_TIMEOUT.test(msg)) rec.stalled = msg;
+    // its load is fine, and the packet runs it again alone before it counts. A time-out (not a page that stopped
+    // answering, whose main thread would not answer either) has the page asked for the CSS filters over its canvas, the
+    // page's own cost a rerun alone does not cure (stalledReason and retriedNote name them).
+    if (rec.loadOk && CAPTURE_TIMEOUT.test(msg)) {
+      rec.stalled = msg;
+      const filters = opened && !/stopped answering/i.test(msg) ? await readCanvasFilters(opened) : null;
+      if (filters?.length) rec.canvasFilters = filters;
+    }
   } finally {
     stopPlay.done = true;
     if (driving) await driving.catch(() => {});
@@ -1610,7 +1626,53 @@ export async function captureState(browser: Browser, url: string, vp: Viewport, 
     }
     for (const f of burstFiles) if (f) rmSync(f, { force: true });
   }
-  return { state: st.name, size: vp.id, shot, frames: st.frames, ok: r.ok, file: files[0], files, ...(motion ? { motion } : {}), ...(motionError ? { motionError } : {}), retriedAlone: noRetried(), ...(r.ok ? {} : { error: r.error ?? r.steps.find((s) => !s.ok)?.error ?? 'failed' }), pageErrors: r.pageErrors, consoleWarnings: r.consoleWarnings ?? [] };
+  return {
+    state: st.name, size: vp.id, shot, frames: st.frames, ok: r.ok, file: files[0], files, ...(motion ? { motion } : {}), ...(motionError ? { motionError } : {}), retriedAlone: noRetried(),
+    ...(r.ok ? {} : { error: r.error ?? r.steps.find((s) => !s.ok)?.error ?? 'failed' }),
+    // a step the page ran out of time on (an inject, a screenshot): the CSS filters over its canvas, read then (runScript)
+    ...(r.canvasFilters?.length ? { canvasFilters: r.canvasFilters } : {}),
+    pageErrors: r.pageErrors, consoleWarnings: r.consoleWarnings ?? [],
+  };
+}
+
+/** The newest packet of this game that recorded its own time (packet.json `at` and `durationMs`), or null. */
+export function lastPacketTime(root: string): { round: number; ms: number } | null {
+  let last: { round: number; ms: number; at: number } | null = null;
+  let names: string[] = [];
+  try {
+    names = readdirSync(path.join(root, PACKET_DIR)).filter((n) => /^r\d{1,2}$/.test(n));
+  } catch {
+    names = [];
+  }
+  for (const name of names) {
+    let p: unknown = null;
+    try {
+      p = JSON.parse(readFileSync(path.join(root, PACKET_DIR, name, 'packet.json'), 'utf8'));
+    } catch {
+      continue;
+    }
+    if (!p || typeof p !== 'object' || !('durationMs' in p) || !('at' in p)) continue;
+    const ms = p.durationMs;
+    const at = typeof p.at === 'string' ? Date.parse(p.at) : NaN;
+    if (typeof ms !== 'number' || !(ms > 0) || !Number.isFinite(at)) continue;
+    if (!last || at > last.at) last = { round: Number(name.slice(1)), ms, at };
+  }
+  return last && { round: last.round, ms: last.ms };
+}
+
+/**
+ * The packet's start line: it takes minutes, so it runs in the background. The estimate is the newest packet's own
+ * time in this game (`last`: lastPacketTime), else a floor: the opening's last shot at every size, `atOnce` sizes at a
+ * time, not counting the build, the key states and the sheets.
+ */
+export function packetStartText(root: string, { round, sizes, opening, atOnce, last = lastPacketTime(root) }: { round: number; sizes: number; opening: readonly number[]; atOnce: number; last?: { round: number; ms: number } | null }): string {
+  const min = (ms: number) => Math.round(ms / 6000) / 10;
+  const pages = Math.max(1, Math.min(atOnce, sizes));
+  const floorSec = Math.ceil(sizes / pages) * Math.max(...opening);
+  const estimate = last
+    ? `the last packet here (round ${last.round}) took ${min(last.ms)} min`
+    : `at least ${min(floorSec * 1000)} min: the opening runs ${Math.max(...opening)} s at each of ${count(sizes, 'size')}, ${pages} at a time, not counting the build, the key states and the sheets`;
+  return `critic packet r${round}: this takes minutes (${estimate}): run it in the background (Claude Code: run_in_background) and keep working, but leave commits (the scenario gate) and every other browser run of this game until it ends: a gate, a playtest, a targets packet, perf hitch or probe, a sweep, scene packet, variants or fit, the bake-off close-ups, hold check, rig check or feel check --run would wait for it (up to 15 min), since two browser runs at once starve each other`;
 }
 
 function clearManaged(outDir: string) {
@@ -1630,9 +1692,11 @@ type PacketBody = Omit<Packet, 'brief'>;
  * their own. A same-round re-run regenerates brief.md's marked blocks unless `keepBrief`. `bot`: the game's bot that
  * plays the opening when there is no `play` (default: the first it declares; `none`: no bot; refused beside `play`).
  * `capture` and `captureState`: test seams for one size's opening (captureOpening) and one key state (captureState).
- * `chromiumCount`: counts the other Chromium processes when a size's capture stalled (default pool.mts
+ * `chromiumCount`: counts the other test-browser Chromium processes when a size's capture stalled (default pool.mts
  * chromiumProcesses), named in the stall warning as `pixelriver playtest` names it. The last critic round before its
- * budget window opens is refused before anything is built (earlyRefusal) unless `early`.
+ * budget window opens is refused before anything is built (earlyRefusal) unless `early`. Before the build, `say` gets
+ * the start line (packetStartText) and the packet waits while a scenario gate or another browser run of the game runs
+ * (waitForBrowser; `browserWait`: its test seams), then records itself as one (holdBrowserRun) until its browser closes.
  */
 export async function criticPacket(opts: {
     cwd: string; round: number; dir?: string; sizes?: string; opening?: number[]; states?: (string | { name: string; frames?: number[] })[] | null;
@@ -1640,6 +1704,7 @@ export async function criticPacket(opts: {
     start?: ReturnType<typeof parseScript>['steps'] | null; play?: ReturnType<typeof parseScript>['steps'] | null; bot?: string | null;
     capture?: typeof captureOpening; captureState?: typeof captureState; chromiumCount?: () => Promise<number | null>; early?: boolean;
     probe?: Parameters<typeof captureCloseups>[0]['probe'];
+    say?: (line: string) => void; browserWait?: Omit<NonNullable<Parameters<typeof waitForBrowser>[1]>, 'say'>;
   }) {
   const { cwd, round, env = process.env, now = new Date() } = opts;
   // the kit steps --start and --play use (until, bot): they need the playtest-mode build with the kit
@@ -1686,24 +1751,36 @@ export async function criticPacket(opts: {
   mkdirSync(outDir, { recursive: true });
   const shotsDir = path.join(outDir, 'shots');
   const notes = [...orientationNotes(project, viewports)];
-  const started = Date.now();
-  // the commit the build is made from; the next round's changes draft starts here
-  const git = gitState(gitRunner(root, env));
 
   const vite = isViteProject(gameDir) && existsSync(path.join(gameDir, 'node_modules'));
   const babylon = isBabylonLiteGame(root, gameDir);
   if (kitSteps.length && (!vite || babylon)) throw new CliError(`--start or --play uses ${[...new Set(kitSteps)].join(' and ')}, which run${kitSteps.length === 1 ? 's' : ''} on the playtest kit: ${babylon ? 'a Babylon Lite game has no kit binding yet' : 'this game is not a Vite project with its node_modules, so there is no playtest-mode build with the kit'}; use click, tap, keys, wait and blur, with waits long enough for what they wait on`, 2);
   if (opts.bot && opts.bot !== 'none' && (!vite || babylon)) throw new CliError(`--bot ${opts.bot}: a bot runs on the playtest kit, and ${babylon ? 'a Babylon Lite game has no kit binding yet' : 'this game is not a Vite project with its node_modules, so there is no playtest-mode build with the kit'}`, 2);
+  // it takes minutes: said first; then it waits while a scenario gate or another browser run of the game runs (a
+  // gate's commit lands before the commit below is read), and records itself while it builds and captures
+  const last = lastPacketTime(root);
+  opts.say?.(packetStartText(root, { round, sizes: viewports.length, opening, atOnce: capturePages(), last }));
+  await waitForBrowser(root, { say: opts.say, ...opts.browserWait });
+  const releaseRun = holdBrowserRun(root, { command: `pixelriver critic packet --round ${round}`, estimateSec: last ? Math.round(last.ms / 1000) : null });
+  const started = Date.now();
+  let git;
   let target;
-  if (vite) {
-    const p = await servePreviewBuild({ root: gameDir, env, reuseBuild: opts.reuseBuild });
-    target = { url: p.url, servedDir: p.servedDir, kind: 'preview-build', stop: p.stop, build: p.build };
-    notes.push(...p.notes.slice(1));
-  } else {
-    const t = await prepareTarget({ target: gameDir, cwd, build: true, reuseBuild: opts.reuseBuild, env });
-    target = { url: t.url, servedDir: t.servedDir, kind: t.buildRecipe === 'static' ? 'static' : 'production-build', stop: t.stop, build: t.build };
-    notes.push(...t.notes);
-    if (t.degradedBuild) notes.push('DEGRADED build: "npm run build" failed and the "vite build" fallback was captured; fix the build before the critic reads this packet.');
+  try {
+    // the commit the build is made from; the next round's changes draft starts here
+    git = gitState(gitRunner(root, env));
+    if (vite) {
+      const p = await servePreviewBuild({ root: gameDir, env, reuseBuild: opts.reuseBuild });
+      target = { url: p.url, servedDir: p.servedDir, kind: 'preview-build', stop: p.stop, build: p.build };
+      notes.push(...p.notes.slice(1));
+    } else {
+      const t = await prepareTarget({ target: gameDir, cwd, build: true, reuseBuild: opts.reuseBuild, env });
+      target = { url: t.url, servedDir: t.servedDir, kind: t.buildRecipe === 'static' ? 'static' : 'production-build', stop: t.stop, build: t.build };
+      notes.push(...t.notes);
+      if (t.degradedBuild) notes.push('DEGRADED build: "npm run build" failed and the "vite build" fallback was captured; fix the build before the critic reads this packet.');
+    }
+  } catch (err) {
+    releaseRun();
+    throw err;
   }
   let browser: Browser | null = null;
   let renderer = null;
@@ -1753,7 +1830,7 @@ export async function criticPacket(opts: {
     for (const [i, o] of openings.entries()) {
       if (!starvedSession({ loadOk: o.loadOk, loadError: o.loadOk ? null : o.error, stalled: o.stalled })) continue;
       const again = await capture(viewports[i], i);
-      const retriedAlone: RetriedAlone = { firstReason: o.stalled ?? o.error, ran };
+      const retriedAlone: RetriedAlone = { firstReason: o.stalled ?? o.error, ran, ...(o.canvasFilters?.length ? { canvasFilters: o.canvasFilters } : {}) };
       openings[i] = { ...again, retriedAlone };
     }
     if (requested && !requested.length) {
@@ -1793,7 +1870,7 @@ export async function criticPacket(opts: {
           const st = picked.find((x) => x.name === s.state);
           if (i < 0 || !st) continue;
           const again = await one(viewports[i], st, i);
-          const retriedAlone: RetriedAlone = { firstReason: s.error ?? null, ran };
+          const retriedAlone: RetriedAlone = { firstReason: s.error ?? null, ran, ...(s.canvasFilters?.length ? { canvasFilters: s.canvasFilters } : {}) };
           flat[k] = { ...again, retriedAlone };
         }
         states.push(...flat);
@@ -1816,6 +1893,7 @@ export async function criticPacket(opts: {
   } finally {
     if (browser) await browser.close().catch(() => {});
     await target.stop().catch(() => {});
+    releaseRun();
   }
 
   // Sheets: one per screen with the sizes side by side (a state strip: one row per frame), and one of everything.
@@ -1954,14 +2032,18 @@ export async function criticPacket(opts: {
   if (idleSizes.length) warnings.push(droveNothingWarning(idleSizes, Math.max(...opening), openings.find((o) => o.bot?.ok)?.bot?.id ?? null));
   if (openingDrive.kit) notes.push(`opening: the playtest-mode build with the kit on and its clock running on wall time, for ${openingDrive.bot ? `the game's "${openingDrive.bot}" bot, started at Start` : ''}${openingDrive.bot && openingDrive.kitSteps.length ? ' and ' : ''}${openingDrive.kitSteps.length ? `the ${openingDrive.kitSteps.join(' and ')} steps of --start/--play` : ''}: the game runs its own loop in real time from real input, the kit counts its events${openingDrive.bot ? ' and runs the bot' : ''} (a development-only overlay the game declares, such as an editor launcher, may show)`);
   else if (kitInfo && !play && !kitInfo.bots.length) notes.push('opening: the game declares no bot (definePlaytest({ bots })), so after Start nothing drives the opening unless --play gives its input');
-  // a size still stalled when run alone: how many other Chromium processes were running (best effort; null leaves it out)
+  // a size still stalled when run alone: how many other test-browser Chromium processes were running (best effort; null
+  // leaves it out)
   const chromium = openings.some((o) => o.stalled) ? await (opts.chromiumCount ?? chromiumProcesses)().catch(() => null) : null;
   for (const o of openings) {
     const by = viewports.find((v) => v.id === o.size)?.hasTouch ? 'touch' : 'mouse or keys';
+    // a pass alone names the CSS filters over the canvas the first run showed (retriedAlone.canvasFilters)
     if (o.retriedAlone && !o.error) notes.push(retriedNote(o.size, { retriedAlone: o.retriedAlone, loadOk: o.loadOk }));
     if (o.start.centerHit) warnings.push(`${o.size}: the centre tap landed on ${o.start.centerHit} (an interactive element, not the canvas)`);
     if (o.bot && !o.bot.ok) warnings.push(`${o.size}: the "${o.bot.id}" bot did not start (${o.bot.error}): nothing drove the opening after Start`);
-    if (o.stalled) warnings.push(`${o.size}: load ok | capture timed out: ${stalledReason({ size: o.size, reason: o.stalled, alone: Boolean(o.retriedAlone), chromium })}; the shots after the stall are missing at this size`);
+    // the CSS filters over the canvas: this run's, else the first run's (a starved page may not answer twice)
+    const filters = o.canvasFilters?.length ? o.canvasFilters : o.retriedAlone?.canvasFilters;
+    if (o.stalled) warnings.push(`${o.size}: load ok | capture timed out: ${stalledReason({ size: o.size, reason: o.stalled, alone: Boolean(o.retriedAlone), chromium, canvasFilters: filters })}; the shots after the stall are missing at this size`);
     else if (o.error) warnings.push(`${o.size}: ${o.error}${o.retriedAlone ? ` (run again alone too; first: ${o.retriedAlone.firstReason})` : ''}`);
     else if (o.start.error) warnings.push(`${o.size}: ${o.start.error}: its play-* shots may not show play`);
     else if (!o.start.detected) warnings.push(`${o.size}: no start input changed the frame (tried ${o.start.steps.filter((s) => s.applied).map((s) => s.step).join(', ') || 'nothing applicable'}): its play-* shots may still show the title; check how the game starts by ${by}, or give the steps with --start <steps.json>`);
@@ -2003,7 +2085,7 @@ export async function criticPacket(opts: {
     renderer: renderer ? { ...renderer, capture: `opening: native game loop from real input (${openingDrive.kit ? `the kit on with its clock running, for ${openingDrive.bot ? 'the bot' : 'the event waits'}` : 'no kit'}); states: kit-stepped (inject, then ticks)` } : null,
     // how the opening was driven after Start: the kit on or off, the game's bot, the kit steps of --start/--play
     drive: openingDrive,
-    // the other Chromium processes running when a size's capture stalled (null: none stalled, or not counted)
+    // the other test-browser Chromium processes running when a size's capture stalled (null: none stalled, or not counted)
     chromiumProcesses: chromium,
     openings: openings.map((o) => ({ ...o, shots: Object.fromEntries(Object.entries(o.shots).map(([k, v]) => [k, toPosix(path.relative(outDir, v))])), motion: o.motion.map((m: MotionStrip) => ({ ...m, file: toPosix(path.relative(outDir, m.file)) })), scriptShots: o.scriptShots.map((s: ScriptShot) => ({ ...s, file: toPosix(path.relative(outDir, s.file)) })) })),
     states: states.map((s) => ({ ...s, file: rel(s.file), files: s.files.map(rel), ...(s.motion ? { motion: { ...s.motion, file: rel(s.motion.file) } } : {}) })),
@@ -2270,20 +2352,25 @@ const PAGE_NOT_LOADED = /^the page did not load\b/;
 
 /**
  * A failed key state's words: a page that never loaded "load timed out (…)" or "load FAILED (…)"; a capture or page
- * call that timed out after the load "load ok | capture timed out (…)"; anything else as it came. A state run again
- * alone (it timed out the first time) says so.
+ * call that timed out after the load "load ok | capture timed out (…)", naming the CSS filters over the canvas its page
+ * showed (this run's, else the first run's) as the likely cost; anything else as it came. A state run again alone (it
+ * timed out the first time) says so.
  */
-export function stateFailText(s: { error?: string | null; retriedAlone?: RetriedAlone | null }): string {
+export function stateFailText(s: { error?: string | null; retriedAlone?: RetriedAlone | null; canvasFilters?: unknown }): string {
   const err = s.error ?? 'failed';
   const alone = s.retriedAlone ? ', run again alone too' : '';
   const timedOut = CAPTURE_TIMEOUT.test(err);
   if (PAGE_NOT_LOADED.test(err)) return `${timedOut ? 'load timed out' : 'load FAILED'} (${err})${alone}`;
-  return timedOut ? `load ok | capture timed out (${err})${alone}` : `${err}${alone}`;
+  if (!timedOut) return `${err}${alone}`;
+  const own = canvasFiltersOf(s.canvasFilters);
+  const filters = own?.length ? own : (canvasFiltersOf(s.retriedAlone?.canvasFilters) ?? []);
+  return `load ok | capture timed out (${err})${alone}${filters.length ? `; ${pageCostText(filters)}` : ''}`;
 }
 
 /**
  * "load ok", "load ok | capture timed out (…)", "load FAILED (…)" for one size, as pixelriver playtest words it: a
- * stall names the starved renderer and, when they were counted (`chromium`), the other Chromium processes running.
+ * stall names the starved renderer and, when they were counted (`chromium`), the other test-browser Chromium processes
+ * running.
  */
 export function loadText(o: { loadOk: boolean; stalled?: string | null; error?: string | null; retriedAlone?: RetriedAlone | null }, chromium?: number | null): string {
   const alone = o.retriedAlone ? ', run again alone too' : '';
@@ -2344,5 +2431,7 @@ export function formatPacket(p: Packet, cwd: string) {
       : `${b.mode === 'replaced' ? 'new, the old one is brief.old.md' : 'new'}; ${bench}`;
   lines.push(`brief: ${rel(b.file)} (${how})`);
   lines.push(`images for the critic: ${p.images} (sheets and comparisons; keep a packet to about 40)`);
+  // the record command the round ends with, every flag it needs, so it is never refused one flag at a time
+  lines.push(`then, once the round is logged: pixelriver critic record --round ${p.round} --mode workflow --agents <n> (the workflow's recordCommand), or --mode subagents --agents <n> --fallback "<why not a workflow>", or --mode single --fallback "<why not a workflow>"`);
   return lines.join('\n');
 }

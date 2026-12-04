@@ -1,5 +1,5 @@
-// `pixelriver play [open] [dir] [--checkpoint <area> [--setup <scenario>]] | wait | notes | reply <n> | stop`: the playtest
-// window (../play-page.mts). The user plays the game's frozen playtest-mode build in a local window and sends notes while
+// `pixelriver play [open] [dir] [--checkpoint <area> [--setup <scenario>]] | wait | notes | reply <n> | stop | replay <n> |
+// export-replay <n>`: the playtest window (../play-page.mts). The user plays the game's frozen playtest-mode build in a local window and sends notes while
 // playing (a snapped, marked-up frame, a note, a tag, the moment it happened); `wait` hands each new note to the agent,
 // `reply` shows the agent's status and words in the window, and the player reloads onto the agent's fixes when they
 // choose. A question the agent asked on a note is answered in the note (`wait` hands the answer over as
@@ -7,6 +7,9 @@
 // (the M1 core-loop checkpoint): `wait` hands over and records the verdict (verdicts.mts), `reply checkpoint --say` shows
 // the agent's words under it, and a 20-second gamepad check in the window comes back as `device:` evidence. Where an
 // object's menu shows in Edit mode is the owner's choice in the window: `notes` names it, and `wait` says it once.
+// A note that carries the input recording of its run (../play-recording.mts) is replayed with `replay` on the build it
+// was played on (or --current on the game as it is now), and `export-replay` makes it a scenario candidate
+// (../play-replay.mts).
 // Opening the window also says what the game shares with the PixelRiver Editor (editorWords): what to tell the user
 // about Tweaks, or, for a game with the kit that declares nothing, that the owner sees an empty Tweaks tab and what to
 // declare.
@@ -26,6 +29,7 @@ import { nextAfterVerdict, normalizeArea, recordVerdict } from '../verdicts.mts'
 import { BEAT_FILE, BEAT_MS, PAGE_KIND } from '../play-page.mts';
 import type { PlayNote } from '../play.mts';
 import { isReviewSession } from '../play-review.mts';
+import { exportReplay, replayNote } from '../play-replay.mts';
 import { waitForReview } from './targets.mts';
 import { readProject } from '../project.mts';
 import { grantedProject } from '../machine-record.mts';
@@ -40,7 +44,7 @@ import type { CommandContext } from './index.mts';
 type PlayContext = CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> };
 
 /** Flags that never take a value (registered in commands/index.mts). */
-export const PLAY_BOOLEANS = Object.freeze(['browser', 'full', 'rebuild', 'new']);
+export const PLAY_BOOLEANS = Object.freeze(['browser', 'full', 'rebuild', 'new', 'current']);
 const GLOBAL_FLAGS = Object.freeze(['json', 'cwd', 'help']);
 /** How long the window stays open unless --timeout says otherwise, and the longest it may. */
 const WINDOW_TIMEOUT_MS = 8 * 60 * 60 * 1000;
@@ -460,7 +464,33 @@ function stop(ctx: PlayContext) {
   return { data: { session: id, closed }, text: closed ? `Playtest session ${id}: the window closes within a few seconds (the player sees that it ended).` : `Playtest session ${id}: its window was already closed.` };
 }
 
-const SUBCOMMANDS = { open, wait, notes, reply, stop };
+/**
+ * `pixelriver play replay <n> [--current]`: replay a note's input recording on the build it was played on (exit 0 only
+ * when verified), or with --current on the game as it is now (exit 0 when it ran: matched or changed).
+ */
+async function replay(ctx: PlayContext) {
+  checkFlags(ctx.flags, { values: ['session'], booleans: ['current'] }, 'replay');
+  const [nArg, ...extra] = ctx.argv;
+  if (!nArg || extra.length) usage('pixelriver play replay <n> [--session <id>] [--current]');
+  const n = Number(nArg);
+  if (!Number.isInteger(n) || n < 1) usage(`"${plain(nArg, 20)}" is not a note number`);
+  const root = requireProject(ctx.cwd);
+  const id = pickSession(root, ctx.flags.session);
+  return replayNote(root, id, n, { current: ctx.flags.current === true, env: ctx.env ?? process.env, deps: ctx.deps?.replay });
+}
+
+/** `pixelriver play export-replay <n> --name <name>`: a note's recording as a scenario candidate (never overwrites). */
+function exportReplayCommand(ctx: PlayContext) {
+  checkFlags(ctx.flags, { values: ['session', 'name'] }, 'export-replay');
+  const [nArg, ...extra] = ctx.argv;
+  if (!nArg || extra.length || ctx.flags.name === undefined) usage('pixelriver play export-replay <n> --name <scenario-name> [--session <id>]');
+  const n = Number(nArg);
+  if (!Number.isInteger(n) || n < 1) usage(`"${plain(nArg, 20)}" is not a note number`);
+  const root = requireProject(ctx.cwd);
+  return exportReplay(root, pickSession(root, ctx.flags.session), n, ctx.flags.name);
+}
+
+const SUBCOMMANDS = { open, wait, notes, reply, stop, replay, 'export-replay': exportReplayCommand };
 
 /** @param ctx */
 export async function run(ctx: PlayContext) {

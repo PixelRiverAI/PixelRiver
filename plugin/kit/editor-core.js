@@ -1584,6 +1584,8 @@ export class EditorCore {
     } catch (err) {
       return refuse(`action '${id}' threw: ${errorMessage(err)}`);
     }
+    // an action changed the game outside play: counted like an edit (an input recording ends at it)
+    this.valueRev += 1;
     return { ok: true };
   }
 

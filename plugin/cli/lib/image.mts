@@ -12,6 +12,10 @@
 //     `services.onOutOfCredits: "stop"` (`services.openai.onOutOfCredits` wins when set) both fixes say stop the
 //     build. With a provider policy (--provider, `services.imageProvider`, or "stop") there is no automatic switch to
 //     Codex; `pixelriver capabilities` mirrors it.
+//   - --transparent is checked on each file delivered, never taken from the request (a model may ignore or refuse it):
+//     the sidecar's outputs and each provenance record say deliveredBackground (transparent, opaque or not checked; in
+//     the record beside its request, so a file derived from it never inherits it), and an opaque file is a
+//     not-transparent warning with the next step. The sidecar's transparent and backgroundAsked are the request.
 //   - Codex runs sandboxed: `codex exec --sandbox workspace-write` (never the bypass flag) in a fresh OS temp folder
 //     outside the project (so no project AGENTS.md or config is loaded), with an allowlisted environment (no API keys,
 //     no PIXELRIVER_*; PATH without project folders; TEMP/TMP/TMPDIR set to that folder): it signs in with the user's own
@@ -27,6 +31,7 @@ import path from 'node:path';
 import { CliError, count as countOf } from './output.mts';
 import { errorMessage, field, isFiniteNumber, isRecord } from './guards.mts';
 import { isoDateTime } from './dates.mts';
+import { decodeGif } from './gif.mts';
 import { decodePng, encodePng } from './png.mts';
 import { isInsideRel, toPosix } from './paths.mts';
 import { PROJECT_FILE, readProject } from './project.mts';
@@ -41,6 +46,7 @@ import { commandBackend, envBackend, osBackend } from './services/keystore.mts';
 import { appendSpend, readState, redactDeep, updateState } from './services/ledger.mts';
 import { estimateCost } from './services/pricing.mts';
 import { writeAssetMeta } from './services/provenance.mts';
+import type { DeliveredBackground } from './services/provenance.mts';
 import { makeRedactor } from './services/redact.mts';
 import { programFor } from './services/run.mts';
 import type { Backends, ResolvedCredential } from './services/credentials.mts';
@@ -58,8 +64,16 @@ type ModelEntry = { id: string; created?: number };
 type Reference = { shown: string; name: string; type: string; bytes: Buffer<ArrayBuffer>; sha256: string };
 /** What the Images API options of one call come to (see checkApiOptions). */
 type ImageApiOptions = { format: string; quality?: string; complexity?: string; frames?: number; frameMs?: number; svgModel?: string };
-/** What one OpenAI or Codex run hands back. */
-type ImageResult = { model: string; requestedModel: string | null; modelSource: 'env' | 'flag' | 'cache' | 'discovery' | 'last-resort' | undefined; notes: string[]; background: string; base: string | undefined; svgModel?: string | undefined; alpha: string | null };
+/**
+ * What one OpenAI or Codex run hands back. `background` is what was asked of the background (OpenAI: the API parameter
+ * as sent, 'omitted' when the model refused 'transparent'; Codex: what its prompt asked), never what the file has: the
+ * sidecar keeps it as `backgroundAsked`.
+ */
+type ImageResult = { model: string; requestedModel: string | null; modelSource: 'env' | 'flag' | 'cache' | 'discovery' | 'last-resort' | undefined; notes: string[]; background: 'transparent' | 'auto' | 'omitted'; base: string | undefined; svgModel?: string | undefined; alpha: string | null };
+/** The background of a delivered image as its file shows it (see deliveredBackground). */
+export type { DeliveredBackground };
+/** A warning on what `pixelriver image` delivered: the command prints it and --json carries it. */
+export type ImageWarning = { code: 'not-transparent'; files: string[]; message: string; fix: string };
 
 /**
  * The last-resort model, asked for only when model discovery (GET /v1/models) fails (a note says so, and a refusal of
@@ -153,6 +167,8 @@ export function imageScope(env = process.env) {
  *   `frameMs`) or svg (generations only, n=1; `svgModel` is the model that writes the SVG, discovered when not given).
  *   `quality` and `complexity` are passed to the API as given. `markup`: a transparent PNG annotation layer over the
  *   first `refs` image (same size), marking where the edit goes. All of these need the OpenAI Images API.
+ *   With `transparent`, each file delivered is checked (deliveredBackground): `delivered` lists what each one is, and
+ *   an opaque one is a not-transparent entry in `warnings` (empty otherwise), with the next step.
  */
 export async function generateImage({
   prompt,
@@ -189,7 +205,7 @@ export async function generateImage({
     home?: string; cards?: { providers: Map<string, any> }; backends?: Backends; removeTemp?: (dir: string) => string | null;
     format?: string; quality?: string; complexity?: string; frames?: number; frameMs?: number; markup?: string;
     svgModel?: string; refs?: string | string[];
-  }): Promise<{ files: string[]; provider: string; model: string; meta: string; provenance: string[]; notes: string[] }> {
+  }): Promise<{ files: string[]; provider: string; model: string; meta: string; provenance: string[]; notes: string[]; warnings: ImageWarning[]; delivered?: Array<{ file: string; background: DeliveredBackground }> }> {
   const text = String(prompt ?? '').trim();
   if (!text) throw new CliError('Image prompt is empty', 2);
   if (!out) throw new CliError('--out <file> is required', 2);
@@ -268,6 +284,14 @@ export async function generateImage({
   if (chosen === 'openai' && fmt === 'gif') {
     notes.push(`animated GIF: a game plays a sprite sheet, so run \`pixelriver sprite frames ${toPosix(path.relative(root, files[0]) || files[0])} --out <sheet.png>\` (it writes the frames as one PNG and their timing as JSON, with provenance).`);
   }
+  // --transparent is decided from the files delivered, never from the request: a model may ignore or refuse it
+  const delivered = transparent ? files.map((f) => ({ file: displayPath(root, f), ...deliveredBackground(f, fmt) })) : null;
+  const warnings: ImageWarning[] = [];
+  if (delivered) {
+    for (const d of delivered) if (d.background === 'not checked') notes.push(`${d.file}: its background was not checked (${d.why}): look at it before using it as transparent.`);
+    const opaque = delivered.filter((d) => d.background === 'opaque').map((d) => d.file);
+    if (opaque.length) warnings.push(notTransparent(opaque, result.background === 'omitted' ? { model: result.model, pinned: result.modelSource === 'env' } : null));
+  }
 
   const refSummary = references.map((r) => r.shown);
   // what the request asked for beyond the basics (the provenance summary and the sidecar keep it)
@@ -281,6 +305,7 @@ export async function generateImage({
   const provenance = writeProvenance({
     root, files, chosen, cards: vault?.cards ?? cards, cred: vault?.cred ?? null, model: chosen === 'openai' ? result.model : undefined,
     base: result.base, prompt: text, size, n, purpose, transparent, now, redact, notes, home: homeDir, refs: refSummary, extra,
+    delivered: delivered ? delivered.map((d) => d.background) : [],
   });
   const meta = writeSidecar(root, outAbs, redactDeep({
     prompt: text,
@@ -296,15 +321,76 @@ export async function generateImage({
     ...(references.length ? { refs: references.map((r) => ({ path: r.shown, sha256: r.sha256, bytes: r.bytes.length })) } : {}),
     ...extra,
     ...(markupRef ? { markup: { path: markupRef.shown, sha256: markupRef.sha256, bytes: markupRef.bytes.length } } : {}),
-    background: result.background,
-    outputs: files.map((f) => {
+    // what was asked of the background (the API parameter as sent, or Codex's prompt); each output says what it has
+    backgroundAsked: result.background,
+    outputs: files.map((f, i) => {
       const buf = readFileSync(f);
-      return { path: displayPath(root, f), sha256: createHash('sha256').update(buf).digest('hex'), bytes: buf.length };
+      return { path: displayPath(root, f), sha256: createHash('sha256').update(buf).digest('hex'), bytes: buf.length, ...(delivered ? { deliveredBackground: delivered[i].background } : {}) };
     }),
     created: isoDateTime(now),
     notes,
   }, redact));
-  return { files, provider: chosen, model: result.model, meta, provenance, notes };
+  return { files, provider: chosen, model: result.model, meta, provenance, notes, warnings, ...(delivered ? { delivered: delivered.map((d) => ({ file: d.file, background: d.background })) } : {}) };
+}
+
+/**
+ * The background of a delivered image, read from its file: 'transparent' when a pixel is see-through (alpha below
+ * ALPHA_CAP_FLOOR, the line solidifyAlpha draws between see-through and opaque), 'opaque' when none is (a PNG without an
+ * alpha channel or tRNS chunk, and a WebP whose header shows no alpha, are opaque by their header), else 'not checked'
+ * with the reason: a WebP with alpha (its pixels are not decoded here), an SVG, or a file that does not read or decode.
+ */
+export function deliveredBackground(file: string, fmt: string): { background: 'transparent' | 'opaque' } | { background: 'not checked'; why: string } {
+  if (fmt !== 'png' && fmt !== 'gif' && fmt !== 'webp') return { background: 'not checked', why: `pixelriver image reads PNG, GIF and WebP files only, not ${fmt === 'svg' ? 'an SVG' : `a .${fmt} file`}` };
+  let frames: Uint8Array[];
+  try {
+    const bytes = readFileSync(file);
+    if (fmt === 'webp') return webpBackground(bytes);
+    const pngHeader = bytes.length >= 26 && bytes.subarray(0, 8).equals(PNG_SIGNATURE) && bytes.toString('latin1', 12, 16) === 'IHDR';
+    if (fmt === 'png' && pngHeader && bytes[25] !== 4 && bytes[25] !== 6 && !hasChunk(bytes, 'tRNS')) return { background: 'opaque' };
+    frames = fmt === 'png' ? [decodePng(bytes).data] : decodeGif(bytes).frames.map((f) => f.data);
+  } catch (err) {
+    return { background: 'not checked', why: `it does not read as a ${fmt.toUpperCase()}: ${errorMessage(err) ?? String(err)}` };
+  }
+  for (const d of frames) for (let i = 3; i < d.length; i += 4) if (d[i] < ALPHA_CAP_FLOOR) return { background: 'transparent' };
+  return { background: 'opaque' };
+}
+
+/**
+ * A WebP's background as its RIFF header shows it. A simple lossy file (first chunk VP8) has no alpha; an extended one
+ * (VP8X) sets its alpha flag (0x10) when any frame has alpha; a lossless one (VP8L) sets its alpha_is_used bit (bit 28
+ * of the 4 bytes after its 0x2f signature). No alpha is 'opaque'; alpha is 'not checked', since the pixels are not
+ * decoded here and may all be opaque.
+ */
+function webpBackground(bytes: Buffer): { background: 'opaque' } | { background: 'not checked'; why: string } {
+  const notWebp = (what: string) => ({ background: 'not checked' as const, why: `it does not read as a WebP: ${what}` });
+  if (bytes.length < 16 || bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WEBP') return notWebp('no RIFF WEBP header');
+  const chunk = bytes.toString('latin1', 12, 16);
+  let alpha: boolean;
+  if (chunk === 'VP8 ') alpha = false;
+  else if (chunk === 'VP8X' && bytes.length >= 21) alpha = (bytes[20] & 0x10) !== 0;
+  else if (chunk === 'VP8L' && bytes.length >= 25 && bytes[20] === 0x2f) alpha = ((bytes.readUInt32LE(21) >>> 28) & 1) === 1;
+  else return notWebp(`its first chunk is ${JSON.stringify(chunk)}${['VP8X', 'VP8L'].includes(chunk) ? ', with a short or malformed header' : ''}`);
+  return alpha ? { background: 'not checked', why: 'the WebP has an alpha channel, and pixelriver image does not decode WebP pixels' } : { background: 'opaque' };
+}
+
+/**
+ * The not-transparent warning: `files` (project paths) came back opaque although --transparent was asked. `refused`
+ * names the OpenAI model that refused a transparent background (the call was sent again without it) and whether
+ * PIXELRIVER_IMAGE_MODEL pinned it (the pin beats --model, so only the user can change it); null when none refused.
+ */
+function notTransparent(files: string[], refused: { model: string; pinned: boolean } | null): ImageWarning {
+  const one = files.length === 1;
+  const again = !refused
+    ? 'ask again (pixelriver image --transparent, the prompt naming the transparent background)'
+    : refused.pinned
+      ? `${refused.model} (pinned by PIXELRIVER_IMAGE_MODEL) does not take a transparent background: ask the user to pin a gpt-image model that does, or to unset the pin`
+      : `${refused.model} does not take a transparent background: ask again with --model <a gpt-image model that does>`;
+  return {
+    code: 'not-transparent',
+    files,
+    message: `${files.join(', ')} ${one ? 'has' : 'have'} no see-through pixel: --transparent was asked, but the image${one ? '' : 's'} delivered ${one ? 'is' : 'are'} opaque.`,
+    fix: `${again}; or cut the background out: for pixel art on a flat background, pixelriver sprite clean ${one ? `"${files[0]}"` : '"<each file>"'} --out <new.png> --fit <WxH, the sprite size> trims to the subject and makes that background transparent.`,
+  };
 }
 
 /** Most reference images one `pixelriver image --ref` call sends (the Images API edits endpoint takes up to 16). */
@@ -947,7 +1033,7 @@ async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flag
     }
   };
 
-  let background: string | null = transparent ? 'transparent' : 'auto';
+  let background: 'transparent' | 'auto' | null = transparent ? 'transparent' : 'auto';
   for (;;) {
     const fields: Record<string, unknown> = { model: m, prompt, size, n, output_format: api.format };
     if (background !== null) fields.background = background;
@@ -1037,7 +1123,7 @@ async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flag
       throw new CliError(text, 1, { error: { code: 'rate-limited', status: 429, message: text, fix: 'wait, then retry' } });
     }
     if (background === 'transparent' && res.status === 400 && /transparent/i.test(message)) {
-      notes.push(`${m}: transparent background not supported; retried once without background (image is not transparent).`);
+      notes.push(`${m}: transparent background not supported; sent again once without background.`);
       background = null;
       continue;
     }
@@ -1091,13 +1177,14 @@ function markInvalid(home: string, vault: UsableVault, nowMs: number) {
  * clone); a draft under `.pixelriver/` gets its record in the git-ignored `.pixelriver/assets-meta/` instead (so `pixelriver provenance
  * derive` carries the license, model and prompt to its shipped copy). The record keeps the whole prompt (made safe
  * to commit by writeAssetMeta). A file outside the project gets a note. A refusal (a linked folder, say) is a note:
- * the image has been paid for and written already.
+ * the image has been paid for and written already. `delivered[i]` is what `files[i]` turned out to have
+ * (deliveredBackground): its record says so beside the request, never in it, so a file derived from it does not inherit it.
  * @returns the records written
  */
-function writeProvenance({ root, files, chosen, cards, cred, model, base, prompt, size, n, purpose, transparent, now, redact, notes, home, refs = [], extra = {} }: {
+function writeProvenance({ root, files, chosen, cards, cred, model, base, prompt, size, n, purpose, transparent, now, redact, notes, home, refs = [], extra = {}, delivered = [] }: {
   root: string; files: string[]; chosen: string | undefined; cards: Cards | undefined; cred: ResolvedCredential | null; model: string | undefined; base: string | undefined;
   prompt: string; size: string; n: number; purpose: string; transparent: boolean; now: Date; redact: Redact; notes: string[]; home: string;
-  refs?: string[]; extra?: Record<string, unknown>;
+  refs?: string[]; extra?: Record<string, unknown>; delivered?: DeliveredBackground[];
 }): string[] {
   const openai = chosen === 'openai';
   const edit = openai && refs.length > 0;
@@ -1121,14 +1208,15 @@ function writeProvenance({ root, files, chosen, cards, cred, model, base, prompt
   };
   const written: string[] = [];
   let outside = false;
-  for (const f of files) {
+  for (const [i, f] of files.entries()) {
     const rel = path.relative(root, f);
     if (!isInsideRel(rel)) {
       outside = true;
       continue;
     }
+    const own = delivered[i] ? { ...meta, deliveredBackground: delivered[i] } : meta;
     try {
-      written.push(writeAssetMeta(root, f, meta, { redact, now }));
+      written.push(writeAssetMeta(root, f, own, { redact, now }));
     } catch (err) {
       notes.push(`no provenance record was written for ${displayPath(root, f)}: ${redact(errorMessage(err) ?? err)}`);
     }

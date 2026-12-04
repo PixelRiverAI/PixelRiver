@@ -12,15 +12,16 @@ things. Polish is planned, first-class work with checkable criteria, not whateve
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` (`--json` when you parse the output; on Windows the Bash tool has it on PATH where
-PowerShell may not). Where `pixelriver` is not found, run the stable
+Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
+on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
 launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (before the first command,
+reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
 `node "<this skill's folder>/../../cli/pixelriver.mjs"`).
 Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load sibling skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
+Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
 Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a skill's reference (no name lists them); prompts name that command, never a path into the plugin.
+`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
+name it, never a plugin path.
 
 ## Start from the wiki
 
@@ -49,8 +50,8 @@ relevant items into each feature's acceptance criteria.
 2. Write them into `pixelriver/wiki/polish/juice.md` as checkboxes under its sections; mark a section
    "n/a: <reason>" only when it truly does not apply (a puzzle game may have no screenshake).
 3. In `plan.md`, fold each item into the acceptance criteria of the feature it belongs to (the jump
-   task accepts on coyote time and landing dust), and add **one polish milestone with one
-   consolidated task per system**, e.g. "Feel pass", "VFX pass", "Audio pass", "Menus, screens and
+   task accepts on coyote time and landing dust). Where a polish milestone is required (above), add **one
+   polish milestone with one consolidated task per system** (otherwise those criteria are the whole of it), e.g. "Feel pass", "VFX pass", "Audio pass", "Menus, screens and
    transitions", "HUD and onboarding", "Fair difficulty (bot check)", "Accessibility and
    performance", each pointing at its
    `juice.md` section. Never one task per item.
@@ -141,7 +142,7 @@ palette, never blur (`pixelriver-target-art` references/pixel-art.md, Juice on a
   bot usually clears, middle 30-60% wins, late 10-30%; one sweep with `--band` each), write the
   measured outcome next to the target and tune until each band is inside it; a bot that clears everything
   first try means the game is too easy, not done. **Under a time budget** (`pixelriver budget`): at most
-  `tuningPasses` (2) tuning passes, each one `pixelriver sweep` of `sweepSeeds` (10) seeds run in the
+  `tuningPasses` (2; 1 under 2 hours) tuning passes, each one `pixelriver sweep` of `sweepSeeds` (10) seeds run in the
   background while you keep building, never waited on; a band still outside its target after them
   is a known gap with its numbers ("left open: <measured> after 2 passes"), and a re-measure after
   a non-tuning change is `--check`, not a pass. Whatever the bot

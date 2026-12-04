@@ -10,10 +10,15 @@ games of the genre do. Run it the same way every time.
   `.pixelriver/audio/levels.json` into the brief's audio section. A game whose sound is made in code
   ships no audio file: once a run has heard it, the command says so (exit 0, no ffmpeg) with the mix
   of the real-time runs on the current source, and the packet measures the opening's mix itself.
-- The captures: `pixelriver critic packet --round <n>` (run it in the background while you keep building). It
-  writes `.pixelriver/critic/r<n>/`: the title and real-time captures at about 3 s, 10 s and 60 s after Start
-  (real input on the production code path) and the declared setup scenarios (end screen, deep content:
-  declare them in `definePlaytest({ scenarios })`; every one up to 12, else 12 spread over them: the
+- The captures: `pixelriver critic packet --round <n>`. It takes minutes (its first line says how many): start it
+  in the background (Claude Code: `run_in_background`) and keep building, but leave commits (the scenario gate) and
+  every other browser run of the game until it ends: a gate, playtest, `targets packet`, `perf hitch`, `perf probe`,
+  `sweep`, `scene packet`, `scene variants`, `scene fit`, the bake-off close-ups, `hold check`, `rig check` or
+  `feel check --run` would wait for it (up to 15 min); two browser runs of one game at once starve each other, and the
+  packet waits in turn for one already running. Its last line is the `critic record` command the round ends with.
+  It writes `.pixelriver/critic/r<n>/`:
+  the title and real-time captures at about 3 s, 10 s and 60 s after Start (real input on the production code path)
+  and the declared setup scenarios (end screen, deep content: declare them in `definePlaytest({ scenarios })`; every one up to 12, else 12 spread over them: the
   last declared, the end, boss, finale, last-life and near-win states, each numbered series' last and
   an even sample of the rest, with a warning naming the others; `--states a,b` picks), each at the look sizes of `pixelriver/project.json` `orientation` (`--sizes auto`:
   `desktop-browser`, a 1920x969 window that shows a stretched canvas, the orientation's phone sizes,
@@ -249,8 +254,9 @@ Right after logging a round:
   below the bar, each critic's depth, top fun issue and top bug, and the "Next round:" line);
 - record how it ran: `pixelriver critic record --round <n> --mode workflow --agents <n>` (run the
   workflow result's `recordCommand` as it is), or `--mode subagents|single --agents <n> --fallback
-  "<why not a workflow>"`. `pixelriver status` and the final report show it ("critic 2: 3 subagents (workflows not
-  opted in)").
+  "<why not a workflow>"`. A flag left out comes from `pixelriver/project.json` `orchestration` and the critic
+  runs in `.pixelriver/agents.jsonl` when they say it (the output names each). `pixelriver status` and the final
+  report show it ("critic 2: 3 subagents (workflows not opted in)").
 
 The bar is 8. A higher bar (`pixelriver/project.json` `critic.bar`, or a "Bar: 8.5" line in the section)
 raises it; a lower one is ignored, and lint says so.
@@ -275,7 +281,7 @@ Rules (lint errors at Finishing):
   brief tells the critics never to ask for content outside `## Asked for`, and `pixelriver status` and
   the final note name each cap with its words. Lint `brief-cap-invalid` names a line that does not hold.
 - **Rounds under a time budget** (the agent and PixelRiver decide; `pixelriver status` says whether another
-  round fits). Round 1 runs while it fits: before Finishing time (87.5% of the budget). A build that
+  round fits). Round 1 runs while it fits: before Finishing time (87.5% of the budget; under 2 hours 15 min before the end, never before 70%). A build that
   gets there with no round skips it and records "no critic round (time budget)" as a known gap
   (lint warns; `pixelriver wiki note final` lists it). A further round runs only below the round cap
   (`criticMaxRounds`) and with at least `criticRoundMinLeft` minutes left: with time left, run it,
@@ -298,7 +304,9 @@ Rules (lint errors at Finishing):
   tried and why in words, the result in words or numbers; filler such as tbd or n/a is no row), or
   Finishing cannot pass.
 - **No pass.** "n/a: <reason>" instead of rounds only when `design/scope.md` Shape of work is not a
-  one-shot, vertical slice or polished game, and the reason says why in words.
+  one-shot, vertical slice, polished or full (complete, finished) game, and the build is not Tiny
+  (`budget.hours=1` with `budget.playtimeMinutes=2`, whose offer named one critic round), and the
+  reason says why in words.
 - A dimension that never moved over three rounds is a warning: list it in the final report.
 
 ## 4. Build the round
@@ -317,7 +325,8 @@ packet's brief lists the art files and source files changed since this round ("A
 round N"); a look row marked addressed whose image file is not on that list, or whose draw function
 was not redrawn, is a runtime patch, and the next round scores the asset as it still looks. Run the milestone
 loop on a "Critic pass" milestone, then re-run Finishing 1-3 (its playtest as one desktop
-`pixelriver playtest .`: `--sizes auto` runs once, at the first Finishing 3) and the scenario gate, and commit only if they pass; revert a
+`pixelriver playtest .`: `--sizes auto` runs at the first Finishing 3, and the sizes `pixelriver audit ready` names run again before the done
+audit) and the scenario gate, and commit only if they pass; revert a
 round that breaks one. When a dimension's score drops, revert the change made for that dimension (not
 the whole round), or log in the round why it stays ("stays: <why the trade is worth it>").
 
@@ -354,7 +363,7 @@ background while you keep working. The player:
 
 When the box ends, use what the notes say. Build the top item (it goes through the milestone loop
 like any change), then re-run the sweep of any band it touches; note it on `polish/juice.md`
-under `### Fun pass`. Under a time budget the pass is optional (`funPass`). Its top item is built
+under `### Fun pass`. Under a time budget the pass is optional (`funPass`), and skipped under 2 hours. Its top item is built
 when it fits before Finishing, otherwise it is a known gap in the final note, never a blocker.
 
 Idea adapted from tasteskill (MIT) by Leonxlnx.

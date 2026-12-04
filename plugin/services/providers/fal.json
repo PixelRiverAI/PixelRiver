@@ -12,7 +12,8 @@
     "downloadHosts": ["fal.media", "v2.fal.media", "v3.fal.media", "v3b.fal.media"],
     "thirdPartyCode": true,
     "denyParams": ["fal_webhook", "webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
-    "check": { "method": "GET", "url": "https://api.fal.ai/v1/models/pricing?endpoint_id=fal-ai/flux/dev", "valid": [200], "invalid": [401, 403] }
+    "check": { "method": "GET", "url": "https://api.fal.ai/v1/models/pricing?endpoint_id=fal-ai/flux/dev", "valid": [200], "invalid": [401, 403] },
+    "balance": { "method": "GET", "url": "https://api.fal.ai/v1/account/billing?expand=credits", "valid": [200], "invalid": [401, 403], "extract": { "balance": "credits.current_balance" } }
   },
   "docs": {
     "llmsTxt": "https://fal.ai/docs/llms.txt",
@@ -21,6 +22,8 @@
     "queue": "https://fal.ai/docs/model-apis/model-endpoints/queue",
     "platformApis": "https://fal.ai/docs/platform-apis/v1",
     "hostedMcp": "https://fal.ai/docs/model-apis/mcp",
+    "keys": "https://fal.ai/docs/documentation/model-apis/authentication/key-based.md",
+    "fallbackChains": "https://fal.ai/docs/documentation/model-apis/inference/fallback-chains.md",
     "pricing": "https://fal.ai/pricing",
     "models": { "method": "GET", "path": "/v1/models" }
   },
@@ -38,8 +41,8 @@
         "source": "https://www.fal.ai/legal/terms-of-service",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "per output, by model: Nano Banana $0.0398 per image, Z-Image Turbo $0.005 per megapixel", "source": "https://fal.ai/pricing", "checked": "2026-10-13" },
-      "notes": "1,000+ models (FLUX, Nano Banana, GPT Image, Z-Image and more). Find models without a key: GET https://api.fal.ai/v1/models. Generate: POST https://queue.fal.run/<model id>, poll GET .../requests/<request id>/status, then GET .../requests/<request id>; result files are temporary URLs, so download them at once.",
+      "cost": { "tier": "paid", "note": "per output, by model: Nano Banana 2 $0.08 per image, Nano Banana Pro $0.15 per image, Seedream 4.5 $0.04 per image, Nano Banana $0.0398 per image; FLUX 2 $0.012 per megapixel, FLUX 2 Flash $0.005 per megapixel, Z-Image Turbo $0.005 per megapixel", "source": "https://fal.ai/pricing", "checked": "2026-12-03" },
+      "notes": "1,000+ models behind one key, among them fal-ai/nano-banana-2, fal-ai/nano-banana-pro, fal-ai/flux-2, fal-ai/flux-2/flash, fal-ai/bytedance/seedream/v4.5/text-to-image and fal-ai/z-image/turbo (most have an /edit variant). A model's exact current price is at https://fal.ai/models/<model id>/llms.txt. Find models without a key: GET https://api.fal.ai/v1/models. Generate: POST https://queue.fal.run/<model id>, poll GET .../requests/<request id>/status, then GET .../requests/<request id>; result files are temporary URLs, so download them at once.",
       "status": "active"
     },
     {
@@ -75,10 +78,28 @@
       "cost": { "tier": "paid", "note": "Stable Audio 2.5 $0.20 per clip", "source": "https://fal.ai/models/fal-ai/stable-audio-25/text-to-audio/llms.txt", "checked": "2026-10-13" },
       "notes": "Music beds and SFX through the same queue API.",
       "status": "active"
+    },
+    {
+      "id": "fal.image-gen-mcp",
+      "kind": "image-gen",
+      "provides": ["sprite", "icon", "concept-art", "texture"],
+      "traits": ["any", "2d", "2d-painted"],
+      "surface": "mcp-remote",
+      "docs": "https://fal.ai/docs/model-apis/mcp",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "fal claims no IP in output but does not expressly assign it to you; each model's own terms apply (check the model page)", "source": "https://www.fal.ai/legal/terms-of-service" } },
+        "source": "https://www.fal.ai/legal/terms-of-service",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "paid", "note": "the MCP server is free; the model runs it starts spend your fal credits at the same prices as API calls", "source": "https://fal.ai/docs/model-apis/mcp", "checked": "2026-12-03" },
+      "notes": "The official hosted MCP (https://mcp.fal.ai/mcp-relay, Streamable HTTP): the user signs in to fal in the browser, so no key reaches PixelRiver. 11 tools: search_models, get_model_schema, get_pricing, search_docs, recommend_model, run_model, submit_job, check_job, get_job_result, cancel_job, upload_file. Sign-in: pixelriver services connect fal registers it, then the user signs in to fal in the browser (/mcp in Claude Code, Authenticate); no key reaches PixelRiver. fal stores request payloads unless a run sets store_payload: false; upload_file sends local files (up to 90 MB) to a signed fal upload URL. Calls go straight from the agent's host to fal, so PixelRiver keeps no spend or provenance record of them: record each downloaded file with pixelriver provenance add <file> --source fal.image-gen-mcp --how \"<prompt and model id>\". The separate docs MCP (https://fal.ai/docs/mcp) only searches the docs and spends nothing.",
+      "status": "active"
     }
   ],
+  "mcp": { "url": "https://mcp.fal.ai/mcp-relay", "transport": "http", "auth": "oauth", "match": ["mcp.fal.ai"] },
   "status": "active",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://fal.ai/docs/documentation/agent/sdk/library",
     "https://fal.ai/docs/model-api-reference/video-generation-api/kling-video-v1-standard",
@@ -92,7 +113,11 @@
     "https://www.fal.ai/legal/terms-of-service",
     "https://fal.ai/models/fal-ai/trellis-2",
     "https://fal.ai/models/fal-ai/stable-audio-25/text-to-audio/llms.txt",
-    "https://stability.ai/license"
+    "https://stability.ai/license",
+    "https://fal.ai/docs/documentation/model-apis/authentication/key-based.md",
+    "https://fal.ai/docs/api-reference/platform-apis/authentication.md",
+    "https://fal.ai/docs/documentation/setting-up/mcp/claude-code.md",
+    "https://fal.ai/docs/documentation/model-apis/inference/fallback-chains.md"
   ],
-  "notes": "Result files are on fal.media, v2.fal.media, v3.fal.media and v3b.fal.media (downloadHosts, fetched without the key); some older models answer with storage.googleapis.com/falserverless URLs, a shared Google host that is never a download host here: fetch those outside PixelRiver only with the user's say-so. The key goes in Authorization: Key <key>. Do not validate a key with GET /v1/models (auth is optional there, so a bad key still gets 200). The card has no balance recipe: where the billing answer (GET /v1/account/billing) keeps the credit figure is not verified. fal also has an official hosted MCP (OAuth) at mcp.fal.ai; see the hostedMcp docs for its address. Browser games call fal only through a server proxy (@fal-ai/server-proxy). Webhook and callback parameters (fal_webhook and the like) are refused: poll the queue instead. Community models in the catalog run their author's code on the inputs you send (thirdPartyCode): send only what you would share with that author."
+  "notes": "Result files are on fal.media, v2.fal.media, v3.fal.media and v3b.fal.media (downloadHosts, fetched without the key); some older models answer with storage.googleapis.com/falserverless URLs, a shared Google host that is never a download host here: fetch those outside PixelRiver only with the user's say-so. The key goes in Authorization: Key <key>. Keys take one of 7 permission presets (API, SERVERLESS, DEPLOY, COMPUTE, BILLING, READONLY, FULL; fal says start with API), may be limited to chosen models and may expire (1 hour to 1 year). The key check (GET /v1/models/pricing) needs no permission, so any valid key passes it, a model-limited one too. Do not validate a key with GET /v1/models (auth is optional there, so a bad key still gets 200). The balance (GET /v1/account/billing?expand=credits: credits.current_balance, in US dollars) needs the billing:usage:read permission (presets BILLING, READONLY, FULL): with an API-preset key it shows as not available. Fallback chains (POST https://fal.run/execute: up to three models in one request, each attempt billed) are not on this card's hosts. fal's official hosted MCP (https://mcp.fal.ai/mcp-relay) bills your fal credits with a browser sign-in and no key: pixelriver services connect fal registers it. Browser games call fal only through a server proxy (@fal-ai/server-proxy). Webhook and callback parameters (fal_webhook and the like) are refused: poll the queue instead. Community models in the catalog run their author's code on the inputs you send (thirdPartyCode): send only what you would share with that author."
 }

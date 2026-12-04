@@ -1,7 +1,10 @@
 # Art trial: one representative asset first
 
-Bulk art is made only after one representative asset of the family is in the running game and accepted. A giant,
-off-screen or wrongly proportioned model then costs one asset, not thirty. The trial runs the bake-offs the Look
+An art trial is needed before an asset family is made in bulk by a paid or generated method: one representative of
+it in the running game, accepted, before the rest; a family drawn in code (outside the pixel studio, which records
+its frame) answers `## Art trial` with "n/a: drawn in code, no bulk spend; look judged in the critic round"
+(`pixelriver gates` prints "none needed"). A giant, off-screen or wrongly proportioned model then costs one asset, not
+thirty. The trial runs the bake-offs the Look
 breakdown calls for ([matching-the-look.md](matching-the-look.md)) and closes when each family's representative is
 accepted.
 
@@ -48,7 +51,8 @@ goes as the representative, and an asset worker given an unaccepted 3D family ma
 ## 3. Record
 
 `art/direction.md` `## Art trial`, one `### <family>` each (named as in the Look breakdown and the fan-out). Until the
-first trial the section holds one line saying none has run yet.
+first trial the section holds the template's "Not run yet" line; lint fails it at Finishing (`art-record-placeholder`)
+unless trials or an "n/a: <reason>" line replace it.
 
 ```markdown
 ### hero-models

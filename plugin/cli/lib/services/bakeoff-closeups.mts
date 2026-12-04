@@ -291,8 +291,10 @@ const dataPng = (url: unknown) => decodePng(Buffer.from(String(url).split(',')[1
 export async function renderTurntables(browser: Browser, { threeDir, candidates, rig, useSize, angles = TURNTABLE_ANGLES, elevation = ELEVATION_DEG, timeoutMs = 120_000 }: { threeDir: string; candidates: Array<{ label: string; model: string }>; rig: ReturnType<typeof lightRig>; useSize: number; angles?: readonly number[]; elevation?: number; timeoutMs?: number }): Promise<Record<string, Closeup>> {
   const srv = await serveTurntable(threeDir, candidates.map((c) => c.model));
   const out: Record<string, Closeup> = {};
-  const ctx = await browser.newContext({ viewport: { width: 1100, height: 1100 } });
+  // the server closes on every path, a browser that gives no context included (it would keep the process alive)
+  let ctx: Awaited<ReturnType<Browser['newContext']>> | null = null;
   try {
+    ctx = await browser.newContext({ viewport: { width: 1100, height: 1100 } });
     const page = await ctx.newPage();
     await page.goto(srv.url, { waitUntil: 'load', timeout: timeoutMs });
     await page.waitForFunction(() => window.__ready === true, null, { timeout: timeoutMs });
@@ -306,7 +308,7 @@ export async function renderTurntables(browser: Browser, { threeDir, candidates,
       }
     }
   } finally {
-    await ctx.close().catch(() => {});
+    await ctx?.close().catch(() => {});
     await srv.close();
   }
   return out;

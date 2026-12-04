@@ -28,8 +28,11 @@ type Sample = { edges: number; pairs: number; lum: number; n: number };
 type Tile = NonNullable<ReturnType<typeof detailTiles>>[number];
 /** One frame compared: with its tile counts, and `uncertain` only when the tiles that differ went blank and the whole did not. */
 type Compared = { ref: Detail; gpu: Detail; blank: boolean; tiles?: undefined; uncertain?: undefined } | { ref: Detail; gpu: Detail; blank: boolean; tiles: Counts; uncertain?: Uncertain };
-/** A pair of frames, by their PNG files, to compare (SwiftShader `ref`, GPU `gpu`). */
-type PairIn = { label: string; ref: string; gpu: string; group?: string; region?: Region | null; looks?: number; lookMs?: number };
+/**
+ * A pair of frames, by their PNG files, to compare (SwiftShader `ref`, GPU `gpu`); `cut`: the retake's looks at the GPU
+ * frame ended at the run's time cap before their window did.
+ */
+type PairIn = { label: string; ref: string; gpu: string; group?: string; region?: Region | null; looks?: number; lookMs?: number; cut?: boolean };
 /** A frame comparePairs compared. */
 type Pair = { label: string; group?: string; ref: Detail; gpu: Detail; tiles?: Counts; refFile: string; gpuFile: string; looks?: number; lookMs?: number; why?: undefined };
 /** An entry comparePairs did not compare, or a replay that was owed. */
@@ -97,7 +100,9 @@ export const GPU_PAGES = 4;
  * as SwiftShader had when it got there (paceWaitMs), and the first fine look decides it; for a GPU-only failure each
  * input or check step also waits until SwiftShader's time there, at least this long into the run. A kit-stepped frame
  * really blank on the GPU is blank at every look. Only a frame blank at every look, or a run that fails at the same step
- * again, fails; a frame or step the retake did not reach is not compared (owed next run).
+ * again, fails; a frame or step the retake did not reach is not compared (owed next run). That wall time is the retake
+ * page's own, held from its first step (kit-driver holdPageTime) and moved on only by the retake's waits and looks, so
+ * a busy machine's slow page calls and screenshots move no wall-time effect past the looks.
  */
 export const RETAKE_SETTLE_MS = 2000;
 /** `pixelriver playtest`: the GPU session waits at most this long for the SwiftShader session to reach a point of its timeline. */
@@ -278,6 +283,12 @@ export function comparePairs(pairs: PairIn[] | null | undefined): { compared: nu
     }
     const looks = p.looks !== undefined && p.looks > 1 ? { looks: p.looks, ...(p.lookMs ? { lookMs: p.lookMs } : {}) } : {};
     const pair = { label: p.label, ...(p.group ? { group: p.group } : {}), ref: c.ref, gpu: c.gpu, ...(c.tiles ? { tiles: c.tiles } : {}), refFile: p.ref, gpuFile: p.gpu, ...looks };
+    // looks the time cap ended before their window: a frame blank at each of them was not looked at over its wall time
+    if (p.cut && (c.blank || c.uncertain)) {
+      const why = `it looked blank at each of ${plural(p.looks ?? 1, 'look')} over ${secs(p.lookMs)} of its page time, then the run's time cap ended the looks short of their window: not looked at over its whole wall time`;
+      notCompared.push({ label: p.label, ...(p.group ? { group: p.group } : {}), suspect: 'blank', why, refFile: p.ref, gpuFile: p.gpu, ...looks });
+      continue;
+    }
     if (c.uncertain) {
       const u = c.uncertain;
       const why = `only ${u.tiles} of ${c.tiles.of} tiles differ, and they go blank on the GPU (detail ${num(u.ref.detail)} -> ${num(u.gpu.detail)}) while the frame as a whole does not: a timed toast or blink on wall time, or a small part of the scene gone`;
@@ -445,8 +456,13 @@ export function gpuOnlyGlErrors(gpuWarnings: Warnings | null | undefined, refWar
   return glErrors(mergeWarnings([gpuWarnings ?? []])).filter((w) => !seen.has(w.text));
 }
 
-/** Failures that are the machine's or the capture's on a replay beside other runs (scenario-runs.mts failureCategory's environment class, and a scenario cap). */
-const REPLAY_ENV = /ERR_CONNECTION_REFUSED|ECONNREFUSED|connection refused|browser has been closed|the dev server stopped answering|\(the dev server (?:reloaded|restarted)|net::ERR_|ran past the [\d.]+ s cap per call|no frame finished|paints no frames|\btimed out\b|took longer|exceeded/i;
+/**
+ * Failures that are the machine's or the capture's on a replay beside other runs (scenario-runs.mts failureCategory's
+ * environment class, and a scenario cap), and a GPU retake's that are its method's: a call that ran out of time on its
+ * page's held time (kit-driver HELD_TIME_NOTE: a page that waits for its own clock inside a call never returns), and a
+ * retake a Playwright with no page clock could not hold (kit-driver NO_PAGE_CLOCK).
+ */
+const REPLAY_ENV = /ERR_CONNECTION_REFUSED|ECONNREFUSED|connection refused|browser has been closed|the dev server stopped answering|\(the dev server (?:reloaded|restarted)|net::ERR_|ran past the [\d.]+ s cap per call|no frame finished|paints no frames|\btimed out\b|took longer|exceeded|the GPU retake holds the page's time|holds the page's time with Playwright's page clock/i;
 
 /**
  * A GPU replay that failed or could not run where the SwiftShader run of the same scenario passed: the game's (a page

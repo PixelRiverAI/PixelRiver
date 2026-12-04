@@ -1,5 +1,6 @@
 // The window globals of the pages kit-driver.mts drives, for tsconfig.json and tsconfig.page.json: typed for the
-// functions kit-driver.mts sends into pages and for the other page code that reads them (hitch's and playtest's).
+// functions kit-driver.mts sends into pages and for the other page code that reads them (hitch's and playtest's); and
+// the types of kit-driver.page.mjs, the page code kit-driver.mts ships from its text there.
 // window.__playtest is the kit's (plugin/kit/playtest-core.d.ts).
 
 declare global {
@@ -16,4 +17,8 @@ declare global {
   }
 }
 
-export {};
+/**
+ * The page's timer callbacks report what they throw as the page's uncaught error (reportError) under Playwright's page
+ * clock, which would keep it from the page (kit-driver.page.mjs). Sent as kit-driver.mts TIMER_ERRORS_SCRIPT.
+ */
+export function reportTimerErrors(w: Window): void;

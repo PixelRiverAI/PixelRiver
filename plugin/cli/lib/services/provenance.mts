@@ -143,6 +143,14 @@ function paletteRecord(palette: unknown) {
 }
 
 /**
+ * What `pixelriver image --transparent` found in the file it delivered: see-through pixels, none, or not checked (a
+ * format whose pixels it does not read). A fact about that file, so a record keeps it on a move and a derived file's
+ * record never gets it (deriveAssetMeta).
+ */
+export type DeliveredBackground = 'transparent' | 'opaque' | 'not checked';
+const DELIVERED_BACKGROUNDS: ReadonlySet<unknown> = new Set(['transparent', 'opaque', 'not checked']);
+
+/**
  * The license a record keeps. `plan` (the card entry applied) and `planKnown` (false: the plan was unknown, so the most
  * restrictive entry was applied) are kept when given, so the license report can tell a guess from the plan's own terms.
  */
@@ -526,7 +534,8 @@ function pruneTasks(dir: string) {
  * repo shipping a link, not against a hostile process racing us on the same machine.
  * @param assetFile absolute, or relative to `projectRoot`
  * @param meta `palette` (a cleaned sprite's snap, null for none) is
- *   recorded only when the key is given
+ *   recorded only when the key is given; so is `deliveredBackground` (what the delivered file showed: DeliveredBackground,
+ *   any other value left out)
  *   `rename` is a test hook; `noLinks` (gateway mode) also refuses a `.pixelriver` that is a link (the temp file is staged there)
  * @returns the sidecar path
  */
@@ -534,7 +543,7 @@ export function writeAssetMeta(projectRoot: string, assetFile: string, meta: {
     provider?: string; capability?: string; credential?: string; plan?: string;
     license?: unknown;
     model?: string; taskId?: string; request?: { method?: string | null; url?: string | null; summary?: unknown }; createdAt?: string; derivedFrom?: unknown;
-    palette?: { source: string; colours: number } | null;
+    palette?: { source: string; colours: number } | null; deliveredBackground?: DeliveredBackground;
   }, { redact, now, rename, noLinks = false }: { redact?: (text: string) => string; now?: Date | number | string; rename?: typeof import('node:fs').renameSync; noLinks?: boolean } = {}): string {
   if (!isRecord(meta) || typeof meta.provider !== 'string' || !meta.provider.trim()) {
     throw cliErr('a provenance record needs a provider', 'provenance-invalid', 'pass { provider, capability, … } as the third argument');
@@ -568,6 +577,8 @@ export function writeAssetMeta(projectRoot: string, assetFile: string, meta: {
     by: generatedBy(),
     ...(isRecord(meta.derivedFrom) ? { derivedFrom: meta.derivedFrom } : {}),
     ...(meta.palette !== undefined ? { palette: paletteRecord(meta.palette) } : {}),
+    // a moved record passes on what it read from disk: only the three values are kept
+    ...(DELIVERED_BACKGROUNDS.has(meta.deliveredBackground) ? { deliveredBackground: meta.deliveredBackground } : {}),
   };
   ensureScratch(root, { noLinks }); // .pixelriver/ (with its own .gitignore) holds the temp file; pixelriver/provenance gets none
   if (noLinks) assertNoLinkInChain(root, ['.pixelriver']);
@@ -616,6 +627,7 @@ function paletteCarried(root: string, from: string, to: string, palette: unknown
  * The source needs a record (committed, or the git-ignored one a `.pixelriver/` draft has); the destination must exist
  * inside the project. A destination under `.pixelriver/` keeps its record there too. `palette` records the snap of a cleaned
  * sprite (`pixelriver sprite clean`; null: cleaned without one); without it the palette carries over (paletteCarried).
+ * What the source file itself showed (`deliveredBackground`) is not carried: the new file is another file.
  * @param src absolute, or relative to the project root
  * @param dst absolute, or relative to the project root
  */

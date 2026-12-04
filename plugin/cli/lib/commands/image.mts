@@ -11,6 +11,7 @@ import path from 'node:path';
 import { collectRepeated } from '../args.mts';
 import { isoDateTime } from '../dates.mts';
 import { checkApiOptions, generateImage, outputFormat, plannedFiles, PROVIDERS, PURPOSES } from '../image.mts';
+import type { ImageWarning } from '../image.mts';
 import { errorCode, errorMessage, field } from '../guards.mts';
 import { findProjectRoot } from '../project.mts';
 import { CliError, count as countOf, usage } from '../output.mts';
@@ -22,7 +23,7 @@ import type { CommandContext } from './index.mts';
 
 type ImageContext = CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> };
 /** One item of a batch as the summary records it. */
-type BatchResult = { name: string; out: string; status: string; files: string[]; provider?: string; model?: string; seconds?: number; log?: string; error?: { message: string; code?: string; fix?: string; exit?: number } };
+type BatchResult = { name: string; out: string; status: string; files: string[]; provider?: string; model?: string; warnings?: ImageWarning[]; seconds?: number; log?: string; error?: { message: string; code?: string; fix?: string; exit?: number } };
 
 const USAGE = 'Usage: pixelriver image "<prompt>" --out <file.png|.webp|.jpg|.gif|.svg> [--prompt-file <file.txt> instead of the prompt] [--ref <image> …] [--markup <layer.png>] [--size WxH] [--format png|webp|jpeg|gif|svg] [--transparent] [--quality Q] [--complexity C] [--frames N] [--frame-ms N] [--svg-model M] [--provider openai|codex] [--n N] [--purpose target|asset] [--model M] [--fast]\n       pixelriver image --batch <manifest.json> [--jobs N] [--force]';
 const SIZE_RE = /^(\d{2,5}x\d{2,5}|auto)$/;
@@ -101,9 +102,13 @@ export async function run({ argv, rawArgv, flags, cwd, env, deps }: ImageContext
     ...r.files.map((f) => `  ${rel(f)}`),
     `provenance: ${[...r.provenance, r.meta].map(rel).join(', ')}`,
     ...r.notes.map((x) => `note: ${x}`),
+    ...r.warnings.map(warningLine),
   ];
   return { data: { ...r, purpose: opts.purpose }, text: lines.join('\n') };
 }
+
+/** A warning on what was delivered (not-transparent), as the text output and a batch item's log print it. */
+const warningLine = (w: ImageWarning) => `warning: ${w.code}: ${w.message} Fix: ${w.fix}`;
 
 /** The generation options from flags (also a batch's defaults), checked. */
 function commonOptions(str: (k: string) => string | undefined, flags: CommandContext['flags']) {
@@ -271,8 +276,8 @@ async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }:
       `options: ${Object.entries(it.opts).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`).join(' ')}${it.refs.length ? ` refs=${it.refs.map(rel).join(',')}` : ''}`, `started: ${new Date(started).toISOString()}`];
     try {
       const r = await generateImage({ prompt: it.prompt, out: it.out, ...it.opts, refs: it.refs, ...shared });
-      Object.assign(results[i], { status: 'ok', files: r.files.map(rel), provider: r.provider, model: r.model });
-      log.push(`result: ok: ${countOf(r.files.length, 'image')} with ${r.provider}/${r.model}: ${r.files.map(rel).join(', ')}`, `provenance: ${[...r.provenance, r.meta].map(rel).join(', ')}`, ...r.notes.map((x) => `note: ${x}`));
+      Object.assign(results[i], { status: 'ok', files: r.files.map(rel), provider: r.provider, model: r.model, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
+      log.push(`result: ok: ${countOf(r.files.length, 'image')} with ${r.provider}/${r.model}: ${r.files.map(rel).join(', ')}`, `provenance: ${[...r.provenance, r.meta].map(rel).join(', ')}`, ...r.notes.map((x) => `note: ${x}`), ...r.warnings.map(warningLine));
     } catch (err) {
       const error = { message: String(errorMessage(err) ?? err), ...(field(field(field(err, 'details'), 'error'), 'code') ? { code: field(field(field(err, 'details'), 'error'), 'code') } : {}), ...(field(field(field(err, 'details'), 'error'), 'fix') ? { fix: field(field(field(err, 'details'), 'error'), 'fix') } : {}), ...(Number.isInteger(field(field(field(err, 'details'), 'error'), 'exit')) ? { exit: field(field(field(err, 'details'), 'error'), 'exit') } : {}) };
       Object.assign(results[i], { status: 'failed', error });
@@ -301,14 +306,14 @@ async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }:
     }
   }
   const count = (s: string) => results.filter((r) => r.status === s).length;
-  const summary = { manifest: shown, startedAt, finishedAt: new Date().toISOString(), jobs, ok: count('ok'), skipped: count('skipped'), failed: count('failed'), notRun: count('not-run'), items: results };
+  const summary = { manifest: shown, startedAt, finishedAt: new Date().toISOString(), jobs, ok: count('ok'), warned: results.filter((r) => r.warnings).length, skipped: count('skipped'), failed: count('failed'), notRun: count('not-run'), items: results };
   const summaryFile = path.join(dir, 'summary.json');
   writeFileSync(summaryFile, `${JSON.stringify(summary, null, 2)}\n`);
 
   const width = Math.max(...results.map((r) => r.name.length));
   // !: 'failed' and 'not-run' are set only together with their error (runItem's catch, the probe loop above)
   const line = (r: BatchResult) => {
-    if (r.status === 'ok') return `  ok       ${r.name.padEnd(width)}  ${r.files.join(', ')} (${r.provider}/${r.model}, ${r.seconds} s)`;
+    if (r.status === 'ok') return `  ok       ${r.name.padEnd(width)}  ${r.files.join(', ')} (${r.provider}/${r.model}, ${r.seconds} s)${r.warnings ? `; warning: ${r.warnings.map((w) => w.code).join(', ')} (the fix is in ${r.log})` : ''}`;
     if (r.status === 'skipped') return `  skipped  ${r.name.padEnd(width)}  ${r.files.join(', ')} exists (--force makes it again)`;
     if (r.status === 'failed') return `  FAILED   ${r.name.padEnd(width)}  ${r.error!.message.split('\n')[0]} (log: ${r.log})`;
     return `  not run  ${r.name.padEnd(width)}  ${r.error!.message}`;
@@ -317,7 +322,7 @@ async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }:
   const lines = [
     `batch ${shown}: ${countOf(items.length, 'item')}, up to ${jobs} at a time after the first; one log per item in ${rel(dir)}/`,
     ...results.map(line),
-    `summary: ${rel(summaryFile)}: ${summary.ok} ok, ${summary.skipped} skipped, ${summary.failed} failed, ${summary.notRun} not run`,
+    `summary: ${rel(summaryFile)}: ${summary.ok} ok${summary.warned ? ` (${summary.warned} with a warning)` : ''}, ${summary.skipped} skipped, ${summary.failed} failed, ${summary.notRun} not run`,
     ...(bad ? [`Fix what the failed item's log says, then run the same command again: items whose files exist are skipped.`] : []),
   ];
   return { data: { ...summary, dir: rel(dir), summary: rel(summaryFile) }, text: lines.join('\n'), exitCode: bad ? 1 : 0 };

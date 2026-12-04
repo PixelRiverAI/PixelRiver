@@ -6,8 +6,9 @@ import { cp } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { CliError } from './output.mts';
-import { errorCode, errorMessage, field } from './guards.mts';
+import { errorCode, errorMessage, field, isRecord } from './guards.mts';
 import {
   caseMismatchReason, claimDevServer, devServerGone, devServerLog, forgetDevServer, handOverDevServer, liveDevServerUsers, portHeldByTree, portHolder, reapDevServers, reapNotes, recordDevServer,
   recordDevServerTree, recordDevServerUser, startStaticServer,
@@ -28,15 +29,16 @@ import {
   assetWarnings, AUDIO_PROBE_SCRIPT, coverageReport, crispnessErrors, mergeLegibility, mergeUiSystem, mergeWarnings, PAD_INIT_SCRIPT, padInfoLine, pixelScale, probeRenderer, readAudioStats, readLegibility, readPadInfo,
   shippedAudio, summarizeAudio, TARGET_PROBE_SCRIPT, watchPage, captureBlock, GL_PROBE_SCRIPT, readCaptureDiagnostics,
 } from './page-watch.mts';
-import { buildNote, PROD_BUILD_DIR, snapshotBuild } from './build-cache.mts';
+import { BUILD_LOCK_WAIT_MS, buildNote, PROD_BUILD_DIR, snapshotBuild } from './build-cache.mts';
 import { gridBySize, writeSheet } from './sheet.mts';
 import { capped } from './three-probe.mts';
 import { capturePages, chromiumProcesses, chromiumText, pool } from './pool.mts';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import { findSmokeTarget, readHookProbe } from './playtest.page.mjs';
-import type { HookReading } from './playtest.page.mjs';
+import { canvasFiltersProbe, findSmokeTarget, readHookProbe } from './playtest.page.mjs';
+import type { CanvasFilter, HookReading } from './playtest.page.mjs';
+import { MAX_WAIT_MS } from './scenario-spec.mts';
 
-export type { HookReading, ReadHookProbe, SmokeTarget } from './playtest.page.mjs';
+export type { CanvasFilter, HookReading, ReadHookProbe, SmokeTarget } from './playtest.page.mjs';
 
 export { resolvePlaywright };
 
@@ -79,14 +81,14 @@ export const WEBGPU_LAUNCH_ARGS = ['--autoplay-policy=no-user-gesture-required',
 
 /**
  * `--keys` entries: a key name ("ArrowRight"), a key held for a time ("ArrowRight:1500", ms), or a pause with no
- * input ("wait:2000", ms).
+ * input ("wait:2000", ms, at most a script's longest wait step: scenario-spec MAX_WAIT_MS).
  */
 export function parseKeyToken(token: unknown): { key: string; holdMs?: number; wait?: undefined } | { wait: number; key?: undefined; holdMs?: undefined } {
   const t = String(token).trim();
   const m = /^(.+):(\d{1,6})$/.exec(t);
   if (!m) return { key: t };
   const ms = Number(m[2]);
-  if (/^wait$/i.test(m[1])) return { wait: Math.min(ms, 60_000) };
+  if (/^wait$/i.test(m[1])) return { wait: Math.min(ms, MAX_WAIT_MS) };
   return { key: m[1], holdMs: Math.max(16, Math.min(ms, 10_000)) };
 }
 
@@ -457,7 +459,25 @@ export const OUTPUT_DIRS = Object.freeze(['dist', 'build', 'out']);
 export const isUrlTarget = (target: unknown) => /^(https?|file):\/\//i.test(String(target ?? ''));
 const findOutputDir = (dir: string) => OUTPUT_DIRS.map((d) => path.join(dir, d)).find((d) => existsSync(path.join(d, 'index.html'))) ?? null;
 
-async function buildProject(dir: string, { env, outDir, timeoutMs }: { env: Record<string, string | undefined>; outDir?: string | null; timeoutMs: number }) {
+/**
+ * A run's --max-seconds limit (pixelriver playtest, pixelriver playtest script): the seconds it was given and
+ * `stopAt`, the moment the run stops itself (ms since the epoch). The command counts from its own start, so its wait
+ * for the game's browser and the build count too.
+ */
+export type TimeLimit = { maxSeconds: number; stopAt: number };
+
+/** The exit code of a run that stopped at its --max-seconds limit with nothing failed in what it ran (a failure exits 1). */
+export const TIME_LIMIT_EXIT = 3;
+
+/**
+ * `ms`, cut to the time left before `stopAt` (null: no limit). Never under 1 ms: runProcess reads 0 as no time-out at all.
+ */
+export const untilStop = (ms: number, stopAt: number | null) => (stopAt === null ? ms : Math.max(1, Math.min(ms, stopAt - Date.now())));
+
+/** Playwright's own cap on a browser launch (its default), which a run's --max-seconds limit cuts to the time left. */
+export const BROWSER_LAUNCH_MS = 180_000;
+
+async function buildProject(dir: string, { env, outDir, timeoutMs, stopAt = null }: { env: Record<string, string | undefined>; outDir?: string | null; timeoutMs: number; stopAt?: number | null }) {
   const pkg = readJson(path.join(dir, 'package.json'));
   const deps = { ...(pkg?.dependencies ?? {}), ...(pkg?.devDependencies ?? {}) };
   if (Object.keys(deps).length && !existsSync(path.join(dir, 'node_modules'))) {
@@ -465,14 +485,14 @@ async function buildProject(dir: string, { env, outDir, timeoutMs }: { env: Reco
   }
   const log = [];
   const npm = npmCommand(env);
-  const first = await runProcess({ cmd: npm.cmd, args: [...npm.args, 'run', 'build'], cwd: dir, env: scriptRunEnv(env), timeoutMs });
+  const first = await runProcess({ cmd: npm.cmd, args: [...npm.args, 'run', 'build'], cwd: dir, env: scriptRunEnv(env), timeoutMs: untilStop(timeoutMs, stopAt) });
   log.push(`$ npm run build\n${first.stdout}\n${first.stderr}\n[exit ${first.code}${first.timedOut ? ', timed out' : ''}${first.error ? `, ${first.error}` : ''}]`);
   let recipe: 'npm-build' | 'vite-build' = 'npm-build';
   let degraded = false;
   if (first.code !== 0 || first.timedOut) {
     // the fallback is the project's own Vite only: nothing is fetched from the registry, and a game that does not build
-    // with Vite (webpack, Parcel, tsc) gets its own build error
-    if (!existsSync(localVite(dir))) {
+    // with Vite (webpack, Parcel, tsc) gets its own build error; past the run's --max-seconds limit no fallback starts
+    if (!existsSync(localVite(dir)) || (stopAt !== null && Date.now() >= stopAt)) {
       const logPath = writeBuildLog(outDir, log);
       throw new CliError(
         `Build failed: "npm run build" exited ${first.code}${first.timedOut ? ' (timed out)' : ''}.${logPath ? ` Full log: ${logPath}.` : ''}\n${tail(first.stderr || first.stdout)}`,
@@ -480,7 +500,7 @@ async function buildProject(dir: string, { env, outDir, timeoutMs }: { env: Reco
       );
     }
     const vite = viteCommand(dir, env);
-    const second = await runProcess({ cmd: vite.cmd, args: [...vite.args, 'build'], cwd: dir, env: scriptRunEnv(env), timeoutMs });
+    const second = await runProcess({ cmd: vite.cmd, args: [...vite.args, 'build'], cwd: dir, env: scriptRunEnv(env), timeoutMs: untilStop(timeoutMs, stopAt) });
     log.push(`$ ${vite.label} build\n${second.stdout}\n${second.stderr}\n[exit ${second.code}${second.timedOut ? ', timed out' : ''}${second.error ? `, ${second.error}` : ''}]`);
     const logPath = writeBuildLog(outDir, log);
     if (second.code !== 0 || second.timedOut) {
@@ -518,8 +538,10 @@ export const SERVED_ROOT_NOTE = 'The whole game folder is served on a local port
  * project's build lock in .pixelriver/prod-build/<inputs hash>/, so parallel runs never serve each other's half-written
  * build; or serve as-is. `reuseBuild` serves an existing copy for unchanged inputs without building, unless a later
  * build of the same inputs differed from that copy (build-cache.mts marks it outdated; the notes then say so).
+ * `stopAt` (a run's --max-seconds limit, TimeLimit): the wait for another run's build lock, the build and the dev
+ * server's start get no more than the time left, and a build that ran out of it starts no fallback.
  */
-export async function prepareTarget({ target = '.', cwd = process.cwd(), build = true, reuseBuild = false, cmd, port, outDir, env = process.env, buildTimeoutMs = 300000, devTimeoutMs = 60000 }: { target?: string; cwd?: string; build?: boolean; reuseBuild?: boolean; cmd?: string; port?: number; outDir?: string | null; env?: Record<string, string | undefined>; buildTimeoutMs?: number; devTimeoutMs?: number }): Promise<{
+export async function prepareTarget({ target = '.', cwd = process.cwd(), build = true, reuseBuild = false, cmd, port, outDir, env = process.env, buildTimeoutMs = 300000, devTimeoutMs = 60000, stopAt = null }: { target?: string; cwd?: string; build?: boolean; reuseBuild?: boolean; cmd?: string; port?: number; outDir?: string | null; env?: Record<string, string | undefined>; buildTimeoutMs?: number; devTimeoutMs?: number; stopAt?: number | null }): Promise<{
   url: string; buildRecipe: 'none' | 'dev-server' | 'npm-build' | 'vite-build' | 'static' | 'reused'; degradedBuild: boolean;
   projectDir: string | null; notes: string[]; stop(): Promise<void>;
 } & ({ servedDir: string; build?: { from: string | null } & Record<string, unknown> } | { servedDir: null; build?: undefined })> {
@@ -539,7 +561,7 @@ export async function prepareTarget({ target = '.', cwd = process.cwd(), build =
   }
   if (cmd) {
     if (!port) throw new CliError('--cmd needs --port N (the port the dev server listens on)', 2);
-    const dev = await startDevServer({ cmd, port, cwd: dir, env, timeoutMs: devTimeoutMs });
+    const dev = await startDevServer({ cmd, port, cwd: dir, env, timeoutMs: untilStop(devTimeoutMs, stopAt) });
     return { url: `http://localhost:${port}/${encodeURIComponent(page)}`, buildRecipe: 'dev-server', degradedBuild: false, servedDir: null, projectDir: dir, notes: [...(dev.notes ?? [])], stop: dev.stop };
   }
 
@@ -559,8 +581,10 @@ export async function prepareTarget({ target = '.', cwd = process.cwd(), build =
         parent: PROD_BUILD_DIR,
         kind: 'prod',
         reuse: reuseBuild,
+        // another run's build of this project is waited for only as long as the limit leaves
+        ...(stopAt === null ? {} : { lockTimeoutMs: untilStop(BUILD_LOCK_WAIT_MS, stopAt) }),
         make: async (tmp) => {
-          const r = await buildProject(dir, { env, outDir, timeoutMs: buildTimeoutMs });
+          const r = await buildProject(dir, { env, outDir, timeoutMs: buildTimeoutMs, stopAt });
           const outputDir = findOutputDir(dir);
           if (!outputDir) throw Object.assign(new Error('no output'), { [NO_OUTPUT]: r });
           // an async copy: the build lock's beat keeps running while a large output is copied
@@ -698,11 +722,12 @@ export const gpuWanted = (env = process.env) => /^(1|true|yes|on)$/i.test(String
 /**
  * Playwright launch options for a browser mode ('webgl': headless shell; 'webgpu': new headless). `gpu`: the WebGL
  * launch on the machine's GPU (default: what PIXELRIVER_PLAYTEST_GPU asks), else SwiftShader; `args`: more Chromium
- * arguments, after the mode's own.
+ * arguments, after the mode's own; `timeout`: the launch's own cap in ms (left out: Playwright's, 3 min).
  */
-export function launchOptions(mode: string, { gpu = gpuWanted(), args = [] }: { gpu?: boolean; args?: string[] } = {}) {
-  if (mode === 'webgpu') return { headless: true, channel: 'chromium', args: [...WEBGPU_LAUNCH_ARGS, ...args] };
-  return { headless: true, args: [...(gpu ? gpuLaunchArgs() : LAUNCH_ARGS), ...args] };
+export function launchOptions(mode: string, { gpu = gpuWanted(), args = [], timeout }: { gpu?: boolean; args?: string[]; timeout?: number } = {}): { headless: boolean; channel?: string; args: string[]; timeout?: number } {
+  const capped = timeout === undefined ? {} : { timeout };
+  if (mode === 'webgpu') return { headless: true, channel: 'chromium', args: [...WEBGPU_LAUNCH_ARGS, ...args], ...capped };
+  return { headless: true, args: [...(gpu ? gpuLaunchArgs() : LAUNCH_ARGS), ...args], ...capped };
 }
 
 /**
@@ -746,7 +771,7 @@ export function launchError(err: unknown, who: { pw?: ResolvedPlaywright | Pick<
  * The WebGL launch (`opts` as launchOptions takes them: { gpu, args }); a missing or broken Chromium becomes a
  * CliError that says how to fix it (launchError, told `who` launched).
  */
-export async function launchWebgl<W = Awaited<Launched>>(chromium: Launcher<PromiseLike<W>>, opts = {}, who: Parameters<typeof launchError>[1] = {}): Promise<NoInfer<W>> {
+export async function launchWebgl<W = Awaited<Launched>>(chromium: Launcher<PromiseLike<W>>, opts: Parameters<typeof launchOptions>[1] = {}, who: Parameters<typeof launchError>[1] = {}): Promise<NoInfer<W>> {
   try {
     return await launchChromium(chromium, 'webgl', opts);
   } catch (err) {
@@ -767,14 +792,22 @@ export function browserLabel(mode: string, { gpu = gpuWanted() } = {}) {
  *   `sizes` (all, desktop, phone-portrait, phone-landscape, small or WxH) runs the session once per size, each in its
  *   own context (phones: touch, isMobile, DPR 2), with screenshots named shot-<n>-<size>.png; without it the run is
  *   the one 1280x720 session it always was.
+ *   `limit` (--max-seconds): at its `stopAt` the run stops itself. The wait for another run's build lock, the build,
+ *   the dev server's start and the browser launches get only the time left; a session, a smoke path or the GPU check
+ *   still running is cut (its context closed) and one not started does not start. A page whose first result was
+ *   starved and whose run alone the limit cut is cut too (its starved result is the machine's, never reported as the
+ *   game's). Each one cut is left out of the report and named in `timeLimit` (cut, never passed: the verdict is NOT
+ *   CLEAN). A run whose every size was cut checked no size: no report.json, and a CliError with TIME_LIMIT_EXIT (1
+ *   when the build scan found a stored key).
  */
 export async function playtest(opts: {
   target?: string; cwd?: string; out?: string; seconds?: number; keys?: string[]; click?: boolean; shots?: number;
   build?: boolean; reuseBuild?: boolean; cmd?: string; port?: number; env?: Record<string, string | undefined>; now?: Date; pad?: boolean; touch?: boolean; resolvePlaywright?: (dir: string) => any;
   sizes?: string | string[]; sheet?: boolean; audioCoverage?: boolean;
   secrets?: Array<{ name: string; value: string }>; gpuCheck?: boolean; launchGpu?: (o: object) => Promise<any>;
-  /** The other Chromium processes running, read when a capture stalled (pool.mts chromiumProcesses; tests pass their own). */
+  /** The other test-browser Chromium processes running, read when a capture stalled (pool.mts chromiumProcesses; tests pass their own). */
   chromiumCount?: () => Promise<number | null>;
+  limit?: TimeLimit | null;
 } = {}) {
   const started = Date.now();
   const {
@@ -816,9 +849,19 @@ export async function playtest(opts: {
   // the report goes to the target game's .pixelriver/playtest, where its done gate reads it
   const outDir = makeRunDir({ out: opts.out, cwd, root: (isUrl ? null : targetFolder(path.resolve(cwd, target))) ?? cwd, now, kind: 'playtest' });
 
+  const limit = opts.limit ?? null;
+  const stopAt = limit?.stopAt ?? null;
+  const over = () => stopAt !== null && Date.now() >= stopAt;
   const timings: Record<string, number> = {};
   let t0 = Date.now();
-  const prepared = await prepareTarget({ target, cwd, build, reuseBuild, cmd, port, outDir, env });
+  let prepared: Awaited<ReturnType<typeof prepareTarget>>;
+  try {
+    prepared = await prepareTarget({ target, cwd, build, reuseBuild, cmd, port, outDir, env, stopAt });
+  } catch (err) {
+    // the build or the dev server ran out of the time left: the limit stopped it, whatever its own error says
+    if (limit && over()) throw nothingChecked(limit, `before the game was ready to play (${String(errorMessage(err) ?? err).split('\n')[0]})`);
+    throw err;
+  }
   timings.buildMs = Date.now() - t0;
   const notes = [...prepared.notes, ...orientationNotes(project, sizes ?? [])];
   const costNote = keysCostNote(keys, viewports.map((vp) => keysForSize(keys, vp, { keysGiven })));
@@ -835,9 +878,17 @@ export async function playtest(opts: {
   if (prepared.build && prepared.projectDir) mapBuildPaths(secretsReport, path.relative(prepared.projectDir, prepared.servedDir), prepared.build.from ?? 'dist');
   timings.scanMs = Date.now() - t0;
   const named = Boolean(sizes);
-  const sessionOpts = (vp: (typeof viewports)[number]) => ({ seconds, keys: keysForSize(keys, vp, { keysGiven }), click, shots, outDir, viewport: vp, shotName: named ? (n: number) => `shot-${n}-${vp.id}.png` : (n: number) => `shot-${n}.png` });
+  const sessionOpts = (vp: (typeof viewports)[number]) => ({ seconds, keys: keysForSize(keys, vp, { keysGiven }), click, shots, outDir, viewport: vp, shotName: named ? (n: number) => `shot-${n}-${vp.id}.png` : (n: number) => `shot-${n}.png`, stopAt });
   let browser: Browser | undefined;
   const sessions: PlaytestSession[] = [];
+  // the sizes whose session finished (`sessions` in order), and what the --max-seconds limit cut
+  const finished: Viewport[] = [];
+  const cut: { sizes: string[]; smoke: string[]; gpu: boolean } = { sizes: [], smoke: [], gpu: false };
+  // "the --max-seconds 100 limit": only a run with a limit cuts anything, so a cut without one is a bug
+  const byLimit = () => {
+    if (!limit) throw new Error('a page was cut without a --max-seconds limit');
+    return `the --max-seconds ${limit.maxSeconds} limit`;
+  };
   const smoke: SmokeResult[] = [];
   let browserMode = 'webgl';
   let renderer = null;
@@ -849,32 +900,50 @@ export async function playtest(opts: {
   let gpuRun = null;
   let gpuJob: ReturnType<typeof withGpuBrowser> | null = null;
   t0 = Date.now();
+  // a launch's own cap, cut to the time the limit leaves (Playwright's own is 3 min)
+  const launchCap = (ms: number) => (stopAt === null ? {} : { timeout: untilStop(ms, stopAt) });
   try {
-    browser = await launchWebgl(pw.chromium, {}, { pw, dir: isUrl ? cwd : path.resolve(cwd, target) });
+    try {
+      browser = await launchWebgl(pw.chromium, launchCap(BROWSER_LAUNCH_MS), { pw, dir: isUrl ? cwd : path.resolve(cwd, target) });
+    } catch (err) {
+      // a launch that ran out of the time the limit left: the limit stopped it, whatever the launch error says
+      if (limit && over()) throw nothingChecked(limit, `before the browser started (${String(errorMessage(err) ?? err).split('\n')[0]})`, { leak: secretsReport.leak === true });
+      throw err;
+    }
     timings.launchMs = Date.now() - t0;
     t0 = Date.now();
     // the GPU session follows the SwiftShader session's wall time (wallPace): same steps alone are not the same timeline
     const pace = gpuChecking(gpuMode) ? wallPace() : null;
+    // the GPU browser's launch cut short by the limit: when it then does not start, the limit cut the check
+    let gpuLaunchCut = false;
     if (gpuChecking(gpuMode)) {
       // the same timeline as the first size; its frames, errors and warnings stay out of the report: only its last
       // frames are compared
       const gpuSession = (b: Browser) => runSession(b, prepared.url, { ...sessionOpts(viewports[0]), shots: 1, shotName: () => side.shot, stopIfWebgpuMissing: false, pace: side.reverse ? { lead: pace } : { follow: pace } });
-      gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: GPU_LAUNCH_TIMEOUT_MS }, gpuSession, { launch: opts.launchGpu, reverse: side.reverse });
+      const gpuTimeout = untilStop(GPU_LAUNCH_TIMEOUT_MS, stopAt);
+      gpuLaunchCut = gpuTimeout < GPU_LAUNCH_TIMEOUT_MS;
+      gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: gpuTimeout }, gpuSession, { launch: opts.launchGpu, reverse: side.reverse });
       // a leading SwiftShader session that never ran (its launch failed) leaves the run's own GPU session no wait
       if (side.reverse) gpuJob.then(() => pace!.close());
     }
     // WebGL games run exactly as before. A game that asks for a WebGPU adapter and gets none here stops
     // early and is re-run in the WebGPU launch (new headless), or reported with webgpu "unavailable".
     let session: PlaytestSession = await runSession(browser, prepared.url, { ...sessionOpts(viewports[0]), stopIfWebgpuMissing: true, pace: pace ? (side.reverse ? { follow: pace } : { lead: pace }) : null });
-    if (wantsWebgpu(session.webgpu) && session.webgpu.granted === 0) {
+    // a game that asked for WebGPU and got none runs again in the WebGPU launch: past the limit that run is cut
+    if (wantsWebgpu(session.webgpu) && session.webgpu.granted === 0 && !session.cut && over()) session = { ...session, cut: true };
+    if (wantsWebgpu(session.webgpu) && session.webgpu.granted === 0 && !session.cut) {
       let gpuBrowser = null;
       try {
-        gpuBrowser = await launchChromium(pw.chromium, 'webgpu');
+        gpuBrowser = await launchChromium(pw.chromium, 'webgpu', launchCap(BROWSER_LAUNCH_MS));
       } catch (err) {
-        notes.push(
-          `The game asked for WebGPU, but Chromium's new headless mode could not launch (${String(errorMessage(err) ?? err).split('\n')[0]}), ` +
-            `so it ran without WebGPU. Install the full Chromium build: in the game folder run ${INSTALL_BROWSER_COMMAND}`,
-        );
+        // the launch ran out of the time the limit left: the WebGPU run is cut, not a game without WebGPU
+        if (over()) session = { ...session, cut: true };
+        else {
+          notes.push(
+            `The game asked for WebGPU, but Chromium's new headless mode could not launch (${String(errorMessage(err) ?? err).split('\n')[0]}), ` +
+              `so it ran without WebGPU. Install the full Chromium build: in the game folder run ${INSTALL_BROWSER_COMMAND}`,
+          );
+        }
       }
       if (gpuBrowser) {
         await browser.close().catch(() => {});
@@ -886,7 +955,7 @@ export async function playtest(opts: {
             ? 'The game asked for WebGPU: ran in Chromium new headless with a SwiftShader WebGPU adapter.'
             : 'The game asked for WebGPU, but no adapter was available even in Chromium new headless (SwiftShader WebGPU).',
         );
-      } else if (session.aborted) {
+      } else if (session.aborted && !session.cut) {
         session = await runSession(browser, prepared.url, { ...sessionOpts(viewports[0]), stopIfWebgpuMissing: false });
       }
     }
@@ -897,7 +966,7 @@ export async function playtest(opts: {
     // the browser the other pages run in: nothing assigns `browser` after this line
     const launched = browser;
     const sizeRun = (vp: (typeof viewports)[number]) => runSession(launched, prepared.url, { ...sessionOpts(vp), stopIfWebgpuMissing: false });
-    const smokeRun = (p: (typeof smokePaths)[number]) => runSmokePath(launched, prepared.url, { viewport: p.viewport, outDir, smoke: p.smoke });
+    const smokeRun = (p: (typeof smokePaths)[number]) => runSmokePath(launched, prepared.url, { viewport: p.viewport, outDir, smoke: p.smoke, stopAt });
     const pages = pool<{ size: PlaytestSession } | { smoke: SmokeResult }>([...viewports.slice(1).map((vp) => async () => ({ size: await sizeRun(vp) })), ...smokePaths.map((p) => async () => ({ smoke: await smokeRun(p) }))], atOnce);
     const [done, gpu] = await Promise.all([pages, gpuJob]);
     const others = done.flatMap((d) => ('size' in d ? [d.size] : []));
@@ -908,32 +977,61 @@ export async function playtest(opts: {
     const wide = Math.min(atOnce, viewports.length - 1 + smokePaths.length);
     const beside = (i: number) => (i > 0 && wide > 1 ? `with ${wide} pages at once` : gpuJob ? 'beside the GPU check' : null);
     const all: PlaytestSession[] = [session, ...others];
+    // A starved first result is the machine's, not the game's: only the run alone counts. When the limit cut that run,
+    // the page is cut (named in timeLimit, run again by the rest), never reported by its starved first result.
+    const cutAlone = (what: string, first: string | null | undefined, besideText: string) => notes.push(`${what}: ${first ?? 'a time-out'} ${besideText}; ${byLimit()} cut its run alone, so it is not checked`);
     for (let i = 0; i < all.length; i++) {
-      const ran = beside(i);
-      if (!ran || !starvedSession(all[i])) continue;
+      const besideText = beside(i);
+      if (!besideText || all[i].cut || !starvedSession(all[i])) continue;
       const first = all[i];
-      const again = await runSession(browser, prepared.url, { ...sessionOpts(viewports[i]), stopIfWebgpuMissing: false });
-      all[i] = { ...again, retriedAlone: { firstReason: first.stalled ?? first.loadError, ran } };
+      const again: PlaytestSession = await runSession(browser, prepared.url, { ...sessionOpts(viewports[i]), stopIfWebgpuMissing: false });
+      if (again.cut) {
+        all[i] = { ...first, cut: true };
+        cutAlone(named ? viewports[i].id : 'the session', first.stalled ?? first.loadError, besideText);
+        continue;
+      }
+      all[i] = { ...again, retriedAlone: { firstReason: first.stalled ?? first.loadError, ran: besideText, ...(first.canvasFilters?.length ? { canvasFilters: first.canvasFilters } : {}) } };
       notes.push(retriedNote(named ? viewports[i].id : 'the session', all[i]));
     }
     const smokeBeside = beside(1);
     for (let i = 0; i < smokes.length; i++) {
-      if (!smokeBeside || !starvedSmoke(smokes[i])) continue;
+      if (!smokeBeside || smokes[i].cut || !starvedSmoke(smokes[i])) continue;
       const first = smokes[i];
-      smokes[i] = { ...(await smokeRun(smokePaths[i])), retriedAlone: { firstReason: first.error ?? null, ran: smokeBeside } };
+      const again = await smokeRun(smokePaths[i]);
+      if (again.cut) {
+        smokes[i] = { ...first, cut: true };
+        cutAlone(`the ${first.kind} smoke path`, first.error, smokeBeside);
+        continue;
+      }
+      smokes[i] = { ...again, retriedAlone: { firstReason: first.error ?? null, ran: smokeBeside } };
       notes.push(retriedNote(`the ${first.kind} smoke path`, smokes[i]));
     }
     session = all[0];
     if (gpuJob) {
       if (browserMode !== 'webgl') gpuCheck = { status: 'not-run', why: 'the game runs on WebGPU' };
+      // the GPU session the limit cut, or its browser's launch the limit cut short: no frames to compare
+      else if (gpu?.value?.cut === true || (gpuLaunchCut && !gpu?.value && !gpu?.noHardware && over())) {
+        gpuCheck = { status: 'not-run', why: `cut by ${byLimit()}` };
+        cut.gpu = true;
+      } else if (session.cut) gpuCheck = { status: 'not-run', why: `the first size was cut by ${byLimit()}: it runs with the rest` };
       else if (!session.loadOk) gpuCheck = { status: 'not-run', why: 'the page did not load' };
       else if (session.stalled) gpuCheck = { status: 'not-run', why: `the capture stalled (${session.stalled})` };
       // the GPU session followed the first run's timeline, not the rerun's: their frames are not the same moments
       else if (session.retriedAlone) gpuCheck = { status: 'not-run', why: `the first size ran again alone (${session.retriedAlone.firstReason ?? 'a time-out'}), off the GPU session's timeline: run again for the check` };
       else gpuRun = gpu;
     }
-    sessions.push(...all);
-    smoke.push(...smokes);
+    // what the limit cut is left out of the report (what a cut page saw so far is no check of it) and named instead
+    for (const [i, s] of all.entries()) {
+      if (s.cut) cut.sizes.push(viewports[i].id);
+      else {
+        sessions.push(s);
+        finished.push(viewports[i]);
+      }
+    }
+    for (const s of smokes) {
+      if (s.cut) cut.smoke.push(s.kind);
+      else smoke.push(s);
+    }
     timings.sessionMs = Date.now() - t0;
     renderer = await probeRenderer(browser);
   } finally {
@@ -942,30 +1040,42 @@ export async function playtest(opts: {
     if (gpuJob) await gpuJob;
     await prepared.stop().catch(() => {});
   }
+  // every size cut: no size was checked (what a smoke path saw is no report of the game's sizes)
+  if (limit && !sessions.length) throw nothingChecked(limit, `before ${andList(cut.sizes)} ran to the end`, { leak: secretsReport.leak === true });
   const session = sessions[0];
-  sessions.forEach((s, i) => notes.push(...s.notes.map((n) => (named && i > 0 ? `[${viewports[i].id}] ${n}` : n))));
+  // the first size cut after a later one finished: the report's top-level page fields are that later size's
+  if (finished[0].id !== viewports[0].id) notes.push(`${viewports[0].id} was cut by ${byLimit()}: the page fields at the top of this report are ${finished[0].id}'s`);
+  sessions.forEach((s, i) => notes.push(...s.notes.map((n) => (named && finished[i].id !== viewports[0].id ? `[${finished[i].id}] ${n}` : n))));
 
   const screenshots = sessions.flatMap((s) => s.screenshots);
   const shotStats = sessions.reduce((a, s) => ({ n: a.n + s.shotStats.n, ms: a.ms + s.shotStats.ms, max: Math.max(a.max, s.shotStats.max) }), { n: 0, ms: 0, max: 0 });
   Object.assign(timings, { shots: shotStats.n, shotAvgMs: shotStats.n ? Math.round(shotStats.ms / shotStats.n) : 0, shotMaxMs: shotStats.max });
-  const merge = <T extends string[]>(pick: (s: PlaytestSession) => T) => (named ? mergeBySize(sessions.map(pick), viewports.map((v) => v.id)) : pick(session));
+  const merge = <T extends string[]>(pick: (s: PlaytestSession) => T) => (named ? mergeBySize(sessions.map(pick), finished.map((v) => v.id)) : pick(session));
   // every size's warnings and the smoke paths', each text once with its count (GL driver noise left out)
   const consoleWarnings = mergeWarnings([...sessions, ...smoke].map((s) => s.consoleWarnings));
   if (gpuRun) gpuCheck = sessionCheck(session, side.reverse ? onMainGpu(gpuRun, renderer) : gpuRun, consoleWarnings, { reverse: side.reverse });
-  // a stalled capture, or a smoke path whose page timed out, names the other Chromium processes running (its browsers
-  // are closed by now, so they are the others'): best effort, left out when the process list cannot be read
+  // a stalled capture, or a smoke path whose page timed out, names the other test-browser Chromium processes running
+  // (its browsers are closed by now, so they are the others'): best effort, left out when the process list cannot be read
   const chromium = sessions.some((s) => s.stalled) || smoke.some((s) => starvedSmoke(s)) ? await (opts.chromiumCount ?? chromiumProcesses)().catch(() => null) : null;
   const made = {
     url: prepared.url,
     loadOk: sessions.every((s) => s.loadOk),
     loadError: sessions.find((s) => s.loadError)?.loadError ?? null,
-    // pages that loaded and then stalled (a capture or a page call that timed out), even run again alone
-    ...(sessions.some((s) => s.stalled) ? { captureStalled: sessions.flatMap((s, i) => (s.stalled ? [{ size: viewports[i].id, reason: s.stalled, alone: Boolean(s.retriedAlone) }] : [])) } : {}),
+    // pages that loaded and then stalled (a capture or a page call that timed out), even run again alone, with the CSS
+    // filters over the canvas the stalled page showed (the verdict names them as the likely cost)
+    ...(sessions.some((s) => s.stalled)
+      ? {
+          captureStalled: sessions.flatMap((s, i) => {
+            const filters = stallFilters(s);
+            return s.stalled ? [{ size: finished[i].id, reason: s.stalled, alone: Boolean(s.retriedAlone), ...(filters ? { canvasFilters: filters } : {}) }] : [];
+          }),
+        }
+      : {}),
     ...(typeof chromium === 'number' ? { chromiumProcesses: chromium } : {}),
     consoleErrors: merge((s) => s.consoleErrors),
     consoleWarnings,
     pageErrors: merge((s) => s.pageErrors),
-    failedRequests: explainFailed(named ? sessions.flatMap((s, i) => s.failedRequests.map((f) => ({ ...f, size: viewports[i].id }))) : session.failedRequests, prepared),
+    failedRequests: explainFailed(named ? sessions.flatMap((s, i) => s.failedRequests.map((f) => ({ ...f, size: finished[i].id }))) : session.failedRequests, prepared),
     canvas: session.canvas,
     framesChanged: session.framesChanged,
     inputChangedFrame: session.inputChangedFrame,
@@ -996,18 +1106,19 @@ export async function playtest(opts: {
     keys,
     seconds,
     frameDiffs: session.frameDiffs,
-    ...(named ? { sizes: sessions.map((s, i) => ({ ...sizeResult(s, viewports[i]), keys: keysForSize(keys, viewports[i], { keysGiven }) })) } : {}),
+    ...(named ? { sizes: sessions.map((s, i) => ({ ...sizeResult(s, finished[i]), keys: keysForSize(keys, finished[i], { keysGiven }) })) } : {}),
     ...(smoke.length ? { smoke: Object.fromEntries(smoke.map((s) => [s.kind, { ...s, failedRequests: explainFailed(s.failedRequests, prepared) }])) } : {}),
     ...(project ? { project: { orientation: orientationOf(project), pixelArt: isPixelArt(project), stage: project.stage ?? null } } : {}),
     notes,
     outDir,
     secrets: secretsReport,
+    ...(limit ? { timeLimit: timeLimitRecord(limit, cut, viewports[0].id) } : {}),
   };
   // the pixel-crispness check (pixel-art trait): every size's and smoke path's scale must be one whole number
-  const scales = [...sessions.map((s, i) => ({ size: viewports[i].id, scale: s.canvas?.pixelScale })), ...smoke.map((s) => ({ size: `${s.size} (${s.kind} smoke)`, scale: s.pixelScale }))];
+  const scales = [...sessions.map((s, i) => ({ size: finished[i].id, scale: s.canvas?.pixelScale })), ...smoke.map((s) => ({ size: `${s.size} (${s.kind} smoke)`, scale: s.pixelScale }))];
   const crisp: { crispness?: { checked: number; errors: string[] } } = isPixelArt(project) ? { crispness: { checked: scales.filter((r) => r.scale).length, errors: crispnessErrors(scales) } } : {};
-  // the verdict, and what the checks below add
-  const report: typeof made & typeof crisp & { verdict: ReturnType<typeof playtestVerdict>; audioCoverage?: ReturnType<typeof coverageReport>; sheet?: string } = Object.assign(made, crisp, { verdict: playtestVerdict({ ...made, ...crisp }) });
+  // the verdict (never clean when the limit cut anything), and what the checks below add
+  const report: typeof made & typeof crisp & { verdict: ReturnType<typeof playtestVerdict>; audioCoverage?: ReturnType<typeof coverageReport>; sheet?: string } = Object.assign(made, crisp, { verdict: cutVerdict(playtestVerdict({ ...made, ...crisp }), made.timeLimit) });
   if (opts.audioCoverage) {
     const shipped = shippedAudio({ servedDir: prepared.servedDir, projectDir: prepared.projectDir });
     // the served copy holds what the build wrote: name it by that folder
@@ -1018,7 +1129,7 @@ export async function playtest(opts: {
   if (opts.sheet && screenshots.length) {
     try {
       const file = path.join(outDir, 'sheet.png');
-      const sheet = named ? writeSheet({ out: file, ...gridBySize(screenshots, viewports.map((v) => v.id)) }) : writeSheet({ out: file, files: screenshots });
+      const sheet = named ? writeSheet({ out: file, ...gridBySize(screenshots, finished.map((v) => v.id)) }) : writeSheet({ out: file, files: screenshots });
       report.sheet = sheet.out;
     } catch (err) {
       notes.push(`sheet: not written (${String(errorMessage(err) ?? err).split('\n')[0]})`);
@@ -1029,6 +1140,46 @@ export async function playtest(opts: {
   writeFileSync(`${reportFile}.tmp`, JSON.stringify(report, null, 2) + '\n');
   renameWithRetry(`${reportFile}.tmp`, reportFile);
   return report;
+}
+
+/**
+ * A run's --max-seconds limit in its report (report.json `timeLimit`): `reached` when it cut anything; `cut` what did
+ * not run to its end (the sizes by id, then "the pad smoke path", "the touch smoke path", "the GPU check"), never
+ * passed; `rest` the --sizes that runs the rest: the sizes cut, else the first size (the smoke paths and the GPU check
+ * run with any size).
+ */
+export function timeLimitRecord(limit: TimeLimit, cut: { sizes: string[]; smoke: string[]; gpu: boolean }, first: string) {
+  const names = [...cut.sizes, ...cut.smoke.map((kind) => `the ${kind} smoke path`), ...(cut.gpu ? ['the GPU check'] : [])];
+  return { maxSeconds: limit.maxSeconds, reached: names.length > 0, cut: names, ...(names.length ? { rest: (cut.sizes.length ? cut.sizes : [first]).join(',') } : {}) };
+}
+
+/** A report's `timeLimit` (timeLimitRecord). */
+export type TimeLimitRecord = ReturnType<typeof timeLimitRecord>;
+
+/** "stopped at the --max-seconds 100 limit before small and the touch smoke path ran to the end: not checked, so not passed". */
+export const timeLimitReason = (t: Pick<TimeLimitRecord, 'maxSeconds' | 'cut'>) => `stopped at the --max-seconds ${t.maxSeconds} limit before ${andList(t.cut)} ran to the end: not checked, so not passed`;
+
+/**
+ * The verdict of a run its --max-seconds limit cut: never clean, the cut its last reason. `blocking` stays the found
+ * problems' alone: a cut is no failure of the game (the run exits TIME_LIMIT_EXIT, not 1).
+ */
+export function cutVerdict(v: ReturnType<typeof playtestVerdict>, t: TimeLimitRecord | undefined): ReturnType<typeof playtestVerdict> {
+  if (!t?.reached) return v;
+  return { ...v, clean: false, reasons: [...v.reasons, timeLimitReason(t)] };
+}
+
+/**
+ * The refusal of a run its --max-seconds limit stopped before it checked anything (before the game was ready, before
+ * the browser started, or with every size cut): no report.json, exit TIME_LIMIT_EXIT. `leak`: the build scan that did
+ * run found a stored key in the build output, a failure whatever the limit cut: exit 1 (key-in-build), as a run that
+ * writes its report exits for it. `what`: what was not checked ("size" for pixelriver playtest, "step" for a script);
+ * `fewer`: what a shorter run would drop.
+ */
+export function nothingChecked(limit: TimeLimit, when: string, { leak = false, what = 'size', fewer = 'fewer sizes, --keys or --seconds' }: { leak?: boolean; what?: string; fewer?: string } = {}) {
+  const key = leak ? '; and a stored key is inside the build output (pixelriver scan shows where), which fails the run whatever the limit cut' : '';
+  const message = `stopped at the --max-seconds ${limit.maxSeconds} limit ${when}: no ${what} was checked, so no report.json was written${key}; give it more time (a --max-seconds about 20 s under the shell tool's timeout, which goes up to 10 min), or ${fewer}`;
+  if (leak) return new CliError(message, 1, { error: { code: 'key-in-build', fix: 'take the key out of the game (pixelriver scan shows where), then run it again with more time' } });
+  return new CliError(message, TIME_LIMIT_EXIT, { error: { code: 'time-limit', fix: 'run it again with more time, or a shorter run' } });
 }
 
 /**
@@ -1165,14 +1316,18 @@ export function playtestVerdict(r): { clean: boolean; reasons: string[]; blockin
  * The verdict's reason for a page that loaded and then stalled, never "the page did not load", worded by what stalled:
  * a Playwright time-out of a capture is the software renderer (no reason by itself to change the game); a page that
  * stopped answering (a page call or the whole session past its time) may be the game's own main thread, blocked by a
- * loop that never yields, and when it stopped alone too that is the likely cause. `chromium`: the other Chromium
- * processes running when the run ended (report.chromiumProcesses), named when known: "(page.screenshot: Timeout
- * 30000ms exceeded.; renderer starved; 93 other Chromium processes running)".
+ * loop that never yields, and when it stopped alone too that is the likely cause. `chromium`: the other test-browser
+ * Chromium processes running when the run ended (report.chromiumProcesses), named when known: "(page.screenshot:
+ * Timeout 30000ms exceeded.; renderer starved; 93 other headless Chromium processes running)". `canvasFilters`: the
+ * CSS filters over the canvas the stalled page showed (readCanvasFilters): when there are any, they are named as the
+ * likely cost instead of the machine, and the advice is to take them off.
  */
-export function stalledReason(st: { size?: string; reason?: string; alone?: boolean; chromium?: number | null }): string {
+export function stalledReason(st: { size?: string; reason?: string; alone?: boolean; chromium?: number | null; canvasFilters?: unknown }): string {
   const reason = st.reason ?? 'a time-out';
   const blocked = /stopped answering/i.test(reason);
   const where = `${st.size ? ` at ${st.size}` : ''}${st.alone ? ', run again alone too' : ''} (${reason}${starvedText(reason, st.chromium)}): `;
+  const filters = canvasFiltersOf(st.canvasFilters) ?? [];
+  if (!blocked && filters.length) return `the page loaded, but its capture stalled${where}${pageCostText(filters)}, and measure the frame cost on the GPU (pixelriver perf probe)`;
   if (blocked) {
     return (
       `the page loaded, but then stopped answering${where}` +
@@ -1200,7 +1355,8 @@ function decodeFailures(r: { audio?: { files?: unknown } | null } | null | undef
  * What in a playtest report blocks done: engine asset and animation warnings (page-watch.mts
  * ASSET_WARNING_PATTERNS: "has no frame", "Missing texture", "Failed to process file", ...), audio that would not
  * decode, worded as playtestVerdict words them, and a failed GPU check (a frame that goes blank on the GPU, in an
- * `pixelriver playtest` or `pixelriver playtest script` report). Every other console warning, GL errors included, and the
+ * `pixelriver playtest` or `pixelriver playtest script` report), and a run its --max-seconds limit cut (`timeLimit`: what
+ * it did not reach was never checked, so it clears nothing). Every other console warning, GL errors included, and the
  * verdict's other reasons, are reported by `pixelriver playtest` and never block done here.
  * @param r a report.json
  */
@@ -1208,7 +1364,9 @@ export function doneBlockers(r: Record<string, any> | null | undefined): string[
   if (!r || typeof r !== 'object') return [];
   const assets = assetWarnings(Array.isArray(r.consoleWarnings) ? r.consoleWarnings : []);
   const gpu = gpuReason(r.gpuCheck, { label: true });
-  return [...(assets.length ? [assetReason(assets)] : []), ...decodeFailures(r), ...(gpu ? [gpu] : [])];
+  const t: unknown = r.timeLimit;
+  const cutBy = isRecord(t) && t.reached === true && typeof t.maxSeconds === 'number' && Array.isArray(t.cut) ? [timeLimitReason({ maxSeconds: t.maxSeconds, cut: t.cut.filter((c): c is string => typeof c === 'string') })] : [];
+  return [...(assets.length ? [assetReason(assets)] : []), ...decodeFailures(r), ...(gpu ? [gpu] : []), ...cutBy];
 }
 
 /**
@@ -1336,13 +1494,25 @@ function readReport(file: string) {
   }
 }
 
+/**
+ * The CSS filters over the canvas a stalled session's page showed: its own read, else the first run's when it ran again
+ * alone (a starved page's second read may get no answer in time); null for a session that did not stall or showed none.
+ */
+function stallFilters(s: PlaytestSession): CanvasFilter[] | null {
+  if (!s.stalled) return null;
+  if (s.canvasFilters?.length) return s.canvasFilters;
+  return s.retriedAlone?.canvasFilters?.length ? s.retriedAlone.canvasFilters : null;
+}
+
 /** The per-size block of a multi-size report. */
 function sizeResult(s: PlaytestSession, vp: Parameters<typeof sizeRecord>[0]) {
+  const filters = stallFilters(s);
   return {
     size: sizeRecord(vp),
     loadOk: s.loadOk,
     loadError: s.loadError,
     ...(s.stalled ? { stalled: s.stalled } : {}),
+    ...(filters ? { canvasFilters: filters } : {}),
     ...(s.retriedAlone ? { retriedAlone: s.retriedAlone } : {}),
     consoleErrors: s.consoleErrors,
     consoleWarnings: s.consoleWarnings,
@@ -1435,8 +1605,11 @@ const TEXT_SIGNATURE = () => String(document.body ? document.body.innerText : ''
  * Playwright could not drive (isPlaywrightError) comes back as a result, so report.json is still written: before the
  * load event, a page that did not load (the reason as its loadError); after it, a page that loaded and stalled (the
  * reason as `stalled`: a screenshot timed out on a starved renderer, not a load failure). Any other error is not the
- * page's: the context is closed and it is thrown as it is. Exported for tests (a fake browser); `playtest` is the
- * command.
+ * page's: the context is closed and it is thrown as it is. A session that ends while its run still goes ends that run's
+ * waits too (a "wait:ms", a held key, the follower's pace), so nothing of it outlives the result. `stopAt` (a run's
+ * --max-seconds limit, TimeLimit): a session still running then is cut, its context closed, and one asked to start
+ * after it does not start; either comes back with `cut` and nothing measured (the caller leaves it out of the report).
+ * Exported for tests (a fake browser); `playtest` is the command.
  */
 /**
  * How a session keeps time with the GPU check's (gpu-check.mts wallPace): it leads (marks its steps) or follows (waits
@@ -1446,22 +1619,38 @@ type SessionPace = { lead?: ReturnType<typeof wallPace> | null; follow?: ReturnT
 /** What runSession takes besides the browser and the URL. */
 type SessionOptions = {
   seconds: number; keys: string[]; click: boolean; shots: number; outDir: string; viewport?: typeof DEFAULT_VIEWPORT;
-  shotName?: (n: number) => string; stopIfWebgpuMissing?: boolean; pace?: SessionPace | null; deadlineMs?: number; callMs?: number;
+  shotName?: (n: number) => string; stopIfWebgpuMissing?: boolean; pace?: SessionPace | null; deadlineMs?: number; callMs?: number; stopAt?: number | null;
 };
 
-export async function runSession(browser: Browser, url: string, { seconds, keys, click, shots, outDir, viewport = DEFAULT_VIEWPORT, shotName = (n) => `shot-${n}.png`, stopIfWebgpuMissing = false, pace = null, deadlineMs = sessionDeadlineMs(seconds, keys) * (pace?.follow ? 2 : 1), callMs = SESSION_CALL_MS }: SessionOptions) {
-  // what a session that stops answering leaves to close and report: its context, its page watch, its notes, and
-  // whether its page had loaded (its load event fired) before it stopped
-  const held: Held = { context: null, watch: null, notes: [], loaded: false };
-  const run = sessionRun(browser, url, { seconds, keys, click, shots, outDir, viewport, shotName, stopIfWebgpuMissing, pace, held, callMs });
+export async function runSession(browser: Browser, url: string, { seconds, keys, click, shots, outDir, viewport = DEFAULT_VIEWPORT, shotName = (n) => `shot-${n}.png`, stopIfWebgpuMissing = false, pace = null, deadlineMs = sessionDeadlineMs(seconds, keys) * (pace?.follow ? 2 : 1), callMs = SESSION_CALL_MS, stopAt = null }: SessionOptions) {
+  // what a session that stops answering leaves to close and report: its context and page, its page watch, its notes,
+  // and whether its page had loaded (its load event fired) before it stopped
+  const held: Held = { context: null, page: null, watch: null, notes: [], loaded: false };
+  if (stopAt !== null && Date.now() >= stopAt) {
+    // a leader that never starts answers its follower's waits at once
+    pace?.lead?.close();
+    return { ...stalledSession(null, held, url), cut: true };
+  }
+  // aborted when the session is over: the waits of a run left going (cut by the limit, or a page that stopped
+  // answering) end then, so none of them keeps the process alive past the result (the CLI ends by its exit code)
+  const over = new AbortController();
+  const run = sessionRun(browser, url, { seconds, keys, click, shots, outDir, viewport, shotName, stopIfWebgpuMissing, pace, held, callMs, signal: over.signal });
   run.catch(() => {});
   const EXPIRED = Symbol('expired');
+  const LIMIT = Symbol('limit');
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let limitTimer: ReturnType<typeof setTimeout> | undefined;
   let failed = null;
+  let cut = false;
   try {
-    const r = await Promise.race([run, new Promise<typeof EXPIRED>((resolve) => (timer = setTimeout(() => resolve(EXPIRED), deadlineMs)))]);
-    if (r !== EXPIRED) return r;
-    failed = `the page stopped answering: the session did not finish within ${Math.round(deadlineMs / 1000)} s (its main thread is blocked?)`;
+    const r = await Promise.race([
+      run,
+      new Promise<typeof EXPIRED>((resolve) => (timer = setTimeout(() => resolve(EXPIRED), deadlineMs))),
+      ...(stopAt === null ? [] : [new Promise<typeof LIMIT>((resolve) => (limitTimer = setTimeout(() => resolve(LIMIT), stopAt - Date.now())))]),
+    ]);
+    if (r === LIMIT) cut = true;
+    else if (r !== EXPIRED) return r;
+    else failed = `the page stopped answering: the session did not finish within ${Math.round(deadlineMs / 1000)} s (its main thread is blocked?)`;
   } catch (err) {
     if (!(err instanceof PageStalled || isPlaywrightError(err))) {
       if (held.context) await capped(held.context.close().catch(() => {}), 10_000);
@@ -1470,12 +1659,19 @@ export async function runSession(browser: Browser, url: string, { seconds, keys,
     failed = String(errorMessage(err) ?? err).split('\n')[0];
   } finally {
     clearTimeout(timer);
+    clearTimeout(limitTimer);
+    over.abort();
     // a leader that ended (or threw) answers every wait still open
     pace?.lead?.close();
   }
+  // a capture that timed out after the load, the page still open: the CSS filters over its canvas, which can be the
+  // page's own cost rather than a busy machine (stalledReason names them). Only for a time-out: not for a page that
+  // stopped answering (its main thread would not answer this either), nor for another Playwright error (a closed target,
+  // a destroyed context), which no filter explains.
+  const canvasFilters = failed && held.loaded && held.page && TIMED_OUT.test(failed) && !/stopped answering/i.test(failed) ? await readCanvasFilters(held.page, Math.min(callMs, CANVAS_FILTERS_MS)) : null;
   // closing the context ends the calls still waiting on the page
   if (held.context) await capped(held.context.close().catch(() => {}), 10_000);
-  return stalledSession(failed, held, url);
+  return cut ? { ...stalledSession(null, held, url), cut: true } : stalledSession(failed, held, url, canvasFilters);
 }
 
 /**
@@ -1515,6 +1711,8 @@ export const isPlaywrightError = (err: unknown) => field(err, 'name') === 'Timeo
 
 /** A time-out a busy machine gives a page: Playwright's "Timeout 30000ms exceeded", or a page that stopped answering. */
 const STARVED = /Timeout \d+ ?ms exceeded|timed out|stopped answering/i;
+/** A page call or capture that ran out of time (Playwright's "Timeout 30000ms exceeded", or "… timed out"). */
+const TIMED_OUT = /Timeout \d+ ?ms exceeded|timed out/i;
 
 /**
  * Whether a playtest session ended on a time-out (its capture or a page call stalled after the load, or its load ran
@@ -1528,9 +1726,9 @@ export function starvedSession(s: { loadOk?: boolean; loadError?: string | null;
 
 /**
  * What a time-out's reason gets after it, inside its parentheses: "; renderer starved" for a capture that ran out of
- * time (not for a page that stopped answering, which may be the game's own main thread), then the other Chromium
- * processes running when they were counted (pool.mts chromiumText): "; renderer starved; 93 other Chromium processes
- * running".
+ * time (not for a page that stopped answering, which may be the game's own main thread), then the other test-browser
+ * Chromium processes running when they were counted (pool.mts chromiumText): "; renderer starved; 93 other headless
+ * Chromium processes running".
  */
 export function starvedText(reason: string, chromium?: number | null): string {
   return `${/stopped answering/i.test(reason) ? '' : '; renderer starved'}${chromiumText(chromium)}`;
@@ -1543,15 +1741,102 @@ export function starvedSmoke(s: { error?: string } | null | undefined): boolean 
 
 /**
  * The note of a page run again alone: "phone-landscape: page.screenshot: Timeout 30000ms exceeded. with 2 pages at
- * once; run again alone it passed (the machine was busy, not the game)".
+ * once; run again alone it passed (the machine was busy, not the game)". When the first run's stalled page showed CSS
+ * filters over its canvas (retriedAlone.canvasFilters), a pass alone does not clear the page: the note names them.
  */
-export function retriedNote(what: string, r: { retriedAlone?: { firstReason?: string | null; ran?: string }; loadOk?: boolean; loadError?: string | null; stalled?: string | null; error?: string }): string {
+export function retriedNote(what: string, r: { retriedAlone?: { firstReason?: string | null; ran?: string; canvasFilters?: unknown }; loadOk?: boolean; loadError?: string | null; stalled?: string | null; error?: string }): string {
   const first = r.retriedAlone?.firstReason ?? 'a time-out';
   const again = r.error ?? r.stalled ?? (r.loadOk === false ? r.loadError : null);
+  // CSS filters over the canvas when the first run stalled: the page's own cost, which a busy machine only made worse
+  const filters = canvasFiltersOf(r.retriedAlone?.canvasFilters) ?? [];
   const outcome = again
     ? `it stopped again (${again}): see the verdict`
-    : 'it passed (the machine was busy, not the game: no reason to change the game)';
+    : filters.length
+      ? `it passed, but ${pageCostText(filters)}`
+      : 'it passed (the machine was busy, not the game: no reason to change the game)';
   return `${what}: ${first} ${r.retriedAlone?.ran ?? ''}; run again alone ${outcome}`.replace(/ +;/, ';');
+}
+
+/** How long a page whose capture stalled gets to name the CSS filters over its canvas (readCanvasFilters). */
+export const CANVAS_FILTERS_MS = 5000;
+
+/**
+ * The CSS filters a page's canvas is redrawn through every frame (playtest.page.mjs canvasFiltersProbe), read when a
+ * capture or a page call timed out, before the page closes (runSession here; kit-driver runScript, at its first
+ * time-out and again at a screenshot that stalled, for a script or a critic packet's key state; critic-packet
+ * captureOpening): a starved renderer can be the page's own cost (a backdrop blur over a WebGL canvas makes
+ * SwiftShader redraw the canvas through the blur every frame), which a rerun alone does not cure.
+ * Best effort, as the page is already starved: null when it did not answer within `ms` (or the call failed, or the
+ * answer is not a list of filters); [] when it has none.
+ */
+export async function readCanvasFilters(page: Pick<Page, 'evaluate'>, ms: number = CANVAS_FILTERS_MS): Promise<CanvasFilter[] | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raw: unknown = await Promise.race([page.evaluate(canvasFiltersProbe), new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ms)))]);
+    return canvasFiltersOf(raw);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A list of CSS filters as canvasFiltersProbe gives them (or as a report holds them), checked field by field: null
+ * for anything else (one entry of another shape makes the whole list unreadable).
+ */
+export function canvasFiltersOf(raw: unknown): CanvasFilter[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: CanvasFilter[] = [];
+  for (const f of raw) {
+    if (!isRecord(f)) return null;
+    const { el, property, value, cover, holdsCanvas, hidden } = f;
+    if (typeof el !== 'string' || (property !== 'filter' && property !== 'backdrop-filter') || typeof value !== 'string' || typeof cover !== 'number' || !Number.isFinite(cover) || typeof holdsCanvas !== 'boolean') return null;
+    if (hidden !== undefined && typeof hidden !== 'boolean') return null;
+    out.push({ el, property, value, cover, holdsCanvas, ...(hidden ? { hidden: true } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Several readings of a page's CSS filters as one list (kit-driver runScript's reads at its first time-out and at its
+ * stall, a script's sizes): each element's filter once (by element, property and value), shown at some reading rather
+ * than hidden when it was both, the shown ones first.
+ */
+export function mergeCanvasFilters(...lists: ReadonlyArray<readonly CanvasFilter[] | null | undefined>): CanvasFilter[] {
+  const byKey = new Map<string, CanvasFilter>();
+  for (const f of lists.flatMap((l) => l ?? [])) {
+    const key = `${f.el}\n${f.property}\n${f.value}`;
+    const had = byKey.get(key);
+    if (!had || (had.hidden && !f.hidden)) byKey.set(key, f);
+  }
+  const all = [...byKey.values()];
+  return [...all.filter((f) => !f.hidden), ...all.filter((f) => f.hidden)];
+}
+
+/** "a", "a and b", "a, b and c". */
+export const andList = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
+
+/**
+ * What a stalled capture's reason says when CSS filters were found over the canvas (canvasFiltersOf): the cost is the
+ * page's own, each filter named ("div.menu has backdrop-filter blur(3px) over 100% of the canvas"), and the fix. A
+ * filter on an element hidden at the time (`hidden`: a blurred pause or settings screen) is a lesser suspect, named by
+ * value with the other hidden elements that carry it; with only those, the page's CSS "may be" the cost.
+ */
+export function pageCostText(filters: readonly CanvasFilter[]): string {
+  const shown = filters.filter((f) => !f.hidden);
+  const named = shown.map((f) => `${f.el} has ${f.property} ${f.value} ${f.holdsCanvas ? 'on the canvas' : `over ${Math.round(f.cover * 100)}% of the canvas`}`);
+  // the hidden ones by filter: a game's pause, settings and end screens share one rule
+  const hidden = new Map<string, string[]>();
+  for (const f of filters) {
+    if (!f.hidden) continue;
+    const filter = `${f.property} ${f.value}`;
+    hidden.set(filter, [...(hidden.get(filter) ?? []), f.el]);
+  }
+  for (const [filter, els] of hidden) named.push(`${andList(els)} ${els.length === 1 ? 'has' : 'have'} ${filter} over the canvas when ${els.length === 1 ? 'it shows' : 'they show'} (hidden at the time-out)`);
+  const lead = shown.length ? "the page's own CSS is the likely cost" : "the page's own CSS may be the cost";
+  const when = shown.length ? '' : ' while it shows (at another step of the run, or on another page the run has open at once)';
+  return `${lead}: ${named.join('; ')}. A backdrop-filter over a canvas, or a filter on it, redraws the canvas through the filter every frame${when}, which is slow on a software renderer (SwiftShader): take the filter off and run again`;
 }
 
 /** `promise`, or a PageStalled error when the page has not answered `what` within `ms`. */
@@ -1565,27 +1850,32 @@ function answer<T>(promise: Promise<T>, what: string, ms: number) {
   ]).finally(() => clearTimeout(timer));
 }
 
-/** Why a page ran again alone (playtest): the first run's reason, and how it ran beside the others. */
-type Retried = { firstReason: string | null; ran: string };
-/** A playtest session's result (runSession), with what the playtest adds: stalled, aborted, retriedAlone. */
-export type PlaytestSession = Awaited<ReturnType<typeof runSession>> & { aborted?: boolean; retriedAlone?: Retried };
+/**
+ * Why a page ran again alone (playtest): the first run's reason, how it ran beside the others, and the CSS filters over
+ * the canvas when the first run's capture stalled (readCanvasFilters; only when there were any).
+ */
+type Retried = { firstReason: string | null; ran: string; canvasFilters?: CanvasFilter[] };
+/** A playtest session's result (runSession), with what the playtest adds: stalled, aborted, retriedAlone, cut (the --max-seconds limit). */
+export type PlaytestSession = Awaited<ReturnType<typeof runSession>> & { aborted?: boolean; retriedAlone?: Retried; cut?: boolean };
 /** A smoke path's result (runSmokePath), and why it ran again alone. */
 export type SmokeResult = Awaited<ReturnType<typeof runSmokePath>> & { retriedAlone?: Retried };
 /** What a page watch collects (page-watch.mts watchPage). */
 type Watched = ReturnType<typeof watchPage>;
 /** What a session leaves to close and report when it stops answering. */
-type Held = { context: BrowserContext | null; watch: Watched | null; notes: string[]; loaded: boolean };
+type Held = { context: BrowserContext | null; page: Page | null; watch: Watched | null; notes: string[]; loaded: boolean };
 
 /**
  * The result of a session that failed or stopped answering, with what its watch caught: a page whose load event had
  * fired (`loaded`) loaded, and its capture or a page call stalled after that (`stalled`: the reason); else a page that
  * did not load, the reason its loadError. A screenshot that times out on a starved renderer is never "did not load".
+ * `canvasFilters`: the CSS filters over the canvas the stalled page showed (null when not read).
  */
-function stalledSession(reason: string | null, { watch, notes, loaded = false }: { watch: Watched | null; notes: string[]; loaded?: boolean }, url: string) {
+function stalledSession(reason: string | null, { watch, notes, loaded = false }: { watch: Watched | null; notes: string[]; loaded?: boolean }, url: string, canvasFilters: CanvasFilter[] | null = null) {
   return {
     loadOk: loaded,
     loadError: loaded ? null : reason,
     stalled: loaded ? reason : null,
+    canvasFilters: loaded ? canvasFilters : null,
     consoleErrors: watch?.consoleErrors ?? [],
     consoleWarnings: watch?.consoleWarnings ?? [],
     pageErrors: watch?.pageErrors ?? [],
@@ -1614,9 +1904,11 @@ function stalledSession(reason: string | null, { watch, notes, loaded = false }:
   };
 }
 
-async function sessionRun(browser: Browser, url: string, { seconds, keys, click, shots, outDir, viewport, shotName, stopIfWebgpuMissing, pace, held, callMs }: Omit<Required<SessionOptions>, 'deadlineMs'> & { held: Held }) {
+/** `signal`: runSession aborts it when the session is over, which ends the session's waits (`pause`) at once, throwing. */
+async function sessionRun(browser: Browser, url: string, { seconds, keys, click, shots, outDir, viewport, shotName, stopIfWebgpuMissing, pace, held, callMs, signal }: Omit<Required<SessionOptions>, 'deadlineMs' | 'stopAt'> & { held: Held; signal: AbortSignal }) {
   const notes = held.notes;
   const ask = <T,>(promise: Promise<T>, what: string) => answer(promise, what, callMs);
+  const pause = (ms: number) => delay(ms, undefined, { signal });
   const context = await browser.newContext(contextOptions(viewport));
   held.context = context;
   await context.addInitScript({ content: AUDIO_PROBE_SCRIPT });
@@ -1624,6 +1916,7 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
   await context.addInitScript({ content: TARGET_PROBE_SCRIPT });
   await context.addInitScript({ content: GL_PROBE_SCRIPT });
   const page = await context.newPage();
+  held.page = page;
   const watch = watchPage(page);
   held.watch = watch;
 
@@ -1645,10 +1938,11 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
     const ms = Date.now() - loadStart;
     if (pace?.lead) return pace.lead.mark(point, ms);
     if (!pace?.follow) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const theirs = await Promise.race([pace.follow.wait(point), new Promise<null>((r) => (timer = setTimeout(() => r(null), PACE_MAX_MS)))]).finally(() => clearTimeout(timer));
+    // the leader's mark, else null after PACE_MAX_MS; the session's end ends the wait (`signal`)
+    const waited = new AbortController();
+    const theirs = await Promise.race([pace.follow.wait(point), delay(PACE_MAX_MS, null, { signal: AbortSignal.any([signal, waited.signal]) })]).finally(() => waited.abort());
     const due = theirs === null ? 0 : loadStart + theirs - Date.now();
-    if (due > 0) await sleep(Math.min(due, PACE_MAX_MS));
+    if (due > 0) await pause(Math.min(due, PACE_MAX_MS));
   };
 
   // Timeline: settle → first shot → CONTROL_WINDOWS no-input windows of holdMs → click (a tap on a touch size) →
@@ -1667,7 +1961,7 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
   const fixedMs = 600 + 150 + 300 + keyCount * (3 * SHOT_COST_MS + 40) + (CONTROL_WINDOWS + 2) * SHOT_COST_MS + waitsMs;
   const holdMs = Math.min(1500, Math.max(150, Math.floor((seconds * 1000 - fixedMs) / (2 * keyCount + CONTROL_WINDOWS + 1))));
 
-  await sleep(600);
+  await pause(600);
   if (stopIfWebgpuMissing) {
     // The game asked for WebGPU and this browser has no adapter: stop here so the caller can re-run it.
     const gpu = await ask(readGpu(page), 'reading its WebGPU requests');
@@ -1714,7 +2008,7 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
   let controlMax = 0;
   let prev: typeof first | null = first;
   for (let i = 0; i < CONTROL_WINDOWS; i++) {
-    await sleep(holdMs);
+    await pause(holdMs);
     const next = await snap();
     controlMax = Math.max(controlMax, diffFrames(prev.frame, next.frame).changed);
     prev = next;
@@ -1733,7 +2027,7 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
     const [x, y] = [Math.round(pt.x), Math.round(pt.y)];
     inputVia = viewport.hasTouch ? 'tap' : 'click';
     await ask((viewport.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)).catch((e: unknown) => notes.push(`${inputVia} failed: ${String(errorMessage(e) ?? e).split('\n')[0]}`)), `the ${inputVia}`);
-    await sleep(150);
+    await pause(150);
   }
   const hookInitial = await ask(readHook(page), 'reading its test hook');
   const testHookInitial = hookInitial ? hookInitial.game : null;
@@ -1748,7 +2042,7 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
     const a = await snap();
     const s0 = await sounds();
     const x0 = await text();
-    await sleep(holdMs);
+    await pause(holdMs);
     const b = await snap();
     const s1 = await sounds();
     const x1 = await text();
@@ -1760,7 +2054,7 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
   for (const [i, entry] of entries.entries()) {
     await at(`entry ${i}`);
     if (entry.wait !== undefined) {
-      await sleep(entry.wait);
+      await pause(entry.wait);
       continue;
     }
     const key = entry.key;
@@ -1768,9 +2062,10 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
     let pressed = true;
     try {
       await ask(page.keyboard.down(key), `pressing ${key}`);
-      await sleep(entry.holdMs ?? holdMs);
+      await pause(entry.holdMs ?? holdMs);
     } catch (err) {
-      if (err instanceof PageStalled) throw err;
+      // a page that stopped answering, or a session that is over (its hold ended by `signal`): no key failed
+      if (err instanceof PageStalled || signal.aborted) throw err;
       pressed = false;
       notes.push(`key "${key}" failed: ${String(errorMessage(err) ?? err).split('\n')[0]}${/Unknown key/i.test(String(errorMessage(err))) ? ' (Playwright key names: Enter, Space, ArrowLeft, KeyW…; "Key:ms" holds, "wait:ms" waits; timed input over exact frames: pixelriver playtest script)' : ''}`);
     }
@@ -1778,14 +2073,14 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
     const s2 = await sounds();
     const x2 = await text();
     if (pressed) await ask(page.keyboard.up(key).catch(() => {}), `releasing ${key}`);
-    await sleep(40);
+    await pause(40);
     if (mids.has(k)) kept.push(during);
     perKey.push({ key, changed: pressed ? diffFrames(before.frame, during.frame).changed : 0, sounds: pressed ? s2 - before.sounds : 0, textChanged: pressed && x2 !== before.text });
     k += 1;
   }
   await at('tail');
   await quietWindow();
-  await sleep(300);
+  await pause(300);
   // the final frame too: the leader's last frames come seconds after 'tail' (a SwiftShader shot each), the follower's
   // would come at once
   await at('last');
@@ -1840,8 +2135,9 @@ async function sessionRun(browser: Browser, url: string, { seconds, keys, click,
   return {
     loadOk,
     loadError,
-    // a session that finished: nothing stalled (stalledSession sets it for one that did)
+    // a session that finished: nothing stalled (stalledSession sets it for one that did), no filters read
     stalled: null,
+    canvasFilters: null,
     consoleErrors: watch.consoleErrors,
     consoleWarnings: watch.consoleWarnings,
     pageErrors: watch.pageErrors,
@@ -1906,25 +2202,32 @@ export const SMOKE_DEADLINE_MS = 180_000;
 
 /**
  * Run one smoke path: a fresh page at `viewport` (with the stub pad for the pad path), then per step a no-input window,
- * the input, and a capture while it is held. Never throws: a failure is the path's `error`.
+ * the input, and a capture while it is held. Never throws: a failure is the path's `error`. `stopAt` (a run's
+ * --max-seconds limit): a path still running then is cut (its context closed), and one asked to start after it does
+ * not start; either comes back with `cut` (the caller leaves it out of the report).
  * @param {{ kind: 'pad'|'touch', steps: Array<{ name: string, slug: string, run: (ctx: any) => Promise<any> }> }} smoke
  */
-async function runSmokePath(browser: Browser, url: string, { viewport, outDir, smoke, deadlineMs = SMOKE_DEADLINE_MS }: { viewport: Viewport; outDir: string; smoke: typeof PAD_SMOKE | typeof TOUCH_SMOKE; deadlineMs?: number }) {
+async function runSmokePath(browser: Browser, url: string, { viewport, outDir, smoke, deadlineMs = SMOKE_DEADLINE_MS, stopAt = null }: { viewport: Viewport; outDir: string; smoke: typeof PAD_SMOKE | typeof TOUCH_SMOKE; deadlineMs?: number; stopAt?: number | null }) {
   const t0 = Date.now();
   const result: {
     kind: string; size: string; steps: SmokeStepResult[]; screenshots: string[]; consoleErrors: Watched['consoleErrors']; consoleWarnings: Watched['consoleWarnings']; pageErrors: Watched['pageErrors']; failedRequests: Watched['failedRequests'];
-    error?: string; pixelScale?: ReturnType<typeof pixelScale>; gamepad?: Awaited<ReturnType<typeof readPadInfo>>; verdict?: string; ms?: number;
+    error?: string; pixelScale?: ReturnType<typeof pixelScale>; gamepad?: Awaited<ReturnType<typeof readPadInfo>>; verdict?: string; ms?: number; cut?: boolean;
   } = { kind: smoke.kind, size: viewport.id, steps: [], screenshots: [], consoleErrors: [], consoleWarnings: [], pageErrors: [], failedRequests: [] };
+  if (stopAt !== null && t0 >= stopAt) return { ...result, cut: true };
   let context: BrowserContext | null = null;
-  // a page that stops answering: its context is closed, which ends the call still waiting on it
+  // a page that stops answering, or one still running at the run's limit: its context is closed, which ends the call
+  // still waiting on it
   let stalled = false;
+  let cut = false;
+  const limitFirst = stopAt !== null && stopAt - t0 < deadlineMs;
   const timer = setTimeout(() => {
-    stalled = true;
+    if (limitFirst) cut = true;
+    else stalled = true;
     context?.close().catch(() => {});
-  }, deadlineMs);
+  }, limitFirst ? stopAt - t0 : deadlineMs);
   try {
     context = await browser.newContext(contextOptions(viewport));
-    if (stalled) throw new Error('closed');
+    if (stalled || cut) throw new Error('closed');
     await context.addInitScript({ content: TARGET_PROBE_SCRIPT });
     if (smoke.kind === 'pad') await context.addInitScript({ content: PAD_INIT_SCRIPT });
     const page = await context.newPage();
@@ -1976,6 +2279,7 @@ async function runSmokePath(browser: Browser, url: string, { viewport, outDir, s
     clearTimeout(timer);
     await capped(context?.close().catch(() => {}), 10_000);
   }
+  if (cut) return { ...result, cut: true, ms: Date.now() - t0 };
   if (stalled) result.error = `the page stopped answering: the ${smoke.kind} smoke path did not finish within ${Math.round(deadlineMs / 1000)} s (its main thread is blocked?)`;
   const yes = result.steps.filter((s) => s.verdict === 'yes').length;
   result.verdict = result.error ? 'failed' : yes === result.steps.length ? 'yes' : yes ? 'partly' : result.steps.some((s) => s.verdict === 'inconclusive') ? 'inconclusive' : 'no';
@@ -2070,9 +2374,9 @@ export type SmokeLineInput = Pick<SmokeResult, 'kind' | 'size' | 'error' | 'verd
 
 /**
  * "pad smoke (desktop): A starts yes | stick moves yes | Start pauses NO", with the target each touch step used; a path
- * whose page timed out names the starved renderer and the other Chromium processes running (`chromium`,
+ * whose page timed out names the starved renderer and the other test-browser Chromium processes running (`chromium`,
  * report.chromiumProcesses, when counted): "could not run (page.screenshot: Timeout 30000ms exceeded.; renderer starved;
- * 93 other Chromium processes running)".
+ * 93 other headless Chromium processes running)".
  */
 export function smokeLine(s: SmokeLineInput | null | undefined, chromium?: number | null) {
   if (!s) return null;

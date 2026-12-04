@@ -20,12 +20,17 @@ and the measurements, and a style's recipe ([style-recipes.md](style-recipes.md)
 5. Procedural animation
 6. Quality check
 7. Ink drawn in code (Canvas 2D or SVG: the inked styles)
+8. A target frame drawn in code (no image key)
 
 ## 1. Method (any engine)
 
-1. **Silhouette first.** Design each entity as a solid shape at its on-screen size from
-   `art/direction.md`. Player, threats, pickups and projectiles must be tellable apart in solid
-   black. Give each family a shape language (e.g. player round and warm, threats angular and cool).
+1. **Value plan, then silhouettes.** Sort the screen into 3-5 value groups (sky, backdrop, play
+   surface, gameplay, UI). Each gameplay kind sits at least 20 L* from anything it can be in front
+   of; no play-lane decoration brighter or more saturated than a pickup; no large bright shape
+   behind moving objects. Measure a capture, a tight box per item:
+   `pixelriver pixel stats <capture> --item hero=x,y,w,h` prints its separation from a ring around it.
+   Then each entity is a solid shape at its on-screen size from `art/direction.md`, tellable apart
+   in solid black, each family with a shape language (player round, threats angular).
 2. **Three values per material** from the palette: base, shadow, highlight. Light from one
    direction for everything (pick it once, e.g. top-left). Take the hexes from the target picture:
    `pixelriver pixel sample <target> --at water=30,400 --at outline=1015,150` prints the mean hex of each named point
@@ -148,7 +153,7 @@ sparks.explode(16, enemy.x, enemy.y);
 **Backgrounds:** a vertical gradient canvas for the sky; 2-4 parallax layers as generated
 textures on `tileSprite`s scrolled at different speeds; scattered props from a few generated
 textures with random scale, rotation and tint inside the palette; a subtle noise texture overlay
-(low alpha) to kill flatness.
+(low alpha) to kill flatness. All of it lower in contrast and saturation than the gameplay (§1).
 
 **Fonts:** bundle a font instead of using the default: `npm i @fontsource/<family>`, then
 `import '@fontsource/<family>';` and `await document.fonts.load('32px "<Family>"')` before creating
@@ -319,3 +324,47 @@ figure and prop with it.
   contour and a shaded half, and check them with `pixelriver zoom <capture> --rect … --scale 3` and at 1x.
 - **Colours.** Take the palette from the target (`pixelriver pixel sample <target> --at <name>=x,y …`) and keep the
   reserved accent (a blood red) for its signals only.
+
+## 8. A target frame drawn in code (no image key)
+
+With no image service, one gameplay frame you draw as a self-contained SVG is the visual bar: the look review shows it,
+`pixelriver targets lock` locks it and the target check scores the game against it. It is the default when the user
+takes part in the interview; a hands-off one-shot build skips it (a lock adds a target check at Finishing). It is a
+target like any other: the game never imports, copies or traces it, and draws its own art (§1-§7).
+
+1. **Value plan first** (§1, step 1). Give each group its fill's CIE L* and write them on `art/direction.md` as the
+   `- Value plan (L*):` line under Silhouettes and readability: background (a band), play lane, player, threats,
+   pickups. Each gameplay kind sits at least 20 from the play lane and the background it crosses. The L* of a hex, as
+   `pixelriver pixel stats` measures it:
+
+   ```js
+   const L = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; return y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : (y * 24389) / 27; };
+   ```
+
+2. **One moment of play at gameplay scale.** The root `<svg xmlns="http://www.w3.org/2000/svg" width="<w>" height="<h>">`
+   is the game's view (the first WxH under Resolution and on-screen sizes). It shows the background, the play lane,
+   the player, a threat and a pickup at their on-screen sizes, mid-action, and the HUD the game has, in the palette's
+   hexes and the style's tells (`pixelriver styles show <id>`; its agent-built picture shows them drawn in code).
+   A pixel style draws on its art grid ([pixel-art.md](pixel-art.md)): that WxH is its logical resolution, one SVG
+   unit per art pixel, `shape-rendering="crispEdges"` on the root and text as `<rect>`s, with no gradient, opacity,
+   filter or blur. Otherwise Chromium smooths curves, edges off whole pixels and all `<text>` (crispEdges does not
+   reach text), and the locked PNG, which the palette checks and `pixel stats --height auto` read, holds colours the
+   palette lacks.
+3. **Self-contained.** No `href` or `url()` other than a `data:` URI or a `#fragment` (an SVG drawn as an image loads
+   nothing it links to); text in `font-family="sans-serif"` or drawn as shapes. Save it as
+   `.pixelriver/drafts/images/gameplay-1.svg` (never under `art/targets/`) and open the look review with it. You first
+   see it drawn at the lock (step 4), so check its fills against the plan before.
+4. **Lock it in M1 once Chromium is there** (pixelriver-build references/first-milestone.md: the scaffold,
+   `npm install`, `pixelriver playtest install-browser`):
+   `pixelriver targets lock gameplay=.pixelriver/drafts/images/gameplay-1.svg` draws `gameplay-1.svg.png` beside it
+   and locks that PNG. Open the PNG and measure a tight box per gameplay kind (background inside a box counts as the
+   item, so box the body, not the ears or tail):
+   `pixelriver pixel stats pixelriver/wiki/art/targets/gameplay.png --item player=x,y,w,h --item threat=… --item pickup=…`.
+   A kind under 20 L* from its ring: redraw the SVG, update the plan line and lock again. Where the output says
+   `value key: none` (the style names none), write the game's own `- Value key (gameplay): …` from this PNG, as the
+   page's Key says.
+5. **The lock's follow-ups** ([game-targets.md](game-targets.md) §4): the lead on `art/direction.md` Target frames in
+   place of the Pending lock line, the visual-target decision page, the scale read and Look breakdown; then Game
+   Targets from it (§5, measured off the PNG). Tiny (a 1 h budget): 3-5 targets of importance 2-3 (palette and
+   values, the player, the threat and pickup reads, the HUD), and one target check at Finishing with one scorer (`pixelriver targets packet --scope finishing`, then on Claude Code
+   `/pixelriver:target-check` with `"scorers": 1`; elsewhere one fresh scorer).

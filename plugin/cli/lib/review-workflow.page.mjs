@@ -94,7 +94,7 @@ export const similarPairs = function similarPairs(findings) {
 
 /**
  * One finder's finding in the result's shape (embedded): known severity (else medium), forward slashes, a positive
- * line or null, texts trimmed and cut to a size the recorder can copy. It never loses a finding that says something:
+ * line or null, texts trimmed and cut to a fixed size. It never loses a finding that says something:
  * no file is "(none)" (a promise no code keeps), no evidence or no scenario is "(none given)", no title is the
  * scenario's start; so whatever it returns passes `validateResult`. Only a finding with neither a title nor a scenario
  * comes back with an empty title (the workflow drops it with a note).
@@ -348,8 +348,8 @@ export const orchestrationProblems = function orchestrationProblems(o) {
 };
 
 /**
- * Check a review result against its fixed shape (embedded, so the workflows check it before any reviewer starts and
- * again before the recorder writes it, with the very rules `pixelriver review log` applies): `{ round, range: { from, to },
+ * Check a review result against its fixed shape (embedded, so the workflows check it before any reviewer starts with
+ * the very rules `pixelriver review log` applies to the result they return): `{ round, range: { from, to },
  * findings: [{ id, severity, file, line, title, scenario, evidence, status, skeptics: [{ verdict, reason }] }], counts }`,
  * plus the optional `lens` per finding, `lenses`, `notes` (a list of strings, never one string) and `orchestration`.
  * Every status must follow from its skeptics (decideFinding), so a dead skeptic can never be counted as a refutation,

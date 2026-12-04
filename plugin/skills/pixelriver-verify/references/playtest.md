@@ -102,14 +102,35 @@ Real buttons, focus and a reload (the touch version runs with `--sizes phone-por
   does the same for the production check. `--sizes auto` is desktop plus the phone sizes of the recorded
   `orientation` (a landscape-only game never runs portrait behind its rotate card); `all` adds the other
   orientation and small.
+- A long run in the foreground (`--sizes all`, many `--keys`, a long script) can outlast the shell tool's timeout
+  (2 min by default, 10 at most), which kills it from outside: its browser, server and browser turn are left to time
+  out and no report is written. Pass `--max-seconds` about 20 s under that timeout (`pixelriver playtest . --sizes all
+  --max-seconds 100` for 2 min; `playtest script` takes it too): at the limit the run cuts what is still running (a
+  script's step in progress, a wait or a key held on wall time included, ends there: its page is closed), closes its
+  browser and server, writes the report of what finished, names what it cut (not checked, never passed: NOT CLEAN, or
+  a script's NOT ok) and exits 3, or 1 when what did run failed; either way its last line gives the `--sizes` that
+  runs the rest (with `--reuse-build` when the run built the game), or for a script without sizes says to run it
+  again with more time. Cut before any size (or step) finished, it writes no report.
+  The time left also caps the wait for another run's build, the build, the dev server's start and the browser
+  launches; what still runs after the limit (closing pages, the browser and the server, a script's last readings of
+  its page) is what the 20 s leave room for.
 - The other sizes and the smoke paths run two at a time (in turns when the first size's captures were slow,
-  or under 4 CPUs). A page whose screenshot timed out runs again alone, and only that result counts. A page
+  or under 4 CPUs). A page whose screenshot timed out runs again alone, and only that result counts (when
+  `--max-seconds` cuts that run, the page is named as cut, never by its first result). A page
   that loaded and then stalled says "load ok | capture timed out", and that line, a smoke path's "could not run" line
-  and the verdict name the other Chromium processes running ("renderer starved; 93 other Chromium processes running")
-  when it can count them. A screenshot that timed
-  out is the software renderer: no load failure, and by itself no reason to change the game. A page that "stopped answering" alone
-  too may have a blocked main thread: look for a loop that never yields. A script run stops a size at a screenshot that
-  timed out, with one line, instead of failing every step after it.
+  and the verdict name the other test browsers running ("renderer starved; 93 other headless Chromium processes
+  running") when they can be counted: Playwright's Chromium and headless shells only, never the user's own browser.
+- A page that timed out (a screenshot, a kit call) is asked, before it closes, for the CSS filters its canvas is
+  redrawn through: a `backdrop-filter` over the canvas or a `filter` on it (an identity such as `blur(0px)` is left
+  out). A screen hidden at that moment that covers the whole view with a real `backdrop-filter` (a pause or settings
+  menu) is named too, as the likely cost when it shows. A script run asks again at the screenshot that stalled it,
+  and a step that timed out with no stall after it gets the filters on its own line. The verdict, the script's stall
+  line and the critic packet's notes and warnings name one ("div#menu has backdrop-filter blur(3px) over 100% of the
+  canvas"): take it off and run again, as it stalls the size alone too.
+  With none named, a screenshot that timed out is the software renderer: no load failure, and by itself no reason to
+  change the game. A page that "stopped answering" alone too may have a blocked main thread: look for a loop that
+  never yields. A script run stops a size at a screenshot that timed out, with one line, instead of failing every
+  step after it.
 - `--sheet` writes `sheet.png`: one row per shot, one column per size. `pixelriver sheet <out.png> <files|folder>`
   tiles any PNGs (`--by-size` groups `<shot>-<size>.png`).
 - `pixelriver critic packet --round <n>` writes the whole critic capture set (title, 3/10/60 s after a real
@@ -161,7 +182,8 @@ it, `--all` at milestone close and Finishing (`--jobs 4` runs four at once). Lis
 - `gpuCheck` (machines with a GPU): FAILED means a frame with detail on SwiftShader is blank on the GPU, or a
   scenario fails only there (players see it); the line names both PNGs. A DOM HUD drawn the same on both is left out,
   and a kit-stepped frame that looks blank, or steps that fail only on the GPU, are taken again: the frame is looked at
-  over wall time, up to as long as SwiftShader took to get there (a CSS or setTimeout splash, fade, menu, or a DOM card
+  over the page's own wall time (held while the retake works the page: a busy machine moves no effect past the looks),
+  up to as long as SwiftShader took to get there (a CSS or setTimeout splash, fade, menu, or a DOM card
   shown after a click or an event), and only a frame blank at every look fails; each input and check of a GPU-only
   failure waits until SwiftShader's time there. A frame only one GPU take saw blank, or the retake did not reach, is
   `pending` ("not compared", owed next run), never FAILED and never ok. A script's shots after its first `resume` or `dilate`

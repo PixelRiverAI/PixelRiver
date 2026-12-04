@@ -96,6 +96,8 @@ export const T = defineKnobs({
 
 Knobs also drive `pixelriver scene variants`: declare the values you tune toward a target frame (`whilePaused: true`, an
 `onChange` that reaches what it changes) and try 2-16 of them side by side at the scene's framing in one page load.
+`pixelriver scene fit` searches up to four of them toward the target; its result is applied through the knobs' JSON file
+sink, so give the knobs a fit tunes one `{ to: 'file' }` sink (and `saved` from that file).
 
 - A leaf is a value or a spec `{ value, type?, label?, hint?, min?, max?, step?, unit?, options?, kind?, control?,
   multiline?, readOnly?, source?, sinks?, whilePaused?, show?, ship?, when?, onChange?(value, prev) }`. Any other plain

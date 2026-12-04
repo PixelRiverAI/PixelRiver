@@ -22,6 +22,7 @@ import {
   projectObjectMenu, readNote, readPlayPrefs, readSession, SESSION_ID_RE, sessionDir, startRebuild, updateNote, updateSession, windowVerdicts, writeAnswer, writeDeviceCheck, writeEditorFiles, writeJsonAtomic, writeNote, writePlayPref, writeWindowVerdict,
 } from './play.mts';
 import { homeAlive } from './home-link.mts';
+import { parseRecordingField } from './play-recording.mts';
 import { listensFor } from './listening.mts';
 import { NIGHT, NOTE_CSS, noteKit, noteSummary } from './note-kit.mts';
 import { isReviewSession, MARK_INK } from './play-review.mts';
@@ -56,9 +57,11 @@ export const PAGE_KIND = 'play';
 const THREE_VIEWER = path.join(CLI_ROOT, 'vendor', 'three-viewer', 'three-viewer.mjs');
 /**
  * A send's form: a note carries its frame as a PNG data URL (the window sends at most 14,000,000 base64 characters,
- * and play.mts keeps a frame of at most MAX_FRAME_BYTES), plus form encoding.
+ * and play.mts keeps a frame of at most MAX_FRAME_BYTES), plus form encoding; and its input recording, a trace of at
+ * most 2 MB whose JSON form encoding can make three times as long: room for both, so a large frame never costs a note
+ * its recording, nor a full recording the note.
  */
-const MAX_FORM_BYTES = 16 * 1024 * 1024;
+const MAX_FORM_BYTES = (16 + 7) * 1024 * 1024;
 /** The Files tab of a build, made once per build (`<session>:<build n>`). */
 const filesCache = new Map<string, { files: RoledFile<BuildFile>[]; truncated: boolean }>();
 /**
@@ -622,7 +625,11 @@ export const playPageKind = Object.freeze({
     if (action === 'note') {
       const parsed = parseNoteForm(form);
       if (parsed.error) return { json: { ok: false, error: parsed.error } };
-      const note = writeNote(v.root, v.session.id, parsed.input);
+      // the input recording the window froze with the note's moment (play-recording.mts), checked on its own: its size
+      // limit is its own, apart from the context's and the form's
+      const build = field(parsed.input.context, 'build');
+      const recording = { field: parseRecordingField(form.get('recording')), build: typeof build === 'number' && Number.isSafeInteger(build) ? build : null };
+      const note = writeNote(v.root, v.session.id, { ...parsed.input, recording });
       return { json: { ok: true, note: windowNote(note) } };
     }
     if (action === 'answer') {

@@ -305,8 +305,9 @@ async function clean(files: string[], flags: Flags, { read, rel, palette, cwd, p
   // keeps its canvas (animation frames share one) unless only the subject gives the --size asked for
   const box = subjectBox(frame, { alphaThreshold });
   const cut = box.width !== frame.width || box.height !== frame.height;
-  // a subject found against a flat background loses that background, so no opaque matte is cropped with it
-  const matte = cut && box.by === 'background' ? clearBackground(frame) : null;
+  // a subject found against a flat background loses that background, so no opaque matte is cropped with it (on the
+  // whole canvas the background stays, and the clean says so)
+  const matte = box.by === 'background' ? clearBackground(frame) : null;
   const subject: Region | null = cut ? { frame: cropFrame(matte?.frame ?? frame, box), origin: [box.x, box.y] } : null;
   const canvas: Region = { frame, origin: [0, 0] };
   let use: Region = subject && (noisy || fit) ? subject : canvas;
@@ -374,6 +375,14 @@ async function clean(files: string[], flags: Flags, { read, rel, palette, cwd, p
   const trimmed = use === subject;
   if (trimmed && !fit) notes.push(`trimmed to the subject (${box.by === 'alpha' ? 'its opaque pixels' : 'unlike the flat background'}) before the grid and the size check`);
   if (trimmed && matte?.cleared) notes.push(`the flat ${matte.background} background around the subject was made transparent; check its outline at 1x, and generate sprites with a transparent background where the tool can (pixelriver image --transparent)`);
+  // the whole canvas was cleaned, so its flat background is in the output, opaque (right for a tile or a backdrop)
+  const kept = !trimmed && matte?.background ? matte.background : null;
+  // --fit trims to the subject and clears the background, but goes without --size and --cell, and --offset goes with
+  // --cell (parseClean): the step drops each one given
+  const drop = [size ? '--size' : '', cell ? '--cell' : '', offset ? '--offset' : ''].filter(Boolean);
+  const dropped = drop.length > 1 ? `${drop.slice(0, -1).join(', ')} and ${drop[drop.length - 1]}` : drop.join('');
+  const fitStep = cut ? `${dropped ? `drop ${dropped}, then pass` : 'pass'} --fit ${size ? wh(size) : 'WxH'} (the sprite size: trims to the subject and clears the background), or ` : '';
+  if (kept) notes.push(`the flat ${kept} background was kept (opaque): a clean image keeps its whole canvas. If this is a sprite (not a tile or a backdrop), it needs a transparent background: ${fitStep}export or generate it with a transparent background (pixelriver image --transparent) and clean again`);
   const { frame: native, report } = cleanSprite(region, grid, { sample: sampleMode, palette: palette?.colours, merge, alphaThreshold });
   const cleaned = fit ? padFrame(native, fit[0], fit[1], Math.floor((fit[0] - native.width) / 2), fit[1] - native.height) : native;
   mkdirSync(path.dirname(outFile), { recursive: true });
@@ -389,7 +398,7 @@ async function clean(files: string[], flags: Flags, { read, rel, palette, cwd, p
     from: [frame.width, frame.height],
     subject: box,
     trimmed,
-    ...(trimmed && matte?.cleared ? { background: { colour: matte.background, cleared: true } } : {}),
+    ...(trimmed && matte?.cleared ? { background: { colour: matte.background, cleared: true } } : kept ? { background: { colour: kept, cleared: false } } : {}),
     size: [cleaned.width, cleaned.height],
     grid: summary,
     ...(fit ? { fit: { size: fit, factor: summary.factor, native: summary.native } } : {}),

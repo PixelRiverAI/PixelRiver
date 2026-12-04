@@ -182,7 +182,8 @@ with an approved sandbox escalation, or use `--reviewer human`.
   another light, tells two good models apart by chance. `pixelriver bakeoff review` of a 3D bake-off first
   puts each candidate's close-up first in its evidence: the model at its use size (the target crop's
   height in a 720 px frame) beside that crop, by the game's own script when one loads a candidate
-  (`--script`, `{{label}}`/`{{file}}`), else a three-angle turntable with the game's three.js under a
+  (`--script`, `{{label}}`/`{{file}}`: its `--shot` screenshot step, else its first, is the shot, and a
+  script without that step is refused), else a three-angle turntable with the game's three.js under a
   light rig and exposure matched to the crop. A tie already waiting: `pixelriver bakeoff closeups <aspect>
   --rejudge` (look at the sheet first). A tie that survives goes to the owner with closeups/tie.md
   (one page, the judge's one-line recommendation); `pixelriver status` lists every tie waiting and for how long.

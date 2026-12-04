@@ -24,13 +24,15 @@
 // that goes on. Only what draws is bisected (meshes, sprites, points, lines and the groups that hold them): lights and
 // cameras change a lit region more than the object drawing it does in a dark scene, so hiding the lights is one separate
 // check, said on its own line; what a camera or a light holds (a fade quad on the camera) is bisected in its place.
-// A page with no three.js scene (a 2D game: Phaser, canvas) is refused with a clear line before any shot.
+// A page with no three.js scene (a 2D game: Phaser, canvas) is refused with a clear line before any shot. A run takes
+// its turn at the game's browser (browser-run.mts takeBrowserTurn), as a --knob run does: it waits while the scenario
+// gate or another browser run of the game runs, then records itself from the build until its browser closes.
 import { targetArtDir } from './game-targets.mts';
 import { errorMessage, field } from './guards.mts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { editingHelpers, helpersEditing } from './editing-helpers.mts';
-import { resolveKitTarget, runScript, runStep, servesFiles } from './kit-driver.mts';
+import { checkKitTarget, resolveKitTarget, runScript, runStep, servesFiles } from './kit-driver.mts';
 import { CliError, count as countOf } from './output.mts';
 import { toPosix } from './paths.mts';
 import { probeRenderer } from './page-watch.mts';
@@ -41,6 +43,9 @@ import { measureScene, sceneTarget } from './scene-store.mts';
 import { PIXEL_NOISE, evalIn, failedBeforeShot, failedBeforeText, pageRepaint, rankVariants, readRecipe, rendererHead, reportText, runFolder, scoreCapture, writeVariantSheet } from './scene-variants.mts';
 import { stageKitRefusal } from './kit-copy.mts';
 import { editingText } from './tracks.mts';
+import { takeBrowserTurn } from './browser-run.mts';
+import type { BrowserWaitSeams } from './browser-run.mts';
+import { GATE_RUN_ENV } from './gate-run.mts';
 import type { Scene } from './scene-store.mts';
 import type { Page } from 'playwright';
 import { pageHide, pageKitCall } from './scene-hide.page.mjs';
@@ -69,6 +74,27 @@ type HideReport = { ok: boolean; steps?: Array<{ file?: string | null }>; base?:
 type HideShot = { name: string; role: string; file?: unknown; variant?: { name: string; knobs: { hide: string } }; error?: string; set?: { hide: string }; warnings?: string[] };
 /** One bisect step, as bisect.json lists it. */
 type BisectStep = { shot: number; hid: string[]; objects: number; changed: boolean; closer: boolean; closeness?: number[]; share: number; mean: number; file: string };
+/** What the shots of a hide or bisect run do on the live page (the recipe stopped at its shot, the clock paused). */
+export type HideLive = {
+  /** Run page code (a function whose text ships) with one argument; refused after its time limit, saying `what` it was doing. */
+  evalIn<R, Arg>(fn: Parameters<typeof evalIn<R, Arg>>[1], arg: Arg, what: string): Promise<R>;
+  /** The kit's screenshot step under `name`: the file it wrote. */
+  shot(name: string): Promise<string>;
+  /** One tick of the kit's clock. */
+  tick(): Promise<void>;
+};
+/** What a drive hands the run at the recipe's shot: the live page, the shot's file, the steps run so far. */
+export type HideAt = { live: HideLive; file: string; steps: Parameters<typeof failedBeforeShot>[0] };
+/** What a drive answers: the recipe's run as runScript reports it, what the renderer read gave, the build served, its notes. */
+export type HideDriven = { run: Pick<Awaited<ReturnType<typeof runScript>>, 'stoppedAt' | 'atResult' | 'error' | 'steps'> | null; renderer: Parameters<typeof rendererHead>[0]; build: string; notes: string[] };
+/**
+ * How a run reaches its shot: run the recipe's steps and call `onShot` at the shot named `shot`. A run's own drive
+ * opens a browser (browserDrive); a test gives one that holds the scene in Node.
+ */
+export type HideDrive = ((o: { outDir: string; seed: number; steps: Parameters<typeof runScript>[2]['steps']; shot: string; onShot: (at: HideAt) => unknown }) => Promise<HideDriven>) & {
+  /** A browser drive's turn at the game's browser (browser-run.mts takeBrowserTurn): resolves to its release. */
+  turn?: () => Promise<() => void>;
+};
 
 /** Hides per run, objects per --hide, the shots a bisect takes by default, and the most `--shots` allows. */
 const MAX_HIDES = 12;
@@ -152,26 +178,20 @@ const pageBursts = () => (window.__pixelriverThree ? window.__pixelriverThree.bu
  * included) is the saved state (kit snapshot, when the game has one) plus one tick: the same game time for each.
  * `base(file)` is told when a new base was shot.
  */
-async function shooter({ page, ctx, step }: { page: Page; ctx: Parameters<typeof runStep>[1]; step: Parameters<typeof runStep>[0] }, { base, notes }: { base: (file: string) => void; notes: string[] }) {
+async function shooter(live: HideLive, { base, notes }: { base: (file: string) => void; notes: string[] }) {
   let mode: 'paint' | 'tick' | null = null;
   let snap = false;
-  const kit = (m: 'snapshot' | 'restore', a: unknown[]) => evalIn(page, pageKitCall, { m, a }, m);
-  const take = async (name: string) => {
-    const r = await runStep({ kind: 'screenshot', name, settleMs: step.settleMs ?? 0 }, ctx);
-    if (!r.ok) throw new Error(`screenshot ${name}: ${r.error}`);
-    // a screenshot step that succeeded carries the path it wrote (kit-driver.mts runStepOnce, case 'screenshot'); StepResult types it unknown
-    return r.file as string;
-  };
+  const kit = (m: 'snapshot' | 'restore', a: unknown[]) => live.evalIn(pageKitCall, { m, a }, m);
+  const take = live.shot;
   const tick = async () => {
     if (snap) await kit('restore', ['pixelriver-hide']);
-    const r = await runStep({ kind: 'tick', n: 1 }, ctx);
-    if (!r.ok) throw new Error(`tick 1: ${r.error}`);
-    await evalIn(page, pageRepaint, null, 'repainting');
+    await live.tick();
+    await live.evalIn(pageRepaint, null, 'repainting');
   };
   const decide = async () => {
-    const before = await evalIn(page, pageBursts, null, 'counting frames');
-    await evalIn(page, pageRepaint, null, 'repainting');
-    const after = await evalIn(page, pageBursts, null, 'counting frames');
+    const before = await live.evalIn(pageBursts, null, 'counting frames');
+    await live.evalIn(pageRepaint, null, 'repainting');
+    const after = await live.evalIn(pageBursts, null, 'counting frames');
     if (before === null || after !== before) return 'paint';
     const s = await kit('snapshot', ['pixelriver-hide']).catch(() => null);
     snap = Boolean(s) && field(s, 'ok') !== false;
@@ -194,7 +214,7 @@ async function shooter({ page, ctx, step }: { page: Page; ctx: Parameters<typeof
     })() : null;
     if (hideFirst) await hideFirst();
     if (mode === 'tick') await tick();
-    else await evalIn(page, pageRepaint, null, 'repainting');
+    else await live.evalIn(pageRepaint, null, 'repainting');
     const file = await take(name);
     return paired ? { file, pair } : file;
   };
@@ -208,30 +228,30 @@ async function shooter({ page, ctx, step }: { page: Page; ctx: Parameters<typeof
  * The `at` hook for --hide: the base again (noise), then each hide (hide, repaint, shoot, show), then the base after.
  * Shapes its result like shootVariants (roles base, repeat, variant, after) so rankVariants scores it. Never throws.
  */
-async function shootHides({ page, ctx, step, file }: { page: Page; ctx: Parameters<typeof runStep>[1]; step: Parameters<typeof runStep>[0]; file: unknown }, { variants }: { variants: Array<{ name: string; hide: string[] }> }) {
+async function shootHides({ live, file }: HideAt, { variants }: { variants: Array<{ name: string; hide: string[] }> }) {
   const shots: HideShot[] = [{ name: 'base', role: 'base', file }];
   const notes: string[] = [];
-  const info = await evalIn(page, pageHide, { op: 'info' }, 'reading the scene');
+  const info = await live.evalIn(pageHide, { op: 'info' }, 'reading the scene');
   if (!info.three) return { refused: 'no-three', observed: info.observed ?? null, shots, notes };
-  const shoot = await shooter({ page, ctx, step }, { base: (f) => (shots[0] = { name: 'base', role: 'base', file: f }), notes });
+  const shoot = await shooter(live, { base: (f) => (shots[0] = { name: 'base', role: 'base', file: f }), notes });
   try {
     shots.push({ name: 'base again', role: 'repeat', file: await shoot('hide-base-again') });
     for (const v of variants) {
       let r = null as HideReply | null;
       const f = await shoot(`hide-${v.name}`, {
         hideFirst: async () => {
-          r = await evalIn(page, pageHide, { op: 'hide', names: v.hide }, `hiding ${v.name}`);
+          r = await live.evalIn(pageHide, { op: 'hide', names: v.hide }, `hiding ${v.name}`);
         },
       });
       // hideFirst ran inside shoot before its shot (shooter's shoot), so r holds the page's answer
       if (r!.missing?.length && !r!.hidden?.length) {
         shots.push({ name: v.name, role: 'variant', variant: { name: v.name, knobs: { hide: v.hide.join(',') } }, error: `no object named ${r!.missing.join(', ')}` });
-        await evalIn(page, pageHide, { op: 'show' }, 'showing');
+        await live.evalIn(pageHide, { op: 'show' }, 'showing');
         continue;
       }
       // op hide answers hidden whenever the page has a three.js scene, which info checked above (scene-hide.page.mjs pageHide)
       shots.push({ name: v.name, role: 'variant', variant: { name: v.name, knobs: { hide: v.hide.join(',') } }, file: f, set: { hide: r!.hidden!.map((x) => x.path).join(', ') }, ...(r!.missing?.length ? { warnings: [`not found: ${r!.missing.join(', ')}`] } : {}) });
-      await evalIn(page, pageHide, { op: 'show' }, 'showing');
+      await live.evalIn(pageHide, { op: 'show' }, 'showing');
     }
     shots.push({ name: 'base after', role: 'after', file: await shoot('hide-base-after') });
   } catch (err) {
@@ -264,13 +284,13 @@ async function shootHides({ page, ctx, step, file }: { page: Page; ctx: Paramete
  * the region. A camera or a light is never hidden (the lights get a check of their own): what it holds is bisected.
  * `measure(file, { against })` → `{ changed, delta, gain, closer, closeness }` (closeness [with it, hidden]).
  */
-async function shootBisect({ page, ctx, step, file }: { page: Page; ctx: Parameters<typeof runStep>[1]; step: Parameters<typeof runStep>[0]; file: unknown }, { measure, setBase = () => {}, maxShots = MAX_BISECT_SHOTS }: { measure: (file: string, opts?: { noise?: boolean; against?: string | null }) => Measured; setBase?: (file: string) => void; maxShots?: number }) {
+async function shootBisect({ live }: HideAt, { measure, setBase = () => {}, maxShots = MAX_BISECT_SHOTS }: { measure: (file: string, opts?: { noise?: boolean; against?: string | null }) => Measured; setBase?: (file: string) => void; maxShots?: number }) {
   const steps: BisectStep[] = [];
   let shotN = 0;
-  const info = await evalIn(page, pageHide, { op: 'info' }, 'reading the scene');
+  const info = await live.evalIn(pageHide, { op: 'info' }, 'reading the scene');
   if (!info.three) return { refused: 'no-three', observed: info.observed ?? null, steps };
   const notes: string[] = [];
-  const shoot = await shooter({ page, ctx, step }, { base: (f) => setBase(f), notes });
+  const shoot = await shooter(live, { base: (f) => setBase(f), notes });
   const SPENT = new Error('shot budget');
   // each set hidden once: what it did, by its objects' ids (a group's leave-one-out reuses the halves already shot)
   const tried = new Map<string, Tried>();
@@ -323,8 +343,8 @@ async function shootBisect({ page, ctx, step, file }: { page: Page; ctx: Paramet
     }
     shotN += 1;
     // paired: shoot answers { file, pair } (shooter's shoot)
-    const r = (await shoot(`bisect-${String(shotN).padStart(2, '0')}`, { paired: true, hideFirst: () => evalIn(page, pageHide, { op: 'hide', ids: objs.map((o) => o.id) }, `hiding ${label}`) })) as Exclude<Awaited<ReturnType<typeof shoot>>, string>;
-    await evalIn(page, pageHide, { op: 'show' }, 'showing');
+    const r = (await shoot(`bisect-${String(shotN).padStart(2, '0')}`, { paired: true, hideFirst: () => live.evalIn(pageHide, { op: 'hide', ids: objs.map((o) => o.id) }, `hiding ${label}`) })) as Exclude<Awaited<ReturnType<typeof shoot>>, string>;
+    await live.evalIn(pageHide, { op: 'show' }, 'showing');
     const m = measure(r.file, { against: r.pair });
     const changed = Boolean(m.changed);
     const closeness = changed && Array.isArray(m.closeness) ? m.closeness.map((v) => Math.round(v * 10) / 10) : null;
@@ -348,7 +368,7 @@ async function shootBisect({ page, ctx, step, file }: { page: Page; ctx: Paramet
         continue;
       }
       // op children answers the children of an id the page's own listing gave (scene-hide.page.mjs pageHide)
-      const inner = await expand((await evalIn(page, pageHide, { op: 'children', id: o.id }, 'listing children')).children!);
+      const inner = await expand((await live.evalIn(pageHide, { op: 'children', id: o.id }, 'listing children')).children!);
       kids.push(...inner.kids);
       lit ||= inner.lit;
     }
@@ -358,7 +378,7 @@ async function shootBisect({ page, ctx, step, file }: { page: Page; ctx: Paramet
   // object hides its lights too)
   const childrenOf = async (o: SceneObj) => {
     // op children answers the children of an id the page's own listing gave (scene-hide.page.mjs pageHide)
-    const { kids, lit } = await expand((await evalIn(page, pageHide, { op: 'children', id: o.id }, 'listing children')).children!);
+    const { kids, lit } = await expand((await live.evalIn(pageHide, { op: 'children', id: o.id }, 'listing children')).children!);
     return { kids, exact: !lit };
   };
   const label = (list: SceneObj[]) => (list.length === 1 ? list[0].path : `${list.length} objects`);
@@ -392,7 +412,7 @@ async function shootBisect({ page, ctx, step, file }: { page: Page; ctx: Paramet
     const again = (await shoot('bisect-base-again')) as string;
     measure(again, { noise: true });
     // op children with no id answers the scene's own children (scene-hide.page.mjs pageHide)
-    const top = (await evalIn(page, pageHide, { op: 'children' }, 'listing the scene')).children!;
+    const top = (await live.evalIn(pageHide, { op: 'children' }, 'listing the scene')).children!;
     const lightObjs = top.filter((o) => o.light);
     const pool = (await expand(top)).kids;
     if (lightObjs.length) {
@@ -801,14 +821,72 @@ type AtResult = Marked<{ failedBefore: Parameters<NonNullable<Parameters<typeof 
 
 // ---------------------------------------------------------------------------------------------------- the run
 
+/** The live page of a browser run at its shot, as runScript's `at` hook gives it: page calls, the kit's steps. */
+function liveOf({ page, ctx, step }: { page: Page; ctx: Parameters<typeof runStep>[1]; step: Parameters<typeof runStep>[0] }): HideLive {
+  return {
+    evalIn: (fn, arg, what) => evalIn(page, fn, arg, what),
+    shot: async (name) => {
+      const r = await runStep({ kind: 'screenshot', name, settleMs: step.settleMs ?? 0 }, ctx);
+      if (!r.ok) throw new Error(`screenshot ${name}: ${r.error}`);
+      // a screenshot step that succeeded carries the path it wrote (kit-driver.mts runStepOnce, case 'screenshot'); StepResult types it unknown
+      return r.file as string;
+    },
+    tick: async () => {
+      const r = await runStep({ kind: 'tick', n: 1 }, ctx);
+      if (!r.ok) throw new Error(`tick 1: ${r.error}`);
+    },
+  };
+}
+
 /**
- * Run --hide variants or a --bisect of one region in one page load of the scene's recipe.
- * @param opts (`maxShots`: a bisect's shot budget, MAX_BISECT_SHOTS)
+ * A run's own drive: the game's Playwright, the kit target, one browser, the recipe to its shot, the renderer read. Its
+ * Playwright and what the target refuses with nothing served (kit-driver.mts checkKitTarget) are checked as it is
+ * made, before its turn at the game's browser (`turn`, taken by runHide) can wait.
+ */
+function browserDrive({ root, cwd, target: t, gpu, env, resolvePw, command, say, browserWait }: { root: string; cwd: string; target: Record<string, any>; gpu: boolean; env: Record<string, string | undefined>; resolvePw?: (dir: string) => any; command: string; say?: (line: string) => void; browserWait?: BrowserWaitSeams }): HideDrive {
+  const pw = (resolvePw ?? resolvePlaywright)(t.dir ? path.resolve(cwd, t.dir) : root);
+  if (!pw) throw fail(`Playwright is not resolvable from the game: ${PLAYWRIGHT_INSTALL_STEPS}`, 'variants-playwright');
+  // what the target refuses with nothing served is refused at once, never after the wait
+  const where = { dir: t.dir, url: t.url, cmd: t.cmd, port: t.port, preview: t.preview };
+  checkKitTarget(cwd, where);
+  const turn = () => takeBrowserTurn(root, { command }, { say, inside: env[GATE_RUN_ENV] ?? null, ...browserWait });
+  return Object.assign(async ({ outDir, seed, steps, shot, onShot }: Parameters<HideDrive>[0]) => {
+    const kitTarget = await resolveKitTarget({ cwd, ...where, reuseBuild: t.reuseBuild, env });
+    let browser = null;
+    let run = null;
+    let renderer = null;
+    try {
+      // on the machine's GPU with --gpu, else as PIXELRIVER_PLAYTEST_GPU asks
+      browser = await launchWebgl(pw.chromium, gpu ? { gpu: true } : {}, { pw, dir: t.dir ? path.resolve(cwd, t.dir) : root });
+      run = await runScript(browser, kitTarget.url, { steps }, {
+        outDir, seed, staticBuild: servesFiles(kitTarget), audio: false,
+        // runScript calls onShot on a screenshot step that succeeded, with the path it wrote (kit-driver.mts runScript)
+        at: { shot, onShot: (at) => onShot({ live: liveOf(at), file: at.file as string, steps: at.steps }) },
+      });
+      renderer = await probeRenderer(browser);
+    } finally {
+      if (browser) await browser.close().catch(() => {});
+      await kitTarget.stop().catch(() => {});
+    }
+    return { run, renderer, build: kitTarget.kind, notes: kitTarget.notes ?? [] };
+  }, { turn });
+}
+
+/**
+ * Run --hide variants or a --bisect of one region in one page load of the scene's recipe. Once its hides or region,
+ * recipe, Playwright and target (kit-driver.mts checkKitTarget: what resolveKitTarget refuses with nothing served) are
+ * checked it takes its turn at the game's browser (browser-run.mts takeBrowserTurn: `say` gets the wait's lines,
+ * `browserWait` is its test seams): it waits while the scenario gate or another browser run of the game runs (up to 15
+ * min, then refused: browser-busy, with no run folder made and nothing started), then records itself from the build
+ * until its browser closes and the build's server stops, on error too. Inside the gate that holds the gate record
+ * (`env` GATE_RUN_ENV: its commit's hooks) it never waits. A drive without a turn (a test's, in Node) takes none.
+ * @param opts (`maxShots`: a bisect's shot budget, MAX_BISECT_SHOTS; `drive`: how the run reaches its shot (a browser, by
+ *   default; a drive given here leaves resolvePw, say and browserWait unused, and checks no Playwright or target))
  */
 export async function runHide(opts: {
     root: string; cwd: string; id: string; scene: Scene; hides?: string[][]; bisect?: string | null; gpu?: boolean;
     seed?: number | null; target?: Record<string, any>; out?: string | null; now?: Date; env?: Record<string, string | undefined>;
-    resolvePw?: (dir: string) => any; maxShots?: number;
+    resolvePw?: (dir: string) => any; maxShots?: number; drive?: HideDrive; say?: (line: string) => void; browserWait?: BrowserWaitSeams;
   }): Promise<HideResult> {
   const { root, cwd, id, scene, hides = [], bisect = null, gpu = false, target = {}, now = new Date(), env = process.env } = opts;
   const started = Date.now();
@@ -831,12 +909,18 @@ export async function runHide(opts: {
   // what the helpers out have saved so far in their own files is in the build the shots are taken of
   const editing = helpers.length ? await helpersEditing(root, env).catch(() => []) : [];
   if (editing.length) notes.push(`the build includes the unstaged edits of ${editingText(editing)}: rerun once they are in if a result leans on those files`);
-  const pw = (opts.resolvePw ?? resolvePlaywright)(t.dir ? path.resolve(cwd, t.dir) : root);
-  if (!pw) throw fail(`Playwright is not resolvable from the game: ${PLAYWRIGHT_INSTALL_STEPS}`, 'variants-playwright');
-  const outDir = runFolder(root, id, now, opts.out ?? null, bisect ? 'bisect' : 'hide');
+  const drive = opts.drive ?? browserDrive({ root, cwd, target: t, gpu, env, resolvePw: opts.resolvePw, command: `pixelriver scene variants ${id} ${bisect ? `--bisect ${bisect}` : '--hide'}`, say: opts.say, browserWait: opts.browserWait });
   const seed = opts.seed ?? recipe.parsed.seed ?? 1;
-  const kitTarget = await resolveKitTarget({ cwd, dir: t.dir, url: t.url, cmd: t.cmd, port: t.port, preview: t.preview, reuseBuild: t.reuseBuild, env });
-  notes.push(...(kitTarget.notes ?? []));
+  // its turn at the game's browser, held from the build (or the dev server) until the browser closes and the server
+  // stops, given back on error too; a refusal after the wait makes no run folder
+  const releaseRun = drive.turn ? await drive.turn() : () => {};
+  let outDir: string;
+  try {
+    outDir = runFolder(root, id, now, opts.out ?? null, bisect ? 'bisect' : 'hide');
+  } catch (err) {
+    releaseRun();
+    throw err;
+  }
   const variants = hides.map((h, i) => ({ name: `h${i + 1}`, hide: h }));
   let base: { file: string; img: ReturnType<typeof decodePng> } | null = null;
   let rect: ReturnType<typeof regionRect> | null = null;
@@ -867,37 +951,29 @@ export async function runHide(opts: {
     const gain = closeness[1] - closeness[0];
     return { changed: true, delta, gain, closer: gain > Math.max(1, noisePoints), closeness };
   };
-  let browser = null;
-  let run = null;
-  let renderer = null;
+  let driven: HideDriven;
   try {
-    // on the machine's GPU with --gpu, else as PIXELRIVER_PLAYTEST_GPU asks
-    browser = await launchWebgl(pw.chromium, gpu ? { gpu: true } : {}, { pw, dir: t.dir ? path.resolve(cwd, t.dir) : root });
-    run = await runScript(browser, kitTarget.url, recipe.parsed, {
-      outDir, seed, staticBuild: servesFiles(kitTarget), audio: false,
-      at: {
-        shot: recipe.shot,
-        onShot: (at) => {
-          const bad = failedBeforeShot(at.steps);
-          if (bad) return { failedBefore: bad };
-          if (!bisect) return shootHides(at, { variants });
-          // runScript calls onShot on a screenshot step that succeeded, with the path it wrote (kit-driver.mts runScript)
-          base = { file: at.file as string, img: decodePng(readFileSync(at.file as string)) };
-          return shootBisect(at, { measure, maxShots: opts.maxShots ?? MAX_BISECT_SHOTS, setBase: (f) => { base = { file: f, img: decodePng(readFileSync(f)) }; } });
-        },
+    driven = await drive({
+      outDir, seed, steps: recipe.parsed.steps, shot: recipe.shot,
+      onShot: (at) => {
+        const bad = failedBeforeShot(at.steps);
+        if (bad) return { failedBefore: bad };
+        if (!bisect) return shootHides(at, { variants });
+        base = { file: at.file, img: decodePng(readFileSync(at.file)) };
+        return shootBisect(at, { measure, maxShots: opts.maxShots ?? MAX_BISECT_SHOTS, setBase: (f) => { base = { file: f, img: decodePng(readFileSync(f)) }; } });
       },
     });
-    renderer = await probeRenderer(browser);
   } finally {
-    if (browser) await browser.close().catch(() => {});
-    await kitTarget.stop().catch(() => {});
+    releaseRun();
   }
+  notes.push(...driven.notes);
+  const { run, renderer } = driven;
   const rh = rendererHead(renderer, gpu);
   if (rh.note) notes.push(rh.note);
   // onShot is this run's only at hook: runScript keeps what it returned, or { error } when it threw (kit-driver.mts runScript)
   const r = run?.atResult as AtResult | undefined;
   // the region on every bisect report, a failed one too (its first line names it)
-  const head = { scene: id, mode: bisect ? 'bisect' : 'hide', ...(bisect ? { region: bisect } : {}), at: now.toISOString(), script: recipe.script, shot: recipe.shot, seed, renderer: rh.renderer, gpu: rh.gpu, gpuAsked: rh.gpuAsked, clock: r?.clock ?? 'paused', build: kitTarget.kind, pageLoads: 1, outDir: toPosix(path.relative(root, outDir)) || toPosix(outDir), notes };
+  const head = { scene: id, mode: bisect ? 'bisect' : 'hide', ...(bisect ? { region: bisect } : {}), at: now.toISOString(), script: recipe.script, shot: recipe.shot, seed, renderer: rh.renderer, gpu: rh.gpu, gpuAsked: rh.gpuAsked, clock: r?.clock ?? 'paused', build: driven.build, pageLoads: 1, outDir: toPosix(path.relative(root, outDir)) || toPosix(outDir), notes };
   const done = <T extends HideReport>(rep: T) => {
     const rel = (f: string | null | undefined) => (f ? toPosix(path.relative(root, f)) || toPosix(f) : f);
     const out = { ...rep, durationMs: Date.now() - started };

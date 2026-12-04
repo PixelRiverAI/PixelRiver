@@ -89,6 +89,11 @@ export function lintRules(ctx: {
     }
     const m = measured.get(row.metric);
     const value = m && m.measured !== null && m.measured !== undefined ? m.measured : null;
+    // a motion row whose window timed out misses with no value (never a fabricated one): a miss all the same
+    if (value === null && m?.kind === 'miss' && m.target === row.target) {
+      out.push({ path: FEEL_PAGE, line: row.line, rule: 'feel-miss', severity, message: `${row.metric} missed in ${LATEST}${latest?.at ? ` (${latest.at})` : ''}: ${m.note ?? 'a measurement window failed'}` });
+      continue;
+    }
     if (value === null) {
       if (!finishing) continue;
       const why = !latest ? `no ${LATEST} yet: run pixelriver scenario run, then pixelriver feel check` : m?.note ?? `not in ${LATEST} (the contract changed since the last run: run pixelriver feel check)`;
@@ -100,7 +105,7 @@ export function lintRules(ctx: {
     const pass = same ? m!.pass : judge(value, m!.unit ?? '', row.target, row.metric);
     // measured but not judged: the target's unit does not fit the metric (the stored row says so, or judging it again does)
     if (pass === null && (same ? m!.kind === 'unit' : true)) {
-      out.push({ path: FEEL_PAGE, line: row.line, rule: 'feel-target-invalid', severity, message: `target "${row.target}" of ${row.metric} cannot be judged${same && m!.note ? ` (${m!.note})` : ": its unit does not fit the metric"}: write the target in the metric's unit (a time in ms or s, a share in %, anything else a plain number), then run pixelriver feel check` });
+      out.push({ path: FEEL_PAGE, line: row.line, rule: 'feel-target-invalid', severity, message: `target "${row.target}" of ${row.metric} cannot be judged${same && m!.note ? ` (${m!.note})` : ": its unit does not fit the metric"}: write the target in the metric's unit (a time in ms or s, a share in %, a motion distance in its signal's wu, px or deg, anything else a plain number), then run pixelriver feel check` });
       continue;
     }
     if (pass !== false) continue;

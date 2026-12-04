@@ -2,7 +2,7 @@
   "schema": "pixelriver.provider/1",
   "id": "xai",
   "name": "xAI (Grok API)",
-  "homepage": "https://docs.x.ai",
+  "homepage": "https://docs.grok.com",
   "auth": {
     "kind": "api-key",
     "fields": [{ "name": "key", "env": "XAI_API_KEY", "label": "API key" }],
@@ -11,8 +11,11 @@
     "check": { "method": "GET", "url": "https://api.x.ai/v1/models", "valid": [200], "invalid": [401, 403] }
   },
   "docs": {
-    "llmsTxt": "https://docs.x.ai/llms.txt",
-    "apiReference": "https://docs.x.ai/docs/api-reference",
+    "llmsTxt": "https://docs.grok.com/llms.txt",
+    "apiReference": "https://docs.grok.com/developers/rest-api-reference/inference.md",
+    "openapi": "https://docs.grok.com/openapi.json",
+    "pricing": "https://docs.grok.com/developers/pricing.md",
+    "docsMcp": "https://docs.x.ai/api/mcp",
     "models": { "method": "GET", "path": "/v1/models" }
   },
   "capabilities": [
@@ -22,10 +25,10 @@
       "provides": ["text", "dialogue"],
       "traits": ["any", "narrative"],
       "surface": "http",
-      "docs": "https://docs.x.ai/docs/api-reference",
+      "docs": "https://docs.grok.com/developers/rest-api-reference/inference.md",
       "runtime": "build-or-server",
-      "notes": "Responses endpoint POST https://api.x.ai/v1/responses (the examples use the OpenAI SDK with base_url https://api.x.ai/v1). GET /v1/models lists the models this key can use.",
-      "cost": { "tier": "paid", "note": "billed per token", "source": "https://docs.x.ai/docs/models", "checked": "2026-10-15" },
+      "notes": "Responses endpoint POST https://api.x.ai/v1/responses (the examples use the OpenAI SDK with base_url https://api.x.ai/v1). The flagship is grok-4.7 (alias grok-4.7-latest; 500,000-token context; text and image input). GET /v1/models lists the models this key can use.",
+      "cost": { "tier": "paid", "note": "grok-4.7: input $2.00 and output $6.00 per 1M tokens for prompts under 200K tokens (double from 200K); Batch API 20% off", "source": "https://docs.grok.com/developers/pricing.md", "checked": "2026-12-03" },
       "status": "active"
     },
     {
@@ -35,17 +38,21 @@
       "traits": ["any"],
       "surface": "http",
       "runtime": "build-or-server",
-      "notes": "Image understanding; read the current docs (llms.txt) for the request shape. This card ships no bake-off judge template.",
-      "cost": { "tier": "paid", "note": "billed per token", "source": "https://docs.x.ai/docs/models", "checked": "2026-10-15" },
+      "notes": "Image understanding (grok-4.7 takes text and images); read the current docs (llms.txt) for the request shape. This card ships no bake-off judge template.",
+      "cost": { "tier": "paid", "note": "grok-4.7: input $2.00 and output $6.00 per 1M tokens for prompts under 200K tokens (double from 200K)", "source": "https://docs.grok.com/developers/pricing.md", "checked": "2026-12-03" },
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-15",
+  "checked": "2026-12-03",
   "sources": [
-    "https://docs.x.ai/docs/api-reference",
-    "https://docs.x.ai/developers/rest-api-reference/inference/models",
-    "https://docs.x.ai/llms.txt"
+    "https://docs.grok.com/llms.txt",
+    "https://docs.grok.com/developers/models.md",
+    "https://docs.grok.com/developers/models/grok-4.7.md",
+    "https://docs.grok.com/developers/pricing.md",
+    "https://docs.grok.com/developers/docs-mcp.md",
+    "https://docs.grok.com/developers/rest-api-reference/inference.md",
+    "https://docs.grok.com/developers/faq/general.md"
   ],
-  "notes": "Server-only key. The API also generates images and video (see llms.txt); those capabilities are left out of this card because their output terms were not verified (the terms page did not load on 2026-10-13). An account with an unpaid balance may answer team_blocked."
+  "notes": "Server-only key. The docs moved to docs.grok.com; the API host is still api.x.ai. The docs MCP server's own page gives https://docs.x.ai/api/mcp (llms.txt says https://docs.grok.com/api/mcp). The API also makes images (grok-imagine-image-2.0, $0.04 per image), video and speech (POST /v1/tts, $15 per 1M characters); those capabilities are left out of this card because xAI's output terms were not verified (the terms pages refused the fetch on 2026-12-03). An account with an unpaid balance may answer team_blocked."
 }

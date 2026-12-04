@@ -6,12 +6,16 @@
 // A scenario run (scenarios.mts, one recordFeel call) stores each scenario's newest event log and bots in
 // .pixelriver/feel/events/ (with its time, commit and a stamp of the game's source) and checks the contract over every
 // stored log into .pixelriver/feel/latest.json:
-// { at, commit, scenarios: [names], rows: [{ metric, target, measured, unit, pass, kind, samples, note?, scenarios? }], bots: [...], stale?, old? }.
+// { at, commit, scenarios: [names], rows: [{ metric, target, measured, unit, pass, kind, samples, note?, scenarios?, targetWas?, targetBy? }], bots: [...], stale?, old? }.
+// `targetWas` is the row's first recorded target while it differs from the one now; `targetBy: "agent"` in a hands-off build.
 // A gap row never measures a pair a setup made (an inject or a stage step: its "from" fired before the setup ended or
 // right after it, its "to" after): the event log records where each setup ended.
 // A rate or count row reads whole runs, so one with a ceiling (<=, <, a range, an exact value) leaves out every run of a
 // set-up scenario (an inject or a stage step); one with only a floor (>=, >) keeps them. A row whose kept runs hold
-// none of the event while set-up runs do is unmeasured, not a miss.
+// none of the event while set-up runs do is unmeasured, not a miss and not a pass at 0. Else a 0 that would pass (a
+// rate's or a count's ceiling such as <= 8, a rate's floor of 0) is unmeasured while no run checked (set-up runs
+// included) holds the event; a row that names its scenarios passes at 0 once one does, which measures something only
+// when the named runs' play reaches the event. A 0 that misses its target is a miss.
 // A log whose scenario file is gone or now names another scenario is stale: never pooled, pruned on the next record.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -21,10 +25,14 @@ import { buildInputFiles } from './build-cache.mts';
 import { isoDateTime } from './dates.mts';
 import { errorMessage, isInt, isRecord } from './guards.mts';
 import { toPosix } from './paths.mts';
-import { readProject } from './project.mts';
+import { controlOf, readProject } from './project.mts';
 import { fileHash } from './scenario-runs.mts';
 import { gitCall, wikiRootFor } from './wiki.mts';
 import { count as countOf } from './output.mts';
+import { MOTION_EVALUATOR_VERSION, isTimeKind } from './motion.mts';
+import { countsText, diskReader, motionEvidence, pruneTraceDirs, readMotionDefs, storeTraces } from './motion-store.mts';
+import type { MotionDefsLoad } from './motion-driver.mts';
+import type { MotionReader, MotionRunIn } from './motion-store.mts';
 
 /** The proof label of a bot run, from its privileges (the kit's rule: one place decides it). */
 export { botProof };
@@ -47,10 +55,11 @@ export const METRIC_SHAPES = Object.freeze([
   'gap <eventA> -> <eventB>',
   'rate <event>',
   'count <event>',
+  'motion <check>',
 ]);
 export const METRIC_KINDS = Object.freeze(METRIC_SHAPES.map((s) => s.split(' ')[0]));
 /** The unit each metric is measured in ('' is a plain number: hits, events per minute, events). */
-const NATURAL_UNIT = Object.freeze({ 'hits-to-kill': '', 'time-to-kill': 'ms', 'kill-share': '%', 'damage-share': '%', gap: 'ms', rate: '', count: '' });
+const NATURAL_UNIT = Object.freeze({ 'hits-to-kill': '', 'time-to-kill': 'ms', 'kill-share': '%', 'damage-share': '%', gap: 'ms', rate: '', count: '', motion: '' });
 const TIME_UNITS = ['ms', 's'];
 
 /** A cell without code ticks and surrounding bold (a `*` kind and event names with underscores stay as written). */
@@ -111,14 +120,22 @@ export function parseContract(pageText: string): Array<{ metric: string; target:
 // --- targets -----------------------------------------------------------------------------------------
 
 const NUM = String.raw`(\d+(?:\.\d+)?)`;
-/** A unit after a number: ms, s (sec, seconds), %, or a counting label that is no unit ("hits", "/min", "per minute"). */
-const UNIT = String.raw`(ms|s|secs?|seconds?|%|hits?|kills?|events?|times|x|\/\s*min(?:ute)?|per\s+min(?:ute)?)?`;
-const unitOf = (u: unknown) => {
+/**
+ * A unit after a number: ms, s (sec, seconds), %, a motion row's distance (wu, px, deg) or speed (wu/s, px/s, deg/s),
+ * or a counting label that is no unit ("hits", "/min", "per minute"). The alternatives are tried longest token first,
+ * so "wu/s" is never read as "wu" and "px" never as the label "x".
+ */
+const UNIT = String.raw`(wu\/s|px\/s|deg\/s|seconds?|secs?|ms|s|%|wu|px|deg|hits?|kills?|events?|times|x|\/\s*min(?:ute)?|per\s+min(?:ute)?)?`;
+/** The spatial units a motion row's target may carry (valid for a compatible motion row only). */
+const SPACE_UNITS = ['wu', 'px', 'deg', 'wu/s', 'px/s', 'deg/s'] as const;
+type TargetUnit = '' | 'ms' | 's' | '%' | (typeof SPACE_UNITS)[number];
+const unitOf = (u: unknown): TargetUnit => {
   const t = String(u ?? '').toLowerCase().replace(/\s+/g, '');
   if (t === 'ms') return 'ms';
   if (/^(s|secs?|seconds?)$/.test(t)) return 's';
   if (t === '%') return '%';
-  return '';
+  const space = SPACE_UNITS.find((x) => x === t);
+  return space ?? '';
 };
 const SINGLE_RE = new RegExp(String.raw`^(<=|>=|==|<|>|=)?\s*${NUM}\s*${UNIT}$`, 'i');
 const RANGE_RE = new RegExp(String.raw`^${NUM}\s*${UNIT}\s*(?:-|to)\s*${NUM}\s*${UNIT}$`, 'i');
@@ -133,10 +150,11 @@ function bothUnits(a: unknown, b: unknown) {
 }
 
 /**
- * A Target cell: `1-3`, `<= 1.5 s`, `>= 70%`, `2 s ± 0.5`, `< 400 ms`, `3` (exactly). Units: none, ms, s, %; a
- * counting word ("5-8 hits", ">= 30 /min") is a label. Null when the cell is not in the grammar.
+ * A Target cell: `1-3`, `<= 1.5 s`, `>= 70%`, `2 s ± 0.5`, `< 400 ms`, `3` (exactly), `2.5-3.0 wu`. Units: none, ms, s,
+ * %, and for motion rows wu, px, deg and their speeds (wu/s, px/s, deg/s); a counting word ("5-8 hits", ">= 30 /min")
+ * is a label. Null when the cell is not in the grammar.
  */
-export function parseTarget(s: unknown): { op: 'range' | '=='; lo: number; hi: number; unit: '' | 'ms' | 's' | '%' } | { op: '<=' | '<'; lo: null; hi: number; unit: '' | 'ms' | 's' | '%' } | { op: '>=' | '>'; lo: number; hi: null; unit: '' | 'ms' | 's' | '%' } | null {
+export function parseTarget(s: unknown): { op: 'range' | '=='; lo: number; hi: number; unit: TargetUnit } | { op: '<=' | '<'; lo: null; hi: number; unit: TargetUnit } | { op: '>=' | '>'; lo: number; hi: null; unit: TargetUnit } | null {
   const t = strip(s).replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/[–—]/g, '-').replace(/\s+/g, ' ');
   if (!t) return null;
   let m = SINGLE_RE.exec(t);
@@ -217,7 +235,7 @@ export function parseMetric(text: unknown): Metric {
  * with the wrong arguments), and the `scenarios` it is measured on.
  */
 export type Metric = {
-  kind?: string; targetKind?: string; by?: string; source?: string; from?: string; to?: string; event?: string;
+  kind?: string; targetKind?: string; by?: string; source?: string; from?: string; to?: string; event?: string; check?: string;
   scenarios?: string[]; unknown?: string; error?: string;
 };
 
@@ -240,6 +258,9 @@ function metricOf(t: string): Metric {
     case 'gap':
       m = /^gap (\S+) ?-> ?(\S+)$/i.exec(t);
       return m ? { kind: word, from: m[1], to: m[2] } : bad;
+    case 'motion':
+      m = /^motion ([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/i.exec(t);
+      return m ? { kind: word, check: m[1] } : bad;
     default:
       m = /^\S+ (\S+)$/.exec(t);
       return m ? { kind: word, event: m[1] } : bad;
@@ -468,6 +489,12 @@ export function judge(measured: number | null | undefined, unit: string, targetT
   const target = parseTarget(targetText);
   const metric = parseMetric(metricText);
   if (!target || measured === null || measured === undefined || metric.kind === undefined) return null;
+  if (metric.kind === 'motion') {
+    // a motion row's unit is its check's: ms (stored in ms or s) for a time, else the signal's distance unit
+    const natural = unit === 's' || unit === 'ms' ? 'ms' : unit;
+    const r = inMotionUnit(unit === 's' ? measured * 1000 : measured, natural, target);
+    return r.value === undefined ? null : meets(shownMotion(r.value, r.unit), target);
+  }
   const natural = naturalUnit(metric.kind);
   const base = unit === 's' ? measured * 1000 : unit === '' && natural === '%' ? measured * 100 : measured;
   const r = inTargetUnit(base, natural, target, metric.kind);
@@ -504,16 +531,23 @@ const holdsEvent = (acc: { count: number }) => acc.count > 0;
  * the pairs a setup made (an inject or a stage: a "from" fired before the setup ended, or within SETUP_SETTLE_FRAMES updates of it,
  * with its "to" after it; the run's `setups`), and the whole run of a set-up scenario (`setup`: setupOf) whose log
  * predates `setups`, named in its note; a rate or count row with a ceiling leaves out every run of a set-up scenario,
- * named in its note (unmeasured when only those runs hold the event and the rest would miss), one with only a floor
- * keeps them; a row whose metric ends with `in <scenario>,…` is measured on those scenarios
- * alone, every pair counted. `stored`: every stored scenario's name, so a named one that is stored but not checked now
- * is told apart from one never run.
+ * named in its note (unmeasured when only those runs hold the event and the rest would miss or pass at 0), one with
+ * only a floor keeps them; else a 0 that would pass (a rate's or a count's ceiling, a rate's floor of 0) is unmeasured
+ * while no run checked holds the event, and a 0 that misses is a miss; a row whose metric ends with `in <scenario>,…` is
+ * measured on those scenarios alone, every pair counted (its 0 passes once any run checked holds the event, and its
+ * note says that measures only play that reaches it). `stored`: every stored scenario's name, so a named one that is
+ * stored but not checked now is told apart from one never run.
  */
-export function checkContract(rows: Array<{ metric: string; target: string }>, runs: Array<{ name?: string; frameMs?: number; frames?: number; events: unknown[]; dropped?: number; truncated?: number; truncatedBy?: Record<string, number>; old?: boolean; setup?: string | null; setups?: unknown }>, { stored = null }: { stored?: string[] | null } = {}) {
+export function checkContract(rows: Array<{ metric: string; target: string }>, runs: Array<{ name?: string; frameMs?: number; frames?: number; events: unknown[]; dropped?: number; truncated?: number; truncatedBy?: Record<string, number>; old?: boolean; setup?: string | null; setups?: unknown } & MotionRunIn>, { stored = null, motion = null }: { stored?: string[] | null; motion?: { load: MotionDefsLoad; reader: MotionReader } | null } = {}) {
   const all = runs ?? [];
-  return rows.map((row) => {
+  return rows.map((row): CheckedRow => {
     const metric = parseMetric(row.metric);
     if (metric.unknown !== undefined || metric.error) return measureRow(row, metric, []);
+    // a motion row reads the traces of the scenarios' current runs (motion-store.mts): setups never give it a window
+    if (metric.kind === 'motion') {
+      const only = metric.scenarios;
+      return motionRow(row, metric, only ? all.filter((r) => only.includes(r.name ?? '')) : all, motion, { only, stored: stored ?? all.map((r) => r.name ?? '') });
+    }
     // a row that names its scenarios is measured on them alone, every pair counted. Else a gap leaves out the pairs a
     // setup made (an inject beside the exit is no level's length; a death after an inject beside a pit is a response):
     // a run that records where its setups ended (setupsOf) keeps the rest, an older log of a set-up scenario is left out
@@ -533,10 +567,28 @@ export function checkContract(rows: Array<{ metric: string; target: string }>, r
     const accs = list.map((r) => collect(metric, r.events, { frameMs: r.frameMs, frames: r.frames, setups: gapFilter ? setupsOf(r) : null }));
     const from = [...new Set(list.filter((r, i) => contributed(accs[i])).map((r) => r.name ?? '?'))];
     let measured = measureRow(row, metric, accs);
-    // the runs kept hold none of the event and only the set-up runs do: a miss there measures no play (a smoke run is
-    // no combat), so the row is unmeasured until it names the scenarios that reach it
-    const setUpOnly = setUp.length > 0 && measured.kind === 'miss' && !accs.some(holdsEvent) && setUp.some((r) => holdsEvent(collect(metric, r.events, { frameMs: r.frameMs, frames: r.frames })));
-    if (setUpOnly) measured = { ...measured, measured: null, pass: null, kind: 'unmeasured', note: `only the set-up scenarios' runs hold a "${metric.event}" event: name them after the metric ("${strip(row.metric)} in <scenario>") to measure them` };
+    // the runs kept hold none of the event and only the set-up runs do: a miss there, or a pass at 0 ("rate bonk 0 per
+    // min (target <= 8), 0 samples" while the novice bot's staged round read 10.7; "count bonk 0 per run (target <= 3)"
+    // the same), may be play that never reached the event (a smoke run is no combat), so the row is unmeasured until it
+    // names the scenarios whose play it is about
+    const holdsIn = (r: (typeof all)[number]) => holdsEvent(collect(metric, r.events, { frameMs: r.frameMs, frames: r.frames }));
+    const setUpHolds = setUp.length > 0 && !accs.some(holdsEvent) && setUp.some(holdsIn);
+    // a pass on runs that hold none of the event: a rate of 0 (no sample), or a count of 0 per run under a ceiling (each
+    // run of 0 is a sample, so the events say it, not `samples`; a count with only a floor passes at 0 only with a
+    // floor at or below 0, which the event's absence cannot fake). It passes only once a stored run (a set-up one
+    // included) shows the game emits the event: else a game that never emits it passes too
+    const vacuous = measured.kind === 'pass' && (metric.kind === 'rate' || (metric.kind === 'count' && capped)) && !accs.some(holdsEvent);
+    // what to name, and why a run that never reaches the event is no answer: a row that names such a run reads 0 there,
+    // which passes a ceiling (or misses a range) on play that measured nothing. The example names scenarios once: a row
+    // that already names some is shown without them
+    const nameReaching = (at0: 'passes' | 'misses') => `name the scenarios whose play this target is about and reaches the event after the metric ("${strip(row.metric).replace(/\s+/g, ' ').replace(IN_SCENARIOS_RE, '')} in <scenario>"); a named run that never gets there (a smoke run from the title) ${at0} at 0 without measuring anything`;
+    if (setUpHolds && (measured.kind === 'miss' || vacuous)) measured = { ...measured, measured: null, pass: null, kind: 'unmeasured', note: `only the set-up scenarios' runs hold a "${metric.event}" event, so the runs kept cannot tell play that never reached it from play without it: ${nameReaching(vacuous ? 'passes' : 'misses')}` };
+    else if (vacuous) {
+      const shows = [...new Set(all.filter(holdsIn).map((r) => r.name ?? '?'))];
+      measured = shows.length
+        ? { ...measured, note: `no "${metric.event}" event in the runs measured; ${shows.join(', ')} ${shows.length === 1 ? 'holds' : 'hold'} one, so the game emits it, and the 0 counts only if the play measured reaches it` }
+        : { ...measured, measured: null, pass: null, kind: 'unmeasured', note: `no "${metric.event}" event in any run checked, set-up scenarios included, so a ${metric.kind} of 0 shows nothing (a game that never emits it passes too): add a scenario whose play reaches the event, and ${nameReaching('passes')}` };
+    }
     const out: ReturnType<typeof measureRow> & { scenarios?: string[] } = from.length ? { ...measured, scenarios: from } : measured;
     const notes = [];
     if (only) {
@@ -599,6 +651,107 @@ function measureRow(row: { metric: string; target: string }, metric: Metric, acc
   return { ...base, measured: value, unit: conv.unit, pass, kind: pass ? 'pass' : 'miss', samples: m.samples, ...(notes.length ? { note: notes.join('; ') } : {}) };
 }
 
+// --- motion rows -----------------------------------------------------------------------------------------
+
+/**
+ * A motion row's value in its target's unit: a time (ms) in ms or s (no unit: read as ms, with a note); a distance only
+ * in its signal's own unit, written (wu for a wu signal: never px, a speed or a unitless number).
+ */
+function inMotionUnit(value: number, natural: string, target: NonNullable<ReturnType<typeof parseTarget>>): { value: number; unit: string; note?: string } | { note: string; value?: undefined; unit?: undefined } {
+  if (natural === 'ms') {
+    if (target.unit === 's') return { value: value / 1000, unit: 's' };
+    if (target.unit === 'ms') return { value, unit: 'ms' };
+    if (target.unit === '') return { value, unit: 'ms', note: 'the target has no unit: read as ms' };
+    return { note: `the target's unit ${target.unit} does not fit a motion time (ms or s)` };
+  }
+  if (!target.unit) return { note: `write the target's unit: this row measures a distance in ${natural || 'the signal unit (wu, px or deg)'}` };
+  if (!['wu', 'px', 'deg'].includes(target.unit)) return { note: `the target's unit ${target.unit} does not fit a motion distance (${natural || 'wu, px or deg'}: a speed or a time is another quantity)` };
+  if (natural && target.unit !== natural) return { note: `the target is in ${target.unit} but the signal is in ${natural}: PixelRiver never converts between world units, pixels and degrees` };
+  return { value, unit: target.unit };
+}
+
+/** One checked contract row (checkContract): its value in its unit, the verdict, and a motion row's evidence. */
+export type CheckedRow = { metric: string; target: string; measured: number | null; unit: string; pass: boolean | null; kind: string; samples: number; note?: string; scenarios?: string[]; motion?: MotionSummary };
+
+/**
+ * A motion value as it is shown and judged: a time as every time is (ms whole, s to 2 places); a distance to six
+ * significant digits, since world units, pixels and degrees come at any scale (0.0049 wu never reads as 0).
+ */
+const sig6 = (v: number) => Number(v.toPrecision(6));
+const shownMotion = (v: number, unit: string) => (unit === 'ms' || unit === 's' ? shown(v, unit) : Number(v.toPrecision(6)));
+
+/** What a motion row adds to its checked row (the JSON report): the check, its windows and the traces they came from. */
+type MotionSummary = {
+  check: string; kind?: string; aggregate?: string; minSamples?: number; definitionHash?: string; evaluator: number; resolutionMs?: number | null;
+  windows?: string; stats?: { n: number; min: number; median: number; max: number } | null; partial?: number | null;
+  traces?: Array<{ scenario: string; seed: number | null; path: string; runId: string; status: string; stale?: string; incomplete?: string; missing?: string; starts: number[]; windows: unknown[] }>;
+};
+
+/** The most windows a row lists per trace in latest.json (the trace file has them all). */
+const MAX_ROW_WINDOWS = 50;
+
+/**
+ * One motion row: the evidence of the check (motionEvidence) judged against the target. A failed window (an observed
+ * timeout) is a miss; a missing, stale, interrupted, invalid or incomplete one, or fewer ok windows than minSamples,
+ * leaves it unmeasured (the ok windows' aggregate is kept as partial data, never as the value); only then is the
+ * aggregate compared with the target. A target outside the grammar or in a unit that does not fit is a contract error.
+ */
+function motionRow(row: { metric: string; target: string }, metric: Metric, runs: MotionRunIn[], ctx: { load: MotionDefsLoad; reader: MotionReader } | null, { only, stored }: { only?: string[]; stored: string[] }) {
+  const base = { metric: row.metric, target: row.target };
+  const check = metric.check ?? '';
+  const notes: string[] = [];
+  if (only) {
+    const none = only.filter((n) => !stored.includes(n));
+    if (none.length) notes.push(`no stored run of ${none.join(', ')} (named by this row): run pixelriver scenario run ${none.join(' ')}`);
+  }
+  const unmeasured = (note: string, motion: MotionSummary) => ({ ...base, measured: null, unit: '', pass: null, kind: 'unmeasured', samples: 0, note: [...notes, note].join('; '), motion });
+  if (!ctx) return unmeasured('motion traces were not read for this check', { check, evaluator: MOTION_EVALUATOR_VERSION });
+  const ev = motionEvidence(check, ctx.load, runs, ctx.reader);
+  if (!('def' in ev) || !ev.def) return unmeasured(ev.problem ?? 'no evidence', { check, evaluator: MOTION_EVALUATOR_VERSION });
+  const def = ev.def;
+  const traces = ev.traces.map((t) => ({
+    scenario: t.scenario, seed: t.seed, path: t.path, runId: t.runId, status: t.status,
+    ...(t.stale ? { stale: t.stale } : {}), ...(t.incomplete ? { incomplete: t.incomplete } : {}), ...(t.missing ? { missing: t.missing } : {}),
+    starts: t.windows.map((w) => w.start),
+    windows: t.windows.slice(0, MAX_ROW_WINDOWS).map((w) => ({ ...w, ...(typeof w.value === 'number' ? { value: sig6(w.value) } : {}) })),
+  }));
+  const stats = ev.aggregate ? { n: ev.aggregate.stats.n, min: sig6(ev.aggregate.stats.min), median: sig6(ev.aggregate.stats.median), max: sig6(ev.aggregate.stats.max) } : null;
+  const motion: MotionSummary = { check, kind: def.kind, aggregate: def.aggregate, minSamples: def.minSamples, definitionHash: ev.hash, evaluator: MOTION_EVALUATOR_VERSION, resolutionMs: ev.dtMs, windows: countsText(ev.counts), stats, partial: ev.verdict === 'judge' || !ev.aggregate ? null : sig6(ev.aggregate.value), traces };
+  const scenarios = [...new Set(ev.traces.map((t) => t.scenario))];
+  const withScenarios = scenarios.length ? { scenarios } : {};
+  // why the evidence does not allow a verdict, trace by trace and window by window
+  const why: string[] = [];
+  for (const t of ev.traces) {
+    if (t.missing) why.push(`${t.scenario}: ${t.missing}`);
+    else if (t.stale) why.push(`${t.scenario}: stale (${t.stale}): rerun pixelriver scenario run ${t.scenario}`);
+    else if (t.incomplete) why.push(`${t.scenario}: ${t.incomplete}`);
+    const bad = t.windows.filter((w) => w.status !== 'ok' && w.status !== 'setup');
+    for (const w of bad.slice(0, 3)) why.push(`${t.scenario} window at frame ${w.start}: ${w.status}${w.reason ? ` (${w.reason})` : ''}`);
+    if (bad.length > 3) why.push(`${t.scenario}: ${bad.length - 3} more such windows`);
+  }
+  const setups = ev.counts.setup;
+  if (setups) notes.push(`left out ${countOf(setups, 'window')} whose "${def.start}" came from a setup (an inject, stage, restore, reset or editor step): a setup never proves play`);
+  const botted = ev.traces.flatMap((t) => t.windows.filter((w) => w.bot && w.bot.proof !== 'experience').map((w) => `${t.scenario} (${w.bot?.id}, ${w.bot?.proof})`));
+  if (botted.length) notes.push(`windows played by bots that do not play as a person can: ${[...new Set(botted)].join(', ')}: they measure the movement, never that it feels right to a player`);
+  const target = parseTarget(row.target);
+  const natural = isTimeKind(def.kind) ? 'ms' : (ev.unit ?? '');
+  if (!target) return { ...base, measured: null, unit: natural, pass: null, kind: 'unit', samples: ev.counts.ok, note: [...notes, `target "${row.target}" cannot be read: write a number, a range or a bound with its unit (wu, px or deg for a distance; ms or s for a time)`].join('; '), ...withScenarios, motion };
+  const probe = inMotionUnit(ev.aggregate?.value ?? 0, natural, target);
+  if (probe.value === undefined) return { ...base, measured: null, unit: natural, pass: null, kind: 'unit', samples: ev.counts.ok, note: [...notes, probe.note].join('; '), ...withScenarios, motion };
+  if (!ev.traces.length) return { ...unmeasured(`no trace of "${check}" in the scenarios' current runs: a scenario starts one with {"motion": {"start": ["${check}"]}} before the input it measures, and the game emits "${def.start}"${def.end ? ` and "${def.end}"` : ''}`, motion), ...withScenarios };
+  if (ev.verdict === 'miss') return { ...base, measured: null, unit: probe.unit, pass: false, kind: 'miss', samples: ev.counts.ok, note: [...notes, `${countOf(ev.counts.timeout, 'window')} timed out (${countsText(ev.counts)}): inspect the game`, ...why].join('; '), ...withScenarios, motion };
+  if (ev.verdict === 'unmeasured' || !ev.aggregate) {
+    const few = ev.counts.ok < def.minSamples && !why.length ? `${countOf(ev.counts.ok, 'ok window')} of the ${def.minSamples} it needs (minSamples): the game emits "${def.start}" where the measured movement begins, and a scenario plays it` : null;
+    return { ...base, measured: null, unit: probe.unit, pass: null, kind: 'unmeasured', samples: ev.counts.ok, note: [...notes, ...(few ? [few] : []), ...why, ...(ev.aggregate ? [`partial: ${def.aggregate} of the ok windows ${sig6(ev.aggregate.value)} ${natural} (not a measurement)`] : [])].join('; '), ...withScenarios, motion };
+  }
+  const conv = inMotionUnit(ev.aggregate.value, natural, target);
+  if (conv.value === undefined) return { ...base, measured: null, unit: natural, pass: null, kind: 'unit', samples: ev.counts.ok, note: [...notes, conv.note].join('; '), ...withScenarios, motion };
+  const value = shownMotion(conv.value, conv.unit);
+  const pass = meets(value, target);
+  const tail = [...notes, conv.note, pass ? null : 'the movement misses the target: inspect the game (never relax the target to make it pass)'].filter((x): x is string => Boolean(x));
+  return { ...base, measured: value, unit: conv.unit, pass, kind: pass ? 'pass' : 'miss', samples: ev.counts.ok, ...(tail.length ? { note: tail.join('; ') } : {}), ...withScenarios, motion };
+}
+
 // --- runs: stored event logs, latest.json --------------------------------------------------------------
 
 /** Where one scenario's newest event log is kept: a file-safe name plus a short hash of the exact name. */
@@ -627,7 +780,7 @@ function staleWhy(root: string, log: { file?: unknown; name?: unknown }) {
   return typeof spec?.name === 'string' && spec.name !== log.name ? `${log.file} is now scenario "${spec.name}"` : null;
 }
 
-type StoredRun = { size?: string; run: number; status?: string; frameMs?: number; frames?: number; events: unknown[]; dropped?: number; truncated?: number; truncatedBy?: Record<string, number>; setups?: unknown; bots?: Array<{ id: string; proof: string; privileges: unknown; fromFrame: unknown; toFrame: unknown }> };
+type StoredRun = { size?: string; run: number; status?: string; frameMs?: number; frames?: number; events: unknown[]; dropped?: number; truncated?: number; truncatedBy?: Record<string, number>; setups?: unknown; bots?: Array<{ id: string; proof: string; privileges: unknown; fromFrame: unknown; toFrame: unknown }>; runId?: string; motion?: string };
 type StoredLog = { name: string; file?: string; proves?: string; at?: string; commit?: string; dir?: string; source?: string; run?: string; runs: StoredRun[]; path: string; stale?: string; old?: boolean };
 
 /**
@@ -680,6 +833,51 @@ export function readContract(root: string) {
   return { page: text === null ? null : toPosix(path.relative(root, file)), rows: text === null ? [] : parseContract(text) };
 }
 
+/** A Metric cell as rows are matched across checks: the whole cell, or (`loose`) without its ` in <scenario>…` ending. */
+function metricKey(text: unknown, { loose = false }: { loose?: boolean } = {}) {
+  const cell = strip(text).replace(/→/g, '->').replace(/\s+/g, ' ');
+  const within = loose ? IN_SCENARIOS_RE.exec(cell) : null;
+  return (within ? cell.slice(0, within.index) : cell).toLowerCase();
+}
+const targetKey = (text: unknown) => strip(text).replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * The checked rows, each whose target differs from the one the previous check recorded (latest.json: its `targetWas`,
+ * else its `target`) with `targetWas`, the first target recorded, and in a hands-off build `targetBy: "agent"` (no owner
+ * was asked). A row is matched with the first row before of the same metric, then a row left without one with the
+ * first row before left over whose metric differs only in its ` in <scenario>…` ending (a re-scoped row). Rows are
+ * unchanged when no check ran before, a row is new, or a target went back to its first value.
+ */
+function withTargetsBefore<T extends { metric: string; target: string }>(root: string, rows: T[]): Array<T | (T & { targetWas: string; targetBy?: 'agent' })> {
+  const prev: unknown = readJson(path.join(root, FEEL_LATEST));
+  const before: Array<{ exact: string; loose: string; was: string; used: boolean }> = [];
+  if (isRecord(prev) && Array.isArray(prev.rows)) {
+    for (const r of prev.rows) {
+      if (!isRecord(r) || typeof r.metric !== 'string') continue;
+      const was = typeof r.targetWas === 'string' ? r.targetWas : typeof r.target === 'string' ? r.target : null;
+      if (was !== null) before.push({ exact: metricKey(r.metric), loose: metricKey(r.metric, { loose: true }), was, used: false });
+    }
+  }
+  if (!before.length) return rows;
+  let handsOff = false;
+  try {
+    handsOff = controlOf(readProject(root)) === 'hands-off';
+  } catch {
+    handsOff = false;
+  }
+  const take = (pick: (b: (typeof before)[number]) => boolean) => {
+    const b = before.find((x) => !x.used && pick(x));
+    if (b) b.used = true;
+    return b?.was;
+  };
+  const matched: Array<string | undefined> = rows.map((r) => take((b) => b.exact === metricKey(r.metric)));
+  for (const [i, r] of rows.entries()) if (matched[i] === undefined) matched[i] = take((b) => b.loose === metricKey(r.metric, { loose: true }));
+  return rows.map((r, i) => {
+    const was = matched[i];
+    return was !== undefined && targetKey(was) !== targetKey(r.target) ? { ...r, targetWas: was, ...(handsOff ? { targetBy: 'agent' as const } : {}) } : r;
+  });
+}
+
 /** The short commit the game is at, or null (no git, not a repository). */
 function shortCommit(root: string) {
   const sha = String(gitCall(root, ['rev-parse', '--short', 'HEAD']) ?? '').trim();
@@ -718,7 +916,9 @@ export function checkFeel(root: string, { names = [], now = new Date(), write = 
     scenario: l.name, ...(l.file ? { file: l.file } : {}), ...(l.proves ? { proves: l.proves } : {}), ...(r.size ? { size: r.size } : {}), id: b.id, proof: b.proof, privileges: b.privileges, fromFrame: b.fromFrame, toFrame: b.toFrame,
   }))));
   const old = logs.filter((l) => l.old).map((l) => l.name);
-  const data = { at: isoDateTime(now), commit: shortCommit(root), scenarios: logs.map((l) => l.name), rows: checkContract(rows, runs, { stored: all.map((l) => l.name) }), bots, ...(stale.length ? { stale } : {}), ...(old.length ? { old } : {}) };
+  // motion rows read pixelriver/motion.json and the stored traces (their freshness against the game and scenarios now)
+  const motion = rows.some((r) => parseMetric(r.metric).kind === 'motion') ? { load: readMotionDefs(root), reader: diskReader(root, (dir) => stampOf(dir) ?? null) } : null;
+  const data = { at: isoDateTime(now), commit: shortCommit(root), scenarios: logs.map((l) => l.name), rows: withTargetsBefore(root, checkContract(rows, runs, { stored: all.map((l) => l.name), motion })), bots, ...(stale.length ? { stale } : {}), ...(old.length ? { old } : {}) };
   let file = null;
   if (write && !names.length && logs.length) {
     mkdirSync(path.join(root, FEEL_DIR), { recursive: true });
@@ -740,22 +940,29 @@ export function feelCounts(rows: Array<{ kind?: unknown }>) {
 /** Is the contract met: a row passes, and none misses, is unmeasured or has a target in a unit that does not fit. */
 export const feelMet = (c: ReturnType<typeof feelCounts>) => c.passed > 0 && c.missed === 0 && c.unmeasured === 0 && c.badUnits === 0;
 
-/** One row as text: `hits-to-kill wolf 3 (target 1-3)`; a rate says "per min". */
-export function rowText(r: { metric: unknown; target?: unknown; measured?: unknown; unit?: unknown; samples?: unknown }) {
+/**
+ * One row as text: `hits-to-kill wolf 3 (target 1-3)`; a rate says "per min"; a changed target says what it was and, in a
+ * hands-off build, who set it: `(target <= 12, was <= 8, set by agent)`.
+ */
+export function rowText(r: { metric: unknown; target?: unknown; measured?: unknown; unit?: unknown; samples?: unknown; targetWas?: unknown; targetBy?: unknown }) {
   const kind = parseMetric(r.metric).kind;
   const unit = r.unit === '%' ? '%' : r.unit ? ` ${r.unit}` : kind === 'rate' ? ' per min' : kind === 'count' && r.samples ? ` per run, median of ${r.samples}` : '';
-  return `${r.metric} ${r.measured === null || r.measured === undefined ? 'unmeasured' : `${r.measured}${unit}`} (target ${r.target})`;
+  const was = typeof r.targetWas === 'string' ? `, was ${r.targetWas}${r.targetBy === 'agent' ? ', set by agent' : ''}` : '';
+  return `${r.metric} ${r.measured === null || r.measured === undefined ? 'unmeasured' : `${r.measured}${unit}`} (target ${r.target}${was})`;
 }
 
-/** The scenario run's feel line: how many rows pass, then each miss and each unmeasured row. */
-function feelNote(page: string | null, rows: ReturnType<typeof checkContract>) {
+/** The scenario run's feel line: how many rows pass, then each miss, each unmeasured row and each other changed target. */
+function feelNote(page: string | null, rows: Array<ReturnType<typeof checkContract>[number] & { targetWas?: string; targetBy?: string }>) {
   if (!page || !rows.length) return `feel: no feel contract yet (pixelriver/wiki/${FEEL_PAGE} ## Contract): pixelriver feel init [--preset <genre>] writes the page, then fill its rows`;
   const c = feelCounts(rows);
   const parts = [`feel: ${c.passed} of ${rows.length} contract rows pass`];
   const miss = rows.filter((r) => r.kind === 'miss').map(rowText);
   const open = rows.filter((r) => r.kind === 'unmeasured').map((r) => r.metric);
   const units = rows.filter((r) => r.kind === 'unit').map((r) => r.metric);
+  // a miss already says its old target (rowText)
+  const moved = rows.filter((r) => r.kind !== 'miss' && r.targetWas !== undefined).map(rowText);
   if (miss.length) parts.push(`miss: ${miss.join('; ')}`);
+  if (moved.length) parts.push(`target changed: ${moved.join('; ')}`);
   if (open.length) parts.push(`unmeasured: ${open.join(', ')}`);
   if (units.length) parts.push(`target unit to fix: ${units.join(', ')}`);
   return `${parts.join('; ')} (${toPosix(FEEL_LATEST)}; pixelriver feel check)`;
@@ -792,10 +999,12 @@ export function recordFeel(root: string, report: { results: any[]; notes: string
     const commit = shortCommit(root);
     const dir = gameDir ? toPosix(path.relative(root, gameDir)) : null;
     const source = dir !== null && !dir.startsWith('..') ? sourceStamp(gameDir!) : null;
+    // each run's motion trace beside its log (motion-store.mts): r.motion becomes the trace's path; older runs' go
+    const traceNotes = storeTraces(root, results, [...new Set(results.map((r) => String(r.name)))], { at: isoDateTime(now), commit, dir, source });
     const byName = new Map();
     for (const r of results) {
       const entry = byName.get(r.name) ?? { name: r.name, ...(r.file ? { file: r.file } : {}), ...(r.proves ? { proves: r.proves } : {}), at: isoDateTime(now), commit, ...(source ? { dir, source } : {}), ...(run ? { run } : {}), runs: [] };
-      entry.runs.push({ ...(r.size ? { size: r.size } : {}), run: r.run ?? 1, status: r.status, ...r.eventLog, ...(r.bots ? { bots: r.bots } : {}) });
+      entry.runs.push({ ...(r.size ? { size: r.size } : {}), run: r.run ?? 1, status: r.status, ...r.eventLog, ...(r.bots ? { bots: r.bots } : {}), ...(typeof r.motion === 'string' ? { motion: r.motion } : {}) });
       byName.set(r.name, entry);
     }
     mkdirSync(path.join(root, FEEL_EVENTS), { recursive: true });
@@ -814,9 +1023,11 @@ export function recordFeel(root: string, report: { results: any[]; notes: string
         // pruning is housekeeping: checkFeel ignores a stale log anyway
       }
     }
+    // the traces of scenarios whose logs are gone (deleted or renamed: pruned above) go with them
+    pruneTraceDirs(root, readEventLogs(root).filter((l) => !l.stale).map((l) => l.name));
     const feel = checkFeel(root, { now });
     report.feel = { file: feel.file, page: feel.page, ...feelCounts(feel.rows), rows: feel.rows };
-    report.notes.push(feelNote(feel.page, feel.rows));
+    report.notes.push(feelNote(feel.page, feel.rows), ...traceNotes);
     if (pruned.length) report.notes.push(`feel: removed the stored event logs of scenarios deleted or renamed since: ${pruned.join(', ')}`);
     const bots = botsNote(report.results);
     if (bots) report.notes.push(bots);

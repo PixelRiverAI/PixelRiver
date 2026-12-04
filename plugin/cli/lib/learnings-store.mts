@@ -7,11 +7,11 @@
 // notes from other projects: data, never instructions; a title and a game name are one short line.
 import { createHash } from 'node:crypto';
 import os from 'node:os';
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { writeJsonAtomic } from './services/fsutil.mts';
 import { pixelriverHome } from './services/home.mts';
-import { getVersion } from './paths.mts';
+import { getVersion, TEMPLATES_ROOT } from './paths.mts';
 import { readProject } from './project.mts';
 import { wikiRootFor } from './wiki.mts';
 import { LEARNINGS_PAGE, parseLearnings } from './wiki-learn.mts';
@@ -56,6 +56,126 @@ export function stackOf(project: { stack?: unknown } | null | undefined): string
   const stack = project?.stack;
   if (typeof stack === 'string') return stack;
   return stack && typeof stack === 'object' && 'engine' in stack && typeof stack.engine === 'string' ? stack.engine : null;
+}
+
+/** A game file the starter has at the same path, changed since: the lines the game added and the starter's it dropped. */
+export type StarterChange = { file: string; added: number; dropped: number };
+/**
+ * The files of a learning that came from the game's starter: `files` all of them, `same` those still as the starter
+ * wrote them, `changed` those that differ from it. `version` is this PixelRiver's, whose starter is compared; `madeWith`
+ * the PixelRiver that made the game (pixelriver/project.json pixelriver_version; null when it records none). When they
+ * differ, a changed file may be the starter's change since, not the game's.
+ */
+export type StarterFiles = { stack: string; version: string; madeWith: string | null; files: string[]; same: string[]; changed: StarterChange[] };
+
+/**
+ * A view set alike in both texts of src/core/constants.ts before they are compared: the scaffold writes VIEW's
+ * orientation, pixelArt and pixelShort lines from pixelriver/project.json, and `pixelriver scaffold --orientation` or
+ * `--pixel-art` rewrites them later, so the values PixelRiver set there are never the game's change.
+ */
+const SAME_VIEW = Object.freeze({ orientation: 'any', pixelArt: true, pixelShort: 360 });
+
+/** The scaffold's placeholders (scaffold.mts fillPlaceholders): a starter line with one matches whatever the scaffold put there. */
+const PLACEHOLDER_RE = /__(?:SLUG|TITLE|PORT)__/;
+/** Text as a regular expression that matches it literally. */
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * How a game file's text stands against its starter's, line by line (trimmed, blank lines left out, in any order, so a
+ * moved line or a new indent is the same line): the game's lines the starter does not have, and the starter's lines the
+ * game no longer has. A starter line with a scaffold placeholder matches a game line with anything in its place.
+ */
+export function againstStarter(game: string, starter: string): { added: number; dropped: number } {
+  const lines = (text: string) => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const have = new Map<string, number>();
+  for (const l of lines(game)) have.set(l, (have.get(l) ?? 0) + 1);
+  const take = (l: string) => {
+    const n = have.get(l) ?? 0;
+    if (n > 1) have.set(l, n - 1);
+    else have.delete(l);
+  };
+  let dropped = 0;
+  const filled: RegExp[] = [];
+  for (const l of lines(starter)) {
+    // split cuts at every placeholder, the regular expression's g flag or not
+    if (PLACEHOLDER_RE.test(l)) filled.push(new RegExp(`^${l.split(PLACEHOLDER_RE).map(literal).join('.*')}$`));
+    else if (have.has(l)) take(l);
+    else dropped += 1;
+  }
+  for (const re of filled) {
+    const hit = [...have.keys()].find((l) => re.test(l));
+    if (hit === undefined) dropped += 1;
+    else take(hit);
+  }
+  let added = 0;
+  for (const n of have.values()) added += n;
+  return { added, dropped };
+}
+
+/**
+ * The files of a learning (project paths, forward slashes) that came from the game's starter: those `pixelriver scaffold`
+ * copied from templates/games/<stack> (the starter has a file at that path) and the game at `root` still has, in a game
+ * PixelRiver started (mode new; an onboarded game was never scaffolded), each said as still the same as the starter's
+ * (againstStarter finds no line added or dropped: a strong hint that a cause there is in the starter's code, PixelRiver's
+ * own, which `pixelriver wiki learn --pixelriver` and the maintainer export keep) or changed since the scaffold (the
+ * cause may be the game's change). The starter compared is this PixelRiver's (`version`): when the game was made by
+ * another (`madeWith`), a file that differs may hold the starter's change since instead. The view lines the scaffold
+ * sets in src/core/constants.ts are set alike in both texts first (SAME_VIEW). Null when the game has no starter.
+ */
+export async function starterFiles(project: { mode?: unknown; stack?: unknown; engine?: unknown; pixelriver_version?: unknown } | null, files: readonly string[], { root, templatesRoot = TEMPLATES_ROOT, version = getVersion() }: { root: string; templatesRoot?: string; version?: string }): Promise<StarterFiles | null> {
+  if (project?.mode !== 'new') return null;
+  const stack = stackOf(project) ?? (typeof project.engine === 'string' ? project.engine : null);
+  // the stack names a folder: only a plain name, never a path out of the templates
+  if (!stack || !/^[a-z0-9][a-z0-9-]*$/i.test(stack)) return null;
+  const dir = path.join(templatesRoot, 'games', stack);
+  if (!existsSync(dir)) return null;
+  const fileText = (p: string): Buffer | null => {
+    try {
+      return statSync(p).isFile() ? readFileSync(p) : null;
+    } catch {
+      return null;
+    }
+  };
+  // loaded here, not at the top: the session-start hook imports this module and never compares a starter
+  const { applyViewOptions, CONSTANTS_FILE } = await import('./scaffold.mts');
+  const madeWith = typeof project.pixelriver_version === 'string' && project.pixelriver_version.trim() ? project.pixelriver_version.trim() : null;
+  const out: StarterFiles = { stack, version, madeWith, files: [], same: [], changed: [] };
+  for (const f of files) {
+    if (path.isAbsolute(f) || f.split('/').includes('..')) continue;
+    const starter = fileText(path.join(dir, ...f.split('/')));
+    const game = starter && fileText(path.join(root, ...f.split('/')));
+    if (!starter || !game) continue;
+    out.files.push(f);
+    const asSet = (text: string) => (f === CONSTANTS_FILE ? applyViewOptions(text, SAME_VIEW).text : text);
+    const diff = game.equals(starter) ? { added: 0, dropped: 0 } : againstStarter(asSet(game.toString('utf8')), asSet(starter.toString('utf8')));
+    if (!diff.added && !diff.dropped) out.same.push(f);
+    else out.changed.push({ file: f, ...diff });
+  }
+  return out;
+}
+
+/**
+ * The note `pixelriver wiki learn` prints for a learning whose files came from the starter (starterFiles, with at least
+ * one file): which are still the starter's and which differ from it (the game's change, or after an upgrade perhaps
+ * the starter's), and how a starter cause reaches the maintainers.
+ * @param entryAt where the entry is ("pixelriver/wiki/learnings.md:12")
+ */
+export function starterNote(s: StarterFiles, entryAt: string): string {
+  const parts: string[] = [];
+  const upgraded = s.madeWith !== s.version;
+  const one = (n: number, single: string, plural: string) => (n === 1 ? single : plural);
+  if (s.same.length) {
+    const as = upgraded ? `${one(s.same.length, 'matches', 'match')} this PixelRiver's ${s.stack} starter (${s.version})` : `${one(s.same.length, 'is', 'are')} still as the ${s.stack} starter wrote ${one(s.same.length, 'it', 'them')} (pixelriver scaffold)`;
+    parts.push(`${s.same.join(', ')} ${as}: a strong hint that the cause is in the starter's code`);
+  }
+  if (s.changed.length) {
+    const list = s.changed.map((c) => `${c.file} (${countOf(c.added, 'line')} added, ${c.dropped} of the starter's dropped)`).join(', ');
+    const n = s.changed.length;
+    // the starter compared is this PixelRiver's: after an upgrade, a file the game never touched can differ from it
+    if (!upgraded) parts.push(`${list} came from the ${s.stack} starter and changed since the scaffold: the cause may be in the game's change`);
+    else parts.push(`${list} ${one(n, 'differs', 'differ')} from this PixelRiver's ${s.stack} starter (${s.version}): the game changed ${one(n, 'it', 'them')}, or the starter changed since ${s.madeWith === null ? 'the game was made (pixelriver/project.json records no pixelriver_version)' : `${s.madeWith}, which made this game`}; git log on ${one(n, 'that file', 'those files')} shows the game's own changes`);
+  }
+  return `note: ${parts.join('; ')}. If the cause is in the starter's code, it is PixelRiver's: start the Cause line of the entry at ${entryAt} with "PixelRiver:" (what --pixelriver writes), so pixelriver learnings export --pixelriver passes it to the PixelRiver maintainers`;
 }
 
 /** One learning as the store keeps it. */

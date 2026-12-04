@@ -79,15 +79,15 @@
         "note": "40 credits per second when duration_seconds is set; 200 credits per generation without it; plans: Free 10k credits, Starter $6 (30k), Creator $22 (121k), Pro $99 (600k) a month",
         "measure": { "seconds": "duration_seconds" },
         "source": "https://elevenlabs.io/docs/overview/capabilities/sound-effects",
-        "checked": "2026-10-18"
+        "checked": "2026-12-03"
       },
       "limits": { "ranges": { "duration_seconds": [0.5, 30], "prompt_influence": [0, 1] } },
-      "notes": "POST /v1/sound-generation with JSON {text, duration_seconds (0.5 to 30; leave it out and the model picks the length), prompt_influence (0 to 1, default 0.3), loop (true: a seamless loop, eleven_text_to_sound_v2)}. PixelRiver refuses a duration_seconds or prompt_influence outside those ranges before the call. Output format in the query: output_format=mp3_44100_128 works on every plan; mp3_44100_192 needs Creator or above and pcm_44100 Pro or above (a 403 subscription_required is plan-limit, not a bad key). The answer is the MP3 itself: always pass --out. The best hosted SFX: generate once and commit the files.",
+      "notes": "POST /v1/sound-generation with JSON {text, model_id, duration_seconds (0.5 to 30; leave it out and the model picks the length), prompt_influence (0 to 1, default 0.3), loop (true: a seamless loop)}. Send model_id eleven_text_to_sound_v3 (the newest; loop works with it): the API still defaults to eleven_text_to_sound_v2, which is deprecated and scheduled for removal on 2027-03-01. PixelRiver refuses a duration_seconds or prompt_influence outside those ranges before the call. Output format in the query: output_format=mp3_44100_128 works on every plan; mp3_44100_192 needs Creator or above and pcm_44100 Pro or above (a 403 subscription_required is plan-limit, not a bad key). The answer is the MP3 itself: always pass --out. The best hosted SFX: generate once and commit the files.",
       "example": {
         "method": "POST",
         "url": "https://api.elevenlabs.io/v1/sound-generation",
         "query": { "output_format": "mp3_44100_128" },
-        "body": { "text": "short bright coin pickup chime, cartoon game", "duration_seconds": 0.8, "prompt_influence": 0.5 },
+        "body": { "text": "short bright coin pickup chime, cartoon game", "model_id": "eleven_text_to_sound_v3", "duration_seconds": 0.8, "prompt_influence": 0.5 },
         "out": "assets/sfx/coin.mp3",
         "capability": "elevenlabs.sfx-gen"
       },
@@ -113,21 +113,21 @@
       },
       "cost": {
         "tier": "subscription",
-        "note": "900 credits per minute of music (music_length_ms, or the composition plan's section or chunk lengths; when the model picks the length the call stays unpriced); paid subscribers only",
-        "measure": { "milliseconds": ["music_length_ms", "composition_plan.sections[].duration_ms", "composition_plan.chunks[].duration_ms"] },
+        "note": "900 credits per minute of music (music_length_ms, or the composition plan's chunk or section lengths; when the model picks the length the call stays unpriced); paid subscribers only",
+        "measure": { "milliseconds": ["music_length_ms", "composition_plan.chunks[].duration_ms", "composition_plan.sections[].duration_ms"] },
         "source": "https://elevenlabs.io/pricing",
-        "checked": "2026-10-18"
+        "checked": "2026-12-03"
       },
       "limits": {
         "concurrent": 2,
         "ranges": { "music_length_ms": [3000, 600000], "composition_plan.sections[].duration_ms": [3000, 120000], "composition_plan.chunks[].duration_ms": [3000, 120000] }
       },
-      "notes": "POST /v1/music with JSON {prompt, music_length_ms (3000 to 600000; leave it out and the model picks), force_instrumental, model_id (music_v1 by default, music_v2, music_v2_5)}, or {composition_plan} instead of prompt (sections or chunks of 3000 to 120000 ms each). The answer is the audio itself: always pass --out (output_format in the query; mp3_44100_128 is safe on every plan). At most 2 music requests run at once on any self-serve plan. No loop or stems flag. Prompts: describe the style (genre, instruments, tempo, mood, era); never name artists, bands, songs or shows and never quote lyrics: such a prompt is refused (HTTP 400 bad_prompt, \"violated our Terms of Service\"; a composition plan gets bad_composition_plan), which pixelriver http reports as prompt-refused with ElevenLabs' suggested prompt when it sends one. Tell the user about the indie revenue cap before using it for a commercial game.",
+      "notes": "POST /v1/music with JSON {model_id, prompt, music_length_ms (3000 to 600000; leave it out and the model picks), force_instrumental}, or {model_id, composition_plan} instead of prompt. Always send model_id music_v2_5 (the newest): the API still defaults to music_v1, which is deprecated and scheduled for removal on 2027-01-31. A music_v2 or music_v2_5 composition plan is {chunks: [{text (an optional [Section] header, lyric lines and {directions}; at most 30 lines of 200 characters), duration_ms (3000 to 120000), positive_styles, negative_styles}]}; the sections form (positive_local_styles, lines) is music_v1's only. The answer is the audio itself: always pass --out. Send output_format=mp3_44100_128 in the query (safe on every plan): left out, it is auto, mp3_48000_192 for the v2 models. At most 2 music requests run at once on any self-serve plan. No loop or stems flag. Prompts: describe the style (genre, instruments, tempo, mood, era); never name artists, bands, songs or shows and never quote lyrics: such a prompt is refused (HTTP 400 bad_prompt, \"violated our Terms of Service\"; a composition plan gets bad_composition_plan), which pixelriver http reports as prompt-refused with ElevenLabs' suggested prompt when it sends one. Tell the user about the indie revenue cap before using it for a commercial game.",
       "example": {
         "method": "POST",
         "url": "https://api.elevenlabs.io/v1/music",
         "query": { "output_format": "mp3_44100_128" },
-        "body": { "prompt": "cheerful chiptune town theme, 120 bpm, loopable, instrumental", "music_length_ms": 60000, "force_instrumental": true },
+        "body": { "model_id": "music_v2_5", "prompt": "cheerful chiptune town theme, 120 bpm, loopable, instrumental", "music_length_ms": 60000, "force_instrumental": true },
         "out": "assets/music/town.mp3",
         "capability": "elevenlabs.music-gen"
       },
@@ -151,12 +151,12 @@
         "source": "https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform",
         "checked": "2026-10-13"
       },
-      "notes": "POST /v1/text-to-speech/{voice_id} with JSON {text, model_id, voice_settings}; the voices from GET /v2/voices (or GET /v1/voices), the models from GET /v1/models. Characters per request: eleven_v3 5,000, eleven_multilingual_v2 10,000, eleven_flash_v2_5 40,000. Output format in the query (mp3_44100_128 is safe on every plan); the answer is the audio itself: always pass --out. Voice design is POST /v1/text-to-voice/design. Pre-render NPC and narrator lines at build time. A browser can play TTS live only with a server-minted single-use tts_websocket token.",
+      "notes": "POST /v1/text-to-speech/{voice_id} with JSON {text, model_id, voice_settings}; the voices from GET /v2/voices (or GET /v1/voices), the models from GET /v1/models (each model's maximum_text_length_per_request is its character limit; the max_characters_request_* fields are deprecated and not enforced). Models: eleven_multilingual_v2 (the API default, 10,000 characters per request), eleven_v3 (5,000), eleven_flash_v2_5 (40,000, fast), and since 2026-09-28 eleven_v4 and eleven_v4_turbo (100,000; ElevenLabs documents them for Text to Dialogue: check that GET /v1/models lists them with can_do_text_to_speech before sending one here). eleven_turbo_v2_5 and eleven_turbo_v2 are deprecated: use eleven_flash_v2_5 or eleven_flash_v2. Output format in the query (mp3_44100_128 is safe on every plan); the answer is the audio itself: always pass --out. Voice design is POST /v1/text-to-voice/design. Pre-render NPC and narrator lines at build time. A browser can play TTS live only with a server-minted single-use tts_websocket token.",
       "cost": {
         "tier": "free-tier",
-        "note": "1 credit per character (eleven_multilingual_v2, the default, and eleven_v3); eleven_flash_v2_5 and eleven_turbo_v2_5: 0.5 credits per character on paid plans",
+        "note": "1 credit per character (eleven_multilingual_v2, the default, eleven_v3 and eleven_v4); eleven_v4_turbo, eleven_flash_v2_5, eleven_flash_v2 and the deprecated eleven_turbo_v2_5: 0.5 credits per character on paid plans",
         "source": "https://elevenlabs.io/pricing",
-        "checked": "2026-10-18"
+        "checked": "2026-12-03"
       },
       "example": {
         "method": "POST",
@@ -171,7 +171,7 @@
   ],
   "mcp": { "url": "https://api.elevenlabs.io/v1/mcp", "transport": "http", "auth": "oauth" },
   "status": "active",
-  "checked": "2026-10-18",
+  "checked": "2026-12-03",
   "sources": [
     "https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert",
     "https://elevenlabs.io/docs/overview/capabilities/sound-effects",
@@ -190,7 +190,11 @@
     "https://github.com/elevenlabs/elevenlabs-js",
     "https://elevenlabs.io/docs/eleven-api/resources/errors",
     "https://elevenlabs.io/docs/overview/models",
-    "https://elevenlabs.io/pricing/api"
+    "https://elevenlabs.io/pricing/api",
+    "https://elevenlabs.io/docs/api-reference/text-to-speech/convert",
+    "https://elevenlabs.io/docs/api-reference/models/list",
+    "https://elevenlabs.io/docs/changelog",
+    "https://github.com/elevenlabs/skills"
   ],
-  "notes": "Out of credits, ElevenLabs answers HTTP 401 with quota_exceeded (or insufficient_credits) in the body: that is no-credits (limits.noCredits), the key stays valid. The balance recipe reads usage counters (characterCount, characterLimit) and the reset time; pixelriver services balance prints the credits left (limit minus count) and the reset date, and --need <credits> warns when they fall short. Usage counters are not credit left, so a balance read never ends a no-credits hold for ElevenLabs: the hold runs its 10 minutes. The key goes in the xi-api-key header; ELEVENLABS_API_KEY is the SDK default. Scoped keys may be refused on /v1/user, and 403 also means an IP-allowlist failure. Regional hosts (api.us., api.eu.residency.) are not on this card. The hosted MCP (OAuth, connect with pixelriver services connect elevenlabs) documents TTS and agents tools, not SFX; the local elevenlabs-mcp package is archived. Through PixelRiver the card allows GET reads (/v1 and /v2) and only the sound effect, music, text-to-speech and voice design endpoints (no agents, sharing or other publishing), and refuses webhook and callback parameters. Concurrency (limits.concurrent): PixelRiver queues keyed POSTs across the processes on this machine; a 429 concurrent_limit_exceeded or system_busy is busy (PixelRiver waits and sends again), never a rate-limit stop. A 403 subscription_required is plan-limit: the key stays valid. A 400 bad_prompt (a music prompt naming an artist, band or show) is prompt-refused (limits.refused): reword the prompt; the key stays valid. Credits: pixelriver services spend estimates each call from the cost notes (sound effects by duration, music by length, speech by characters); the balance line counts the whole account, other projects on the same key included."
+  "notes": "Out of credits, ElevenLabs answers HTTP 401 with quota_exceeded (or insufficient_credits) in the body: that is no-credits (limits.noCredits), the key stays valid. The balance recipe reads usage counters (characterCount, characterLimit) and the reset time; pixelriver services balance prints the credits left (limit minus count) and the reset date, and --need <credits> warns when they fall short. Usage counters are not credit left, so a balance read never ends a no-credits hold for ElevenLabs: the hold runs its 10 minutes. The key goes in the xi-api-key header; ELEVENLABS_API_KEY is the SDK default. Scoped keys may be refused on /v1/user, and 403 also means an IP-allowlist failure. Regional hosts (api.us., api.eu.residency.) are not on this card. The hosted MCP (OAuth, connect with pixelriver services connect elevenlabs) manages agents and generates speech (its edits publish at once, not as drafts; the Claude connector-directory version leaves out image, video and music generation); an account in a data-residency environment adds it as a custom connector at https://api.eu.residency.elevenlabs.io/v1/mcp (EU), https://api.in.residency.elevenlabs.io/v1/mcp (India) or https://api.sg.residency.elevenlabs.io/v1/mcp (Singapore), signed in to that environment's account. The local elevenlabs-mcp package is archived. ElevenLabs' agent skills (docs.agentSkills lists 7, sound-effects and music among them) call the API with ELEVENLABS_API_KEY directly, outside PixelRiver's broker, spend log and provenance. Through PixelRiver the card allows GET reads (/v1 and /v2) and only the sound effect, music, text-to-speech and voice design endpoints (no agents, sharing or other publishing), and refuses webhook and callback parameters. Concurrency (limits.concurrent): PixelRiver queues keyed POSTs across the processes on this machine; a 429 concurrent_limit_exceeded or system_busy is busy (PixelRiver waits and sends again), never a rate-limit stop. A 403 subscription_required is plan-limit: the key stays valid. A 400 bad_prompt (a music prompt naming an artist, band or show) is prompt-refused (limits.refused): reword the prompt; the key stays valid. Credits: pixelriver services spend estimates each call from the cost notes (sound effects by duration, music by length, speech by characters); the balance line counts the whole account, other projects on the same key included."
 }

@@ -2,10 +2,13 @@
 //   [--game-crop x,y,w,h] [--url U | --preview]] [--three-dir <dir>] [--gpu] [--rejudge [--reviewer …]]`: in-scene
 // close-ups of a 3D bake-off's candidates (../services/bakeoff-closeups.mts), put first in each candidate's evidence;
 // --rejudge then judges once more with them, and a tie that survives gets the owner's one page (closeups/tie.md).
-// Also `ensureCloseups`, which `pixelriver bakeoff review` runs before judging a 3D bake-off whose close-ups do not cover every
-// candidate's present model (made again after a candidate is added or replaced; all or none attached).
+// Also `ensureCloseups`, which `pixelriver bakeoff review` runs before judging a 3D bake-off whose close-ups do not
+// cover every candidate's present model (made again after a candidate is added or replaced; all or none attached).
+// Either way the close-ups' browser takes its turn at the game's browser (../browser-run.mts): it waits for the game's
+// other browser runs, then records itself until it closes.
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import type { Browser } from 'playwright';
 import { count, usage } from '../output.mts';
 import { errorMessage } from '../guards.mts';
 import type { CommandContext } from './index.mts';
@@ -17,10 +20,18 @@ import { currentBakeoff, fileReader, requireProject, saveBakeoff } from '../serv
 import { bakeoffError as fail } from '../services/bakeoff-judges.mts';
 import { pixelriverHome } from '../services/home.mts';
 import { projectRootOf } from '../services/extend.mts';
+import { takeBrowserTurn } from '../browser-run.mts';
+import type { BrowserWaitSeams } from '../browser-run.mts';
+import { GATE_RUN_ENV } from '../gate-run.mts';
+import type { ParsedScript } from '../scenario-spec.mts';
 import type { JudgeAgain } from './bakeoff.mts';
 
-/** What ensureCloseups reads of a context: the review's own call and the tests pass no more than this. */
-type EnsureCtx = Pick<CommandContext, 'cwd'> & { flags?: CommandContext['flags']; env?: Record<string, string | undefined>; deps?: { renderCloseups?: ReturnType<typeof renderer>; resolvePlaywright?: typeof resolvePlaywright } };
+/**
+ * What ensureCloseups reads of a context: the review's own call and the tests pass no more than this. `stderr` gets the
+ * lines of the wait for the game's browser; `deps.browserWait` is that wait's test seams, `deps.runScript` the scripted
+ * close-ups' script run (tests).
+ */
+type EnsureCtx = Pick<CommandContext, 'cwd'> & { flags?: CommandContext['flags']; env?: Record<string, string | undefined>; stderr?: CommandContext['stderr']; deps?: { renderCloseups?: ReturnType<typeof renderer>; resolvePlaywright?: typeof resolvePlaywright; browserWait?: BrowserWaitSeams; runScript?: ShotRunner } };
 type Ctx = CommandContext & EnsureCtx;
 
 const VALUES = ['target-crop', 'use-size', 'script', 'shot', 'game-crop', 'three-dir', 'url', 'reviewer', 'agent-judge', 'seed'];
@@ -60,60 +71,145 @@ export function cropBox(gameCrop: number[], img: ReturnType<typeof decodePng>) {
   return box;
 }
 
-/** The renderer for a plan: a turntable in a browser, or the game's own scripted shot per candidate. */
-function renderer({ root, cwd, env, gpu, shot, gameCrop, target, findPlaywright = resolvePlaywright }: {
+/** A close-up renderer (makeCloseups's `render`) and what it gives: each candidate's renders by label. */
+type Render = Parameters<typeof makeCloseups>[2]['render'];
+type Rendered = Awaited<ReturnType<Render>>;
+
+/**
+ * What the scripted close-ups read of a script run (kit-driver.mts runScript): each step's index, text, outcome and
+ * file, the step the run stopped at (its `at` shot) and the run's own error.
+ */
+type ShotRun = { steps: Array<{ i: number; step: string; ok: boolean; error?: string; file?: unknown }>; stoppedAt?: { step: number } | null; error?: string };
+/** A script run as the scripted close-ups start one: runScript, or the tests' stand-in for it (deps.runScript). */
+type ShotRunner = (browser: Browser, url: string, script: ParsedScript, opts: {
+  outDir: string; seed: number; staticBuild: boolean; audio: boolean; at: { shot: string; onShot: () => object };
+}) => Promise<ShotRun>;
+
+/** The screenshot names of a parsed script's steps, in order. */
+const shotNames = (script: ParsedScript) => script.steps.flatMap((s) => (s.kind === 'screenshot' && typeof s.name === 'string' ? [s.name] : []));
+
+/**
+ * The shot file of a scripted close-up run: the file of the step the run stopped at (runScript stops at the
+ * screenshot step named `name` once it succeeds), else why there is none: the run's error, the first step that failed,
+ * or that it never got there.
+ */
+function stoppedShot(run: ShotRun, name: string): { file: string } | { why: string } {
+  const at = run.stoppedAt;
+  if (at) {
+    const file = run.steps.find((s) => s.i === at.step)?.file;
+    return typeof file === 'string' ? { file } : { why: `the run stopped at screenshot ${name} (step ${at.step}) but recorded no file there` };
+  }
+  const failed = run.steps.find((s) => !s.ok);
+  const why = run.error ?? (failed ? `step ${failed.i} (${failed.step}) failed: ${failed.error ?? 'no error recorded'}` : 'it ran to its end');
+  return { why: `the run did not reach screenshot ${name}: ${why}` };
+}
+
+/**
+ * The scripted plan: the game's own scene, one page load per candidate, the shot cropped to the part (--game-crop).
+ * What needs no running game is checked here, before the turn at the game's browser, so it is refused at once: each
+ * candidate's script (the file read and parsed, its {{label}} and {{file}} filled in), its shot (--shot, filled in the
+ * same way, else the script's first screenshot step: a script with no screenshot step of that exact name is refused,
+ * closeups-no-shot),
+ * and the game target (kit-driver.mts checkKitTarget, which starts nothing: a Babylon Lite game, a --url that is not
+ * http(s), a dev script with no port known, nothing to run). The shoot it returns starts the dev server or preview
+ * build, so it runs in the turn: it crops the file of the step each run stopped at, and a candidate whose run did not
+ * get there carries why (closeups-incomplete names it); --game-crop's range is checked against each shot's size, so
+ * only there. `runShot` replaces runScript (tests).
+ */
+async function scriptedShoot({ root, cwd, env, script: scriptFile, shot, gameCrop, target, candidates, runShot }: {
+  root: string; cwd: string; env: Record<string, string | undefined>; script: string; shot: string | null; gameCrop: number[] | null;
+  target: { url: string | null; preview: boolean }; candidates: Array<{ label: string; model: string }>; runShot?: ShotRunner;
+}) {
+  const { checkKitTarget, resolveKitTarget, runScript, servesFiles } = await import('../kit-driver.mts');
+  const { parseJsonText, parseScript } = await import('../scenario-spec.mts');
+  const raw = parseJsonText(readFileSync(path.resolve(root, scriptFile), 'utf8'), scriptFile);
+  const runs = candidates.map((c) => {
+    const file = `/${path.relative(root, c.model).split(path.sep).join('/')}`;
+    const script = parseScript(scriptFor(raw, { label: c.label, file }));
+    const names = shotNames(script);
+    // --shot names a screenshot step as the script writes it: its {{label}} and {{file}} are filled in as the script's
+    const name = shot === null ? names[0] : String(scriptFor(shot, { label: c.label, file }));
+    if (name === undefined || !names.includes(name)) {
+      const lacks = names.length ? `takes no screenshot named "${name}" for ${c.label} (its screenshots: ${names.join(', ')})` : `takes no screenshot for ${c.label}`;
+      throw fail(`${scriptFile} ${lacks}: the close-up is the shot of one of its screenshot steps (--shot names which, else the first)`, 'closeups-no-shot', 'add a {"screenshot": "<name>"} step where the candidate is in view, or pass --shot with a screenshot name the script takes (a per-candidate step as written: --shot "lamp-{{label}}")', 2);
+    }
+    return { c, script, name };
+  });
+  checkKitTarget(cwd, { url: target.url, preview: target.preview });
+  const run = runShot ?? runScript;
+  return async (browser: Browser) => {
+    const kit = await resolveKitTarget({ cwd, url: target.url, preview: target.preview, env });
+    const out: Rendered = {};
+    try {
+      for (const { c, script, name } of runs) {
+        // the run's own output is scratch: only the decoded shot is kept (in the strip), so the folder goes after
+        const outDir = path.join(path.dirname(c.model), '..', 'closeup-run');
+        let shotAt: { img: ReturnType<typeof decodePng> } | { why: string };
+        try {
+          const at = stoppedShot(await run(browser, kit.url, script, { outDir, seed: script.seed ?? 1, staticBuild: servesFiles(kit), audio: false, at: { shot: name, onShot: () => ({}) } }), name);
+          shotAt = 'file' in at ? { img: decodePng(readFileSync(at.file)) } : at;
+        } finally {
+          try {
+            rmSync(outDir, { recursive: true, force: true });
+          } catch {
+            // a held file leaves scratch behind; the next run replaces it
+          }
+        }
+        if ('why' in shotAt) {
+          out[c.label] = { renders: [], error: shotAt.why };
+          continue;
+        }
+        const img = gameCrop ? cropFrame(shotAt.img, cropBox(gameCrop, shotAt.img)) : shotAt.img;
+        out[c.label] = { renders: [{ angle: null, img }] };
+      }
+    } finally {
+      await kit.stop().catch(() => {});
+    }
+    return out;
+  };
+}
+
+/**
+ * The renderer for a plan: a turntable in a browser, or the game's own scripted shot per candidate (scriptedShoot).
+ * Once Playwright is found and the scripted plan's options are checked, it takes its turn at the game's browser
+ * (browser-run.mts takeBrowserTurn, recorded as `command`; `say` gets the wait's lines, `browserWait` is its test
+ * seams): it waits while the scenario gate or another browser run of the game runs (up to 15 min, then refused:
+ * browser-busy), then records itself until its browser closes, on error too. A run inside a gate (`env` GATE_RUN_ENV)
+ * never waits. `runShot` replaces the scripted plan's runScript (tests).
+ */
+function renderer({ root, cwd, env, gpu, shot, gameCrop, target, command, say, browserWait = {}, findPlaywright = resolvePlaywright, runShot }: {
   root: string; cwd: string; env: Record<string, string | undefined>; gpu: boolean; shot: string | null; gameCrop: number[] | null;
-  target: { url: string | null; preview: boolean }; findPlaywright?: typeof resolvePlaywright;
-}): Parameters<typeof makeCloseups>[2]['render'] {
+  target: { url: string | null; preview: boolean }; command: string; say: (line: string) => void; browserWait?: BrowserWaitSeams;
+  findPlaywright?: typeof resolvePlaywright; runShot?: ShotRunner;
+}): Render {
   return async (candidates, plan, rig, useSize) => {
     const pw = findPlaywright(root);
     if (!pw) throw fail('Playwright is not resolvable from the game, so no close-ups can be rendered', 'closeups-no-playwright', PLAYWRIGHT_INSTALL_STEPS);
     const { launchWebgl } = await import('../playtest.mts');
-    const browser = await launchWebgl(pw.chromium, gpu ? { gpu: true } : {}, { pw, dir: root });
+    let shoot: (browser: Browser) => Promise<Rendered>;
+    if (plan.method === 'turntable') {
+      const threeDir = plan.three.dir;
+      shoot = (browser) => renderTurntables(browser, { threeDir, candidates, rig, useSize });
+    } else shoot = await scriptedShoot({ root, cwd, env, script: plan.script, shot, gameCrop, target, candidates, runShot });
+    const release = await takeBrowserTurn(root, { command }, { say, inside: env[GATE_RUN_ENV] ?? null, ...browserWait });
+    const browser = await launchWebgl(pw.chromium, gpu ? { gpu: true } : {}, { pw, dir: root }).catch((err: unknown) => {
+      release();
+      throw err;
+    });
     try {
-      if (plan.method === 'turntable') return await renderTurntables(browser, { threeDir: plan.three.dir, candidates, rig, useSize });
-      // scripted: the game's own scene, one page load per candidate, the shot cropped to the part (--game-crop)
-      const { resolveKitTarget, runScript, servesFiles } = await import('../kit-driver.mts');
-      const { parseJsonText, parseScript } = await import('../scenario-spec.mts');
-      const raw = parseJsonText(readFileSync(path.resolve(root, plan.script), 'utf8'), plan.script);
-      const kit = await resolveKitTarget({ cwd, url: target.url, preview: target.preview, env });
-      const out: Awaited<ReturnType<ReturnType<typeof renderer>>> = {};
-      try {
-        for (const c of candidates) {
-          const file = `/${path.relative(root, c.model).split(path.sep).join('/')}`;
-          const script = parseScript(scriptFor(raw, { label: c.label, file }));
-          const name = shot ?? script.steps.find((s) => s.kind === 'screenshot')?.name;
-          // the run's own output is scratch: only the decoded shot is kept (in the strip), so the folder goes after
-          const outDir = path.join(path.dirname(c.model), '..', 'closeup-run');
-          let img = null;
-          try {
-            const run = await runScript(browser, kit.url, script, { outDir, seed: script.seed ?? 1, staticBuild: servesFiles(kit), audio: false, at: { shot: name, onShot: () => ({}) } });
-            const shotFile = run?.steps?.find((s) => s.file && path.basename(s.file).startsWith(name))?.file;
-            if (shotFile) img = decodePng(readFileSync(shotFile));
-          } finally {
-            try {
-              rmSync(outDir, { recursive: true, force: true });
-            } catch {
-              // a held file leaves scratch behind; the next run replaces it
-            }
-          }
-          if (!img) continue;
-          if (gameCrop) img = cropFrame(img, cropBox(gameCrop, img));
-          out[c.label] = { renders: [{ angle: null, img }] };
-        }
-      } finally {
-        await kit.stop().catch(() => {});
-      }
-      return out;
+      return await shoot(browser);
     } finally {
       await browser.close().catch(() => {});
+      release();
     }
   };
 }
 
 /**
  * Make and attach the close-ups of a 3D bake-off; null (with why) when it is not 3D or no method fits. Never throws
- * when `quiet` (the review's own call): a failure becomes the note.
+ * when `quiet` (the review's own call): a failure becomes the note, a refusal after the wait for the game's browser
+ * too. Their turn at the game's browser is recorded as the review's when `quiet`, else as
+ * `pixelriver bakeoff closeups`.
  */
 export async function ensureCloseups(ctx: EnsureCtx, aspect: string, { quiet = false, force = false }: { quiet?: boolean; force?: boolean } = {}) {
   const root = requireProject(projectRootOf(ctx.cwd));
@@ -148,7 +244,12 @@ export async function ensureCloseups(ctx: EnsureCtx, aspect: string, { quiet = f
       useSize,
       script: plan.method === 'scripted' ? plan.script : null,
       threeDir: plan.three?.dir ?? null,
-      render: ctx.deps?.renderCloseups ?? renderer({ root, cwd: ctx.cwd, env, gpu: f.gpu === true, shot: typeof f.shot === 'string' ? f.shot : null, gameCrop, target: { url: typeof f.url === 'string' ? f.url : null, preview: f.preview === true }, ...(ctx.deps?.resolvePlaywright ? { findPlaywright: ctx.deps.resolvePlaywright } : {}) }),
+      render: ctx.deps?.renderCloseups ?? renderer({
+        root, cwd: ctx.cwd, env, gpu: f.gpu === true, shot: typeof f.shot === 'string' ? f.shot : null, gameCrop, target: { url: typeof f.url === 'string' ? f.url : null, preview: f.preview === true },
+        command: quiet ? `pixelriver bakeoff review ${aspect} (its close-ups)` : `pixelriver bakeoff closeups ${aspect}`, say: (line) => ctx.stderr?.write(`${line}\n`), browserWait: ctx.deps?.browserWait,
+        ...(ctx.deps?.resolvePlaywright ? { findPlaywright: ctx.deps.resolvePlaywright } : {}),
+        ...(ctx.deps?.runScript ? { runShot: ctx.deps.runScript } : {}),
+      }),
     });
     const home = pixelriverHome(env);
     attachCloseups(b, made.files, (x) => saveBakeoff(x, home));
@@ -189,14 +290,14 @@ export async function closeups(ctx: Ctx, { review }: { review: JudgeAgain }) {
     return { data: m, text: lines.join('\n') };
   }
   const b = currentBakeoff(root, aspect);
-  // the bake-off is there: line 175 throws without one, and ensureCloseups above only saves it again
+  // the bake-off is there: the bakeoff-not-found check above throws without one, and ensureCloseups only saves it again
   const last = (b!.data.reviews ?? []).at(-1);
   const reviewer = typeof ctx.flags.reviewer === 'string' ? ctx.flags.reviewer : last?.reviewer?.requested ?? 'auto';
   const flags = { reviewer, ...(ctx.flags.browser === false ? { browser: false } : {}), ...Object.fromEntries(['agent-judge', 'seed'].filter((k) => typeof ctx.flags[k] === 'string').map((k) => [k, ctx.flags[k]])) };
   const rv = await review({ ...ctx, argv: [aspect], flags });
   lines.push('', `re-judged with the close-ups (reviewer ${reviewer}):`, rv.text);
   const after = currentBakeoff(root, aspect);
-  // the bake-off is there: line 175 throws without one, and the review above only saves it again
+  // the bake-off is there: the bakeoff-not-found check above throws without one, and the review only saves it again
   const now = (after!.data.reviews ?? []).at(-1);
   if (now?.agent?.tie && now.status === 'pending') {
     // after.data was read above, so after is set here

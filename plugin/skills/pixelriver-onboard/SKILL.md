@@ -13,15 +13,16 @@ fight"), report briefly and carry straight on into that work.
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` (`--json` when you parse the output; on Windows the Bash tool has it on PATH where
-PowerShell may not). Where `pixelriver` is not found, run the stable
+Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
+on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
 launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (before the first command,
+reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
 `node "<this skill's folder>/../../cli/pixelriver.mjs"`).
 Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load sibling skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
+Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
 Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a skill's reference (no name lists them); prompts name that command, never a path into the plugin.
+`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
+name it, never a plugin path.
 
 ## 1. Detect and initialize
 
@@ -85,8 +86,8 @@ Follow `pixelriver-wiki` for format. For every standard page in `pixelriver/wiki
 
 Follow the setup conversation in `pixelriver-services` (Setting up services):
 
-- Record the traits the survey showed (`pixelriver project set traits=2d,pixel-art`; vocabulary
-  in `pixelriver-new-game`), then `pixelriver services setup` (under Codex `services_status` with
+- Record the traits the survey showed (`pixelriver project set traits=2d,pixel-art`; vocabulary:
+  `pixelriver guide services-exchange`), then `pixelriver services setup` (under Codex `services_status` with
   `setup: true`; it only reads).
 - `tech/services.md` from evidence: services the code already uses (SDK imports, API hosts, the
   env var names its config expects; never read `.env` files or key values) and what setup found.

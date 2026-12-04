@@ -29,6 +29,7 @@ import {
 } from '../scene-store.mts';
 import { haloOf, haloText, parseAccepts, parseGrid, parseRadii, profileOf, profileText, regressScene, regressText } from '../scene-regress.mts';
 import { cmdVariants, VARIANTS_BOOLEANS } from './scene-variants.mts';
+import { cmdFit, FIT_BOOLEANS } from './scene-fit.mts';
 import {
   HIGH_PRIORITY, LENSES, LENS_GROUPS, aimLine, changeText, checkTargetScores, gapsMarkdown, importRounds, lensId, lookSummary, lookText, publishScene, recordPacket, recordRound, recordTargetPass, rendererStep,
   recordedFrom, requireReadableTargets, reviewParts, roundLines, sceneGaps, scenePage, stopVerdict, unrecordedText,
@@ -53,7 +54,7 @@ type RegionStats = NonNullable<ReturnType<typeof measureScene>['frame']>['target
 
 /** Flags that never take a value (registered in commands/index.mts). */
 // gpu, preview and reuse-build are also scene variants' (./scene-variants.mts VARIANTS_BOOLEANS)
-export const SCENE_BOOLEANS = Object.freeze([...new Set(['px', 'replace', 'gpu', 'png', 'all', ...VARIANTS_BOOLEANS])]);
+export const SCENE_BOOLEANS = Object.freeze([...new Set(['px', 'replace', 'gpu', 'png', 'all', ...VARIANTS_BOOLEANS, ...FIT_BOOLEANS])]);
 const GLOBAL_FLAGS = Object.freeze(['json', 'cwd', 'help']);
 const plain = (s: unknown, max = 200) => visibleText(String(s ?? '').replace(/\s+/g, ' ')).slice(0, max);
 const fail = (message: string, code: string, fix?: string) => new CliError(message, 1, { error: { code, ...(fix ? { fix } : {}) } });
@@ -507,7 +508,8 @@ async function cmdPacket(ctx: SceneContext) {
   if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 240)) usage('--minutes must be a whole number from 1 to 240');
   if (f.url !== undefined && !/^https?:\/\//i.test(String(f.url))) usage('--url takes the http(s) address of a frozen build you serve (a playtest-mode build with the kit)');
   const { scenePacket, packetText } = await import('../scene-packet.mts');
-  const p = await scenePacket({ cwd: root, scene: id, round, lenses: f.lenses ?? null, since: f.since ?? null, gpu: f.gpu === true ? true : undefined, url: f.url ?? null, replace: Boolean(f.replace), minutes, env: ctx.env ?? process.env, ...(ctx.deps?.packet ?? {}) });
+  // its wait for the game's browser says so on stderr
+  const p = await scenePacket({ cwd: root, scene: id, round, lenses: f.lenses ?? null, since: f.since ?? null, gpu: f.gpu === true ? true : undefined, url: f.url ?? null, replace: Boolean(f.replace), minutes, env: ctx.env ?? process.env, say: (line) => ctx.stderr?.write(`${line}\n`), ...(ctx.deps?.packet ?? {}) });
   // a packet without its framing capture is still written (its other captures can be reviewed), and the command exits 1
   return { data: p, text: packetText(p), ...(p.capture.file ? {} : { exitCode: 1 }) };
 }
@@ -641,9 +643,9 @@ function cmdStatus(ctx: CommandContext) {
   return { data: { scene: id, ...s, stopVerdict: stopVerdict(s, id) }, text: lines.join('\n') };
 }
 
-// variants (./scene-variants.mts) and the scoped expert passes: open, scope, note, show, assets,
+// variants (./scene-variants.mts), fit (./scene-fit.mts) and the scoped expert passes: open, scope, note, show, assets,
 // close (./scene-pass.mts)
-const SUBCOMMANDS = Object.freeze({ set: cmdSet, regions: cmdRegions, record: cmdRecord, gaps: cmdGaps, status: cmdStatus, packet: cmdPacket, page: cmdPage, variants: cmdVariants, ...SCENE_PASS_SUBCOMMANDS });
+const SUBCOMMANDS = Object.freeze({ set: cmdSet, regions: cmdRegions, record: cmdRecord, gaps: cmdGaps, status: cmdStatus, packet: cmdPacket, page: cmdPage, variants: cmdVariants, fit: cmdFit, ...SCENE_PASS_SUBCOMMANDS });
 /** What run gives for `pixelriver scene <name>`: that subcommand's result. */
 export type SceneResult<K extends keyof typeof SUBCOMMANDS> = Awaited<ReturnType<(typeof SUBCOMMANDS)[K]>>;
 

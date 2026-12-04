@@ -7,9 +7,11 @@
 // handler (cli/lib/hooks/<event>.mts) and prints the result in the host's format (hooks/index.mts). Hosts start it through
 // lib/hook-entry.mts, which loads only what a hook needs: it reads project.json with project-root.mts, not project.mts
 // (whose budget and wiki code a hook on every tool call does not need).
-// A hook must never break or slow a session: outside a PixelRiver project, for an event it does not serve, and on any error
-// or timeout it prints nothing and exits 0. It makes no network calls. The only other exit is a handler's explicit
-// TaskCompleted refusal under Claude Code (exit 2, the reason on stderr), which is how that host reads a refusal.
+// A hook must never break or slow a session: outside a PixelRiver project (except a SessionStart in a blank folder, which
+// says how to call the CLI where a bare pixelriver may not run it and warns when it runs another PixelRiver copy:
+// blankFolderOutput), for an event it does not serve, and on any error or timeout it prints nothing and exits 0. It
+// makes no network calls. The only other exit is a handler's explicit TaskCompleted refusal under Claude Code (exit 2,
+// the reason on stderr), which is how that host reads a refusal.
 // One deadline per event, counted from the start of the process, bounds the stdin read, the handler and the process
 // itself: as the hook process, the command writes its answer and ends the process once it is written (or at the
 // deadline), so a handler's leftover timer, socket or child process never keeps a host waiting.
@@ -260,7 +262,7 @@ async function dispatch(ctx: HookCtx, event: string | null, deadline: number): P
   const host = detectHookHost({ flag: ctx.flags.host, env, payload: raw });
   const payload = normalizePayload(raw, { source: typeof ctx.flags.source === 'string' ? ctx.flags.source : undefined });
   const root = projectRootFor(payload, { env, cwd: ctx.cwd });
-  if (!root) return none;
+  if (!root) return event === 'SessionStart' ? blankFolderOutput(ctx, { host, payload, env, deps, ms: deps.timeoutMs ?? left() }) : none;
   const now = deps.now ?? new Date();
   // the run log (.pixelriver/hooks/runs.jsonl), on the real clock: a start with no end is a run the host cut off
   const logged = hookRunStarted(root, { event });
@@ -275,6 +277,17 @@ async function dispatch(ctx: HookCtx, event: string | null, deadline: number): P
   } finally {
     hookRunEnded(root, logged, { error, late }); // a late run counts as cut off in pixelriver status
   }
+}
+
+/**
+ * A SessionStart outside any PixelRiver project: in a blank folder (where a new game starts) the CLI line (none for
+ * Claude Code outside Windows) and the warning when a bare pixelriver runs another PixelRiver copy (session-start.mts
+ * blankFolderStart); silent elsewhere, when neither applies, and on any error.
+ */
+async function blankFolderOutput(ctx: HookCtx, { host, payload, env, deps, ms }: { host: string; payload: Record<string, unknown>; env: Record<string, string | undefined>; deps: HookDeps; ms: number }): Promise<HookOutput> {
+  const cwd = typeof payload.cwd === 'string' && payload.cwd.trim() ? payload.cwd : ctx.cwd;
+  const said = await settle(async () => (await import('../hooks/session-start.mts')).blankFolderStart({ host, cwd, env, deps }), ms);
+  return formatHookOutput({ host, event: 'SessionStart', result: hookResultOf(said) });
 }
 
 /** The dispatch once the project is known: the heartbeat, the handler and the activity record. */

@@ -10,7 +10,10 @@
   ],
   "docs": {
     "llmsTxt": "https://docs.scenario.com/llms.txt",
+    "mcp": "https://mcp.scenario.com",
     "mcpHelp": "https://help.scenario.com/en/articles/getting-started-with-the-scenario-mcp-server",
+    "models3d": "https://docs.scenario.com/get-started/generation/3d-model-generation",
+    "changelog": "https://www.scenario.com/changelog?tag=mcp-server",
     "auth": "https://docs.scenario.com/get-started/documentation/quick-start-guide/step-2-authenticate-your-requests",
     "skills": "https://github.com/scenario-labs/skills",
     "pricing": "https://www.scenario.com/pricing"
@@ -32,17 +35,17 @@
         "source": "https://www.scenario.com/pricing",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "free-tier", "note": "Free 50 credits; Starter $15 per month", "source": "https://www.scenario.com/pricing", "checked": "2026-10-13" },
-      "notes": "Game-asset platform: custom style training, sprite animation, textures, skyboxes and tilesets, with style-locked sets. Through the hosted MCP (90+ tools).",
+      "cost": { "tier": "free-tier", "note": "Free 50 credits; Starter $15 (1,500 credits), Pro $45 (5,000), Max $75 (10,000, up to 5 users) a month; annual billing 33% less", "source": "https://www.scenario.com/pricing", "checked": "2026-12-03" },
+      "notes": "Game-asset platform: custom style training, sprite animation, textures, skyboxes and tilesets, with style-locked sets. Through the hosted MCP (about 100 tools; a lean core list by default, all with ?toolsets=full).",
       "status": "active"
     },
     {
       "id": "scenario.3d-gen",
       "kind": "3d-gen",
-      "provides": ["3d-model"],
-      "traits": ["3d", "style-locked"],
+      "provides": ["3d-model", "rigged", "lowpoly", "pbr"],
+      "traits": ["3d", "3d-lowpoly", "3d-realistic", "style-locked"],
       "surface": "mcp-remote",
-      "docs": "https://help.scenario.com/en/articles/getting-started-with-the-scenario-mcp-server",
+      "docs": "https://docs.scenario.com/get-started/generation/3d-model-generation",
       "runtime": "build",
       "license": {
         "byPlan": {
@@ -52,20 +55,28 @@
         "source": "https://www.scenario.com/pricing",
         "checked": "2026-10-13"
       },
-      "notes": "3D export for style-locked asset sets, through the hosted MCP.",
-      "cost": { "tier": "free-tier", "source": "https://www.scenario.com/pricing", "checked": "2026-10-13" },
+      "notes": "A second route to the big 3D vendors on a Scenario plan, through the hosted MCP: Scenario's API docs list 101 3D models (2026-12-01), among them Tripo (18: v3.0 and v3.1 with multiview and texturing, P1, P2 with text-to-3D, retopology and retopology v3, rigging v1 and v2.5 (no rigging v3.0), segmentation v2, smart UV, stylization, TripoSplat), Rodin by Deemos (7: Gen-2.5 and Gen-2.5 Fast, text-to-3D, PolyGen, Bang! part split, rigging), Meshy (15, up to Meshy 7.1) and Tencent Hunyuan 3D (13: 2.1, 3.0 Pro, 3.1 Pro with multiview and sketch, Part, Polygen 1.5, texture edit, UV unwrapping). Billed in Scenario credits on the user's Scenario plan, with no Tripo, Rodin or Meshy account or key; the outputs follow Scenario's license for the plan. Style-locked 3D sets too. The same request settings matter as on the vendors' own APIs (face budget at generation, PBR maps kept): the pixelriver-services skill's references/3d-models.md.",
+      "cost": {
+        "tier": "free-tier",
+        "note": "Free 50 credits; Starter $15 (1,500 credits), Pro $45 (5,000), Max $75 (10,000, up to 5 users) a month; annual billing 33% less; each 3D model's credit price is shown per model in Scenario",
+        "source": "https://www.scenario.com/pricing",
+        "checked": "2026-12-03"
+      },
       "status": "active"
     }
   ],
   "mcp": { "url": "https://mcp.scenario.com/mcp", "transport": "http", "auth": "oauth" },
   "status": "active",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://www.scenario.com/pricing",
+    "https://mcp.scenario.com",
     "https://help.scenario.com/en/articles/getting-started-with-the-scenario-mcp-server",
+    "https://docs.scenario.com/get-started/generation/3d-model-generation",
+    "https://www.scenario.com/changelog?tag=mcp-server",
     "https://docs.scenario.com/get-started/documentation/quick-start-guide/step-2-authenticate-your-requests",
     "https://docs.scenario.com/llms.txt",
     "https://github.com/scenario-labs/skills"
   ],
-  "notes": "Connect the hosted MCP (OAuth: the host logs you in) with pixelriver services connect scenario. The REST API (https://api.cloud.scenario.com/v1) takes an API key plus secret over HTTP Basic, a two-part credential this card does not set up. Official agent skills: github.com/scenario-labs/skills."
+  "notes": "Connect the hosted MCP (OAuth: the host logs you in) with pixelriver services connect scenario. It also takes an API key, which this card does not set up. MCP changelog: agent skills (Claude Code compatibility, v0.31.0, September 2026), consumption tracking (v0.35.0, October 2026), 3D previews (v0.41.0, November 2026). The REST API (https://api.cloud.scenario.com/v1) takes an API key plus secret over HTTP Basic, a two-part credential this card does not set up. Official agent skills: github.com/scenario-labs/skills."
 }

@@ -1,19 +1,22 @@
 // `pixelriver milestone close M<n> --playable "<what the player can do now>" [--skip-playtest "<why>"] [--skip-target-check "<why>"] [--skip-hitch "<why>"] [--skip-editor "<why>"]`
-// A milestone close is a command, not prose: it refuses while M<n> has open tasks, Game Targets are owed (target images
-// with no list; outside a budget, M<n>'s targets unscored: milestoneTargetsOwed) or no production playtest is newer
-// than the last game change, or (a WebGL game) no green `pixelriver perf hitch` report is, or (M1 of a game with the
+// A milestone close is a command, not prose: it refuses a --playable that says nothing the owner can play ("see plan"),
+// and while M<n> has open tasks, Game Targets are owed (target images with no list; outside a budget, M<n>'s targets
+// unscored: milestoneTargetsOwed) or no production playtest is newer than the last game change (none is owed under a
+// 2-hour budget: Finishing 3 runs the first), or (a WebGL game) no green `pixelriver perf hitch` report is, or (M1 of a game with the
 // playtest kit) the game declares nothing to the PixelRiver Editor or holds a feel row's value as a plain constant (M1's
 // floor: the core feel values are knobs); then it rewrites plan.md's Current milestone, game.md's Current status, logs
 // "M<n> done", rebuilds the indexes, lints (with the rule modules, as pixelriver wiki lint), and prints what the game
-// declares to the editor (with lint's editor findings as warnings), the gate-commit command and the one line for the
-// owner: the progress line, what the play window's Tweaks tab holds, the wiki health line and, where readings exist, the
-// Claude usage.
+// declares to the editor (with lint's editor findings as warnings), a warning while pixelriver/project.json's stage is
+// still before the build (none, or interviewing: set stage=building and load pixelriver-build), the gate-commit command
+// and the one line for the owner: the progress line, what the play window's Tweaks tab holds, the wiki health line and,
+// where readings exist, the Claude usage.
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeText } from '../frontmatter.mts';
 import { styled, textStyle } from '../eol.mts';
-import { count, fail, usage } from '../output.mts';
+import { AGENT_OUTPUT_BUDGET, count, fail, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
+import { isRecord } from '../guards.mts';
 import { findProjectRoot, readProject } from '../project.mts';
 import { SCENARIOS_DIR } from '../kit.mts';
 import { HEADING_RE, appendLog, buildIndexes, fenceBlanked, lintContext, lintWiki, projectHasCode, readWikiPage, wikiRootFor } from '../wiki.mts';
@@ -24,7 +27,8 @@ import type { PlainFeelRow } from '../lint-editor.mts';
 import { FINISHING_ID, clip, computeProgress, loggedClosed, planOutline } from '../progress.mts';
 import { requestStamp } from '../wiki-request.mts';
 import { usageText } from '../wiki-records.mts';
-import { budgetOf } from '../budget.mts';
+import { budgetOf, isShortBudget } from '../budget.mts';
+import { START_BUILD, stageBeforeBuild } from '../scaffold.mts';
 import { milestoneTargetsOwed } from '../targets-packet.mts';
 import { assetPipeline, pipelineText } from '../asset-pipeline.mts';
 import { milestoneSceneWarnings } from '../scene-pass.mts';
@@ -63,6 +67,57 @@ export function hitchRefusal(root: string, change: ReturnType<typeof newestGameC
   if (h.unplayed) return { code: 'hitch-unplayed', why: `no hitch report played the hitch scenarios ${scenarioList(h.unplayed)}: the newest (${h.file}) is a --prod run (boot, the title and Play only), so it never stands for them`, file: h.file };
   if (change && h.at < change.at) return { code: 'hitch-stale', why: `${name} is older than the last game change (${change.file})`, file: h.file };
   return null;
+}
+
+/**
+ * Why a run of the game does not stand for its code now: `none` when there is no run, or the run is older than the last
+ * game change; null when it is newer (or the game has no file yet). The close reads the production playtest with it,
+ * pixelriver audit ready the playtest and the behaviour run.
+ */
+export function staleRunWhy(run: { file: string; at: number } | null, change: ReturnType<typeof newestGameChange>, { what, none }: { what: string; none: string }) {
+  if (!run) return none;
+  return change && run.at < change.at ? `${what} (${run.file}) is older than the last game change (${change.file})` : null;
+}
+
+/**
+ * Does a close of this project need a production playtest: with no budget, or one of SHORT_BUDGET_MIN minutes or more.
+ * Under a short budget the first one is Finishing 3's, which pixelriver audit ready and done-audit check 8 read: in a
+ * 1-hour build each close's playtest cost 5-6 minutes, and one went stale before it was read.
+ */
+export function closeNeedsPlaytest(project: Parameters<typeof budgetOf>[0]) {
+  const b = budgetOf(project);
+  return b === null || !isShortBudget(b);
+}
+
+/**
+ * The close's line when pixelriver/project.json's stage is still before the build (scaffold.mts stageBeforeBuild: unset
+ * or `interviewing`): what the file lacks, how lint and the hooks read it meanwhile, and START_BUILD. Null otherwise.
+ */
+export function stageNotBuildingLine(stage: unknown): string | null {
+  const before = stageBeforeBuild(stage);
+  if (before === null) return null;
+  const what = before === 'unset' ? 'pixelriver/project.json has no stage (lint and the hooks read it as building)' : 'pixelriver/project.json still says stage=interviewing (the hooks read the build as the interview)';
+  return `warning: ${what}: run ${START_BUILD}, and follow it`;
+}
+
+/** Where the production playtest went, as a close under a 2-hour budget says it. */
+export const PLAYTEST_AT_FINISHING = 'no production playtest at a close under a 2-hour budget: pixelriver playtest . --sizes auto runs at Finishing 3, and again before the done audit at the sizes pixelriver audit ready names when the game changed since (check 8 reads it)';
+
+/** A pointer elsewhere and nothing more: "see plan", "see the notes below", "per the design doc", "as above". */
+const PLAYABLE_POINTER_RE = /^(?:(?:see|per|as (?:in|per)|check|read|refer to)(?: the)?(?: (?:plan|plan\.md|wiki|readme|game\.md|log|notes?|tasks?|milestones?|scope|design|docs?))+(?: (?:above|below|page|file))?|(?:see|as) (?:above|below|before))$/i;
+/** A status word and nothing more: "done", "M1 complete", "TODO", "n/a", "as planned". */
+const PLAYABLE_STATUS_RE = /^(?:(?:all |m\d+ |milestone |tasks? )?(?:done|complete|completed|finished|closed)|as planned|tbd|todo|wip|n\/?a|none|nothing|same|ok|yes)$/i;
+
+/**
+ * Why a --playable text says nothing the owner can play, or null: a pointer elsewhere and nothing more ("see plan"), a
+ * status word ("done", "TODO", "n/a") or no letter or digit ("…"). It becomes game.md's Current status and the owner
+ * line, where "M1 is done: see plan." told the owner nothing. Game text that starts like a pointer ("Read the notes
+ * the old keeper left") is kept.
+ */
+export function playableProblem(text: string) {
+  const t = text.replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, '').replace(/\s+/g, ' ');
+  if (/[\p{L}\p{N}]/u.test(t) && !PLAYABLE_POINTER_RE.test(t) && !PLAYABLE_STATUS_RE.test(t)) return null;
+  return `--playable "${clip(text, 60)}" says nothing the owner can play: name what the player can do now, in the game's words (such as "catch falling acorns for 60 seconds and beat a medal score"); it becomes game.md's Current status and the owner line`;
 }
 
 /**
@@ -145,6 +200,27 @@ function kindsWord(name: string) {
   return `${words}s`;
 }
 
+/** Lint errors the close prints at most: pixelriver wiki lint's own first cut. */
+const CLOSE_LINT_MOST = 50;
+
+/**
+ * Lint's errors as the close prints them, each line as pixelriver wiki lint prints it, until CLOSE_LINT_MOST are shown or
+ * the next would pass `room` characters; then one line with how many are left and the command that lists them by rule,
+ * so the close's commit and owner lines stay inside what a host's shell tool shows.
+ */
+export function lintErrorLines(errors: Issue[], room: number): string[] {
+  const lines: string[] = [];
+  let left = room;
+  for (const f of errors) {
+    const line = `ERROR ${f.path}${f.line ? `:${f.line}` : ''} [${f.rule}] ${f.message}`;
+    if (lines.length >= CLOSE_LINT_MOST || line.length + 1 > left) break;
+    left -= line.length + 1;
+    lines.push(line);
+  }
+  if (lines.length < errors.length) lines.push(`ERROR … ${errors.length - lines.length} more: pixelriver wiki lint lists them by rule`);
+  return lines;
+}
+
 /**
  * The owner line's sentence of what the play window holds for them, from the surface: "In the play window, Tweaks
  * tunes 24 values and Play | Edit (F8) moves the player and places pickups." A type the owner never adds (`create:
@@ -195,37 +271,51 @@ export function productionRun(report: unknown) {
   return prod && (r.loadOk === true || r.ok === true) && !r.degradedBuild && !stalled;
 }
 
+/** A run's report: its path from the project root, its modified time, the picture it names first, and its JSON (unchecked). */
+export type RunReport = { file: string; at: number; shot: string | null; report: unknown };
+
+/** The picture a run report names first (its sheet, else its first screenshot), from the project root; null for none. */
+function firstShot(root: string, r: unknown) {
+  if (!isRecord(r)) return null;
+  const shot = r.sheet ?? r.contactSheet ?? (Array.isArray(r.screenshots) ? r.screenshots[0] : null) ?? null;
+  return typeof shot === 'string' ? toPosix(path.isAbsolute(shot) ? path.relative(root, shot) : shot) : null;
+}
+
+/** The reports `<dir>/<run>/<name>` of the project at `root` that `ok` accepts, newest first; unreadable ones are left out. */
+export function runReports(root: string, dir: string, name: string, ok: (r: unknown) => boolean): RunReport[] {
+  const found: RunReport[] = [];
+  let names: string[] = [];
+  try {
+    names = readdirSync(path.join(root, dir));
+  } catch {
+    return found;
+  }
+  for (const n of names) {
+    const file = path.join(root, dir, n, name);
+    let st;
+    try {
+      st = statSync(file);
+    } catch {
+      continue;
+    }
+    const r: unknown = readJson(file);
+    if (ok(r)) found.push({ file: toPosix(path.relative(root, file)), at: st.mtimeMs, shot: firstShot(root, r), report: r });
+  }
+  return found.sort((a, b) => b.at - a.at);
+}
+
+/** Where pixelriver playtest and pixelriver playtest script write their run folders. */
+export const PLAYTEST_RUNS = path.join('.pixelriver', 'playtest');
+
 /**
  * The newest production playtest that loaded: pixelriver playtest runs (.pixelriver/playtest/<stamp>/report.json) and critic
  * packets (.pixelriver/critic/r<n>/packet.json, a production-path build). `{ file, at, shot }` or null.
  */
 export function newestProductionPlaytest(root: string) {
-  const found: { file: string; at: number; shot: string | null }[] = [];
-  const scan = (dir: string, name: string, ok: (r: ReturnType<typeof readJson>) => boolean) => {
-    let names: string[] = [];
-    try {
-      names = readdirSync(path.join(root, dir));
-    } catch {
-      return;
-    }
-    for (const n of names) {
-      const file = path.join(root, dir, n, name);
-      let st;
-      try {
-        st = statSync(file);
-      } catch {
-        continue;
-      }
-      const r = readJson(file);
-      if (!ok(r)) continue;
-      const shot = r.sheet ?? r.contactSheet ?? r.screenshots?.[0] ?? null;
-      found.push({ file: toPosix(path.relative(root, file)), at: st.mtimeMs, shot: typeof shot === 'string' ? toPosix(path.isAbsolute(shot) ? path.relative(root, shot) : shot) : null });
-    }
-  };
-  scan(path.join('.pixelriver', 'playtest'), 'report.json', productionRun);
-  // packet.json is critic packet's own file: Array.isArray proves the list, not its items
-  scan(path.join('.pixelriver', 'critic'), 'packet.json', (r) => Array.isArray(r?.openings) && r.openings.length > 0 && (r.openings as Array<{ loadOk?: unknown }>).every((o) => o.loadOk));
-  return found.sort((a, b) => b.at - a.at)[0] ?? null;
+  // packet.json is critic packet's own file: every opening loaded
+  const packet = (r: unknown) => isRecord(r) && Array.isArray(r.openings) && r.openings.length > 0 && r.openings.every((o: unknown) => isRecord(o) && Boolean(o.loadOk));
+  const found = [...runReports(root, PLAYTEST_RUNS, 'report.json', productionRun), ...runReports(root, path.join('.pixelriver', 'critic'), 'packet.json', packet)].sort((a, b) => b.at - a.at)[0];
+  return found ? { file: found.file, at: found.at, shot: found.shot } : null;
 }
 
 /** Replace the body of the first section whose heading matches `re` (up to the next heading of its level or higher). */
@@ -307,6 +397,8 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   const n = milestoneNumber(id);
   const playable = str(flags, 'playable');
   if (!playable) usage(`pixelriver milestone close M${n} needs --playable "<what the player can do now>" (it goes into game.md's Current status and the line for the owner)`);
+  const placeholder = playableProblem(playable);
+  if (placeholder) usage(placeholder);
   const skip = str(flags, 'skip-playtest');
   if (skip !== undefined && skip.length < 3) usage('--skip-playtest needs the reason in words (a game pixelriver playtest cannot run)');
   const skipTargets = str(flags, 'skip-target-check');
@@ -356,8 +448,11 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   const change = (deps?.newestGameChange ?? newestGameChange)(root);
   const partialChange = partialChangeNote(change);
   const played = newestProductionPlaytest(root);
-  const playWhy = !played ? 'no production playtest has run here' : change && played.at < change.at ? `the newest production playtest (${played.file}) is older than the last game change (${change.file})` : null;
-  if (skip === undefined && playWhy) {
+  const playWhy = staleRunWhy(played, change, { what: 'the newest production playtest', none: 'no production playtest has run here' });
+  // under a 2-hour budget the close goes on the green scenario gate it prints: the first production playtest is
+  // Finishing 3's (pixelriver audit ready lists it as a blocker until a current one exists)
+  const playtestOwed = closeNeedsPlaytest(project);
+  if (skip === undefined && playtestOwed && playWhy) {
     fail(`M${n} not closed: ${playWhy}: run pixelriver playtest . (it builds and plays the production build), then close again; for a game pixelriver playtest cannot run: --skip-playtest "<why>"`, 1);
   }
   // a WebGL game's loading and hitches are measured, never read from code (a 3D game: Play froze 7.4-12 s on a GPU while
@@ -376,15 +471,19 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   const logged = wasLogged ? null : appendLog(wikiRoot, `M${n} done: ${playable.replace(/[.\s]+$/, '')}${skipped ? ` (${skipped})` : ''}`, { kind: 'Update' });
   buildIndexes(wikiRoot);
   let lintSummary = null;
+  // lint's errors, each printed in full (an ERROR line, as pixelriver wiki lint prints it) so the agent fixes them
+  // without a second lint call; the warnings stay a count
+  let lintErrors: Issue[] = [];
   // lint's editor findings the close does not say itself (it says editor-empty and feel-not-knob): a type with no items,
-  // a content roster with no entity type; "warning:" lines at every close, never a refusal
+  // a content roster with no entity type; "warning:" lines at every close (an ERROR line at Finishing), never a refusal
   let editorLint: Issue[] = [];
   try {
     // lintWiki, as pixelriver wiki lint runs it: with the rule modules (plan, drift, budget, inputs, assets, editor)
     const r = await lintWiki(wikiRoot);
     // milestone-uncommitted for M<n> is the commit this close prints next, not a warning to count
     const owedNow = (f: Issue) => f.rule === 'milestone-uncommitted' && f.message.startsWith(`M${n} `);
-    lintSummary = { errors: r.errors.length, warnings: r.warnings.filter((f: Issue) => !owedNow(f)).length };
+    lintErrors = r.errors;
+    lintSummary = { errors: r.errors.length, warnings: r.warnings.filter((f: Issue) => !owedNow(f)).length, errorList: r.errors.map((f: Issue) => ({ rule: f.rule, path: f.path, line: f.line ?? null, message: f.message })) };
     editorLint = [...r.errors, ...r.warnings].filter((f: Issue) => f.rule === 'editor-no-types' || f.rule === 'editor-items-missing');
   } catch {
     lintSummary = null;
@@ -409,7 +508,7 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   // usage so far; a forced stage's text in p.line ends with "say keep going to use the time"
   // and what the play window holds for them (the editor surface), in one sentence
   const tweaks = editorKnown ? tweaksSentence(editorKnown) : null;
-  const owner = `M${n}${m.title ? ` ${m.title}` : ''} is done: ${playable.replace(/[.\s]+$/, '')}.${tweaks ? ` ${tweaks}` : ''}${p ? ` Now: ${p.line}.` : ''}${p?.wiki?.line ? ` ${capitalize(p.wiki.line)}.` : ''}${usageNow ? ` Claude usage: ${usageNow}.` : ''}${played?.shot ? ` Screenshot: ${played.shot}` : ''}`;
+  const owner = `M${n}${m.title ? ` ${m.title}` : ''} is done: ${playable.replace(/[.\s]+$/, '')}.${tweaks ? ` ${tweaks}` : ''}${p ? ` Now: ${p.line}.` : ''}${p?.wiki?.line ? ` ${capitalize(p.wiki.line)}.` : ''}${usageNow ? ` Claude usage: ${usageNow}.` : ''}${played?.shot && (playtestOwed || !playWhy) ? ` Screenshot: ${played.shot}` : ''}`;
   const rel = toPosix(path.relative(root, wikiRoot)) || '.';
   // a scoped expert pass linked to M<n> that is still open: a warning, never a refusal
   let sceneWarnings: string[] = [];
@@ -418,23 +517,33 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   } catch {
     sceneWarnings = [];
   }
-  const lines = [
-    `M${n} closed: every task is closed${skip !== undefined ? ` (no production playtest: ${skip})` : `; production playtest ${played.file}`}`,
+  // an editor finding lint already printed as an ERROR line (at Finishing) is not said again as a warning, unless the
+  // warning carries M1's --skip-editor reason
+  const linted = (rule: string) => !editorOwed && lintErrors.some((f) => f.rule === rule);
+  const stageLine = stageNotBuildingLine(project.stage);
+  const head = [
+    `M${n} closed: every task is closed${skip !== undefined ? ` (no production playtest: ${skip})` : played && !playWhy ? `; production playtest ${played.file}` : `; ${PLAYTEST_AT_FINISHING}`}`,
     planWritten ? `${rel}/plan.md: Current milestone rewritten: ${currentAfterClose(outline, n, stamp)}` : `${rel}/plan.md has no ## Current milestone section: add one`,
     gameWritten ? `${rel}/game.md: Current status rewritten from --playable` : `${rel}/game.md has no ## Current status section: add one`,
     logged ? `${rel}/log.md: ${logged.entry}` : `${rel}/log.md already says M${n} done: nothing logged again`,
-    lintSummary ? `lint: ${count(lintSummary.errors, 'error')}, ${count(lintSummary.warnings, 'warning')} (pixelriver wiki lint lists them)` : 'lint: could not run (pixelriver wiki lint)',
+    lintSummary ? `lint: ${count(lintSummary.errors, 'error')}, ${count(lintSummary.warnings, 'warning')}${lintSummary.warnings ? ' (pixelriver wiki lint lists the warnings)' : ''}` : 'lint: could not run (pixelriver wiki lint)',
+  ];
+  const tail = [
     ...(editorKnown ? [`editor: ${surfaceText(editorKnown)}`] : editor ? [`note: ${EDITOR_UNREAD_TEXT}`] : []),
-    ...(editorEmpty ? [`warning: ${EDITOR_EMPTY_TEXT}${editorOwed ? ` (M1 closed with --skip-editor: ${skipEditor})` : ''}: ${EDITOR_TODO_TEXT}`] : []),
-    ...(plainFeel.length ? [`warning: ${feelNotKnobText(plainFeel, convert)}${editorOwed ? ` (M1 closed with --skip-editor: ${skipEditor})` : ''}`] : []),
-    ...editorLint.map((f) => `warning: ${f.path}${f.line ? `:${f.line}` : ''}: ${f.message}`),
+    ...(editorEmpty && !linted('editor-empty') ? [`warning: ${EDITOR_EMPTY_TEXT}${editorOwed ? ` (M1 closed with --skip-editor: ${skipEditor})` : ''}: ${EDITOR_TODO_TEXT}`] : []),
+    ...(plainFeel.length && !linted('feel-not-knob') ? [`warning: ${feelNotKnobText(plainFeel, convert)}${editorOwed ? ` (M1 closed with --skip-editor: ${skipEditor})` : ''}`] : []),
+    ...editorLint.filter((f) => !lintErrors.includes(f)).map((f) => `warning: ${f.path}${f.line ? `:${f.line}` : ''}: ${f.message}`),
+    // after lint's ERROR lines and near the end, where a piped tail still shows it
+    ...(stageLine ? [stageLine] : []),
     ...sceneWarnings.map((w) => `warning: ${w}`),
     ...(partialChange ? [`warning: ${partialChange}`] : []),
     `commit it: ${gate}`,
     `tell the owner: ${owner}`,
   ];
+  // the ERROR lines get what the budget leaves after the close's other lines (and the "… more" line, ~100 characters)
+  const lines = [...head, ...lintErrorLines(lintErrors, AGENT_OUTPUT_BUDGET - [...head, ...tail].join('\n').length - 100), ...tail];
   return {
-    data: { milestone: `M${n}`, title: m.title, closed: true, playtest: played, skipPlaytest: skip ?? null, targetsOwed: owed ?? null, skipTargetCheck: owed ? skipTargets : null, hitch: hitch ? { owed: hitch.code, skipped: skipHitch } : isWebglGame(project) ? { green: latestHitch(root)?.file ?? null } : null, planWritten, gameWritten, logged: logged?.entry ?? null, lint: lintSummary, editor: editor ? editorData(editor, { known: editorKnown !== null, skipped: editorOwed ? skipEditor ?? null : null, plainFeel, lint: editorLint.map((f) => ({ rule: f.rule, path: f.path, line: f.line ?? null, message: f.message })), owner: tweaks }) : null, gate, owner, progress: p, wiki: p?.wiki?.line ?? null, usage: usageNow, sceneWarnings, gameChange: change ? { file: change.file, partial: change.partial === true } : null },
+    data: { milestone: `M${n}`, title: m.title, closed: true, playtest: played, skipPlaytest: skip ?? null, targetsOwed: owed ?? null, skipTargetCheck: owed ? skipTargets : null, hitch: hitch ? { owed: hitch.code, skipped: skipHitch } : isWebglGame(project) ? { green: latestHitch(root)?.file ?? null } : null, planWritten, gameWritten, logged: logged?.entry ?? null, lint: lintSummary, editor: editor ? editorData(editor, { known: editorKnown !== null, skipped: editorOwed ? skipEditor ?? null : null, plainFeel, lint: editorLint.map((f) => ({ rule: f.rule, path: f.path, line: f.line ?? null, message: f.message })), owner: tweaks }) : null, gate, owner, progress: p, wiki: p?.wiki?.line ?? null, usage: usageNow, sceneWarnings, gameChange: change ? { file: change.file, partial: change.partial === true } : null, stageWarning: stageLine },
     text: lines.join('\n'),
   };
 }

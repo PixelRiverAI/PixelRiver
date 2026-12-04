@@ -12,6 +12,8 @@
   },
   "docs": {
     "api": "https://console.groq.com/docs/api-reference",
+    "modelsPage": "https://console.groq.com/docs/models",
+    "deprecations": "https://console.groq.com/docs/deprecations",
     "models": { "method": "GET", "path": "/openai/v1/models" }
   },
   "capabilities": [
@@ -23,13 +25,13 @@
       "surface": "http",
       "docs": "https://console.groq.com/docs/api-reference",
       "runtime": "build-or-server",
-      "notes": "OpenAI-style chat completions at POST https://api.groq.com/openai/v1/chat/completions; GET /openai/v1/models lists the models.",
-      "cost": { "tier": "free-tier", "note": "a free plan with rate limits; the Developer plan has higher ones", "source": "https://console.groq.com/docs/rate-limits", "checked": "2026-10-15" },
+      "notes": "OpenAI-style chat completions at POST https://api.groq.com/openai/v1/chat/completions; GET /openai/v1/models lists the models. Since 2026-08-16 llama-3.1-8b-instant and llama-3.3-70b-versatile are gone from the free and Developer plans: use openai/gpt-oss-20b and openai/gpt-oss-120b (or qwen/qwen3.6-27b) instead.",
+      "cost": { "tier": "free-tier", "note": "a free plan with rate limits; the Developer plan has higher ones; openai/gpt-oss-120b: input $0.33 and output $0.71 per 1M tokens; openai/gpt-oss-20b: input $0.17 and output $0.36 per 1M tokens", "source": "https://console.groq.com/docs/models", "checked": "2026-12-03" },
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-15",
-  "sources": ["https://console.groq.com/docs/api-reference"],
+  "checked": "2026-12-03",
+  "sources": ["https://console.groq.com/docs/api-reference", "https://console.groq.com/docs/models", "https://console.groq.com/docs/deprecations", "https://console.groq.com/docs/rate-limits"],
   "notes": "Server-only key. The API also has text-to-speech (POST /openai/v1/audio/speech); it is left out of this card because its output terms were not verified on 2026-10-13."
 }

@@ -11,6 +11,18 @@ import { hitchName } from '../hitch-report.mts';
 import type { HitchFound } from '../hitch-report.mts';
 import type { CommandContext } from './index.mts';
 
+/**
+ * The step after `stage=building`, last in its output: the build loop is the pixelriver-build skill, and an agent that
+ * came from the interview (a hands-off one-shot above all) may not have loaded it.
+ */
+const BUILD_NEXT = "next: load the pixelriver-build skill with your host's skill tool (Codex: open its SKILL.md), unless it is loaded, and follow it";
+
+/**
+ * The step after `stage=finishing` under a 2-hour budget (milestone.mts closeNeedsPlaytest): no milestone close ran a
+ * production playtest, so Finishing 3's is the first, and what pixelriver audit ready and done-audit check 8 read.
+ */
+const FINISHING_PLAYTEST_NEXT = "next: Finishing 3's pixelriver playtest . --sizes auto --sheet --audio-coverage on the final code, alone, never beside the critic packet (no milestone close ran one under this 2-hour budget; pixelriver audit ready and done-audit check 8 read it)";
+
 /** @param ctx */
 export async function run({ argv, cwd, flags = {}, env = process.env }: CommandContext & { env?: Record<string, string | undefined> }) {
   const [sub = 'show', ...rest] = argv;
@@ -64,6 +76,8 @@ export async function run({ argv, cwd, flags = {}, env = process.env }: CommandC
       const own = readPlayPrefs(root).objectMenu;
       if (own) notes.push(`the owner chose "${own.value}" in the Play window on this computer: theirs wins there; yours is the default`);
     }
+    if (changed.includes('stage') && project.stage === 'building') notes.push(BUILD_NEXT);
+    if (changed.includes('stage') && project.stage === 'finishing' && !(await import('./milestone.mts')).closeNeedsPlaytest(project)) notes.push(FINISHING_PLAYTEST_NEXT);
     const text = [changed.length ? `updated pixelriver/project.json: ${changed.join(', ')}` : 'pixelriver/project.json unchanged', ...notes].join('\n');
     return { data: { root, project, changed, notes }, text };
   }
@@ -116,8 +130,9 @@ async function forceSignal(root: string, assignments: string[]) {
 }
 
 /**
- * What blocks stage=done: asset and animation warnings, audio that would not decode and a frame that goes blank
- * on the GPU (playtest.mts doneBlockers) in the newest full `pixelriver playtest` run or in a newer `pixelriver playtest script` run (playtest.mts
+ * What blocks stage=done: asset and animation warnings, audio that would not decode, a frame that goes blank on the
+ * GPU and a run its --max-seconds limit cut (what it did not reach was never checked) (playtest.mts doneBlockers) in the
+ * newest full `pixelriver playtest` run or in a newer `pixelriver playtest script` run (playtest.mts
  * doneGateReports: a clean tour never clears a dirty full run), and a GPU check that failed in an older script run no
  * later run of that script has checked. Other warnings never block. Null when nothing does, or there is no report.
  * @param dir project root
@@ -170,14 +185,21 @@ export function scenarioGpuDoneCheck(dir: string, runsLib: Pick<typeof import('.
   };
 }
 
-/** What to fix for done blockers (playtest.mts doneBlockers), by kind: "the missing frame, texture or file and the audio that will not decode". */
+/**
+ * What to fix for done blockers (playtest.mts doneBlockers), by kind: "the missing frame, texture or file and the audio
+ * that will not decode". A run its --max-seconds limit cut has nothing to fix for the cut itself: it needs more time, or
+ * the rest run (its last line gives the --sizes).
+ */
 function doneFixText(blockers: string[]) {
   const kinds = [];
   if (blockers.some((b) => /asset\/animation warning/.test(b))) kinds.push('the missing frame, texture or file');
   if (blockers.some((b) => /failed to decode/.test(b))) kinds.push('the audio that will not decode');
   if (blockers.some((b) => /blank on the GPU|fails only on the GPU/.test(b))) kinds.push('what goes blank or fails on the GPU (the gpu check lines of that run name both frames)');
-  if (!kinds.length) kinds.push('what blocks it');
-  return kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`;
+  const cut = blockers.some((b) => /--max-seconds \d+ limit/.test(b));
+  const more = 'give the run a larger --max-seconds, or run the rest as its last line says';
+  if (!kinds.length) return cut ? `nothing for the cut itself (${more})` : 'what blocks it';
+  const fix = kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`;
+  return cut ? `${fix} (and for the cut, ${more})` : fix;
 }
 
 /**

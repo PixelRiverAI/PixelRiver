@@ -36,7 +36,7 @@ A minimal card for a new host:
 | `version` | A list of sources, tried in order: `[{ "env": "NAME", "match": "<regex>" }]` (the capture groups joined by dots) or `[{ "reader": "codex-package" }]` |
 | `checked` | The host version PixelRiver was last checked on; the line says when the installed one is newer or older |
 | `checkedAt` | The date of that check (a note for readers of the card) |
-| `effort` | `env` (variables holding the session's effort), `config` (`claude-settings`, `codex-config`, `copilot-settings`), `measured`, `measuredNote`, `change` |
+| `effort` | `env` (variables holding the session's effort), `config` (`claude-settings`, `codex-config`, `copilot-settings`), `measured` (the level PixelRiver builds were measured at, or a list of levels: `["xhigh", "high"]`), `measuredNote` (what a session at any other level, or an unreadable one, is told), `change` |
 | `settings` | Which config the workflow, task-list, hook and parallel-agent checks read |
 | `workflows` | `allowed`, `needs-opt-in`, `disabled`, `unavailable` or `unknown` before the settings and the recorded consent are read |
 | `taskList` | A tool name, null, or `{ "tool", "maxItems", "since", "env": { "VAR": "tool" }, "config", "optInSince" }` |

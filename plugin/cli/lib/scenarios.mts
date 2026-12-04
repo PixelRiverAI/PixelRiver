@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { CliError, count as countOf } from './output.mts';
-import { BLOCKING_STAGES, gpuWanted, launchOptions, makeRunDir } from './playtest.mts';
+import { andList, BLOCKING_STAGES, BROWSER_LAUNCH_MS, canvasFiltersOf, gpuWanted, launchOptions, makeRunDir, mergeCanvasFilters, nothingChecked, pageCostText, TIME_LIMIT_EXIT, timeLimitReason, untilStop } from './playtest.mts';
+import type { TimeLimit } from './playtest.mts';
 import {
   checkSide, comparePairs, failurePoint, foldRetake, framesCheck, GPU_GRACE_MS, GPU_LAUNCH_TIMEOUT_MS, GPU_PAGES, gpuCheckLines, gpuCheckSkipped, gpuChecking, gpuOnlyFailure, lookJudge, onMainGpu,
   resolveGpuCheckMode, RETAKE_SETTLE_MS, withGpuBrowser,
@@ -15,7 +16,7 @@ import type { PlaywrightScope } from './resolve-playwright.mts';
 import { findProjectRoot, readProject } from './project.mts';
 import { toPosix } from './paths.mts';
 import { BABYLON_LITE_NA, isBabylonLiteGame, KIT_NA_BABYLON, kitAddCommand, SCENARIOS_DIR } from './kit.mts';
-import { kitStage, stageKitRefusal, stagesCast } from './kit-copy.mts';
+import { kitMotion, kitStage, stageKitRefusal, stagesCast } from './kit-copy.mts';
 import { launchBrowser, paceOf, PAUSED_WAIT_NOTE, resolveKitTarget, runScenario, runScript, SCENARIO_TIMEOUT_MS, servesFiles, SETTLED_STEPS } from './kit-driver.mts';
 import { fileSafeName, parseJsonText, parseScenario, parseScript, scenarioWarnings, SpecError, WALL_TIME_STEPS } from './scenario-spec.mts';
 import type { ScenarioSpec } from './scenario-spec.mts';
@@ -25,6 +26,7 @@ import type { RendererInfo, WarningList } from './page-watch.mts';
 import { buildInputFiles, ensureLocalDir } from './build-cache.mts';
 import { gridBySize, writeSheet } from './sheet.mts';
 import { recordFeel } from './feel.mts';
+import { readMotionDefs } from './motion-store.mts';
 import { wikiRootFor } from './wiki.mts';
 import { affectedScenarios, CODE_EXT, copyRunRecords, designPages, eolNormalized, estimateRun, FAIL_LABELS, failureCategory, fileHash, gpuOwed, hashFiles, loadedFiles, mergeReplayShapes, readRuns, recordRuns, reloadedUnder, RUNS_FILE, specKey, touchedFiles, touchedShapes, viteBase } from './scenario-runs.mts';
 import type { ScenarioShape } from './scenario-runs.mts';
@@ -35,7 +37,7 @@ import { readOwed, writeOwed } from './owed.mts';
 import type { Owed } from './owed.mts';
 import { updateLatestAlias } from './evidence.mts';
 import { projectLoadEvents, RELINK_EXPECTATION } from './gl-programs.mts';
-import { chromiumProcesses, chromiumText, pagesAtOnce, pool } from './pool.mts';
+import { chromiumCountText, chromiumProcesses, chromiumText, pagesAtOnce, pool } from './pool.mts';
 
 /** Where the last all-green `scenario run --all` is remembered (for --changed). */
 const LAST_GREEN = path.join('.pixelriver', 'scenarios', 'last-green.json');
@@ -221,10 +223,18 @@ export function checkScenarios({ cwd, names = [], dir = null }: { cwd: string; n
   // is the game folder's (--dir), as scenario run reads it
   const gameDir = dir ? path.resolve(cwd, dir) : root;
   let kit: ReturnType<typeof kitStage> | undefined;
-  const kitWarning = (spec: object) => {
-    if (!stagesCast(spec)) return [];
-    kit ??= kitStage(gameDir);
-    return kit.has === false ? [`it stages its cast (a stage step), but the game's kit copy predates stage() (its ${kit.dir}/playtest-core.js): pixelriver scenario run refuses it until ${kitAddCommand(kit.dir)} refreshes the copy`] : [];
+  let motionKit: ReturnType<typeof kitMotion> | undefined;
+  const kitWarning = (spec: { steps?: Array<{ kind?: unknown }> }) => {
+    const out: string[] = [];
+    if (stagesCast(spec)) {
+      kit ??= kitStage(gameDir);
+      if (kit.has === false) out.push(`it stages its cast (a stage step), but the game's kit copy predates stage() (its ${kit.dir}/playtest-core.js): pixelriver scenario run refuses it until ${kitAddCommand(kit.dir)} refreshes the copy`);
+    }
+    if (spec.steps?.some((s) => s.kind === 'motion')) {
+      motionKit ??= kitMotion(gameDir);
+      if (motionKit.has === false) out.push(`it traces motion (a motion step), but the game's kit copy predates motion traces (its ${motionKit.dir}/playtest-core.js): its motion rows stay unmeasured until ${kitAddCommand(motionKit.dir)} refreshes the copy`);
+    }
+    return out;
   };
   const okEntry = (s: { file: string; spec: LoadedSpec }): CheckedFile => {
     const warnings = [...scenarioWarnings(s.spec), ...kitWarning(s.spec)];
@@ -823,6 +833,49 @@ type SuiteRun = {
 };
 
 /**
+ * What runScenarioSuite refuses before it serves the game, in its order, from the files as they are now: a Babylon Lite
+ * game (no kit binding yet: exit 1), no scenario files (exit 1), a bad `sizes` (exit 2), a selection that names no
+ * scenario, an invalid file or a file outside pixelriver/scenarios (selectScenarioNames: exit 2), and a scenario that
+ * stages its cast on a kit copy older than stage() (exit 1, kit-stage) when the selection is fixed: names, or neither
+ * `changed` nor `quick` (those pick their scenarios as the run starts, and the suite asks it of theirs then). Throws
+ * the first; returns what it read. runScenarioSuite calls it first, so the two never differ; a command that waits for
+ * the game's browser before the suite (feel check --run, the scenario gate) calls it before that wait too, so these
+ * come at once, never after the wait or hidden behind browser-busy.
+ */
+export function scenarioSuiteRefusal(opts: { cwd: string; names?: string[]; dir?: string; sizes?: string; changed?: boolean; quick?: object | null }) {
+  const { cwd, names = [] } = opts;
+  const root = findProjectRoot(cwd);
+  const gameDir = opts.dir ? path.resolve(cwd, opts.dir) : root;
+  // Babylon Lite: no kit binding yet, so the gate does not apply. Say so first, never "write scenarios" or
+  // "pixelriver kit add".
+  if (isBabylonLiteGame(root, gameDir)) throw new CliError(BABYLON_LITE_NA, 1, { kit: KIT_NA_BABYLON });
+  const { specs, invalid } = loadScenarios(root);
+  if (!specs.length && !invalid.length) {
+    throw new CliError(
+      `No scenarios in ${toPosix(SCENARIOS_DIR)}/: write one per Asked-for item (format: pixelriver-build references/playtest-kit.md). An empty gate proves nothing.`,
+      1,
+    );
+  }
+  const project = projectOrNull(root);
+  let override: ReturnType<typeof parseSizes> | null = null;
+  if (opts.sizes) {
+    try {
+      override = parseSizes(opts.sizes, { project });
+    } catch (err) {
+      if (err instanceof SizeError) throw new CliError(`--sizes: ${err.message}`, 2);
+      throw err;
+    }
+  }
+  const picked = names.length ? selectScenarioNames(specs, names, { root, cwd, invalid }) : [];
+  if (picked.length || (!opts.changed && !opts.quick)) {
+    const fixed = picked.length ? specs.filter((s) => picked.includes(s.spec.name)) : specs;
+    const kitRefusal = stageKitRefusal(gameDir, fixed.filter((s) => stagesCast(s.spec)).map((s) => `scenario ${s.spec.name}`));
+    if (kitRefusal) throw kitRefusal;
+  }
+  return { root, specs, invalid, project, override, picked };
+}
+
+/**
  *   `jobs` runs up to N scenarios at once (one browser context each, one server); `sizes` overrides each scenario's
  *   own "sizes"; `changed` skips the run when the game and the scenarios are unchanged since the last green full run,
  *   and otherwise (before Finishing) runs only the scenarios whose exercised files changed plus the smoke set
@@ -853,37 +906,21 @@ export async function runScenarioSuite(opts: {
     onEstimate?: (text: string) => void; onRunDir?: (outDir: string, estimateSec: number | null) => void; recordsRoot?: string | null;
     quick?: { change: ChangeClass; budgetMs: number }; preempted?: () => boolean; jobsWhy?: string | null; frozenBuild?: boolean;
   }): Promise<Marked<UnchangedRun | SuiteRun>> {
-  const { cwd, names = [], repeat = 1, env = process.env, now = new Date(), jobs = 1 } = opts;
-  const root = findProjectRoot(cwd);
-  // Babylon Lite: no kit binding yet, so the gate does not apply. Say so first, never "write scenarios" or "pixelriver kit add".
-  if (isBabylonLiteGame(root, opts.dir ? path.resolve(cwd, opts.dir) : root)) throw new CliError(BABYLON_LITE_NA, 1, { kit: KIT_NA_BABYLON });
-  const { specs, invalid } = loadScenarios(root);
-  if (!specs.length && !invalid.length) {
-    throw new CliError(
-      `No scenarios in ${toPosix(SCENARIOS_DIR)}/: write one per Asked-for item (format: pixelriver-build references/playtest-kit.md). An empty gate proves nothing.`,
-      1,
-    );
-  }
-  const project = projectOrNull(root);
+  const { cwd, repeat = 1, env = process.env, now = new Date(), jobs = 1 } = opts;
+  // what it refuses with no browser, first: a command that waits for the game's browser asked the same before its wait
+  // (scenarioSuiteRefusal), and the files may have changed during it
+  const { root, specs, invalid, project, override, picked } = scenarioSuiteRefusal(opts);
   // the game's own load events (perf.loadEvents): the relink gate treats them as loads
   const loadEvents = projectLoadEvents(project);
-  let override: ReturnType<typeof parseSizes> | null = null;
-  if (opts.sizes) {
-    try {
-      override = parseSizes(opts.sizes, { project });
-    } catch (err) {
-      if (err instanceof SizeError) throw new CliError(`--sizes: ${err.message}`, 2);
-      throw err;
-    }
-  }
   let selected = specs;
   let selectedInvalid = invalid;
-  const picked = names.length ? selectScenarioNames(specs, names, { root, cwd, invalid }) : [];
   if (picked.length) {
     selected = specs.filter((s) => picked.includes(s.spec.name));
     selectedInvalid = [];
   }
   const gameDir = opts.dir ? path.resolve(cwd, opts.dir) : root;
+  // the motion checks the scenarios' {"motion": …} steps trace (pixelriver/motion.json; null when there is none)
+  const motionLoad = readMotionDefs(root);
   const full = !picked.length && repeat === 1 && !override && !opts.url && !opts.cmd;
   // --out inside the game folder: the run's own screenshots and report are no game input
   const outSkip = opts.out ? path.resolve(cwd, opts.out) : null;
@@ -963,6 +1000,7 @@ export async function runScenarioSuite(opts: {
   // the GPU check out (gpuCheck: false)
   const fullRun = full && !affected && !quick && opts.gpuCheck !== false;
   // a scenario that stages its cast on a kit copy older than stage() would fail at that step: say so before any browser
+  // (scenarioSuiteRefusal asked it of a fixed selection; here of the one --changed or --quick picked too)
   const kitRefusal = stageKitRefusal(gameDir, selected.filter((s) => stagesCast(s.spec)).map((s) => `scenario ${s.spec.name}`));
   if (kitRefusal) throw kitRefusal;
   const outDir = makeRunDir({ out: opts.out, cwd, now, kind: 'scenarios' });
@@ -1096,6 +1134,7 @@ export async function runScenarioSuite(opts: {
               tasks.push(async () => {
                 const res = await runScenario(opened, served.url, s.spec, {
                   outDir,
+                  root,
                   scenarioTimeoutMs: opts.scenarioTimeoutMs,
                   refusedRetryMs: opts.refusedRetryMs,
                   // the name as a file-name prefix that holds on every system (fileSafeName)
@@ -1106,6 +1145,7 @@ export async function runScenarioSuite(opts: {
                   coverage,
                   staticBuild,
                   loadEvents,
+                  motion: motionLoad,
                 });
                 noteWebgl(s.spec.name, res);
                 // the spec's own warnings, and the GL probe's: lit programs linked for the first time after the game was playable
@@ -1141,6 +1181,7 @@ export async function runScenarioSuite(opts: {
         const replayOne = async (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0], { s, vp }: Replay, retake: Suspect | null = null): Promise<ScenarioResult> => {
           const res = await runScenario(b, served.url, s.spec, {
             outDir: retake ? path.join(outDir, 'gpu') : gpuDir,
+            root,
             scenarioTimeoutMs: retake ? retakeTimeoutMs(s.spec, retake.ref, { inputs: retake.inputs, base: opts.scenarioTimeoutMs }) : opts.scenarioTimeoutMs,
             refusedRetryMs: opts.refusedRetryMs,
             shotPrefix: `${fileSafeName(s.spec.name)}-`,
@@ -1157,6 +1198,7 @@ export async function runScenarioSuite(opts: {
             loadEvents,
             // rig close-ups come from the main run only (a replay's would cost up to 4 x 10 s beside the gate)
             rigCloseups: false,
+            motion: motionLoad,
           });
           const { coverage: cov, ...rest } = res;
           return { ...rest, ...(cov ? exercised(cov) : {}) };
@@ -1629,9 +1671,12 @@ export function replayPairs(replays: Array<{ s: { spec: LoadedSpec }; vp: { id: 
   return { pairs, notCompared, capped, failures, checkWarnings, noWebgl };
 }
 
-/** A run's looks per screenshot (a GPU retake: kit-driver retakeLooks), in screenshot order: `{ looks, lookMs }` or null. */
-function shotLooks(res: { steps?: Array<{ kind?: string; ok: boolean; file?: string; looks?: number; lookMs?: number }> } | null | undefined) {
-  return (res?.steps ?? []).filter((st) => st?.kind === 'screenshot' && st.ok && st.file).map((st) => (st.looks !== undefined && st.looks > 1 ? { looks: st.looks, lookMs: st.lookMs ?? 0 } : null));
+/**
+ * A run's looks per screenshot (a GPU retake: kit-driver retakeLooks), in screenshot order: `{ looks, lookMs }` (with
+ * `cut` when the run's time cap ended them before their window did) or null.
+ */
+function shotLooks(res: { steps?: Array<{ kind?: string; ok: boolean; file?: string; looks?: number; lookMs?: number; looksCut?: boolean }> } | null | undefined) {
+  return (res?.steps ?? []).filter((st) => st?.kind === 'screenshot' && st.ok && st.file).map((st) => (st.looks !== undefined && (st.looks > 1 || st.looksCut) ? { looks: st.looks, lookMs: st.lookMs ?? 0, ...(st.looksCut ? { cut: true } : {}) } : null));
 }
 
 /**
@@ -2198,6 +2243,40 @@ export function scriptHashOf(abs: string) {
   }
 }
 
+/** One size's run of a playtest script (kit-driver runScript's answer). */
+type SizeRun = Awaited<ReturnType<typeof runScript>>;
+
+/**
+ * What a script report takes from its runs, one per size (runScriptFile): the first size's steps, final state and page
+ * records at the top (formatScript reads them there), `ok` when every size passed, every size's warnings, screenshots
+ * and CSS filters over the canvas (`canvasFilters`, read where a page ran out of time), `durationMs` the whole run's
+ * (the sizes run one after another: never the first size's alone), and with `sized` (--sizes or the script's sizes)
+ * each size's own block under `sizes`, its own durationMs and canvasFilters among them.
+ */
+export function mergeScriptRuns(runs: readonly SizeRun[], viewports: ReadonlyArray<Parameters<typeof sizeRecord>[0]>, { sized, durationMs }: { sized: boolean; durationMs: number }) {
+  // every size's filters, each once (the first size's are among them, so none of its own is left at the top)
+  const canvasFilters = mergeCanvasFilters(...runs.map((r) => r.canvasFilters));
+  return {
+    ...runs[0],
+    ok: runs.every((r) => r.ok),
+    // every size's warnings, counted together
+    consoleWarnings: mergeWarnings(runs.map((r) => r.consoleWarnings)),
+    screenshots: runs.flatMap((r) => r.screenshots),
+    ...(canvasFilters.length ? { canvasFilters } : {}),
+    durationMs,
+    ...(sized
+      ? {
+          sizes: runs.map((r, i) => ({
+            size: sizeRecord(viewports[i]), ok: r.ok, ...(r.error ? { error: r.error } : {}), failedSteps: r.failedSteps, steps: r.steps, final: r.final, pageErrors: r.pageErrors, consoleErrors: r.consoleErrors, consoleWarnings: r.consoleWarnings, failedRequests: r.failedRequests, audio: r.audio,
+            ...(r.resizes ? { resizes: r.resizes } : {}), ...(r.legibility ? { legibility: r.legibility } : {}), ...(r.uiSystem ? { uiSystem: r.uiSystem } : {}), ...(r.capture ? { capture: r.capture } : {}), ...(r.captureStalled ? { captureStalled: r.captureStalled } : {}),
+            ...(r.cutAt ? { cutAt: r.cutAt } : {}),
+            ...(r.canvasFilters ? { canvasFilters: r.canvasFilters } : {}), screenshots: r.screenshots, durationMs: r.durationMs,
+          })),
+        }
+      : {}),
+  };
+}
+
 /**
  * `pixelriver playtest script <file.json>`: one browser launch, one fresh page per size, the steps in order.
  * `sizes` (flag) or the script's "sizes" runs it once per size (screenshots <name>-<size>.png); `prod` runs it on the
@@ -2207,6 +2286,12 @@ export function scriptHashOf(abs: string) {
  * GPU (SwiftShader under PIXELRIVER_PLAYTEST_GPU=1, whose run is on the GPU; `gpuCheck`, `launchGpu` as runScenarioSuite
  * takes them): a screenshot that goes blank on the GPU, still blank when taken again, or steps that fail only there make
  * `ok` false.
+ * `limit` (--max-seconds, playtest.mts TimeLimit): at its `stopAt` the run stops itself. The wait for another run's
+ * build lock, the build, the dev server's start and the browser launches get only the time left; no size starts past
+ * it, a size still running is cut between or under a step (kit-driver runScript `cutAt`: the steps it ran stay in the
+ * report, the rest are not checked), and the GPU check's run or retake still running is cut. The report's `timeLimit`
+ * (scriptTimeLimit) names what was cut, never passed, and `ok` is false. Cut before any step ran: no report.json, and
+ * a CliError with TIME_LIMIT_EXIT.
  */
 /** A parsed playtest script (scenario-spec.mts parseScript), as the script runner reads it. */
 type Script = { steps: Array<{ kind: string } & Record<string, unknown>>; seed?: number; sizes?: string[]; name?: string };
@@ -2221,9 +2306,17 @@ export async function runScriptFile(opts: {
     out?: string; url?: string; cmd?: string; port?: number; preview?: boolean; reuseBuild?: boolean; sheet?: boolean; audioCoverage?: boolean;
     gpuCheck?: boolean | 'auto' | 'off' | 'gpu-run' | 'test'; resolvePlaywright?: (dir: string, o: { game: boolean }) => ReturnType<typeof resolvePlaywright>;
     launchGpu?: NonNullable<Parameters<typeof withGpuBrowser>[3]>['launch'];
-    /** The other Chromium processes running, read when a screenshot stalled (pool.mts chromiumProcesses; tests pass their own). */
+    /** The other test-browser Chromium processes running, read when a screenshot stalled (pool.mts chromiumProcesses; tests pass their own). */
     chromiumCount?: () => Promise<number | null>;
+    limit?: TimeLimit | null;
   }) {
+  // the whole run's time (report.json durationMs), every size's run and the setup around them
+  const started = Date.now();
+  const limit = opts.limit ?? null;
+  const stopAt = limit?.stopAt ?? null;
+  const over = () => stopAt !== null && Date.now() >= stopAt;
+  // a run the limit stopped before any step ran checked nothing: no report
+  const noStep = (when: string) => (limit ? nothingChecked(limit, when, { what: 'step', fewer: 'fewer sizes or a shorter script' }) : null);
   const { cwd, file, env = process.env, now = new Date() } = opts;
   const projectRoot = findProjectRoot(cwd);
   if (!opts.prod && isBabylonLiteGame(projectRoot, opts.dir ? path.resolve(cwd, opts.dir) : projectRoot)) throw new CliError(BABYLON_LITE_NA, 1, { kit: KIT_NA_BABYLON });
@@ -2253,13 +2346,30 @@ export async function runScriptFile(opts: {
   const pw = resolvePw(root, opts.resolvePlaywright);
   if (!pw) throw new CliError(PLAYWRIGHT_INSTALL_HINT, 1);
   const outDir = makeRunDir({ out: opts.out, cwd, now, kind: 'playtest' });
-  const target = await resolveKitTarget({ cwd, dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview: opts.preview, prod: opts.prod, reuseBuild: opts.reuseBuild, env });
+  let target: Awaited<ReturnType<typeof resolveKitTarget>>;
+  try {
+    target = await resolveKitTarget({ cwd, dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview: opts.preview, prod: opts.prod, reuseBuild: opts.reuseBuild, env, stopAt });
+  } catch (err) {
+    // the build or the dev server ran out of the time the limit left: the limit stopped it, whatever its own error says
+    const refusal = over() ? noStep(`before the game was ready to play (${String(messageOf(err) ?? err).split('\n')[0]})`) : null;
+    throw refusal ?? err;
+  }
   // a preview build or static folder: nothing but the game reloads its pages
   const staticBuild = servesFiles(target);
   let browser: Awaited<ReturnType<typeof launchBrowser>> | null = null;
   const runs: Array<Awaited<ReturnType<typeof runScript>>> = [];
   let renderer: Awaited<ReturnType<typeof probeRenderer>> | null = null;
   const viewports = sizes ?? [DEFAULT_VIEWPORT];
+  // the sizes that ran (`runs` in order), the sizes the limit kept from starting, and whether it cut the GPU check (an
+  // object: the retake below sets it)
+  const ranSizes: Array<(typeof viewports)[number]> = [];
+  const cutSizes: string[] = [];
+  const gpuCut = { byLimit: false, launchCapped: false };
+  // "the --max-seconds 100 limit": only a run with a limit cuts anything, so a cut without one is a bug
+  const byLimit = () => {
+    if (!limit) throw new Error('the script run was cut without a --max-seconds limit');
+    return `the --max-seconds ${limit.maxSeconds} limit`;
+  };
   const seed = opts.seed ?? script.seed ?? 1;
   // the GPU check (gpu-check.mts): the first size again in an extra browser (the GPU; SwiftShader under
   // PIXELRIVER_PLAYTEST_GPU=1), beside the run
@@ -2276,7 +2386,13 @@ export async function runScriptFile(opts: {
   let gpuRun: Awaited<ReturnType<typeof withGpuBrowser>> | null = null;
   try {
     try {
-      browser = await launchBrowser(pw, root);
+      try {
+        browser = await launchBrowser(pw, root, stopAt === null ? {} : { timeoutMs: untilStop(BROWSER_LAUNCH_MS, stopAt) });
+      } catch (err) {
+        // a launch that ran out of the time the limit left: the limit stopped it, whatever the launch error says
+        const refusal = over() ? noStep(`before the browser started (${String(messageOf(err) ?? err).split('\n')[0]})`) : null;
+        throw refusal ?? err;
+      }
       if (gpuChecking(gpuMode) && opts.prod) gpuCheck = { status: 'not-run', why: "production scripts run the game's own loop: pixelriver playtest checks the production build" };
       else if (gpuChecking(gpuMode) && !shotNames.length) gpuCheck = { status: 'not-run', why: 'the script takes no screenshot' };
       else if (gpuChecking(gpuMode) && wall && !wall.shots) gpuCheck = { status: 'not-run', why: `"${wall.kind}" (step ${wall.step}) runs the game on wall time before the first screenshot, so the two renderers reach different states` };
@@ -2284,40 +2400,67 @@ export async function runScriptFile(opts: {
         const dir = path.join(outDir, side.dir);
         const replay = (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0]) => {
           mkdirSync(dir, { recursive: true });
-          return runScript(b, target.url, gpuScript, { outDir: dir, seed, viewport: viewports[0], shotSuffix: gpuSuffix(side.suffix), staticBuild });
+          return runScript(b, target.url, gpuScript, { outDir: dir, seed, viewport: viewports[0], shotSuffix: gpuSuffix(side.suffix), staticBuild, root, stopAt });
         };
-        gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: GPU_LAUNCH_TIMEOUT_MS }, replay, { launch: opts.launchGpu, reverse: side.reverse });
+        const gpuTimeout = untilStop(GPU_LAUNCH_TIMEOUT_MS, stopAt);
+        gpuCut.launchCapped = gpuTimeout < GPU_LAUNCH_TIMEOUT_MS;
+        gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: gpuTimeout }, replay, { launch: opts.launchGpu, reverse: side.reverse });
       }
       for (const vp of viewports) {
-        runs.push(await runScript(browser, target.url, script, { outDir, seed, viewport: vp, shotSuffix: sizes ? `-${vp.id}` : '', prod: opts.prod, staticBuild }));
+        // past the limit (a size it cut says so even when the clock reads a millisecond short) no size starts: each is
+        // named as cut, and the rest runs it
+        if (over() || runs.some((r) => r.cutAt)) {
+          cutSizes.push(vp.id);
+          continue;
+        }
+        runs.push(await runScript(browser, target.url, script, { outDir, seed, viewport: vp, shotSuffix: sizes ? `-${vp.id}` : '', prod: opts.prod, staticBuild, root, stopAt }));
+        ranSizes.push(vp);
       }
       renderer = await probeRenderer(browser);
     } finally {
       if (browser) await browser.close().catch(() => {});
       if (gpuJob) gpuRun = await gpuJob;
     }
+    // the GPU run the limit cut (or its launch, cut short by the limit, that did not start), or the first size it is
+    // compared with cut: nothing to compare, and the rest runs the check with the first size
+    if (limit && gpuRun && (gpuRun.value?.cutAt || (gpuCut.launchCapped && !gpuRun.value && !gpuRun.noHardware && over()) || !runs[0] || runs[0].cutAt)) gpuCut.byLimit = true;
     // compared (and a blank-looking shot retaken) while the server is still up
-    if (gpuRun && runs[0]) {
+    if (gpuRun && runs[0] && !gpuCut.byLimit) {
       // the retake: each shot looked at over wall time against the reference run's (SwiftShader's) up to its own time
       // there (kit-driver retakeLooks); inputs paced too only for steps that failed only on the GPU
       const retake = ({ ref, inputs }: { ref: ScriptRun | undefined; inputs: boolean }) => (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0]) => {
         mkdirSync(path.join(outDir, 'gpu'), { recursive: true });
         const looks = lookJudge(ref?.screenshots, { limit: wall ? wall.shots : Infinity });
-        return runScript(b, target.url, gpuScript, { outDir: path.join(outDir, 'gpu'), seed, viewport: viewports[0], shotSuffix: gpuSuffix('-gpu-retake'), shotSettleMs: RETAKE_SETTLE_MS, inputSettleMs: inputs ? RETAKE_SETTLE_MS : 0, paceTo: paceOf(ref), looks, staticBuild });
+        return runScript(b, target.url, gpuScript, { outDir: path.join(outDir, 'gpu'), seed, viewport: viewports[0], shotSuffix: gpuSuffix('-gpu-retake'), shotSettleMs: RETAKE_SETTLE_MS, inputSettleMs: inputs ? RETAKE_SETTLE_MS : 0, paceTo: paceOf(ref), looks, staticBuild, root, stopAt });
       };
-      gpuCheck = await scriptGpuCheck(side.reverse ? onMainGpu(gpuRun, renderer) : gpuRun, runs, { shotNames, reverse: side.reverse, wall, retake: (o) => withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: true }), timeout: GPU_LAUNCH_TIMEOUT_MS }, retake(o), { launch: opts.launchGpu }) });
+      // past the limit no retake starts, and one the limit cut decides nothing: either cuts the check
+      const retakeRun = async (o: { ref: ScriptRun | undefined; inputs: boolean }) => {
+        if (over()) {
+          gpuCut.byLimit = true;
+          return { why: `cut by ${byLimit()}` };
+        }
+        const r = await withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: true }), timeout: untilStop(GPU_LAUNCH_TIMEOUT_MS, stopAt) }, retake(o), { launch: opts.launchGpu });
+        if (r.value?.cutAt || (!r.value && over())) gpuCut.byLimit = true;
+        return r;
+      };
+      gpuCheck = await scriptGpuCheck(side.reverse ? onMainGpu(gpuRun, renderer) : gpuRun, runs, { shotNames, reverse: side.reverse, wall, retake: retakeRun });
     }
+    if (gpuCut.byLimit) gpuCheck = { status: 'not-run', why: `cut by ${byLimit()}` };
   } finally {
     await target.stop().catch(() => {});
   }
-  // a screenshot that stalled names the other Chromium processes running (this run's browsers are closed by now):
-  // best effort, left out when the process list cannot be read
+  // stopped before any step ran: nothing was checked
+  const noStepRan = noStep(`before ${sizes ? andList(viewports.map((v) => v.id)) : 'the script'} ran a step`);
+  if (noStepRan && (cutSizes.length || runs.some((r) => r.cutAt)) && !runs.some((r) => r.steps.length || r.error)) throw noStepRan;
+  // a screenshot that stalled names the other test-browser Chromium processes running (this run's browsers are closed
+  // by now): best effort, left out when the process list cannot be read
   if (runs.some((r) => r.captureStalled)) {
     const chromium = await (opts.chromiumCount ?? chromiumProcesses)().catch(() => null);
     if (typeof chromium === 'number') for (const r of runs) if (r.captureStalled) Object.assign(r.captureStalled, { chromium });
   }
-  const first = runs[0];
-  const screenshots = runs.flatMap((r) => r.screenshots);
+  const merged = mergeScriptRuns(runs, ranSizes, { sized: Boolean(sizes), durationMs: Date.now() - started });
+  const screenshots = merged.screenshots;
+  const timeLimit = limit ? scriptTimeLimit(limit, { sized: Boolean(sizes), first: viewports[0].id, cutSizes, cutRuns: runs.flatMap((r, i) => (r.cutAt ? [{ size: ranSizes[i].id, ...r.cutAt }] : [])), gpu: gpuCut.byLimit }) : null;
   const made = {
     script: toPosix(path.relative(cwd, abs)) || abs,
     // the done gate matches script runs by these (doneGateReports): the path from the project root, whatever folder it
@@ -2327,22 +2470,13 @@ export async function runScriptFile(opts: {
     ...(script.name ? { name: script.name } : {}),
     target: targetRecord(target),
     notes: [...target.notes, ...orientationNotes(project, sizes ?? [])],
-    ...first,
-    // a shot that goes blank on the GPU makes the run NOT ok (exit 1), with every step succeeded
-    ok: runs.every((r) => r.ok) && gpuCheck?.status !== 'failed',
-    // every size's warnings, counted together
-    consoleWarnings: mergeWarnings(runs.map((r) => r.consoleWarnings)),
-    screenshots,
+    ...merged,
+    // a shot that goes blank on the GPU makes the run NOT ok (exit 1), with every step succeeded; what the limit cut was
+    // not checked, so never ok
+    ok: merged.ok && gpuCheck?.status !== 'failed' && !timeLimit?.reached,
     renderer: renderer ? { ...renderer, capture: opts.prod ? 'native game loop (production build, no kit)' : 'kit-stepped: the kit paints one frame per tick call, not the game\'s own loop' } : null,
     ...(gpuCheck ? { gpuCheck } : {}),
-    ...(sizes
-      ? {
-          sizes: runs.map((r, i) => ({
-            size: sizeRecord(viewports[i]), ok: r.ok, ...(r.error ? { error: r.error } : {}), failedSteps: r.failedSteps, steps: r.steps, final: r.final, pageErrors: r.pageErrors, consoleErrors: r.consoleErrors, consoleWarnings: r.consoleWarnings, failedRequests: r.failedRequests, audio: r.audio,
-            ...(r.resizes ? { resizes: r.resizes } : {}), ...(r.legibility ? { legibility: r.legibility } : {}), ...(r.uiSystem ? { uiSystem: r.uiSystem } : {}), ...(r.capture ? { capture: r.capture } : {}), ...(r.captureStalled ? { captureStalled: r.captureStalled } : {}), screenshots: r.screenshots,
-          })),
-        }
-      : {}),
+    ...(timeLimit ? { timeLimit } : {}),
     outDir,
   };
   // what the audio coverage and the contact sheet add after it
@@ -2355,11 +2489,12 @@ export async function runScriptFile(opts: {
     if (shipped && target.build) shipped.source = from ?? (target.kind === 'preview-build' ? 'the preview build' : shipped.source);
     // shipped files and the game's named code-made sounds, merged across sizes
     report.audioCoverage = coverageReport({ shipped, blocks: runs.map((r) => r.audio), error: 'no local game folder to list shipped audio from' });
+    if (timeLimit?.reached) report.notes.push(`audio coverage: ${byLimit()} cut the run, so a file the steps or sizes it cut would have played may be listed as never played`);
   }
   if (opts.sheet && screenshots.length) {
     try {
       const out = path.join(outDir, 'sheet.png');
-      report.sheet = (sizes ? writeSheet({ out, ...gridBySize(screenshots, viewports.map((v) => v.id)) }) : writeSheet({ out, files: screenshots })).out;
+      report.sheet = (sizes ? writeSheet({ out, ...gridBySize(screenshots, ranSizes.map((v) => v.id)) }) : writeSheet({ out, files: screenshots })).out;
     } catch (err) {
       report.notes.push(`sheet: not written (${String(messageOf(err) ?? err).split('\n')[0]})`);
     }
@@ -2376,6 +2511,8 @@ type StepText = {
   from?: unknown; to?: unknown; inner?: { width: number; height: number }; note?: string; dragFrames?: number; tookMs?: number; moves?: number;
   pad?: { connected?: boolean; pressed?: string[]; axes?: number[] }; pressed?: string[]; held?: boolean; audio?: { contexts?: string[]; signal?: string };
   verdict?: string; pausedClock?: boolean; resumed?: boolean; heldClock?: boolean;
+  /** The CSS filters over the canvas the page showed when this step ran out of time on it (runScript reads them). */
+  canvasFilters?: unknown;
 };
 
 /** A drag end's point, "(x, y)". */
@@ -2422,10 +2559,18 @@ function brief(s: StepText) {
   }
 }
 
-function stepLines(r: { steps: StepText[] }, rel: (f: string) => string) {
+/**
+ * One line per step (and one per unmet expectation). The CSS filters a page showed when a step ran out of time on it
+ * are named on the first such step's line, unless the run's stall line names filters already (captureStalledText).
+ */
+function stepLines(r: { steps: StepText[]; captureStalled?: CaptureStalled }, rel: (f: string) => string) {
   const lines: string[] = [];
+  let named = Boolean(canvasFiltersOf(r.captureStalled?.canvasFilters)?.length);
   for (const s of r.steps) {
-    lines.push(`  ${String(s.i).padStart(3)} ${s.step}: ${brief(s.kind === 'screenshot' && s.ok && s.file !== undefined ? { ...s, file: rel(s.file) } : s)}`);
+    const filters = named ? [] : (canvasFiltersOf(s.canvasFilters) ?? []);
+    if (filters.length) named = true;
+    const cost = filters.length ? `; ${pageCostText(filters)}` : '';
+    lines.push(`  ${String(s.i).padStart(3)} ${s.step}: ${brief(s.kind === 'screenshot' && s.ok && s.file !== undefined ? { ...s, file: rel(s.file) } : s)}${cost}`);
     if (s.kind === 'expect' && !s.ok) for (const e of (s.expectations ?? []).filter((x) => !x.ok)) lines.push(`        x ${e.expectation}  ->  ${e.observed}`);
   }
   return lines;
@@ -2442,29 +2587,89 @@ function finalLine(f: FinalText | null | undefined) {
 
 /**
  * A script run that stopped at a screenshot that timed out (kit-driver runScript): the step, its error, the steps not
- * run, and the other Chromium processes running when the script ended (`chromium`, runScriptFile: best effort).
+ * run, the CSS filters over the canvas the stalled page showed (`canvasFilters`, playtest.mts readCanvasFilters, read
+ * before the page closed), and the other test-browser Chromium processes running when the script ended (`chromium`,
+ * runScriptFile: best effort).
  */
-type CaptureStalled = { step: number; error: string; skipped: string[]; chromium?: number };
+type CaptureStalled = { step: number; error: string; skipped: string[]; chromium?: number; canvasFilters?: unknown };
 
 /**
  * "step 3's screenshot timed out (screenshot timed out after 30 s): the renderer was starved (a busy machine, or a heavy
- * page on SwiftShader; 93 other Chromium processes running), so the run stopped there and 4 steps after it were not
- * run; ...": one line for a run that stopped at a stalled capture.
+ * page on SwiftShader; 93 other headless Chromium processes running), so the run stopped there and 4 steps after it
+ * were not run; ...": one line for a run that stopped at a stalled capture. When the page showed CSS filters over its
+ * canvas, they are named as the likely cost instead of the machine, and a rerun alone is not the advice: a filter
+ * stalls the size alone too.
  */
 export function captureStalledText(c: CaptureStalled) {
   const rest = c.skipped.length ? `, so the run stopped there and the ${c.skipped.length} step${c.skipped.length === 1 ? '' : 's'} after it did not run` : '';
+  const filters = canvasFiltersOf(c.canvasFilters) ?? [];
+  const counted = chromiumCountText(c.chromium);
+  if (filters.length) return `step ${c.step}'s screenshot timed out (${c.error}): the renderer was starved${counted ? ` (${counted})` : ''}${rest}; ${pageCostText(filters)}, or measure the frame cost with pixelriver perf probe`;
   return `step ${c.step}'s screenshot timed out (${c.error}): the renderer was starved (a busy machine, or a heavy page on SwiftShader${chromiumText(c.chromium)})${rest}; the page loaded, so this is no game failure by itself: rerun this size alone, or measure the frame cost with pixelriver perf probe`;
+}
+
+/** Where the --max-seconds limit cut a script run (kit-driver runScript `cutAt`): the step, the steps not run. */
+type CutAt = { step: number; skipped: string[] };
+
+/**
+ * A script run's --max-seconds limit in its report (report.json `timeLimit`, the shape playtest.mts timeLimitRecord
+ * gives a playtest, which doneBlockers reads): `reached` when it cut anything; `cut` what did not run to its end, never
+ * passed ("desktop from step 4", "the script from step 4" without sizes, "desktop's end" when only the final state was
+ * not read, a size that never started, "the GPU check"); `steps` each run cut mid-script (its size, the step, the steps
+ * not run); `rest` the --sizes that runs the rest (a size cut mid-script runs again whole, as a script starts on a fresh
+ * page; only the GPU check cut: the first size, which it runs with), none without sizes (the script runs again whole).
+ */
+export function scriptTimeLimit(limit: TimeLimit, { sized, first, cutSizes, cutRuns, gpu }: { sized: boolean; first: string; cutSizes: string[]; cutRuns: Array<CutAt & { size: string }>; gpu: boolean }) {
+  const runName = (c: CutAt & { size: string }) => {
+    const who = sized ? c.size : 'the script';
+    return c.skipped.length ? `${who} from step ${c.step}` : `${sized ? `${c.size}'s` : "the script's"} end (its final state)`;
+  };
+  const names = [...cutRuns.map(runName), ...cutSizes, ...(gpu ? ['the GPU check'] : [])];
+  const sizes = [...cutRuns.map((c) => c.size), ...cutSizes];
+  return {
+    maxSeconds: limit.maxSeconds,
+    reached: names.length > 0,
+    cut: names,
+    ...(cutRuns.length ? { steps: cutRuns } : {}),
+    ...(sized && names.length ? { rest: (sizes.length ? sizes : [first]).join(',') } : {}),
+  };
+}
+
+/** "the --max-seconds limit cut it at step 4: 6 steps from there did not run (not checked, never passed)". */
+const cutStepsText = (c: CutAt, who: string) => `the --max-seconds limit cut ${who} at step ${c.step}: ${c.skipped.length ? `${countOf(c.skipped.length, 'step')} from there did not run` : 'its final state was not read'} (not checked, never passed)`;
+
+/**
+ * Did a script run fail in what it ran: the script could not run, a step that ran failed (a size's or, without sizes,
+ * the run's), or the GPU check failed? A run its --max-seconds limit cut and that failed in none of these exits
+ * TIME_LIMIT_EXIT, not 1 (commands/playtest.mts).
+ */
+export function scriptFailed(r: { error?: string; failedSteps: number[]; sizes?: Array<{ error?: string; failedSteps: number[] }>; gpuCheck?: { status?: string } | null }) {
+  if (r.error || r.gpuCheck?.status === 'failed') return true;
+  return r.sizes ? r.sizes.some((s) => Boolean(s.error) || s.failedSteps.length > 0) : r.failedSteps.length > 0;
+}
+
+/**
+ * The last line of a script run its --max-seconds limit cut: what did not run to its end (never passed) and how to run
+ * the rest (--sizes, the build kept with --reuse-build; without sizes, the whole script with more time); null for any
+ * other run.
+ */
+export function scriptTimeLimitLine(r: Pick<ScriptText, 'timeLimit' | 'target'>) {
+  const t = r.timeLimit;
+  if (!t?.reached) return null;
+  const how = t.rest ? `run the rest: the same command with --sizes ${t.rest}${r.target.build ? ' --reuse-build' : ''}` : `run it again with a larger --max-seconds${r.target.build ? ' (and --reuse-build)' : ''}`;
+  return `${timeLimitReason(t)}; ${how}`;
 }
 
 /** What a playtest script run's text reads of its report (runScriptFile). */
 type ScriptText = {
-  script: string; target: { url: string; kind: string }; mode?: string; seed?: number; outDir: string; ok: boolean; error?: string;
-  sizes?: Array<{ size: Parameters<typeof sizeText>[0]; ok: boolean; error?: string; failedSteps: number[]; steps: StepText[]; legibility?: Parameters<typeof legibilityLines>[0]; capture?: Parameters<typeof captureLines>[0]; captureStalled?: CaptureStalled }>;
-  steps: StepText[]; failedSteps: number[]; captureStalled?: CaptureStalled; final?: FinalText | null; audio?: Parameters<typeof audioLine>[0]; audioCoverage?: unknown;
+  script: string; target: { url: string; kind: string; build?: unknown }; mode?: string; seed?: number; outDir: string; ok: boolean; error?: string;
+  sizes?: Array<{ size: Parameters<typeof sizeText>[0]; ok: boolean; error?: string; failedSteps: number[]; steps: StepText[]; legibility?: Parameters<typeof legibilityLines>[0]; capture?: Parameters<typeof captureLines>[0]; captureStalled?: CaptureStalled; cutAt?: CutAt }>;
+  steps: StepText[]; failedSteps: number[]; captureStalled?: CaptureStalled; cutAt?: CutAt; final?: FinalText | null; audio?: Parameters<typeof audioLine>[0]; audioCoverage?: unknown;
   legibility?: Parameters<typeof legibilityLines>[0]; uiSystem?: Parameters<typeof uiSystemLines>[0]; renderer?: (RendererInfo & { capture?: string }) | null; capture?: Parameters<typeof captureLines>[0];
   gpuCheck?: GpuCheckReport | null;
   pageErrors: string[]; consoleErrors?: string[]; consoleWarnings?: WarningList; notes: string[]; sheet?: string;
   failedRequests?: Array<{ status?: number; error?: string; url: string; count?: number }>;
+  timeLimit?: { maxSeconds: number; reached: boolean; cut: string[]; rest?: string };
 };
 
 export function formatScript(r: ScriptText, cwd: string) {
@@ -2472,7 +2677,9 @@ export function formatScript(r: ScriptText, cwd: string) {
   const lines = [`script ${r.script} on ${r.target.url} (${r.target.kind}${r.mode === 'production' ? ', production: no kit' : `, seed ${r.seed}`})${r.outDir ? ` -> ${rel(r.outDir)}` : ''}`];
   if (r.sizes) {
     for (const s of r.sizes) {
-      lines.push(`size ${sizeText(s.size)}: ${s.ok ? 'ok' : `NOT ok${s.error ? ` (could not run: ${s.error})` : s.captureStalled ? ` (${captureStalledText(s.captureStalled)})` : ` (failed step${s.failedSteps.length === 1 ? '' : 's'} ${s.failedSteps.join(', ')})`}`}`);
+      // what failed in what ran, then where the limit cut the size (a cut alone is no failure)
+      const failed = s.error ? `could not run: ${s.error}` : s.captureStalled ? captureStalledText(s.captureStalled) : s.failedSteps.length ? `failed step${s.failedSteps.length === 1 ? '' : 's'} ${s.failedSteps.join(', ')}` : null;
+      lines.push(`size ${sizeText(s.size)}: ${s.ok ? 'ok' : `NOT ok${failed ? ` (${failed})` : ''}`}${s.cutAt ? `; ${cutStepsText(s.cutAt, 'it')}` : ''}`);
       if (!s.ok) lines.push(...stepLines(s, rel).filter((l) => /FAILED|  x /.test(l)));
     }
     lines.push(`steps (${sizeText(r.sizes[0].size)}):`);
@@ -2480,6 +2687,7 @@ export function formatScript(r: ScriptText, cwd: string) {
   if (r.error) lines.push(`  could not run: ${r.error}`);
   lines.push(...stepLines(r, rel));
   if (!r.sizes && r.captureStalled) lines.push(`stopped: ${captureStalledText(r.captureStalled)}`);
+  if (!r.sizes && r.cutAt) lines.push(`stopped: ${cutStepsText(r.cutAt, 'the run')}`);
   const fl = finalLine(r.final);
   if (fl) lines.push(fl);
   if (r.final?.stale && r.final.note) lines.push(`note: ${r.final.note}`);
@@ -2504,13 +2712,27 @@ export function formatScript(r: ScriptText, cwd: string) {
   for (const f of (r.failedRequests ?? []).slice(0, 5)) lines.push(`failed request: ${f.status ? `HTTP ${f.status}` : f.error} ${f.url}${f.count !== undefined && f.count > 1 ? ` (x${f.count})` : ''}`);
   for (const n of r.notes) lines.push(`note: ${n}`);
   if (r.sheet) lines.push(`sheet: ${rel(r.sheet)}`);
-  // every step succeeded, but a shot goes blank on the GPU
-  const gpuOnly = !r.ok && r.gpuCheck?.status === 'failed' && !r.error && (r.sizes ? r.sizes.every((s) => s.ok) : !(r.failedSteps ?? []).length);
-  const notOk = r.error ? 'the script could not run' : gpuOnly ? `the GPU check failed (${[...(r.gpuCheck?.blank ?? []), ...(r.gpuCheck?.failures ?? [])].map((b) => b.label).join(', ')})` : r.sizes ? `failed at ${r.sizes.filter((s) => !s.ok).map((s) => s.size.id).join(', ')}` : `failed step${r.failedSteps.length === 1 ? '' : 's'} ${r.failedSteps.join(', ')}`;
+  // every step that ran succeeded, but a shot goes blank on the GPU
+  const stepsFailed = scriptFailed({ ...r, gpuCheck: null });
+  const gpuOnly = !r.ok && r.gpuCheck?.status === 'failed' && !stepsFailed;
+  // nothing failed in what ran: the --max-seconds limit cut the rest (exit 3)
+  const cutOnly = !r.ok && Boolean(r.timeLimit?.reached) && !scriptFailed(r);
+  const notOk = r.error
+    ? 'the script could not run'
+    : gpuOnly
+      ? `the GPU check failed (${[...(r.gpuCheck?.blank ?? []), ...(r.gpuCheck?.failures ?? [])].map((b) => b.label).join(', ')})`
+      : cutOnly
+        ? `nothing failed in what ran, but the --max-seconds limit cut the rest (exit ${TIME_LIMIT_EXIT}: the last line says how to run it)`
+        : r.sizes
+          ? `failed at ${r.sizes.filter((s) => s.error || s.failedSteps.length).map((s) => s.size.id).join(', ')}`
+          : `failed step${r.failedSteps.length === 1 ? '' : 's'} ${r.failedSteps.join(', ')}`;
   // waits on a paused kit clock let only wall time pass: a run that meant to play the game through them did not
   const pausedWaits = r.steps.filter((s) => s.kind === 'wait' && s.ok && s.pausedClock);
   if (pausedWaits.length) lines.push(`warning: ${pausedWaits.length === 1 ? 'a wait' : `${pausedWaits.length} waits`} (step${pausedWaits.length === 1 ? '' : 's'} ${pausedWaits.map((s) => s.i).join(', ')}) ran while ${PAUSED_WAIT_NOTE}`);
   lines.push(r.ok ? `ok: every step succeeded${r.sizes ? ` at ${r.sizes.length} sizes` : ''}${pausedWaits.length ? `, but the game did not advance during ${countOf(pausedWaits.length, 'paused wait')}` : ''}` : `NOT ok: ${notOk}`);
   lines.push(`report: ${rel(path.join(r.outDir, 'report.json'))}`);
+  // a run the limit cut ends with what it cut and how to run the rest
+  const stopped = scriptTimeLimitLine(r);
+  if (stopped) lines.push(stopped);
   return lines.join('\n');
 }

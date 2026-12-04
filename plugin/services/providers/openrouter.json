@@ -24,13 +24,13 @@
       "surface": "http",
       "docs": "https://openrouter.ai/docs/quickstart",
       "runtime": "build-or-server",
-      "notes": "One key reaches many models: chat completions at https://openrouter.ai/api/v1/chat/completions. GET /api/v1/key shows limit_remaining and usage for the key (/api/v1/credits needs a management key). Output terms depend on each model and are not on this card.",
-      "cost": { "tier": "free-tier", "note": "free model variants (ids ending in :free): 20 requests a minute and 50 a day (1,000 a day after buying 10 credits); other models use prepaid credits", "source": "https://openrouter.ai/docs/api-reference/limits", "checked": "2026-10-15" },
+      "notes": "One key reaches many models: chat completions at https://openrouter.ai/api/v1/chat/completions. GET /api/v1/key shows limit_remaining, usage (also daily, weekly and monthly), is_free_tier and free_model_daily_requests (used, limit, remaining) for the key; its rate_limit object is deprecated and safe to ignore (/api/v1/credits needs a management key). Output terms depend on each model and are not on this card.",
+      "cost": { "tier": "free-tier", "note": "free model variants (ids ending in :free): 20 requests a minute and 50 a day (1,000 a day once 10 credits were bought); other models use prepaid credits; a negative balance can refuse free models too (402)", "source": "https://openrouter.ai/docs/api-reference/limits", "checked": "2026-12-03" },
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-15",
+  "checked": "2026-12-03",
   "sources": [
     "https://openrouter.ai/docs/quickstart",
     "https://openrouter.ai/docs/api-reference/limits",

@@ -417,6 +417,8 @@ export function createUI(opts: UIOptions): UI {
   link.href = TOOLS_CREDIT.url;
   link.target = '_blank';
   link.rel = 'noopener';
+  // it opens a page of its own and changes nothing in the game: an input recording goes on past a click on it
+  link.dataset.replay = 'none';
   link.append(badge);
   const tools = el('dd', 'credit-names');
   tools.append(link);
@@ -482,22 +484,18 @@ export function createUI(opts: UIOptions): UI {
   setSource(input.lastSource);
   input.onSourceChange(setSource);
 
+  // The screens' buttons, the title's background, the settings and the highlighted row are input: each goes through
+  // input.control() (an input recording keeps the player's own, a replay hands them back; one the game caused itself,
+  // such as a pad confirm activating a row, is no input: e.isTrusted is false), and the onControl listener below acts on it.
   host.addEventListener('click', (e) => {
-    // A card or end screen that just opened ignores clicks on its buttons too (input.grace()).
-    if (input.graced) return;
     const target = e.target as Element;
     const btn = target.closest<HTMLElement>('[data-action]');
     if (btn && host.contains(btn)) {
-      const action = btn.dataset.action as UIAction;
-      play(action === 'back' || action === 'title' ? 'back' : 'click');
-      emit(action);
+      input.control({ a: btn.dataset.action ?? '' }, e.isTrusted);
       return;
     }
     // Click or tap anywhere on the title screen starts the game.
-    if (current === 'title' && target.closest('[data-screen="title"]') && !target.closest('button, input, label, a, .ui-interactive')) {
-      play('click');
-      emit('play');
-    }
+    if (current === 'title' && target.closest('[data-screen="title"]') && !target.closest('button, input, label, a, .ui-interactive')) input.control({ bg: 'title' }, e.isTrusted);
   });
 
   // A pointer says where the player is by itself: from its press on, only :focus-visible and the pad draw the row.
@@ -532,22 +530,28 @@ export function createUI(opts: UIOptions): UI {
   for (const field of root.querySelectorAll<HTMLInputElement>('[data-setting]')) {
     const key = field.dataset.setting as keyof Settings;
     const isToggle = field.type === 'checkbox';
-    field.addEventListener(isToggle ? 'change' : 'input', () => {
-      if (!settings) return;
-      const next: Settings = { ...settings };
-      if (key === 'muted' || key === 'reducedShake') next[key] = field.checked;
-      else next[key] = Number(field.value) / 100;
-      settings = next;
-      renderOutputs();
-      for (const fn of settingHandlers) fn(next);
-      const now = performance.now();
-      if (isToggle) play('click');
-      else if (now - lastPreview > 90) {
-        lastPreview = now;
-        play('blip');
-      }
-    });
+    field.addEventListener(isToggle ? 'change' : 'input', (e) => input.control({ set: key, v: isToggle ? field.checked : Number(field.value) }, e.isTrusted));
   }
+  /** A setting moved: its field shows the value (a replayed one is put there), the settings follow, with a sound. */
+  const changeSetting = (key: string, v: number | boolean): void => {
+    const field = [...root.querySelectorAll<HTMLInputElement>('[data-setting]')].find((f) => f.dataset.setting === key);
+    if (!settings || !field) return;
+    const isToggle = field.type === 'checkbox';
+    if (isToggle) field.checked = Boolean(v);
+    else field.value = String(v);
+    const next: Settings = { ...settings };
+    if (key === 'muted' || key === 'reducedShake') next[key] = field.checked;
+    else next[key as 'master' | 'music' | 'sfx'] = Number(field.value) / 100;
+    settings = next;
+    renderOutputs();
+    for (const fn of settingHandlers) fn(next);
+    const now = performance.now();
+    if (isToggle) play('click');
+    else if (now - lastPreview > 90) {
+      lastPreview = now;
+      play('blip');
+    }
+  };
 
   const visibleControls = (): HTMLElement[] => {
     const screen = screens.get(current);
@@ -563,6 +567,8 @@ export function createUI(opts: UIOptions): UI {
   const selectedRow = (): HTMLElement | null => selection.current(current, visibleControls(), primaryOf(current));
   const rowId = (row: HTMLElement | null): string | null =>
     row ? (row.dataset.action ?? row.dataset.setting ?? (row.id || row.textContent?.trim() || null)) : null;
+  /** What an input recording keeps of a row: its data-action, data-setting or id, never its text. */
+  const replayId = (row: HTMLElement): string => row.dataset.action ?? row.dataset.setting ?? row.id;
   /** Show `row` as the highlighted one (.is-selected), and give it the browser focus too when `focus`. */
   const highlight = (row: HTMLElement | null, focus: boolean): void => {
     for (const n of root.querySelectorAll<HTMLElement>('.is-selected')) if (n !== row) n.classList.remove('is-selected');
@@ -571,10 +577,30 @@ export function createUI(opts: UIOptions): UI {
     row.classList.add('is-selected');
     if (focus && document.activeElement !== row) row.focus({ preventScroll: false });
   };
-  // A Tab, a click or a script that focuses a row moves the highlight with it; a blur leaves it where it is.
+  // A Tab, a click or a script that focuses a row moves the highlight with it; a blur leaves it where it is. The player
+  // moving it to another row is input (input.control: a replay highlights the same row).
   root.addEventListener('focusin', (e) => {
     const row = e.target;
-    if (row instanceof HTMLElement && screens.get(current)?.contains(row) && visibleControls().includes(row)) highlight(row, false);
+    if (!(row instanceof HTMLElement && screens.get(current)?.contains(row) && visibleControls().includes(row))) return;
+    if (row === selectedRow()) highlight(row, false);
+    else input.control({ sel: replayId(row), i: visibleControls().indexOf(row) }, e.isTrusted);
+  });
+  input.onControl((c) => {
+    if ('a' in c || 'bg' in c) {
+      // A card or end screen that just opened ignores clicks on its buttons too (input.grace()).
+      if (input.graced) return;
+      if ('bg' in c && current !== 'title') return;
+      const action = ('a' in c ? c.a : 'play') as UIAction;
+      play(action === 'back' || action === 'title' ? 'back' : 'click');
+      emit(action);
+    } else if ('set' in c) changeSetting(c.set, c.v);
+    else {
+      // the row at its place, when it is still the same row; else the one with that id
+      const rows = visibleControls();
+      const at = rows[c.i];
+      const row = at && replayId(at) === c.sel ? at : c.sel ? rows.find((n) => replayId(n) === c.sel) : undefined;
+      if (row) highlight(row, false);
+    }
   });
 
   // One frame later, so the keypress of the key that changed the screen never lands on the new button.

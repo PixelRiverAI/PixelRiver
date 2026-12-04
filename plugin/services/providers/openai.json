@@ -16,6 +16,7 @@
   "docs": {
     "llmsTxt": "https://developers.openai.com/llms.txt",
     "docsMcp": "https://developers.openai.com/mcp",
+    "docsSkill": "https://github.com/openai/skills/blob/main/skills/.curated/openai-docs/SKILL.md",
     "openapi": "https://github.com/openai/openai-openapi",
     "deprecations": "https://developers.openai.com/api/docs/deprecations",
     "pricing": "https://developers.openai.com/api/docs/pricing",
@@ -36,8 +37,8 @@
         "source": "https://openai.com/policies/terms-of-use/",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "billed per token; gpt-5.4: input $2.50 per 1M tokens; output $15 per 1M tokens (under 272K context); gpt-5.4-mini: input $0.75 per 1M tokens; output $4.50 per 1M tokens; gpt-5.4-nano: input $0.20 per 1M tokens; output $1.25 per 1M tokens (other models: see the pricing page)", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
-      "notes": "The key is server-only: in-game text goes through the game's own server proxy, never a key in the bundle. List models with GET /v1/models; never use a model name from memory.",
+      "cost": { "tier": "paid", "note": "billed per token; gpt-6.2-sol: input $2 per 1M tokens; output $10 per 1M tokens (under 272K context); gpt-6.2-astra: input $8 per 1M tokens; output $40 per 1M tokens; gpt-6.1-terra: input $1 per 1M tokens; output $5 per 1M tokens; gpt-6-luna: input $0.10 per 1M tokens; output $0.50 per 1M tokens (other models: see the pricing page)", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-12-03" },
+      "notes": "The key is server-only: in-game text goes through the game's own server proxy, never a key in the bundle. List models with GET /v1/models; never use a model name from memory. The GPT-6 tiers: astra (most capable), sol (everyday work), terra (fast, visual reasoning) and luna (cheapest, high volume); there is no GPT-6 mini or nano. gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3 and o3-pro are scheduled to shut down on 2026-12-11; gpt-5.4-nano is deprecated and scheduled to shut down on 2027-04-01 (use gpt-6-luna).",
       "status": "active"
     },
     {
@@ -118,8 +119,8 @@
         "source": "https://openai.com/policies/terms-of-use/",
         "checked": "2026-10-13"
       },
-      "notes": "Image understanding through the Responses API (POST /v1/responses with input_text and input_image items; text.format json_object for a JSON answer). The request/response below are the bake-off judge template (live-checked 2026-10-13): the judge instructions (they ask for the ranking, scores and reasons JSON), the target image when there is one, then each candidate's image after its label; the answer is the output_text of the message output item (a reasoning model puts a reasoning item first). The model comes from GET /v1/models (modelFrom: the newest gpt-<version>-mini by created, such as gpt-5.4-mini; dated snapshots and the audio, image, realtime and transcribe minis do not match).",
-      "modelFrom": { "list": "https://api.openai.com/v1/models", "items": "data", "id": "id", "match": "^gpt-[0-9]+(\\.[0-9]+)*-mini$", "newest": "created" },
+      "notes": "Image understanding through the Responses API (POST /v1/responses with input_text and input_image items; text.format json_object for a JSON answer). The request/response below are the bake-off judge template (live-checked 2026-10-13): the judge instructions (they ask for the ranking, scores and reasons JSON), the target image when there is one, then each candidate's image after its label; the answer is the output_text of the message output item (a reasoning model puts a reasoning item first). The model comes from GET /v1/models (modelFrom: the highest-version gpt-<version>-terra or gpt-<version>-mini, such as gpt-6.1-terra: GPT-6 ships tiers and no mini, and terra is its fast visual-reasoning tier; the version in the id decides, not the listing date; dated snapshots and the audio, image, realtime and transcribe minis do not match).",
+      "modelFrom": { "list": "https://api.openai.com/v1/models", "items": "data", "id": "id", "match": "^gpt-[0-9]+(\\.[0-9]+)*-(terra|mini)$" },
       "request": {
         "method": "POST",
         "url": "https://api.openai.com/v1/responses",
@@ -139,7 +140,7 @@
         }
       },
       "response": { "textPath": "output.[type=message].content.[type=output_text].text" },
-      "cost": { "tier": "paid", "note": "gpt-5.4-mini: input $0.75 per 1M tokens; output $4.50 per 1M tokens (a newer mini the judge picks is estimated at these rates); gpt-5.4: input $2.50 per 1M tokens; output $15 per 1M tokens; images are billed as input tokens", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
+      "cost": { "tier": "paid", "note": "gpt-6.1-terra: input $1 per 1M tokens; output $5 per 1M tokens (a newer terra the judge picks is estimated at these rates); gpt-5.4-mini: input $0.75 per 1M tokens; output $4.50 per 1M tokens; gpt-6.2-sol: input $2 per 1M tokens; output $10 per 1M tokens; images are billed as input tokens", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-12-03" },
       "status": "active"
     },
     {
@@ -158,7 +159,7 @@
         "checked": "2026-10-13"
       },
       "cost": { "tier": "paid", "note": "gpt-audio-1.5: audio input $32 per 1M tokens; text input $2.50 and text output $10 per 1M tokens; audio output $64 per 1M tokens", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
-      "notes": "Audio understanding through Chat Completions only (POST /v1/chat/completions; the Responses API takes text and images, not audio): a user message whose content holds text parts and input_audio parts {data: <base64>, format: wav|mp3} (WAV and MP3 only). Text is the default output (no modalities needed); the answer is choices[0].message.content. gpt-audio-1.5 lists no structured outputs, so the judge instructions ask for the verdict JSON. The model comes from GET /v1/models (modelFrom: the newest gpt-audio-* by created, a -mini only when nothing else is listed); gpt-audio, gpt-audio-mini and the gpt-4o audio models are deprecated in favour of gpt-audio-1.5 (see the deprecations page). The request/response below are the bake-off judge template: the judge instructions, the target clip when there is one, then each candidate's clips after its label.",
+      "notes": "Audio understanding through Chat Completions only (POST /v1/chat/completions; the Responses API takes text and images, not audio): a user message whose content holds text parts and input_audio parts {data: <base64>, format: wav|mp3} (WAV and MP3 only). Text is the default output (no modalities needed); the answer is choices[0].message.content. gpt-audio-1.5 lists no structured outputs, so the judge instructions ask for the verdict JSON. The model comes from GET /v1/models (modelFrom: the newest gpt-audio-* by created, a -mini only when nothing else is listed); gpt-audio, gpt-audio-mini and the gpt-4o audio models are deprecated in favour of gpt-audio-1.5 (gpt-audio and gpt-audio-mini are scheduled to shut down on 2027-01-20; see the deprecations page). The request/response below are the bake-off judge template: the judge instructions, the target clip when there is one, then each candidate's clips after its label.",
       "modelFrom": { "list": "https://api.openai.com/v1/models", "items": "data", "id": "id", "match": "^gpt-audio", "avoid": "mini", "newest": "created" },
       "accepts": ["audio/wav", "audio/mpeg"],
       "request": {
@@ -195,8 +196,8 @@
         "source": "https://openai.com/policies/terms-of-use/",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "gpt-4o-transcribe: input $2.50 per 1M tokens; output $10 per 1M tokens; gpt-4o-mini-transcribe: input $1.25 per 1M tokens; output $5 per 1M tokens; whisper-1 $0.006 per minute", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
-      "notes": "POST /v1/audio/transcriptions (multipart: file=@clip.mp3, model, response_format json): the words a voice line or narration clip says, to check them against the script. gpt-4o-transcribe and gpt-4o-mini-transcribe answer with token usage, whisper-1 with its duration in seconds; pixelriver http prices either. To judge how a clip sounds, use openai.audio-understanding.",
+      "cost": { "tier": "paid", "note": "gpt-transcribe $0.0045 per minute; gpt-live-transcribe $0.017 per minute; gpt-4o-transcribe: input $2.50 per 1M tokens; output $10 per 1M tokens; gpt-4o-mini-transcribe: input $1.25 per 1M tokens; output $5 per 1M tokens; whisper-1 $0.006 per minute", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-12-03" },
+      "notes": "POST /v1/audio/transcriptions (multipart: file=@clip.mp3, model=gpt-transcribe, response_format json): the words a voice line or narration clip says, to check them against the script. Use gpt-transcribe: whisper-1, gpt-4o-transcribe, gpt-4o-mini-transcribe and gpt-4o-transcribe-diarize are deprecated and scheduled to shut down on 2027-02-26 (the deprecations page names gpt-transcribe or gpt-live-transcribe as their replacement). pixelriver http prices a per-minute model by the duration its answer's usage reports (an answer without one stays unpriced) and the gpt-4o models by their token usage. POST /v1/audio/translations (whisper-1) is deprecated too and scheduled to shut down on 2027-02-26; its replacement, /v1/realtime/translations with gpt-realtime-translate, is not on this card. To judge how a clip sounds, use openai.audio-understanding.",
       "status": "active"
     },
     {
@@ -213,8 +214,8 @@
         "source": "https://openai.com/policies/terms-of-use/",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "token-billed: gpt-image-2.6 and gpt-image-2.5: text input $5 per 1M tokens; image input $8 per 1M tokens; image output $30 per 1M tokens; Batch at half price (gpt-image-2.5 only); an SVG adds the tokens of the text model that writes it, at that model's rates", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-11-08" },
-      "notes": "gpt-image-2.6-sunburst (detail and consistency across edits) and gpt-image-2.6-flare (fast) are the newest (2026-11-04). Transparent backgrounds (background: transparent, png or webp; the models cap opaque pixels at alpha 250-254, which pixelriver image raises to 255), sizes up to 3840 px per edge at most 3:1 (a 6-frame sprite row fits 1536x512), quality low|medium|high|xhigh|max, several reference images. New in 2.6: output_format gif (animated, on generations and edits: frame_count 2-16, frame_duration_ms 20-2000; pixelriver image --out x.gif --frames N --frame-ms N, then pixelriver sprite frames for a PNG sheet), output_format svg (generations only, n=1; svg.model names the text model that writes it; pixelriver image --out x.svg) and complexity low|medium|high (planning effort, default high, no extra fee; --complexity). Not on Batch or the Responses API image tool. Pick the newest gpt-image-* model from GET /v1/models and check the deprecations page: gpt-image-1-mini, gpt-image-1.5 and chatgpt-image-latest are scheduled to shut down on 2026-12-01. Org verification may be required. Weak at pixel-exact tiles: clean pixel art with pixelriver sprite clean.",
+      "cost": { "tier": "paid", "note": "token-billed: gpt-image-2.6 and gpt-image-2.5: text input $5 per 1M tokens; image input $8 per 1M tokens; image output $30 per 1M tokens; Batch at half price (gpt-image-2.5 only); an SVG adds the tokens of the text model that writes it, at that model's rates", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-12-03" },
+      "notes": "gpt-image-2.6-sunburst (detail and consistency across edits) and gpt-image-2.6-flare (fast) are the newest (2026-11-04). Transparent backgrounds (background: transparent, png or webp; the models cap opaque pixels at alpha 250-254, which pixelriver image raises to 255), sizes up to 3840 px per edge at most 3:1 (a 6-frame sprite row fits 1536x512), quality low|medium|high|xhigh|max, several reference images. New in 2.6: output_format gif (animated, on generations and edits: frame_count 2-16, frame_duration_ms 20-2000; pixelriver image --out x.gif --frames N --frame-ms N, then pixelriver sprite frames for a PNG sheet), output_format svg (generations only, n=1; svg.model names the text model that writes it; pixelriver image --out x.svg) and complexity low|medium|high (planning effort, default high, no extra fee; --complexity). Not on Batch or the Responses API image tool. Pick the newest gpt-image-* model from GET /v1/models and check the deprecations page: gpt-image-1-mini, gpt-image-1.5 and chatgpt-image-latest shut down as scheduled on 2026-12-01, and gpt-image-2 (with gpt-image-2-2026-04-21) is deprecated and scheduled to shut down on 2027-02-10 (use gpt-image-2.6-sunburst or gpt-image-2.6-flare). Org verification may be required. Weak at pixel-exact tiles: clean pixel art with pixelriver sprite clean.",
       "status": "active"
     },
     {
@@ -256,9 +257,9 @@
         "source": "https://openai.com/policies/terms-of-use/",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "gpt-4o-mini-tts $0.60 per 1M text input tokens + $12 per 1M audio output tokens; tts-1 $15 per 1M characters", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-13" },
-      "notes": "POST /v1/audio/speech; gpt-4o-mini-tts (steerable), tts-1, tts-1-hd; 13 voices. Pre-render voice lines at build time.",
-      "status": "active"
+      "cost": { "tier": "paid", "note": "gpt-4o-mini-tts $0.60 per 1M text input tokens + $12 per 1M audio output tokens; tts-1 $15 per 1M characters", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-12-03" },
+      "notes": "POST /v1/audio/speech with gpt-4o-mini-tts (steerable), tts-1 or tts-1-hd; 13 voices. All three (and the gpt-4o-mini-tts snapshots) are deprecated and scheduled to shut down on 2027-01-06, and this endpoint gets no replacement: OpenAI's replacement, gpt-realtime-2.1-mini, works only through the Realtime API, which PixelRiver does not drive to render files. For new voice lines use ElevenLabs (elevenlabs.voice-tts), Gemini speech (google-gemini.voice-tts) or a local model (kokoro-fastapi.voice-tts); lines already rendered stay yours. Pre-render voice lines at build time.",
+      "status": "deprecated"
     },
     {
       "id": "openai.moderation",
@@ -298,8 +299,10 @@
     }
   ],
   "status": "active",
-  "checked": "2026-11-08",
+  "checked": "2026-12-03",
   "sources": [
+    "https://developers.openai.com/api/docs/models",
+    "https://github.com/openai/skills",
     "https://developers.openai.com/api/docs/models/gpt-audio-1.5",
     "https://developers.openai.com/api/docs/guides/audio-chat-completions",
     "https://developers.openai.com/api/docs/guides/image-generation",
@@ -317,5 +320,5 @@
     "https://developers.openai.com/learn/docs-mcp",
     "https://developers.openai.com/api/docs/guides/speech-to-text"
   ],
-  "notes": "One key for text, decisions, vision, audio understanding, transcription, images, speech, moderation and realtime voice. The key is server-only: never in a game bundle. A 200 from the key check does not mean the key has credit, and there is no balance API for project keys: pixelriver services spend prices each call from the cost notes, and the account's real total is on the usage dashboard (https://platform.openai.com/usage). Never hardcode model names: list them with GET /v1/models and read the deprecations page."
+  "notes": "One key for text, decisions, vision, audio understanding, transcription, images, speech, moderation and realtime voice. The key is server-only: never in a game bundle. A 200 from the key check does not mean the key has credit, and there is no balance API for project keys: pixelriver services spend prices each call from the cost notes, and the account's real total is on the usage dashboard (https://platform.openai.com/usage). Never hardcode model names: list them with GET /v1/models and read the deprecations page. OpenAI's docs MCP (docs.docsMcp) comes with the OpenAI Docs Skill (docs.docsSkill, from github.com/openai/skills; $openai-docs in Codex)."
 }

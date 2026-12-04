@@ -13,6 +13,8 @@
 //   - `limits.refused` (card): refusals of what the request asks for (ElevenLabs' 400 bad_prompt, a music prompt naming an
 //     artist): prompt-refused (http.mts promptRefused) with the rule's fix and the vendor's suggested rewrite; the key is
 //     not marked invalid and nothing says stop.
+//   - `limits.bodyError` (card): where a 2xx JSON answer holds the error of a request the vendor refused (Rodin's 201
+//     with error): http.mts fails such an answer, matching these rules with its 2xx status.
 //   - `capabilities[].limits.ranges`: numeric request fields the vendor bounds (`duration_seconds: [0.5, 30]`), checked
 //     before anything is sent.
 // Nothing here reads or holds a key.

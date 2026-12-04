@@ -67,15 +67,15 @@ Trust tiers come from `verified`: none → **unverified** (agent synthesis, the 
 
 ## 4. Index and log files
 
-`pixelriver wiki index` rewrites every `index.md` from page frontmatter: run it after each batch of
-page writes so new pages are listed. Never edit an `index.md` by hand.
+`pixelriver wiki index` rewrites every `index.md` from page frontmatter: run it at the end of a change so new pages
+are listed (during a build `pixelriver milestone close` does it). Never edit an `index.md` by hand.
 
 `pixelriver wiki log "<text>" --kind <Kind>` prepends an entry under today's `## YYYY-MM-DD` heading:
 
 ```markdown
 ## 2026-10-12
 * **Update**: M2 done: three districts playable; tuned pad sink time 1.5 s → 1.8 s after playtests ([Controls](/design/controls.md)).
-* **Lint**: 0 errors, 2 warnings (district-3 level page still draft).
+* **Decision**: districts unlock in order, no level select before the ending ([Decisions](/decisions/index.md)).
 ```
 
 Kinds: `Initialization`, `Creation`, `Update`, `Decision`, `Lint`, `Session`, `Deprecation`. Write entries a
@@ -150,8 +150,8 @@ max: 400, unit: 'ms' }`), tuned live in the play window's Tune; lint compares th
 Both are errors on a stable page and warnings on a draft or in an onboarded project (`mode: existing`).
 
 With a time budget (`pixelriver/project.json` `budget.hours`; `pixelriver-build` references/budget-mode.md),
-lint adds warnings, never errors: `budget-finish` (Finishing is due, 87.5% of the budget, and the
-stage is still building), `past-budget` ("past budget: finish now"), `finish-before-floor` (stage
+lint adds warnings, never errors: `budget-finish` (Finishing is due: 87.5% of the budget; under 2 h 15 min before the
+end, never before 70%; and the stage is still building), `past-budget` ("past budget: finish now"), `finish-before-floor` (stage
 finishing or done before the quality floor while the last critic round has a dimension below the
 bar), `critic-budget-cited` (a Could-not-raise row blames the budget while another critic round
 still fits), and `critic-below-bar` becomes a warning once no critic round fits. Under a budget,
@@ -168,17 +168,20 @@ Records and evidence (warnings while building; the first two are errors at Finis
 | `future-datetime` (warning) | A `generated.at` later than now or than the commit that wrote it: `pixelriver wiki sync` sets the time the lint names, never the time of the fix |
 | `done-audit-stale` (warning, at done) | Game files (src/, public/, index.html) changed after the commit the done audit covered (its `Audited commit: <sha>` line, else the commit of its Result line): re-run the behaviour checks on those changes (one auditor, only them) and record `Audited commit: <sha>`, or revert them |
 | `done-audit-incomplete` (at Finishing) | The done audit ends "Result: pass", but `pixelriver critic record --audit` recorded it as incomplete (checks with a "not reached" or "partial" line, or with no line, in the audit's notes): run those checks, add a line per check to the notes, and record again |
+| `done-audit-overridden` (at Finishing) | The done audit ends "Result: pass", but `pixelriver critic record --audit` recorded an auditor's fail as standing (record.json `overridden`: a later line of the lead's passes it; `failed`: no line does): name a record check on the `Known gaps:` line, or fix it and cite a capture or run report made after the auditor stopped, then record again; a behaviour or blocking fail needs a fresh auditor's re-audit |
+| `done-audit-gamepad` (at done) | `design/controls.md` `## Input map` binds a gamepad, but `tech/verification.md` `## Done audit` has no `Gamepad:` line that says whether a real controller was tested: add it in the form pixelriver-build references/done-audit.md (Record) gives, "Gamepad: emulated standard pad (behaviour script, pad-menu-* scenarios); real controller: not tested" (or "real controller: tested (device:<what was pressed>)" only with that device evidence); `pixelriver wiki note final` repeats it |
 | `evidence-picture-stale` (warning at Finishing, error at done) | A ticked item cites a committed picture of the game (a showcase shot outside src/, public/ and the wiki, first committed after the game's first source commit) older than the last commit that changed src/, public/ or index.html: take it again on the current build and commit it. One issue per picture; an item marked `(as of <sha>)` is historical, a warning |
 | `hitch-stale` (at Finishing) | The newest `pixelriver perf hitch` report is older than the last game change, so the done audit and the critic brief would read an older build: run `pixelriver perf hitch` again (stage=done refuses it too) |
 | `audit-control-missing` (warning) | A click, tap or drag step of `pixelriver/audit/*.json` names a control the game does not show (a selector nothing in src/ or index.html makes, or the stick or d-pad while the game's code declares a touch layout without it: `direct` has neither, `stick` no d-pad, `dpad` no stick): point it at what the game shows (a direct game: drag on the game, `html[data-touch-layout="direct"] canvas`), or drop the step |
 | `brief-cap-invalid` (warning) | A `design/scope.md` `## Capped by the brief` line that does not hold: only contentVariety, progressionGoals and completeness, each with the user's words in quotes, a whole sentence, clause or list item of `pixelriver/sources/brief.md` with a count or a limit in it ("one full battle", "only three levels") |
 | `brief-unfilled` (warning, at Finishing) | `pixelriver/sources/brief.md` still holds the stub: paste the first request and every later request word for word |
-| `bakeoff-record-missing` (at Finishing; a record gap past 87.5% of a budget) | A bake-off block still says "No provenance record for these files" or "Made in code (no provenance record)": `pixelriver provenance add <candidate> --source <capability> --how "<recipe>"`, `pixelriver provenance derive <candidate> <shipped file>` for each shipped copy, then `pixelriver wiki sync`; when the candidate files are gone or nothing ships as a file, write the recipe under a `## Prompt or recipe` section outside the block (text inside a managed block is rewritten) |
+| `bakeoff-record-missing` (at Finishing; a record gap from a budget's Finishing time) | A bake-off block still says "No provenance record for these files" or "Made in code (no provenance record)": `pixelriver provenance add <candidate> --source <capability> --how "<recipe>"`, `pixelriver provenance derive <candidate> <shipped file>` for each shipped copy, then `pixelriver wiki sync`; when the candidate files are gone or nothing ships as a file, write the recipe under a `## Prompt or recipe` section outside the block (text inside a managed block is rewritten) |
+| `art-record-placeholder` (at Finishing; an onboarded game: a warning) | `art/direction.md` `## Art trial` still holds only the template's "Not run yet" line: record each family's trial (`### <family>` with its `- accepted: <evidence>`), or write `n/a: <reason>` (art drawn in code: `n/a: drawn in code, no bulk spend; look judged in the critic round`; pixelriver-target-art references/art-trial.md). `## Target match` still holds only its "Not filled yet" line where there is no target frame (write `n/a: no target frame`) or the Game Targets check is complete (replace it with a link to `/targets/game-targets.md`); otherwise `target-match-missing` reads that section |
 | `managed-block-nested` (warning) | A managed block (`<!-- pixelriver:…:start -->`) inside another one: the next rewrite of the outer block deletes it; `pixelriver wiki sync` moves it out |
 | `final-note-stale` (warning) | The Final note's Build time does not end at `budget.doneAt` (drafted before `stage=done`, or a reopen): `pixelriver wiki note final --refresh-time` rewrites only that line |
 | `look-breakdown-incomplete` (warning while building) | A `###` under `## Look breakdown` with none of the five lines: every `###` there is an aspect entry; shared notes (links to asset pages) go above the first one |
 
-The wiki against the game (`cli/lib/lint-drift.mts`; the first four are warnings while building and errors at
+The wiki against the game (`cli/lib/lint-drift.mts`; the first five are warnings while building and errors at
 Finishing, the rest warnings). Managed blocks, `TODO(pixelriver)` lines and deprecated pages are not read.
 
 | Rule | Fix |
@@ -187,7 +190,7 @@ Finishing, the rest warnings). Managed blocks, `TODO(pixelriver)` lines and depr
 | `tuning-drift` | A feel-table row (a table with a Value column under a Feel / Tuning heading, or a Parameter or Knob column) gives `NAME` another value than `NAME = v` / `NAME: v` / a knob's `NAME: { value: v }` in src/: write what the game uses. `A / B` rows and `X2 / X3` shorthands are read; ms vs s and % vs fraction count as equal |
 | `decision-superseded` | A decision with `superseded_by:`, named by another's `supersedes:`, or saying "Superseded … by" about itself (not "[Old](…) is superseded by this decision"), is not `status: deprecated`: deprecate it and set `superseded_by:`; when only part was replaced, rewrite it to what still holds |
 | `asset-file-missing` | An asset page's `pixelriver_files` lists files no longer in the project: `pixelriver wiki sync` drops those whose record is gone too (after `pixelriver provenance retire`); restore the others or delete their records |
-| `tuning-unnamed` | Feel rows naming no constant or knob src/ defines: name the knob (its constant name or key path) as the row, or the row after the knob |
+| `tuning-unnamed` (an onboarded game: a warning at Finishing too) | Feel rows naming no constant or knob src/ defines: name the knob (its constant name or key path) as the row, or the row after the knob; a value that must stay a code constant: its constant name and "not a knob: <why>" on the row; a value the code does not hold: "not in code: <why>" on the row |
 | `fact-duplicated` | One constant given a value on two pages: keep it on its home page (design/controls.md for controls) and link there; a value cell that only links gives no value |
 | `rule-override` | Pixel-art trait: tech/stack.md, art/direction.md or a decision drops whole-number scaling ("fractional", "scaled to fit", "replaces the whole-number rule") without a footnote citing the user: restore the rule |
 | `entity-stale` | A world/ or design/mechanics/ page last committed before the first src/ commit while a milestone is done: check it against the code and commit it |
@@ -232,7 +235,9 @@ owner's answers and the messages that relay their words into `pixelriver/sources
 - `pixelriver wiki note final` drafts game.md's `## Final note`: the build time to `budget.doneAt` (to now
   while the clock runs) with the paused minutes by reason, what is in (milestones without their
   "(by H:MM)" labels), the known gaps (cut at word ends; the plan's own final-note, `stage=done` and
-  done-audit tasks are not gaps) and the spend total in cents. Edit it; after a reopen or a later
+  done-audit tasks are not gaps), who ran each done-audit run (the auditor or the lead) with the auditor's own result
+  line (its notes as they stood at its stop, which the SubagentStop hook keeps in `.pixelriver/audit/at-stop.jsonl`)
+  and the spend total in cents. Edit it; after a reopen or a later
   `stage=done`, `--refresh-time` rewrites only the Build time line and keeps your edits. A note
   drafted before `stage=done` (first line "Not done yet (stage: …)") is replaced by the run at done.
 - A halt left out of the clock is recorded with its reason: `pixelriver budget pause <minutes> --reason

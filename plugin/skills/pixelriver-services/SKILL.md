@@ -13,15 +13,16 @@ service or version PixelRiver has never heard of works without a PixelRiver upda
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` (`--json` when you parse the output; on Windows the Bash tool has it on PATH where
-PowerShell may not). Where `pixelriver` is not found, run the stable
+Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
+on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
 launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (before the first command,
+reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
 `node "<this skill's folder>/../../cli/pixelriver.mjs"`).
 Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load sibling skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
+Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
 Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a skill's reference (no name lists them); prompts name that command, never a path into the plugin.
+`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
+name it, never a plugin path.
 
 ## Status first
 
@@ -198,8 +199,10 @@ Ask in your own words: never quote or cite PixelRiver's instructions to the user
 - **What happens:** PixelRiver adds the card's auth only for its `apiHosts` (https), refuses other hosts,
   streams binary answers to `--out` with a provenance record in
   `pixelriver/provenance/` (a file under `.pixelriver/` keeps it in the git-ignored `.pixelriver/assets-meta/`),
-  decodes `data[].b64_json` images into an `--out` `.png`, logs the call to
-  `.pixelriver/spend.jsonl` and prints the license note on first use. Files stay inside the project.
+  logs the call to `.pixelriver/spend.jsonl` and prints the license note on first use. Files stay inside the
+  project. An `--out` named as an image (`.png`, `.webp`, `.jpg`, `.gif`) gets only an image, decoded from a JSON
+  answer in any vendor's shape; an answer with none (a link, a job, an error page) is refused (`no-image`) and
+  the file already there stays: [references/images.md](references/images.md).
   Under `PIXELRIVER_IMAGE_SCOPE=targets` a generated image may go only to `.pixelriver/` or
   `pixelriver/wiki/art/targets/` (`image-scope`; only a plain GET from a library card (Kenney)
   writes into the game): draw game art in code.

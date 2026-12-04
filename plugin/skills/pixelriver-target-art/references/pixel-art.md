@@ -67,7 +67,8 @@ and vivid, with real numbers and hex codes.
     ramps, never cap the palette.
   - Shading and lighting: the key light, the grade and how glows are drawn.
   - Silhouettes and readability: the outline rule.
-  - Animation style: frame counts and timing.
+  - Animation style: frame counts; each gameplay timing (a hit flash, an attack window) is a knob row on
+    `design/feel.md` `## Tuning`, linked from here, never restated.
   - Avoid: what the look must not have.
 - **For each asset or asset family**, on its `assets/<slug>.md` page (Prompt or recipe): what it is,
   the specific details that make it this place or this person (list them), its materials, light,
@@ -274,8 +275,10 @@ and clean the result.
   (the most common; `--sample centre` for the centre), snaps colours to the ramps, makes alpha
   1-bit, writes the sprite at its native size and, in a project, writes its provenance record
   from the input's with the steps and the palette (no `pixelriver provenance derive` step follows a
-  clean). A flat background around the subject turns transparent (generate sprites with a
-  transparent background where the tool can). When the grid gives another native size than
+  clean). A flat background around the subject turns transparent when the clean trims to the
+  subject (model output, or `--fit`); a clean image keeps its whole canvas and its background,
+  and says so (for a sprite: `--fit`, or generate with a transparent background where the tool
+  can). When the grid gives another native size than
   `--size` (a soft grid within 3% is fitted to it), it writes nothing (`native-size-mismatch`,
   "subject WxH on a canvas WxH"): regenerate, or use `--fit <WxH>` (the smallest whole-number
   cell at which the subject fits, the most common colour per cell, bottom-aligned; the factor is

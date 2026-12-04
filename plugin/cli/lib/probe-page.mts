@@ -9,10 +9,23 @@
 // check did not ask for (a dev-server restart, the game's own location.reload()) fails the check with a line naming it
 // (reloadLine) instead of reading a fresh game's samples as the run's; one during the --state or --script setup too
 // (the check then writes its report.json with that line, not a usage error).
+// Once its script, Playwright and what its target refuses without a served game (kit-driver.mts checkKitTarget: a
+// Babylon Lite game, a --url that is not http(s), a game folder that is not there, ...) are checked, a check takes its
+// turn at the game's browser in the project of the folder it runs in (browser-run.mts takeBrowserTurn), where the
+// scenario gate, perf, sweep, the critic packet and the scene commands take theirs, and where its run folder and its
+// dev-server records go, --dir or not: it waits while the gate or another recorded browser run there runs (up to 15
+// min, then refused: browser-busy, with nothing served, launched or written), then records itself there until run.stop
+// has closed its browser and stopped its server, on error too. A check inside the gate that holds the gate record (its
+// commit's hooks: GATE_RUN_ENV) never waits. Only the rig and hold checks open a probe page, neither inside another
+// recorded run: the record is one per process, so a caller already holding one would not wait for itself, but this
+// release would remove its record.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { takeBrowserTurn } from './browser-run.mts';
+import type { BrowserWaitSeams } from './browser-run.mts';
+import { GATE_RUN_ENV } from './gate-run.mts';
 import { CliError, count as countOf } from './output.mts';
-import { CALL_TIMEOUT_MS, callKit, HMR_FREEZE_SCRIPT, KitTimeout, KitUnavailable, kitUrl, markDocument, RELOAD_FIX, resolveKitTarget, runStep, servesFiles, trackLoads, unexpectedLoad, waitForKit } from './kit-driver.mts';
+import { CALL_TIMEOUT_MS, callKit, checkKitTarget, HMR_FREEZE_SCRIPT, KitTimeout, KitUnavailable, kitUrl, markDocument, RELOAD_FIX, resolveKitTarget, runStep, servesFiles, trackLoads, unexpectedLoad, waitForKit } from './kit-driver.mts';
 import { PAD_INIT_SCRIPT, watchPage } from './page-watch.mts';
 import { gpuWanted, isPlaywrightError, launchError, launchOptions, makeRunDir } from './playtest.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
@@ -70,30 +83,60 @@ export type ProbeRun = {
   reload?: Reload | null;
 };
 
+/** The command each kind of probe run is, as its browser-run record and its wait name it. */
+const PROBE_COMMAND = Object.freeze({ rig: 'pixelriver rig check', holds: 'pixelriver hold check' });
+
 /**
- * Serve the game, launch Chromium and open the kit page with the probe; run the setup and the steps.
+ * Serve the game, launch Chromium and open the kit page with the probe; run the setup and the steps. Once the script,
+ * Playwright and the target's refusals that need no served game (checkKitTarget) are checked, it takes its turn at the
+ * game's browser in the project of the folder it runs in (findProjectRoot(cwd), where its run folder and dev-server
+ * records go; takeBrowserTurn: `say` gets the wait's lines, `browserWait` is its test seams), released by run.stop, or
+ * before it throws when it returns no run.
  */
 export async function openProbeRun(opts: {
-    cwd: string; kind: string; url?: string; cmd?: string; port?: number; preview?: boolean; reuseBuild?: boolean;
+    cwd: string; kind: keyof typeof PROBE_COMMAND; url?: string; cmd?: string; port?: number; preview?: boolean; reuseBuild?: boolean;
     dir?: string; out?: string; state?: string; script?: string; seed?: number; gpu?: boolean; viewport?: Viewport;
     env?: Record<string, string | undefined>; now?: Date; resolvePlaywright?: typeof resolvePlaywright;
+    say?: (line: string) => void; browserWait?: BrowserWaitSeams;
   }) {
   const { cwd, env = process.env } = opts;
   const script = opts.script ? loadScript(opts.script, cwd) : null;
   const steps = script?.steps ?? [];
   const seed = opts.seed ?? script?.seed ?? 1;
-  const gameDir = opts.dir ? path.resolve(cwd, opts.dir) : findProjectRoot(cwd);
+  const root = findProjectRoot(cwd);
+  const gameDir = opts.dir ? path.resolve(cwd, opts.dir) : root;
   const pw = (opts.resolvePlaywright ?? resolvePlaywright)(gameDir, { game: true });
   if (!pw) throw new CliError(PLAYWRIGHT_INSTALL_HINT, 1);
-  const outDir = makeRunDir({ out: opts.out, cwd, now: opts.now ?? new Date(), kind: opts.kind });
-  const target = await resolveKitTarget({ cwd, dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview: opts.preview, reuseBuild: opts.reuseBuild, env }).catch((err) => {
+  const where = { dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview: opts.preview };
+  // what the target refuses without a served game is refused at once, never after the wait
+  try {
+    checkKitTarget(cwd, where);
+  } catch (err) {
     throw probeError(err);
-  });
+  }
+  // the turn at the game's browser, before anything is served or written: a check refused after its wait leaves
+  // nothing behind
+  const releaseRun = await takeBrowserTurn(root, { command: PROBE_COMMAND[opts.kind] }, { say: opts.say, inside: env[GATE_RUN_ENV] ?? null, ...opts.browserWait });
+  let outDir: string;
+  let target: Awaited<ReturnType<typeof resolveKitTarget>>;
+  try {
+    outDir = makeRunDir({ out: opts.out, cwd, now: opts.now ?? new Date(), kind: opts.kind });
+    target = await resolveKitTarget({ cwd, ...where, reuseBuild: opts.reuseBuild, env }).catch((err) => {
+      throw probeError(err);
+    });
+  } catch (err) {
+    releaseRun();
+    throw err;
+  }
   const run: ProbeRun = { target, outDir, browser: null, context: null, page: null, watch: null, setup: [], seed, gpu: Boolean(opts.gpu ?? gpuWanted(env)) };
   run.stop = async () => {
-    if (run.context) await run.context.close().catch(() => {});
-    if (run.browser) await run.browser.close().catch(() => {});
-    await target.stop().catch(() => {});
+    try {
+      if (run.context) await run.context.close().catch(() => {});
+      if (run.browser) await run.browser.close().catch(() => {});
+      await target.stop().catch(() => {});
+    } finally {
+      releaseRun();
+    }
   };
   try {
     run.browser = await launchProbeBrowser(pw, { gpu: run.gpu, dir: gameDir });

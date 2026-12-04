@@ -3,8 +3,9 @@
 //                                 (.pixelriver/activity.json: running <command> for N min, waiting on you…), then the line of
 //                                 `pixelriver status --line`, what the full gate owes after quick checks (owed.mts:
 //                                 "owed: 58 (~6 min)", ", due" once its run is due), for the statusLine setting of Claude Code or
-//                                 Copilot CLI; it also records the 7-day usage readings the host gives (.pixelriver/usage.json),
-//                                 which the final note turns into "Claude usage"
+//                                 Copilot CLI; it also records the 7-day usage readings the host gives and each session's cost
+//                                 so far (.pixelriver/usage.json), which the final note turns into "Claude usage" and "Claude
+//                                 Code cost" (pixelriver budget shows the cost too)
 //   --json                        the line with the stage and title, as JSON (for scripts)
 //   pixelriver statusline setup [--yes] print the statusLine setting it would merge into the game's .claude/settings.json;
 //                                 with --yes (only after the user's yes) write it, keeping every other key
@@ -112,37 +113,87 @@ function fit(line: string, columns: unknown) {
   return `${(cut > max * 0.6 ? room.slice(0, cut) : room).replace(/[\s;,:·]+$/, '')}…`;
 }
 
-/**
- * Record the host's 7-day usage reading (Claude Code status JSON `rate_limits.seven_day`: used_percentage, resets_at
- * epoch seconds) in .pixelriver/usage.json as `{ first, last }`, rewriting the file only when the reading changed. The write
- * is atomic (the host cancels a status line still running when the next update comes, and two sessions may run the same
- * command), and .pixelriver/ gets its "*" .gitignore. A file that exists but does not parse is left alone, so the build's
- * first reading is never replaced. Resolves to whether it wrote. Best effort.
- */
-export async function recordUsage(root: string, payload: Record<string, any>, now: Date = new Date()): Promise<boolean> {
-  const week = payload?.rate_limits?.seven_day;
+/** An ISO time to the second. */
+const stamp = (now: Date) => now.toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+/** The host's 7-day usage reading (Claude Code status JSON `rate_limits.seven_day`: used_percentage, resets_at epoch seconds), or null. */
+function weekReading(payload: Record<string, unknown>, now: Date) {
+  const limits = isRecord(payload.rate_limits) ? payload.rate_limits : null;
+  const week = limits && isRecord(limits.seven_day) ? limits.seven_day : null;
   const pct = Number(week?.used_percentage);
-  if (!week || !Number.isFinite(pct) || pct < 0) return false;
+  if (!week || !Number.isFinite(pct) || pct < 0) return null;
   const r = week.resets_at;
   const resetsAt = (typeof r === 'number' || (typeof r === 'string' && r.trim())) && Number.isFinite(Number(r)) ? Number(r) : null;
+  return { at: stamp(now), weekPct: Math.round(pct * 10) / 10, resetsAt };
+}
+
+/** A session id as a key of usage.json `sessions` (Claude Code's are UUIDs); never one that starts with `_`, such as `__proto__`. */
+const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/**
+ * The session's cost so far as Claude Code's status JSON gives it: `session_id` and `cost.total_cost_usd` (every API call
+ * of the session, its subagents' too, at API list price; a resumed session keeps its earlier cost), with
+ * `cost.total_duration_ms`. Null without a session id or a cost. Its `context_window` token fields describe the current
+ * context, not the session's totals, so no token count is kept.
+ */
+function sessionCost(payload: Record<string, unknown>, now: Date) {
+  const id = typeof payload.session_id === 'string' ? payload.session_id.trim() : '';
+  const cost = isRecord(payload.cost) ? payload.cost : null;
+  const usd = cost?.total_cost_usd;
+  if (!SESSION_ID_RE.test(id) || typeof usd !== 'number' || !Number.isFinite(usd) || usd < 0) return null;
+  const ms = cost?.total_duration_ms;
+  return { id, entry: { at: stamp(now), costUsd: Math.round(usd * 10000) / 10000, durationMs: typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null } };
+}
+
+/**
+ * Record what the host's status JSON says of usage in .pixelriver/usage.json: the 7-day reading as `{ first, last }`
+ * (weekReading), and the session's cost so far under `sessions.<session id>` (sessionCost), which wiki-records.mts
+ * costText adds up into the build's cost. The file is rewritten only when the reading or that session's cost
+ * changed. The write is atomic (the host cancels a status line still running when the next update comes), and
+ * .pixelriver/ gets its "*" .gitignore; when two sessions write at once, the one that loses re-records its cost at its
+ * next update, since its stored cost then differs. A file that exists but does not parse as a JSON object is left
+ * alone, so the build's first reading is never replaced. Resolves to whether it wrote. Best effort.
+ */
+export async function recordUsage(root: string, payload: Record<string, unknown>, now: Date = new Date()): Promise<boolean> {
+  const reading = weekReading(payload, now);
+  const session = sessionCost(payload, now);
+  if (!reading && !session) return false;
   const file = path.join(root, USAGE_FILE);
-  let have = null;
+  let have: Record<string, unknown> = {};
   try {
     const text = readFileSync(file, 'utf8');
+    let parsed: unknown;
     try {
-      have = JSON.parse(text);
+      parsed = JSON.parse(text);
     } catch {
       return false; // torn or hand-edited: keep it
     }
+    if (!isRecord(parsed)) return false;
+    have = parsed;
   } catch (err) {
     if (!(err instanceof Error) || Reflect.get(err, 'code') !== 'ENOENT') return false;
   }
-  const reading = { at: now.toISOString().replace(/\.\d{3}Z$/, 'Z'), weekPct: Math.round(pct * 10) / 10, resetsAt };
-  if (have?.last && have.last.weekPct === reading.weekPct && have.last.resetsAt === reading.resetsAt) return false;
+  const next: Record<string, unknown> = { ...have };
+  let changed = false;
+  const last = isRecord(have.last) ? have.last : null;
+  if (reading && !(last && last.weekPct === reading.weekPct && last.resetsAt === reading.resetsAt)) {
+    next.first = have.first ?? reading;
+    next.last = reading;
+    changed = true;
+  }
+  if (session) {
+    const sessions = isRecord(have.sessions) ? have.sessions : {};
+    const was = sessions[session.id];
+    if (!(isRecord(was) && was.costUsd === session.entry.costUsd)) {
+      next.sessions = { ...sessions, [session.id]: session.entry };
+      changed = true;
+    }
+  }
+  if (!changed) return false;
   try {
     const { ensureScratch, writeJsonAtomic } = await import('../services/ledger.mts');
     ensureScratch(root);
-    writeJsonAtomic(file, { first: have?.first ?? reading, last: reading });
+    writeJsonAtomic(file, next);
     return true;
   } catch {
     return false;
@@ -190,7 +241,7 @@ async function setup(ctx: CommandContext & { env?: Record<string, string | undef
         `would write ${rel} in ${root} (only this key; every other key keeps its value):`,
         changeLine,
         ...overrides,
-        'It shows the pixelriver status --line sentence in Claude Code\'s status line (silent outside PixelRiver projects), through the stable launcher ~/.pixelriver/bin/pixelriver.mjs, which every pixelriver command keeps current.',
+        'It shows the pixelriver status --line sentence in Claude Code\'s status line (silent outside PixelRiver projects), through the stable launcher ~/.pixelriver/bin/pixelriver.mjs, which every pixelriver command keeps current. It also records the 7-day usage and each session\'s cost in the git-ignored .pixelriver/usage.json, which the final note and pixelriver budget report.',
         `Only after the user says yes: ${form} --yes`,
         ...(hostWritesOff(env) ? [noHostWritesNote(`${form} --yes`)] : []),
         ...homeNote,

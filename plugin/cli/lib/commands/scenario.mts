@@ -23,7 +23,7 @@
 // a while for another session's, and is refused beside a full gate. A pre-empted run stops starting scenarios, keeps
 // what finished, commits nothing and exits 1 (gate-preempted), its first and last line saying so (preemptedEnd).
 import path from 'node:path';
-import { checkScenarios, compactRun, DEFAULT_MAX_JOBS, defaultJobs, formatScenarioCheck, formatScenarioRun, gateRedText, projectOrNull, runScenarioSuite, verdictLine } from '../scenarios.mts';
+import { checkScenarios, compactRun, DEFAULT_MAX_JOBS, defaultJobs, formatScenarioCheck, formatScenarioRun, gateRedText, projectOrNull, runScenarioSuite, scenarioSuiteRefusal, verdictLine } from '../scenarios.mts';
 import type { QuickInfo } from '../scenarios.mts';
 import { classifyChange } from '../change-kind.mts';
 import type { ChangeClass } from '../change-kind.mts';
@@ -45,6 +45,8 @@ import { pagesAtOnce } from '../pool.mts';
 import { GATE_RUN_ENV, PREEMPT_POLL_MS, QUICK_WAIT_MS, claimGateStart, fullGateText, gateRunToken, heldGateText, hhmm, preemptRequested, raiseWhenLast, requestPreempt, startGateRun } from '../gate-run.mts';
 import type { GateRunDeps, GateRunHandle, GateRunKind, GateRunRead } from '../gate-run.mts';
 import { installSignalCleanup } from '../playtest.mts';
+import { browserBusy, waitForBrowser } from '../browser-run.mts';
+import type { BrowserWaitSeams } from '../browser-run.mts';
 import { envSession } from '../build-lease.mts';
 import { CliError } from '../output.mts';
 import type { CommandContext } from './index.mts';
@@ -71,8 +73,12 @@ type CommitOutcome = {
  * it waits for another session's quick check (QUICK_WAIT_MS), and the sleep between looks.
  */
 export type GateWaitDeps = { pollMs?: number; waitMs?: number; sleep?: (ms: number) => Promise<void> };
-/** The context `scenario` reads: the shared one, the environment, and test hooks. */
-export type ScenarioContext = CommandContext & { env?: Env; deps?: { runScenarioSuite?: Suite; gateRun?: GateRunDeps; gateWait?: GateWaitDeps } };
+/**
+ * The context `scenario` reads: the shared one, the environment, and test hooks (`runScenarioSuite`: a stand-in for the
+ * suite and the refusals it makes before the gate's wait, scenarioSuiteRefusal's, which it then has none of;
+ * `browserWait`: the gate's wait for the game's other browser runs).
+ */
+export type ScenarioContext = CommandContext & { env?: Env; deps?: { runScenarioSuite?: Suite; gateRun?: GateRunDeps; gateWait?: GateWaitDeps; browserWait?: BrowserWaitSeams } };
 
 /** `pixelriver scenario` flags that never take a value (kept in step with SCENARIO_BOOLEANS in ./index.mts). */
 export const SCENARIO_BOOLEANS = Object.freeze(['changed', 'reuse-build', 'commit', 'all-tracked', 'staged', 'quick', 'dev']);
@@ -287,9 +293,12 @@ function gateRunning(h: GateRunRead, message: string, fix: string): CliError {
  * and is refused once that run's heartbeat goes stale while its process lives on (stuck: it would never answer); by
  * another session's quick check (or one whose session neither can tell), waits up to QUICK_WAIT_MS for it, then is
  * refused; by a full gate (all, named) is refused at once, with when that gate should end. Any other run is refused.
- * While it waits it says so every WAIT_NOTE_MS.
+ * While it waits it says so every WAIT_NOTE_MS. Before each look after such a wait it looks at the game's browser
+ * again, and while another browser run of the game runs it waits for that first (browserTurn), as at its start. `began`:
+ * when the command started (ISO), before its wait for the game's browser (browserTurn); the record also keeps when this
+ * run took it (heldSince), which its time texts count from.
  */
-async function takeGateRun(root: string, ctx: ScenarioContext, env: Env, argv: string[], kind: GateRunKind): Promise<GateRunHandle> {
+async function takeGateRun(root: string, ctx: ScenarioContext, env: Env, argv: string[], kind: GateRunKind, began: string): Promise<GateRunHandle> {
   const deps = ctx.deps?.gateRun;
   const wait = ctx.deps?.gateWait ?? {};
   const pollMs = wait.pollMs ?? PREEMPT_POLL_MS;
@@ -297,8 +306,7 @@ async function takeGateRun(root: string, ctx: ScenarioContext, env: Env, argv: s
   const sleep = wait.sleep ?? sleepMs;
   const now = deps?.now ?? Date.now;
   const sessionId = envSession(env)?.session ?? null;
-  // when this run started, before any wait: the record keeps it, so of two quick checks the newer is told by it
-  const began = new Date(now()).toISOString();
+  // `began`, when this run started, before any wait: the record keeps it, so of two quick checks the newer is told by it
   const inside = env[GATE_RUN_ENV] ?? null;
   // whose shell call started it (the PreToolUse hook noted the start): a helper's run is never its lead's approved call
   const agentId = sessionId !== null && inside === null ? claimGateStart(root, { session: sessionId, kind, now: now() }) : null;
@@ -311,7 +319,19 @@ async function takeGateRun(root: string, ctx: ScenarioContext, env: Env, argv: s
   let waitBegan: number | null = null;
   let waitingSince: number | null = null;
   let notes = 0;
-  for (;;) {
+  const browserNow = ctx.deps?.browserWait?.now ?? Date.now;
+  for (let pass = 0; ; pass++) {
+    // after a wait for the record, the game's browser again before the record: a critic packet, a playtest or another
+    // browser run that waited for the holder may have taken its turn since this run's last look (browserTurn, which may
+    // be minutes old), and the gate waits for it as at its start, holding nothing. That wait is a new one: the holder
+    // found after it is told and waited for afresh
+    if (pass > 0 && browserBusy(root, { now: browserNow(), gate: false, holderState: ctx.deps?.browserWait?.holderState }).length) {
+      await browserTurn(root, ctx, env);
+      told = null;
+      waitBegan = null;
+      waitingSince = null;
+      notes = 0;
+    }
     const got = startGateRun(root, info, deps);
     if ('handle' in got) return got.handle;
     const h = got.held;
@@ -358,6 +378,16 @@ async function takeGateRun(root: string, ctx: ScenarioContext, env: Env, argv: s
     }
     await sleep(pollMs);
   }
+}
+
+/**
+ * The gate's turn at the game's browser, before it takes its record (and again in takeGateRun after a wait for that
+ * record) and never while it holds it: it waits while a critic packet, a playtest or another browser run of the game
+ * runs (browser-run.mts waitForBrowser: up to 15 min, then refused: browser-busy), its lines on stderr. A second gate is left to the record's own rules, and a run
+ * inside a gate (its commit's hooks, GATE_RUN_ENV) never waits: the gate around it holds.
+ */
+async function browserTurn(root: string, ctx: ScenarioContext, env: Env): Promise<void> {
+  await waitForBrowser(root, { what: 'the scenario gate', gate: false, inside: env[GATE_RUN_ENV] ?? null, say: (line) => ctx.stderr?.write(`${line}\n`), ...ctx.deps?.browserWait });
 }
 
 /**
@@ -433,14 +463,26 @@ export async function run(ctx: ScenarioContext) {
   const quickWant = quickNote === null ? quickWanted : null;
   // at Finishing a --quick runs as --changed does, and is that kind
   const kind = runKind({ quick: quickWant !== null, names, changed: flags.changed === true || quickNote !== null });
+  // when this run started, before any wait (the record keeps it: takeGateRun)
+  const began = new Date((ctx.deps?.gateRun?.now ?? Date.now)()).toISOString();
   // a quick check takes the record (pre-empting the owed run, superseding an older quick check) only when it would run:
   // a wide change, a track with nothing staged and the commit's precheck and wiki check refuse it first (runGate settles
-  // them again once it holds the record, on the state then)
+  // them again once it holds the record, on the state then); then the gate waits for the game's other browser runs
   if (kind === 'quick') {
     const early = await prepareGate({ cwd, env, root, target, commit, staged, quickWant, quickNote });
     if (!early.ok) return early.refused;
   }
-  const gateRun = await takeGateRun(root, ctx, env, argv, kind);
+  // what the suite refuses with no browser (an unknown name: exit 2; no scenarios; a Babylon Lite game), at once and
+  // never after the wait below (scenarioSuiteRefusal; the suite asks it again when it runs). On the working tree only:
+  // a staged gate (--staged, --track, or a commit while helpers are out with unstaged edits) runs the staged snapshot,
+  // whose scenario files a helper's half-done edit in the checkout may not match. A commit with no names may run as
+  // --changed (a commit of wiki records only: runGate), so its selection is the suite's. A test's stand-in suite
+  // (ctx.deps) stands for the suite and its refusals both
+  if (!ctx.deps?.runScenarioSuite && !staged && !(await editingForCommit({ env, root, target, commit })).length) {
+    scenarioSuiteRefusal({ cwd, names, dir: target.dir, sizes, changed: flags.changed === true || quickNote !== null || commit !== null, quick: quickWant });
+  }
+  await browserTurn(root, ctx, env);
+  const gateRun = await takeGateRun(root, ctx, env, argv, kind, began);
   // a Ctrl+C, a kill or a process.exit removes the record too (a kill that runs no handler leaves it to go stale). This
   // handler is installed before the dev server's (runScenarioSuite), so it leaves the raise to that one while it is there:
   // on Windows a raise ends the process at once, before the dev server's tree is killed
@@ -539,6 +581,14 @@ export function quickDetail(q: QuickInfo, report: { timings?: unknown }, owed: O
 }
 
 /**
+ * The helpers still out whose unstaged edits make a commit gate only the staged tree, as --staged does (prepareGate):
+ * for a commit with no --all-tracked, --url or --cmd, helpersEditing's; for any other run, none.
+ */
+async function editingForCommit({ env, root, target, commit }: Pick<GateArgs, 'env' | 'root' | 'target' | 'commit'>) {
+  return commit && !commit.allTracked && !target.url && !target.cmd ? helpersEditing(root, env) : [];
+}
+
+/**
  * What the run settles before the suite, none of which needs the gate run record: the tree it gates (the staged one
  * with --staged, --track or helpers out), a track with nothing staged (refused), the quick change (a wide one refused:
  * quickOf throws), and the commit's precheck and wiki check (a refusal). A quick check settles it once before it takes
@@ -548,8 +598,8 @@ async function prepareGate({ cwd, env, root, target, commit, staged, quickWant, 
   const lead = quickNote ? [quickNote] : [];
   // helpers still out with half-done edits in the checkout: a commit gates only what is staged (as --staged)
   let gateMode: StagedMode | null = staged;
-  if (!gateMode && commit && !commit.allTracked && !target.url && !target.cmd) {
-    const editing = await helpersEditing(root, env);
+  if (!gateMode) {
+    const editing = await editingForCommit({ env, root, target, commit });
     if (editing.length) {
       gateMode = { track: LEAD_TRACK, include: [], name: null, auto: true };
       lead.push(`helpers still out have unstaged edits (${editingText(editing)}): this commit gates only the staged tree, as --staged does, so their half-done edits stay out of the gate and the commit`);

@@ -531,12 +531,15 @@ export function sleepLoopReason(host: string | null | undefined) {
  */
 export const CLAUDE_WAIT_RULE = 'Do the next real task instead; when only background results remain (a background agent inside its time box, or a PixelRiver command started with run_in_background, a gate or a packet, not a wait on the owner), end your turn (the task notification wakes you).';
 
-/** A bare commit while building: the quick gate mid-milestone, the full one at milestone close. */
+/**
+ * A bare commit while building: the quick gate mid-milestone, the full one at milestone close, the record-only route
+ * for wiki pages (a run only when the game changed since the last green full run). The gate commits what is staged.
+ */
 export const COMMIT_WARNING =
-  'PixelRiver: commits in this project go through the playtest gate: mid-milestone pixelriver scenario run --quick --commit -m "<message>" (what the change reaches; the rest is owed), at milestone close pixelriver scenario run --all --commit -m "<message>"; each commits only when green. A plain git commit is right only for a commit the user asked for or a merge.';
-/** A bare commit at Finishing or done (FULL_GATE_STAGES), where --quick runs as --changed: the full gate. */
+  'PixelRiver: commits in this project go through the playtest gate, which commits what is staged (git add first): mid-milestone pixelriver scenario run --quick --commit -m "<message>" (what the change reaches; the rest is owed), at milestone close pixelriver scenario run --all --commit -m "<message>", records only (pixelriver/wiki/ pages) pixelriver scenario run --changed --commit -m "<message>" (no run while the game is unchanged); each commits only when green. A plain git commit is right only for a commit the user asked for or a merge.';
+/** A bare commit at Finishing or done (FULL_GATE_STAGES), where --quick runs as --changed: the full gate, or the record-only route. */
 export const FINISHING_COMMIT_WARNING =
-  'PixelRiver: commits in this project go through the playtest gate, the full one at Finishing: pixelriver scenario run --all --commit -m "<message>" commits only when every scenario passes. A plain git commit is right only for a commit the user asked for or a merge.';
+  'PixelRiver: commits in this project go through the playtest gate, which commits what is staged (git add first), the full one at Finishing: pixelriver scenario run --all --commit -m "<message>" commits only when every scenario passes; records only (pixelriver/wiki/ pages): pixelriver scenario run --changed --commit -m "<message>" (no run while the game is unchanged). A plain git commit is right only for a commit the user asked for or a merge.';
 /**
  * The stages whose commits take the full gate (playtest.mts BLOCKING_STAGES; not imported, to keep the hook light), read
  * by the same rule as the gate: the stage exactly as project.json holds it.

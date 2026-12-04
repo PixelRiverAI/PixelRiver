@@ -16,7 +16,7 @@ const GO: Record<string, string | undefined> = { yes: 'GO   ', trial: 'TRIAL', n
 /** The gates as text. */
 function formatGates(g: ReturnType<typeof gateStates>) {
   const lines = [`core loop: ${g.coreLoop.state} (${g.coreLoop.why})`];
-  if (!g.trials.length) lines.push('art trial: none recorded (art/direction.md ## Art trial)');
+  if (!g.trials.length) lines.push(g.trialNotNeeded ? `art trial: none needed (${g.trialNotNeeded})` : 'art trial: none recorded (art/direction.md ## Art trial)');
   for (const t of g.trials) lines.push(`art trial: ${t.slug} ${t.state}${t.covers.length ? ` (covers ${t.covers.join(', ')})` : ''}`);
   for (const f of g.families) lines.push(`  ${GO[f.go]}  ${f.name}${f.method ? ` (${f.method})` : ''}: ${f.why}`);
   return lines.join('\n');

@@ -4,6 +4,20 @@
 //     files; a WebGL game with no measured report (none, or one on a software renderer) unless the wiki log has a
 //     milestone closed with --skip-hitch. A --prod run that left the game's hitch scenarios out never stands for them:
 //     the newest report that played them is the one read, and with none, its absence is the blocker;
+//   - checks 8 and 6: the lead's long runs, the production playtest (`pixelriver playtest .` on the production build)
+//     and the `--prod` behaviour run (pixelriver/audit/behaviour.json when the game has it, else any `--prod` script run
+//     but touch.json), are missing, none started after the last game change (a run dates from its run folder's stamp,
+//     taken before it builds: its report is written when it ends), or the runs that did miss a size `--sizes auto`
+//     names (run one size at a time, each run counts for its sizes: a playtest size that loaded and captured, though
+//     another size of that run stalled or failed to load; a behaviour size whose steps passed). A game with touch
+//     controls (it has pixelriver/audit/touch.json, as the starters ship it) owes check 6 the `--prod` run of that touch
+//     path too, at the phone sizes of the recorded orientation (the touch controls show only on touch devices); one
+//     without them deletes that file. A behaviour run that stands but gives no input for IDLE_ROUND_MS after its last
+//     Play tap (a round of waits) is no full run: check 6 again, or a note for the auditor to judge when its script
+//     says why its player rightly gives no input that long (its top-level "idle" field). A note
+//     instead when a milestone was closed with --skip-playtest (for a game pixelriver playtest cannot run) and no
+//     production run, of any code, has loaded and captured here (a playtest size, or a behaviour size whose steps
+//     passed); once one has, the skip excuses none of them. The runs that stand are listed for the auditor;
 //   - check 7 (and 9): a ticked item cites a committed picture of the game older than its last change (lint
 //     evidence-picture-stale: a showcase or store shot of an older build); an item marked "(as of <sha>)" is history
 //     (lint keeps it a warning even at done), never a blocker;
@@ -18,24 +32,214 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { hitchName, latestHitch, newestGameChange, scenarioList } from './hitch-report.mts';
+import type { GameChange } from './hitch-report.mts';
 import { coverageByBuild, coverageFails, coverageHeadline, loadReports, scanReports } from './audio-coverage.mts';
+import { stampForPath } from './dates.mts';
 import { shortTime } from './evidence.mts';
 import { lint, projectHasCode, wikiRootFor } from './wiki.mts';
 import { readProject } from './project.mts';
 import { CliError, count } from './output.mts';
-import { EDITOR_EMPTY_TEXT, EDITOR_TODO_TEXT, EDITOR_UNREAD_TEXT, isWebglGame } from './commands/milestone.mts';
+import { EDITOR_EMPTY_TEXT, EDITOR_TODO_TEXT, EDITOR_UNREAD_TEXT, isWebglGame, PLAYTEST_RUNS, runReports, staleRunWhy } from './commands/milestone.mts';
+import type { RunReport } from './commands/milestone.mts';
 import { editorSurface } from './editor-surface.mts';
+import { isRecord } from './guards.mts';
+import { OUTPUT_DIRS, scriptOf } from './playtest.mts';
+import { DEFAULT_VIEWPORT, defaultSizes, phoneSizesFor } from './viewports.mts';
 
 /** A blocker: the done-audit check it fails (number and name), what PixelRiver knows, and what to do first. */
 export type AuditBlocker = { check: number; name: string; what: string; fix: string };
-/** The readiness: `ready` while no blocker is known; `notes` say what was not checked and why. */
-export type AuditReadiness = { ready: boolean; blockers: AuditBlocker[]; notes: string[] };
+/**
+ * The readiness: `ready` while no blocker is known; `notes` say what was not checked and why; `runs` are the lead's run
+ * reports of the current code that the auditor reads instead of running them again.
+ */
+export type AuditReadiness = { ready: boolean; blockers: AuditBlocker[]; notes: string[]; runs: string[] };
 
 /** The done-audit checks this reads (their numbers and names as references/done-audit.md and the workflow give them). */
-const CHECK = Object.freeze({ sounds: [2, 'Every sound plays, at sane levels'], asked: [7, 'Asked for and the hook'], ship: [8, 'Ship checks'], editor: [15, 'The editor'] } as const);
+const CHECK = Object.freeze({ sounds: [2, 'Every sound plays, at sane levels'], run: [6, 'A full run'], asked: [7, 'Asked for and the hook'], ship: [8, 'Ship checks'], editor: [15, 'The editor'] } as const);
 
 /** The words milestone close logs for a milestone closed with --skip-hitch (commands/milestone.mts). */
 const SKIP_HITCH_LOGGED = 'closed without a green hitch report';
+/** The words milestone close logs for a milestone closed with --skip-playtest (commands/milestone.mts). */
+const SKIP_PLAYTEST_LOGGED = 'closed without a production playtest';
+/**
+ * The behaviour script the starters ship, and the touch script beside it (no behaviour run: its own run of the touch
+ * controls, at the phone sizes only).
+ */
+const BEHAVIOUR_SCRIPT = 'pixelriver/audit/behaviour.json';
+const TOUCH_SCRIPT = 'pixelriver/audit/touch.json';
+
+/** Did a capture stall (a list of stalls, or one): no frame came from it. */
+const stalledIn = (v: unknown) => (Array.isArray(v) ? v.length > 0 : Boolean(v));
+/** A production playtest's size (or a run without sizes) that loaded and captured. */
+const playtestSizeOk = (b: Record<string, unknown>) => b.loadOk === true && !stalledIn(b.stalled) && !stalledIn(b.captureStalled);
+/** A behaviour run's size (or a run without sizes) whose steps passed with nothing stalled. */
+const behaviourSizeOk = (b: Record<string, unknown>) => b.ok === true && !stalledIn(b.captureStalled);
+
+/**
+ * A `pixelriver playtest .` report of the production build (built, or a dist/, build/ or out/ served as it is; never a
+ * degraded build or a script run), whatever its sizes did: playtestSizeOk judges each size, so a --sizes auto run where
+ * one size stalled or failed to load still counts for the sizes that loaded and captured. productionRun, the close's
+ * test, takes the run whole: its loadOk is every size's, its captureStalled any size's.
+ */
+function productionPlaytest(r: unknown) {
+  if (!isRecord(r) || scriptOf(r) !== null || r.degradedBuild) return false;
+  return Boolean(r.build) || (isRecord(r.target) && r.target.kind === 'production-build') || (r.buildRecipe === 'static' && typeof r.servedDir === 'string' && OUTPUT_DIRS.includes(path.basename(r.servedDir)));
+}
+
+/** A run folder's name as makeRunDir stamps it (stampForPath: local time to the second; "-2" for a second run that second). */
+const RUN_STAMP_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?$/;
+
+/**
+ * When a run started (ms), from its run folder's stamp: pixelriver playtest and playtest script name the folder before
+ * they build, so it dates the code the run played, while the report's time is when the run ended (a game file changed
+ * during a 4-6 minute run is newer than the build it played). Floored to the second, so a change in the second the run
+ * started counts as during it. Null for a folder that is no stamp (one --out named).
+ */
+function runStart(r: RunReport): number | null {
+  const name = path.posix.basename(path.posix.dirname(r.file));
+  const m = RUN_STAMP_RE.exec(name);
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  const at = new Date(y, mo - 1, d, h, mi, s);
+  // a stamp no clock shows (month 13, a time a daylight-saving change skips) is no start
+  return stampForPath(at) === name.slice(0, 15) ? at.getTime() : null;
+}
+
+/**
+ * Why the newest run, which ended after the last game change, does not stand for the current code when no run started
+ * after it: it started before the change, or its start is not known.
+ */
+function startedBeforeWhy(newest: RunReport, change: GameChange, what: string) {
+  const start = runStart(newest);
+  if (start === null) return `the newest ${what} (${newest.file}) ended after the last game change (${change.file}) but its folder is no run stamp (one --out named), so when it started is not known`;
+  return `the newest ${what} (${newest.file}) started at ${shortTime(start)}, before the last game change (${change.file}, ${shortTime(change.at)}), and ended after it: it ran on the code before that change`;
+}
+
+/** The sizes a run report went through as `ok` asks: each size block's id, or the default size for a run without sizes. */
+function runSizes(report: unknown, ok: (block: Record<string, unknown>) => boolean): string[] {
+  if (!isRecord(report)) return [];
+  if (!Array.isArray(report.sizes)) return ok(report) ? [DEFAULT_VIEWPORT.id] : [];
+  return report.sizes.flatMap((s: unknown) => (isRecord(s) && isRecord(s.size) && typeof s.size.id === 'string' && ok(s) ? [s.size.id] : []));
+}
+
+/**
+ * The newest of `runs` (those of the current code) that together go through every size in `want` (as `ok` asks): each
+ * run used, newest first, with the sizes it adds, and the sizes no such run went through.
+ */
+function sizeCover(runs: RunReport[], want: string[], ok: (block: Record<string, unknown>) => boolean) {
+  const used: Array<{ file: string; sizes: string[] }> = [];
+  const left = new Set(want);
+  for (const r of runs) {
+    if (!left.size) break;
+    const adds = runSizes(r.report, ok).filter((s) => left.has(s));
+    if (!adds.length) continue;
+    adds.forEach((s) => left.delete(s));
+    used.push({ file: r.file, sizes: adds });
+  }
+  return { used, missing: [...left] };
+}
+
+/**
+ * A long run the lead owes before the auditor (the production playtest: check 8; the --prod behaviour run and the
+ * touch run: check 6): missing, none started after the last game change, or the runs that did short of a size `want`
+ * names (`--sizes auto`, or the touch run's phone sizes: `sizes` says which in the blocker). The blocker, or the runs
+ * that stand. `otherwise` ends the fix with what to do when the run is not owed at all (a game without touch controls).
+ */
+function leadRun(runs: RunReport[], change: GameChange | null, want: string[], { what, none, command, did, ok, sizes = { flag: '--sizes auto', label: '--sizes auto' }, otherwise = '' }: { what: string; none: string; command: string; did: string; ok: (block: Record<string, unknown>) => boolean; sizes?: { flag: string; label: string }; otherwise?: string }) {
+  const newest = runs[0] ?? null;
+  // the runs of the current code: started after the last game change (with no game file yet, every run)
+  const fresh = change ? runs.filter((r) => (runStart(r) ?? -Infinity) >= change.at) : runs;
+  const stale = staleRunWhy(newest, change, { what: `the newest ${what}`, none }) ?? (newest && change && !fresh.length ? startedBeforeWhy(newest, change, what) : null);
+  const oneAtATime = want.length > 1 ? `; on a slow machine one size at a time (${want.map((s) => `--sizes ${s}`).join(', then ')}): each run counts for its sizes` : '';
+  const end = otherwise ? `; ${otherwise}` : '';
+  if (stale) return { blocker: { what: stale, fix: `run ${command} ${sizes.flag} on the audited commit, alone (never beside another browser run)${oneAtATime}${end}` } };
+  const cover = sizeCover(fresh, want, ok);
+  if (cover.missing.length) {
+    const went = cover.used.flatMap((u) => u.sizes);
+    const done = went.length ? `${did} ${went.join(', ')}, not ${cover.missing.join(', ')}` : `${did} none of ${cover.missing.join(', ')}`;
+    return { blocker: { what: `${change ? `since the last game change (${change.file}) ` : ''}the ${what} ${done} (${sizes.label})`, fix: `run ${command} --sizes ${cover.missing.join(',')} on the audited commit (a size that failed: fix what its report names first)${end}` } };
+  }
+  return { runs: cover.used };
+}
+
+/** A stretch of a behaviour run's last round this long with no input in it leaves the player idle: no full run (check 6). */
+export const IDLE_ROUND_MS = 15_000;
+/** A run report's step that taps or clicks the starters' Play button (`[data-action="play"]`), by its step text. */
+const PLAY_STEP_RE = /^(?:tap|click)\b.*\[\s*data-action\s*=\s*(["']?)play\1\s*\]/i;
+/** The step kinds that give the game no input: they wait, look, read or hide the page. */
+const NO_INPUT_KINDS: ReadonlySet<string> = new Set(['wait', 'screenshot', 'storage', 'state', 'blur', 'visibility', 'until', 'watch', 'tick', 'motion', 'expect']);
+
+/**
+ * The longest stretch of a run's steps (a report's `steps`: kind, step text, ms) after its last tap or click on Play
+ * that gives the game no input (a pad release or disconnect and a pointer up give none either): its wall time and its
+ * first and last step numbers (1-based). Null when no step taps Play or none follows it.
+ */
+export function idleAfterPlay(steps: unknown): { ms: number; from: number; to: number } | null {
+  if (!Array.isArray(steps)) return null;
+  const text = (s: unknown) => (isRecord(s) && typeof s.step === 'string' ? s.step : '');
+  const play = steps.findLastIndex((s) => isRecord(s) && (s.kind === 'tap' || s.kind === 'click') && PLAY_STEP_RE.test(text(s)));
+  if (play < 0 || play === steps.length - 1) return null;
+  const noInput = (s: unknown) => isRecord(s) && typeof s.kind === 'string' && (NO_INPUT_KINDS.has(s.kind) || (s.kind === 'pad' && /^pad (?:release|disconnect)\b/.test(text(s))) || (s.kind === 'pointer' && /^pointer up\b/.test(text(s))));
+  const num = (s: unknown, i: number) => (isRecord(s) && typeof s.i === 'number' ? s.i + 1 : i + 1);
+  let best = { ms: 0, from: num(steps[play + 1], play + 1), to: num(steps[play + 1], play + 1) };
+  // the stretch of no-input steps so far: its wall time and its first step (null between stretches)
+  let runMs = 0;
+  let runFrom: number | null = null;
+  for (let i = play + 1; i < steps.length; i++) {
+    const s: unknown = steps[i];
+    if (!noInput(s)) {
+      runMs = 0;
+      runFrom = null;
+      continue;
+    }
+    const ms = isRecord(s) && typeof s.ms === 'number' && Number.isFinite(s.ms) ? s.ms : isRecord(s) && typeof s.waitedMs === 'number' ? s.waitedMs : 0;
+    runMs += ms;
+    runFrom ??= num(s, i);
+    if (runMs > best.ms) best = { ms: runMs, from: runFrom, to: num(s, i) };
+  }
+  return best;
+}
+
+/**
+ * The first size of a behaviour run whose last round gives no input for IDLE_ROUND_MS or longer (idleAfterPlay): the
+ * size (null for a run without sizes) and the stretch; null when every size plays.
+ */
+function idleRound(report: unknown): { size: string | null; ms: number; from: number; to: number } | null {
+  if (!isRecord(report)) return null;
+  const blocks: Array<{ size: string | null; steps: unknown }> = Array.isArray(report.sizes)
+    ? report.sizes.flatMap((b: unknown) => (isRecord(b) ? [{ size: isRecord(b.size) && typeof b.size.id === 'string' ? b.size.id : null, steps: b.steps }] : []))
+    : [{ size: null, steps: report.steps }];
+  for (const b of blocks) {
+    const idle = idleAfterPlay(b.steps);
+    if (idle && idle.ms >= IDLE_ROUND_MS) return { size: b.size, ...idle };
+  }
+  return null;
+}
+
+/** A behaviour script's top-level field that says why its player rightly gives no input for IDLE_ROUND_MS or longer. */
+export const IDLE_FIELD = 'idle';
+/** The longest idle reason a note quotes. */
+const IDLE_REASON_MAX = 200;
+
+/**
+ * Why a run's script says its player gives no input that long: its top-level IDLE_FIELD, read from the script file the
+ * report names (its path from the project root), clipped; null when the run names no script, the file is gone or not
+ * JSON, or it gives no reason.
+ */
+function idleReason(root: string, report: unknown): string | null {
+  const key = isRecord(report) ? scriptOf(report)?.key : undefined;
+  if (key === undefined) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path.isAbsolute(key) ? key : path.join(root, ...key.split(/[\\/]/)), 'utf8').replace(/^﻿/, ''));
+  } catch {
+    return null; // no such script now, or not JSON: no reason given
+  }
+  const why = isRecord(raw) ? raw[IDLE_FIELD] : undefined;
+  if (typeof why !== 'string' || !why.trim()) return null;
+  const t = why.replace(/\s+/g, ' ').trim();
+  return t.length > IDLE_REASON_MAX ? `${t.slice(0, IDLE_REASON_MAX - 1)}…` : t;
+}
 
 /** The done-audit blockers PixelRiver already knows for the game at `root` (see the top of this file). */
 export function auditReadiness(root: string): AuditReadiness {
@@ -81,6 +285,58 @@ export function auditReadiness(root: string): AuditReadiness {
   if (hitch?.skippedNewer) notes.push(`the newer hitch report ${hitch.skippedNewer.file} is a --prod run that did not play the hitch scenarios ${scenarioList(hitch.skippedNewer.scenarios)}, so check 8 reads ${hitch.file}, the newest that played them`);
   if (change?.partial) notes.push(`the last game change was read from the first files of index.html, src/ and public/ only (${change.file}): a newer one may exist`);
 
+  // checks 8 and 6: the lead's production playtest and --prod behaviour run of the current code, at every size
+  // --sizes auto names, so the auditor reads them and never spends its box on a 4-6 minute run
+  const want = defaultSizes(project).map((v) => v.id);
+  const behaviourScript = existsSync(path.join(root, ...BEHAVIOUR_SCRIPT.split('/')));
+  const isBehaviour = (r: unknown) => {
+    const sc = scriptOf(isRecord(r) ? r : null);
+    if (!sc || !isRecord(r) || !isRecord(r.target) || r.target.kind !== 'production-build' || r.target.degradedBuild === true) return false;
+    return behaviourScript ? sc.key === BEHAVIOUR_SCRIPT : sc.key !== TOUCH_SCRIPT;
+  };
+  const playtests = runReports(root, PLAYTEST_RUNS, 'report.json', productionPlaytest);
+  const behaviours = runReports(root, PLAYTEST_RUNS, 'report.json', isBehaviour);
+  const play = leadRun(playtests, change, want, { what: 'production playtest', none: 'no pixelriver playtest . of the production build has loaded and captured here', command: 'pixelriver playtest .', did: 'loaded and captured', ok: playtestSizeOk });
+  const script = behaviourScript ? BEHAVIOUR_SCRIPT : '<steps.json>';
+  const behave = leadRun(behaviours, change, want, { what: `--prod behaviour run${behaviourScript ? ` of ${BEHAVIOUR_SCRIPT}` : ''}`, none: `no --prod behaviour run${behaviourScript ? ` of ${BEHAVIOUR_SCRIPT}` : ' (pixelriver playtest script <steps.json> --prod: references/playtest-kit.md §6)'} has run here`, command: `pixelriver playtest script ${script} --prod --audio-coverage`, did: 'passed', ok: behaviourSizeOk });
+  // a game with touch controls (the touch path the starters ship): its --prod run at the phone sizes of the recorded
+  // orientation, the only sizes that show the touch controls (desktop has none)
+  const phones = phoneSizesFor(project).map((v) => v.id);
+  const isTouch = (r: unknown) => isRecord(r) && scriptOf(r)?.key === TOUCH_SCRIPT && isRecord(r.target) && r.target.kind === 'production-build' && r.target.degradedBuild !== true;
+  // a game that dropped its touch controls (the scaffold's touch.json kept, its selectors gone) owes no touch run: the
+  // fix says so, as the blocker would otherwise stand for good
+  const touch = existsSync(path.join(root, ...TOUCH_SCRIPT.split('/')))
+    ? leadRun(runReports(root, PLAYTEST_RUNS, 'report.json', isTouch), change, phones, { what: `--prod run of ${TOUCH_SCRIPT}`, none: `no --prod run of ${TOUCH_SCRIPT} (the touch controls) has run here`, command: `pixelriver playtest script ${TOUCH_SCRIPT} --prod`, did: 'passed', ok: behaviourSizeOk, sizes: { flag: `--sizes ${phones.join(',')}`, label: 'the phone sizes of the recorded orientation' }, otherwise: `a game without touch controls: delete ${TOUCH_SCRIPT} (lint audit-control-missing names its steps whose controls the game does not show), and no touch run is owed` })
+    : null;
+  // --skip-playtest is for a game pixelriver playtest cannot run: a run of its production build that loaded and captured
+  // a size here (a behaviour size whose steps passed), of any code, shows it can, so a skip logged for one close (a
+  // stalled capture since run again, a hurried close) excuses neither check. A run whose sizes all failed to load or
+  // stalled shows nothing of the kind: the skip stands
+  const playtestSkipped = log.includes(SKIP_PLAYTEST_LOGGED);
+  const ranHere = playtestSkipped ? (playtests.find((r) => runSizes(r.report, playtestSizeOk).length) ?? behaviours.find((r) => runSizes(r.report, behaviourSizeOk).length) ?? null) : null;
+  for (const [key, r] of [['ship', play], ['run', behave], ['run', touch]] as const) {
+    if (!r?.blocker) continue;
+    if (playtestSkipped && !ranHere) notes.push(`${r.blocker.what}; a milestone was closed with --skip-playtest (for a game pixelriver playtest cannot run) and no production run has loaded and captured here (a playtest size, or a behaviour size whose steps passed), so the auditor checks ${CHECK[key][0]} its own way`);
+    else block(key, r.blocker.what, r.blocker.fix);
+  }
+  if (ranHere && (play.blocker || behave.blocker || touch?.blocker)) notes.push(`a milestone was closed with --skip-playtest, but pixelriver playtest has run this game's production build here (${ranHere.file}), so it excuses neither check ${CHECK.ship[0]} nor check ${CHECK.run[0]}`);
+  // a behaviour run that stands but plays its last round with waits alone (keys swapped for waits): it passes and proves
+  // no input, so it is no full run
+  for (const u of behave.runs ?? []) {
+    const report = behaviours.find((b) => b.file === u.file)?.report;
+    const idle = idleRound(report);
+    if (!idle) continue;
+    const one = idle.from === idle.to;
+    const what = `the --prod behaviour run ${u.file} plays its last round with waits alone: after its last Play tap, ${one ? `step ${idle.from}` : `steps ${idle.from}-${idle.to}`}${idle.size ? ` (${idle.size})` : ''} ${one ? 'gives' : 'give'} no input for ${Math.round(idle.ms / 1000)} s`;
+    // a game whose player rightly gives no input that long says why in its script: the auditor judges that reason
+    const why = idleReason(root, report);
+    if (why) notes.push(`${what}; its script says why ("${IDLE_FIELD}": "${why}"): the auditor judges that reason under check ${CHECK.run[0]} (${CHECK.run[1]})`);
+    else block('run', `${what}, so the player stands idle and it is no full run`, `play that round in ${script} with held keys and the game's actions between short waits ({"keys": {"down": ["ArrowRight"], "frames": 40}}, then the action), to the game's ending, then run pixelriver playtest script ${script} --prod --sizes auto --audio-coverage again (a game whose player rightly gives no input that long, such as a puzzle that waits: say why in the script's top-level "${IDLE_FIELD}" field, "${IDLE_FIELD}": "<why>", and this is a note the auditor judges instead)`);
+    break;
+  }
+  const runs = [...(play.runs ?? []).map((u) => ({ ...u, kind: 'pixelriver playtest .' })), ...(behave.runs ?? []).map((u) => ({ ...u, kind: 'behaviour run --prod' })), ...(touch?.runs ?? []).map((u) => ({ ...u, kind: 'touch run --prod' }))];
+  if (runs.length) notes.push(`runs of the current code for the auditor: ${runs.map((u) => `${u.file} (${u.kind}, ${u.sizes.join(', ')})`).join('; ')}`);
+
   // check 7: ticked items citing a picture of an older build (lint evidence-picture-stale, at Finishing: a warning there,
   // an error at done). An item marked "(as of <sha>)" is history, not the current build: lint keeps it a warning even at
   // done, and it blocks nothing here
@@ -109,12 +365,12 @@ export function auditReadiness(root: string): AuditReadiness {
     else if (surface.empty && project?.mode === 'existing') notes.push(`${EDITOR_EMPTY_TEXT} (an onboarded game: the audit reports it under check 15, lint warns)`);
     else if (surface.empty) block('editor', EDITOR_EMPTY_TEXT, `${EDITOR_TODO_TEXT}; commit a scenario with "editor" steps that drives them (a knob set, an entity moved or added, an item run), then pixelriver audit ready again`);
   }
-  return { ready: blockers.length === 0, blockers, notes };
+  return { ready: blockers.length === 0, blockers, notes, runs: runs.map((u) => u.file) };
 }
 
 /** The readiness as text: the verdict line, a line per blocker, the notes, and what to do next. */
 export function formatAuditReadiness(r: AuditReadiness): string {
-  const lines = [r.ready ? 'audit ready: yes: no done-audit blocker PixelRiver knows of (hitch report green and current, cited pictures current, every sound started on the current source, something declared to the editor or no playtest kit)' : `audit ready: NO: ${count(r.blockers.length, 'blocker')} the auditor would fail the audit on, already known`];
+  const lines = [r.ready ? 'audit ready: yes: no done-audit blocker PixelRiver knows of (the lead\'s production playtest and --prod behaviour run started after the last game change at every size, and the touch run at the phone sizes for a game with pixelriver/audit/touch.json, or a milestone closed with --skip-playtest and no production run that loaded and captured here; hitch report green and current, cited pictures current, every sound started on the current source, something declared to the editor or no playtest kit)' : `audit ready: NO: ${count(r.blockers.length, 'blocker')} the auditor would fail the audit on, already known`];
   for (const b of r.blockers) lines.push(`- check ${b.check} (${b.name}): ${b.what}: ${b.fix}`);
   for (const n of r.notes) lines.push(`note: ${n}`);
   if (!r.ready) lines.push('next: fix these first, then pixelriver audit ready again; an auditor started now spends its box failing them');

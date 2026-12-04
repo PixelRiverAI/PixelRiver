@@ -3,7 +3,7 @@
   "id": "google-gemini",
   "name": "Google Gemini API",
   "commonAccount": 3,
-  "homepage": "https://ai.google.dev/gemini-api/docs",
+  "homepage": "https://aistudio.google.com/docs",
   "auth": {
     "kind": "api-key",
     "fields": [{ "name": "key", "env": "GEMINI_API_KEY", "label": "Gemini API key" }],
@@ -12,10 +12,15 @@
     "check": { "method": "GET", "url": "https://generativelanguage.googleapis.com/v1beta/models", "valid": [200], "invalid": [400, 401, 403] }
   },
   "docs": {
-    "llmsTxt": "https://ai.google.dev/gemini-api/docs/llms.txt",
-    "apiKey": "https://ai.google.dev/gemini-api/docs/api-key",
-    "pricing": "https://ai.google.dev/gemini-api/docs/pricing",
-    "terms": "https://ai.google.dev/gemini-api/terms",
+    "llmsTxt": "https://aistudio.google.com/llms.txt",
+    "llmsFull": "https://aistudio.google.com/llms-full.txt",
+    "docsMcp": "https://gemini-api-docs-mcp.dev",
+    "skills": "https://github.com/google-gemini/gemini-skills",
+    "cli": "https://aistudio.google.com/docs/cli.md",
+    "apiKey": "https://aistudio.google.com/docs/api-key.md",
+    "pricing": "https://aistudio.google.com/docs/pricing",
+    "deprecations": "https://aistudio.google.com/docs/deprecations.md",
+    "terms": "https://aistudio.google.com/docs/terms",
     "models": { "method": "GET", "path": "/v1beta/models" }
   },
   "capabilities": [
@@ -25,14 +30,15 @@
       "provides": ["text", "dialogue"],
       "traits": ["any", "narrative"],
       "surface": "http",
+      "endpoints": ["POST /v1beta/interactions"],
       "runtime": "build-or-server",
       "license": {
-        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
-        "source": "https://ai.google.dev/gemini-api/terms",
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://aistudio.google.com/docs/terms" } },
+        "source": "https://aistudio.google.com/docs/terms",
         "checked": "2026-10-13"
       },
-      "notes": "A free tier exists for text. Never put the key in a game bundle. For client calls without your own backend, Firebase AI Logic keeps the key server-side (Google announced App Check as required from 2026-11-02); the Live API has ephemeral tokens for voice.",
-      "cost": { "tier": "free-tier", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-13" },
+      "notes": "Text models: gemini-4-carbon (the most capable reasoning model), gemini-4-neon, gemini-4-hydrogen and gemini-3.8-flash; resolve ids with models.list. gemini-2.5-pro and gemini-2.5-flash were retired on 2026-12-01: their ids now route to gemini-3.8-flash and gemini-3.5-flash-lite. Never put the key in a game bundle. For client calls without your own backend, Firebase AI Logic keeps the key server-side (Google announced App Check as required from 2026-11-02); the Live API has ephemeral tokens for voice.",
+      "cost": { "tier": "free-tier", "note": "gemini-4-carbon: input $4.00 and output $20.00 per 1M tokens (no free tier); gemini-4-neon: input $3.00 and output $15.00 per 1M tokens; gemini-4-hydrogen: input $1.50 and output $7.50 per 1M tokens (free tier); gemini-3.8-flash: input $0.75 and output $3.75 per 1M tokens (free tier; Google announced a rise to double these rates from 2027-01-01)", "source": "https://aistudio.google.com/docs/pricing", "checked": "2026-12-03" },
       "status": "active"
     },
     {
@@ -43,12 +49,12 @@
       "surface": "http",
       "runtime": "build-or-server",
       "license": {
-        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
-        "source": "https://ai.google.dev/gemini-api/terms",
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://aistudio.google.com/docs/terms" } },
+        "source": "https://aistudio.google.com/docs/terms",
         "checked": "2026-10-13"
       },
       "notes": "Image understanding through generateContent. Read the current docs (llms.txt) for the request shape; this card ships no bake-off judge template.",
-      "cost": { "tier": "free-tier", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-13" },
+      "cost": { "tier": "free-tier", "source": "https://aistudio.google.com/docs/pricing", "checked": "2026-10-13" },
       "status": "active"
     },
     {
@@ -57,15 +63,15 @@
       "provides": ["audio-check", "describe"],
       "traits": ["any"],
       "surface": "http",
-      "docs": "https://ai.google.dev/gemini-api/docs/audio",
+      "docs": "https://aistudio.google.com/docs/audio.md",
       "runtime": "build-or-server",
       "license": {
-        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
-        "source": "https://ai.google.dev/gemini-api/terms",
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://aistudio.google.com/docs/terms" } },
+        "source": "https://aistudio.google.com/docs/terms",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "free-tier", "note": "gemini-3.8-flash: free tier (Google may use free-tier prompts to improve its products); paid $0.75 per 1M input tokens and $3.75 per 1M output tokens; audio counts 32 tokens per second; Google announced a rise to double these rates from 2027-01-01", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-17" },
-      "notes": "Audio understanding through the Interactions API (POST /v1beta/interactions; GA and recommended since June 2026, generateContent is legacy but still supported): input holds text items and audio items {type: audio, data: <base64>, mime_type} (WAV, MP3, OGG, FLAC, AAC, AIFF and more); a request is at most 20 MB in all (larger audio goes through the Files API). store: false keeps the interaction out of Google's stored logs (kept 55 days on paid, 1 day on free, by default). POST returns the output steps only: the answer is the text of the model_output step. The model comes from GET /v1beta/models (modelFrom: the highest-numbered gemini-<n>-flash, since models.list gives no dates). The request/response below are the bake-off judge template: the judge instructions, the target clip when there is one, then each candidate's clips after its label.",
+      "cost": { "tier": "free-tier", "note": "gemini-3.8-flash: free tier (Google may use free-tier prompts to improve its products); paid $0.75 per 1M input tokens and $3.75 per 1M output tokens; audio counts 32 tokens per second; Google announced a rise to double these rates from 2027-01-01", "source": "https://aistudio.google.com/docs/pricing", "checked": "2026-12-03" },
+      "notes": "Audio understanding through the Interactions API (POST /v1beta/interactions; GA and recommended since June 2026, generateContent is legacy but still supported): input holds text items and audio items {type: audio, data: <base64>, mime_type} (WAV, MP3, OGG, FLAC, AAC, AIFF and more); a request is at most 20 MB in all (larger audio goes through the Files API). The API stores every interaction by default (store: true; kept 55 days on paid, 1 day on free): this template sends store: false to opt out. POST returns the output steps only: the answer is the text of the model_output step. The model comes from GET /v1beta/models (modelFrom: the highest-numbered gemini-<n>-flash, since models.list gives no dates). The request/response below are the bake-off judge template: the judge instructions, the target clip when there is one, then each candidate's clips after its label.",
       "modelFrom": { "list": "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", "items": "models", "id": "name", "stripPrefix": "models/", "match": "^gemini-[0-9.]+-flash$" },
       "accepts": ["audio/wav", "audio/mpeg", "audio/ogg"],
       "maxRequestBytes": 20000000,
@@ -91,15 +97,15 @@
       "provides": ["sprite", "portrait", "character", "concept-art"],
       "traits": ["2d", "2d-painted"],
       "surface": "http",
-      "docs": "https://ai.google.dev/gemini-api/docs/image-generation",
+      "docs": "https://aistudio.google.com/docs/image-generation",
       "runtime": "build",
       "license": {
-        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; every image carries a SynthID watermark; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
-        "source": "https://ai.google.dev/gemini-api/terms",
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; every image carries a SynthID watermark; users in the EEA, UK and Switzerland must use paid services", "source": "https://aistudio.google.com/docs/terms" } },
+        "source": "https://aistudio.google.com/docs/terms",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "no free API tier for image models; gemini-nano-banana-2.1 about $0.0336 per image at 1K; Pro $0.134 to $0.24", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-13" },
-      "notes": "Nano Banana models (gemini-nano-banana-2.1, gemini-3.1-flash-image, gemini-3.1-flash-lite-image, gemini-3-pro-image): up to 14 reference images, good character consistency. Transparent backgrounds are not documented, so plan a background-removal step for sprites. Imagen is shut down in the Gemini API. Resolve models with models.list.",
+      "cost": { "tier": "paid", "note": "no free API tier for image models; gemini-nano-banana-2.1 $0.0336 per image at 1K (more at 2K and 4K); gemini-3.1-flash-lite-image $0.0336 per image at 1K; gemini-3.1-flash-image $0.067 per image at 1K; gemini-3-pro-image $0.134 per image at 1K or 2K", "source": "https://aistudio.google.com/docs/pricing", "checked": "2026-12-03" },
+      "notes": "Nano Banana models: gemini-nano-banana-2.1 (Google recommends it for new projects), gemini-3.1-flash-image (the previous generation; no shutdown date yet), gemini-3.1-flash-lite-image and gemini-3-pro-image (Pro): up to 14 reference images, good character consistency. Call them through the Interactions API (POST /v1beta/interactions). gemini-2.5-flash-image is scheduled to shut down on 2027-03-15. Transparent backgrounds are not documented, so plan a background-removal step for sprites. Imagen is shut down in the Gemini API. Resolve models with models.list.",
       "status": "active"
     },
     {
@@ -108,35 +114,77 @@
       "provides": ["music"],
       "traits": ["music-heavy"],
       "surface": "http",
-      "docs": "https://ai.google.dev/gemini-api/docs/music-generation",
+      "docs": "https://aistudio.google.com/docs/music-generation.md",
       "runtime": "build",
       "license": {
-        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; SynthID watermark; users in the EEA, UK and Switzerland must use paid services", "source": "https://ai.google.dev/gemini-api/terms" } },
-        "source": "https://ai.google.dev/gemini-api/terms",
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; SynthID watermark; users in the EEA, UK and Switzerland must use paid services", "source": "https://aistudio.google.com/docs/terms" } },
+        "source": "https://aistudio.google.com/docs/terms",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "no free tier; $0.04 per clip, $0.08 per song", "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-10-13" },
-      "notes": "Lyria: about 30 s clips (lyria-3-clip-preview) or full songs (lyria-3.5, lyria-3-pro-preview), 44.1 kHz, no loop control. Lyria RealTime (streaming adaptive music) is experimental and needs a server proxy.",
+      "cost": { "tier": "paid", "note": "no free tier; $0.04 per clip, $0.08 per song", "source": "https://aistudio.google.com/docs/pricing", "checked": "2026-12-03" },
+      "notes": "Lyria: about 30 s clips (lyria-3-clip-preview) or full songs of a couple of minutes (lyria-3.5; lyria-3-pro-preview is replaced by it), MP3 by default or WAV, no loop control. Lyria RealTime (streaming adaptive music) is experimental and needs a server proxy.",
+      "status": "active"
+    },
+    {
+      "id": "google-gemini.decision",
+      "kind": "decision",
+      "provides": ["predicate", "classify", "choose", "score"],
+      "traits": ["any"],
+      "surface": "http",
+      "endpoints": ["POST /v1beta/decisions"],
+      "docs": "https://aistudio.google.com/docs/decisions-api.md",
+      "runtime": "build-or-server",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://aistudio.google.com/docs/terms" } },
+        "source": "https://aistudio.google.com/docs/terms",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free-tier", "note": "gemini-decision-1: input $0.10 per 1M tokens (text, image, audio, video and PDF); output tokens free; free of charge on the free tier", "source": "https://aistudio.google.com/docs/pricing", "checked": "2026-12-03" },
+      "notes": "The Decisions API (gemini-decision-1, released 2026-11-11): POST https://generativelanguage.googleapis.com/v1beta/decisions with {model, input (a string, Content or a list of Content; images, audio, video and PDF as data or uri with mime_type), questions: a map of 1 to 1,000 questions keyed by id, each with type noul, choice or score, instructions, and criteria for choice and score}. Answers come back keyed by question id (choice and score with probabilities and a confidence); shared input tokens are billed once per request. No context caching, Batch, Flex or Priority. This card ships no bake-off judge template: the questions map is keyed by id, which the template renderer cannot build yet.",
+      "status": "active"
+    },
+    {
+      "id": "google-gemini.voice-tts",
+      "kind": "voice-tts",
+      "provides": ["voice", "narration"],
+      "traits": ["voice", "narrative"],
+      "surface": "http",
+      "endpoints": ["POST /v1beta/interactions"],
+      "bodyMarks": ["speech_config"],
+      "docs": "https://aistudio.google.com/docs/speech-generation.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Google claims no ownership of output but may generate similar output for others; users in the EEA, UK and Switzerland must use paid services", "source": "https://aistudio.google.com/docs/terms" } },
+        "source": "https://aistudio.google.com/docs/terms",
+        "checked": "2026-10-13"
+      },
+      "cost": { "tier": "free-tier", "note": "gemini-3.8-flash-tts: text input $0.50 and audio output $9.00 per 1M tokens (about $0.00225 per 10 s of audio); gemini-3.8-flash-lite-tts: text input $0.50 and audio output $6.00 per 1M tokens (about $0.0015 per 10 s); free of charge on the free tier, where Google may use the prompts to improve its products; Google announced a rise to double these rates from 2027-01-01; Batch and Flex half price", "source": "https://aistudio.google.com/docs/pricing", "checked": "2026-12-03" },
+      "notes": "Speech from gemini-3.8-flash-tts (studio-grade, expressive, long-form) and gemini-3.8-flash-lite-tts (fast and cheap, for conversation), released 2026-09-22 (the preview TTS models are scheduled to shut down on 2026-12-18). POST https://generativelanguage.googleapis.com/v1beta/interactions with {model, input: [{type: user_input, content: [{type: text, text, annotations: [{type: speech_metadata, style}]}]}], response_format: {type: audio}, generation_config: {speech_config: [{voice: Kore}]}} (one speech_config entry per speaker for a dialogue); the audio is base64 in the content item of type audio in the model_output step. A whole answer is audio/wav (24 kHz, mono, 16-bit, RIFF header); a stream is headerless audio/l16 PCM; sample_rate may be 24000, 16000 or 8000. Voices: 30 prebuilt (Kore, Puck, Aoede and more), the extended library from GET /v1beta/voices, or designed voices. The gemini-api CLI does the same: gemini-api tts '<text>' --voice Kore --out out.wav.",
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-17",
+  "checked": "2026-12-03",
   "sources": [
-    "https://ai.google.dev/gemini-api/docs/interactions-overview",
+    "https://aistudio.google.com/llms.txt",
+    "https://aistudio.google.com/docs/interactions-overview.md",
     "https://ai.google.dev/api/interactions-api",
-    "https://ai.google.dev/gemini-api/docs/audio",
-    "https://ai.google.dev/gemini-api/docs/image-generation",
-    "https://ai.google.dev/gemini-api/docs/imagen",
-    "https://ai.google.dev/gemini-api/docs/pricing",
-    "https://ai.google.dev/gemini-api/terms",
-    "https://ai.google.dev/gemini-api/docs/api-key",
-    "https://ai.google.dev/gemini-api/docs/music-generation",
-    "https://ai.google.dev/gemini-api/docs/realtime-music-generation",
-    "https://ai.google.dev/gemini-api/docs/ephemeral-tokens",
+    "https://aistudio.google.com/docs/audio.md",
+    "https://aistudio.google.com/docs/image-generation",
+    "https://aistudio.google.com/docs/pricing",
+    "https://aistudio.google.com/docs/terms",
+    "https://aistudio.google.com/docs/api-key.md",
+    "https://aistudio.google.com/docs/music-generation.md",
+    "https://aistudio.google.com/docs/speech-generation.md",
+    "https://aistudio.google.com/docs/decisions-api.md",
+    "https://aistudio.google.com/docs/deprecations.md",
+    "https://aistudio.google.com/docs/cli.md",
+    "https://aistudio.google.com/docs/realtime-music-generation",
+    "https://aistudio.google.com/docs/ephemeral-tokens",
     "https://ai.google.dev/api/models",
-    "https://ai.google.dev/gemini-api/docs/api-errors",
-    "https://firebase.google.com/docs/ai-logic"
+    "https://aistudio.google.com/docs/api-errors",
+    "https://firebase.google.com/docs/ai-logic",
+    "https://github.com/google-gemini/gemini-skills"
   ],
-  "notes": "SDKs read GEMINI_API_KEY or GOOGLE_API_KEY, and GOOGLE_API_KEY wins when both are set. Send the key in the x-goog-api-key header, never ?key= in a URL. Keys reported as leaked are blocked. Never hardcode model names: gemini-2.5-flash-image was scheduled to shut down on 2026-10-02."
+  "notes": "SDKs read GEMINI_API_KEY or GOOGLE_API_KEY, and GOOGLE_API_KEY wins when both are set. Send the key in the x-goog-api-key header, never ?key= in a URL. Keys reported as leaked are blocked. The docs moved from ai.google.dev/gemini-api/docs to aistudio.google.com/docs (old links redirect). Google's own help for agents: the docs MCP server (https://gemini-api-docs-mcp.dev), skills (npx skills add google-gemini/gemini-skills) and the gemini-api CLI (an open-source beta that reads GEMINI_API_KEY only). Never hardcode model names: read the deprecations page (gemini-2.5-flash-image is scheduled to shut down on 2027-03-15)."
 }

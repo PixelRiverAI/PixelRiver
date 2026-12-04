@@ -104,7 +104,7 @@ export class HitchRing {
 }
 
 const STEP_EPSILON_MS = 1e-6;
-const DEF_KEYS = ['actions', 'objectives', 'scenarios', 'events', 'bots', 'state', 'entities', 'snapshot', 'restore', 'reset', 'sound', 'stage'];
+const DEF_KEYS = ['actions', 'objectives', 'scenarios', 'events', 'bots', 'state', 'entities', 'snapshot', 'restore', 'reset', 'sound', 'input', 'motion', 'stage'];
 const HOOKS = ['state', 'entities', 'snapshot', 'restore', 'reset'];
 /** Optional hooks a module may supply once, not listed in discover().hooks: `stage(spec)` places a framing's cast. */
 const EXTRA_HOOKS = ['stage'];
@@ -231,6 +231,14 @@ export class PlaytestCore {
     this.edges = new Map();
     this.snapshots = new Map();
     this.def = { actions: {}, objectives: [], scenarios: {}, events: [], bots: {} };
+    // the game's motion signals (definePlaytest({ motion })), the running motion trace (null: nothing is sampled) and
+    // the last one stopped (kept for motion.read())
+    /** @type {Record<string, { unit: string, read: () => unknown, identity: (() => unknown) | null }>} */
+    this.motionSignals = {};
+    /** @type {MotionTrace | null} */
+    this.trace = null;
+    /** @type {MotionTrace | null} */
+    this.traceDone = null;
     /**
      * The running bot { id, spec }, humanized inputs waiting for their game time { at, run }, and every humanizer's
      * stream { rng, seed (its own, or null), i, owned (made by the running bot: dropped when it stops) }.
@@ -249,6 +257,12 @@ export class PlaytestCore {
     // whether the page was hidden or shown (no animation frame runs while it is hidden)
     this.callMs = 0;
     this.gapNext = false;
+    // input recording (Recorder, below): a page opened with the record flag records from the fresh run's boundary, where
+    // the RNG is reseeded as the game becomes ready (as a paused start does), so a replay draws the same numbers
+    this.recorder = new Recorder(this, { record: opts.record, now: clock, target: opts.target });
+    this.freshAtReady = Boolean(opts.record);
+    /** The frame the game became ready on (null until then): a recording's and a replay's frame 0. */
+    this.readyFrame = null;
   }
 
   /** The next animation frame's gap is not the game's (the page was hidden or shown): it is graded on its own work. */
@@ -335,6 +349,17 @@ export class PlaytestCore {
 
   /** A clock asked to start paused (the CLI's runs) pauses, and reseeds, the moment the game is ready. */
   applyReady() {
+    if (this.readyFrame === null && this.isReady()) {
+      // the fresh run's boundary: the frame the game became ready on (a game that boots over a few frames steps through
+      // them on wall time, so a recording counts its frames from here)
+      this.readyFrame = this.clock.frame;
+      if (this.freshAtReady && !this.pendingPause) {
+        this.freshAtReady = false;
+        this.rng = makeRng(this.clock.seed);
+        this.draws = 0;
+        this.reseedHumans();
+      }
+    }
     if (!this.pendingPause || !this.isReady()) return;
     this.pendingPause = false;
     this.clock.mode = 'paused';
@@ -427,20 +452,32 @@ export class PlaytestCore {
    */
   step() {
     const c = this.clock;
+    const rec = this.recorder;
+    // a recording checks its boundaries here; a replay hands over the inputs of the frame that just completed
+    if (rec.state !== 'off') rec.beforeStep();
+    if (this.trace) this.trace.beforeStep();
     c.frame += 1;
     c.simTimeMs += c.fixedDtMs;
     this.dirty = true;
     if (this.later.length) this.deliverInputs();
     const t0 = this.span ? this.wallNow() : 0;
     if (this.activeBot?.spec.update) this.activeBot.spec.update(c.fixedDtMs, c.simTimeMs, c.frame);
-    this.binding.advance(c.fixedDtMs, c.simTimeMs, c.frame);
+    rec.inStep = true;
+    try {
+      this.binding.advance(c.fixedDtMs, c.simTimeMs, c.frame);
+    } finally {
+      rec.inStep = false;
+    }
     this.evaluateObjectives();
+    if (rec.state !== 'off') rec.afterStep();
     if (this.span) {
       const ms = this.wallNow() - t0;
       this.span.steps += 1;
       this.span.stepMs += ms;
       if (ms > this.span.worstStepMs) this.span.worstStepMs = ms;
     }
+    // a running motion trace samples after the step and the events it emitted
+    if (this.trace) this.trace.afterStep();
   }
 
   evaluateObjectives() {
@@ -595,11 +632,36 @@ export class PlaytestCore {
   }
 
   /**
+   * Run a setup (reset, restore, inject, stage) with the running motion trace told: the events it emits are the
+   * setup's, and a new segment starts after it (no measurement spans a setup).
+   * @template T
+   * @param {string} kind
+   * @param {() => T} fn
+   * @returns {T}
+   */
+  asSetup(kind, fn) {
+    const t = this.trace;
+    if (t) t.setup = kind;
+    try {
+      return fn();
+    } finally {
+      if (t) t.endSetup(kind);
+    }
+  }
+
+  /**
    * Reseed and restart the kit's clock, events, counters, errors and snapshots, then call the game's
    * reset(seed) hook if it declared one.
+   * @param {number} seed
    */
   reset(seed) {
+    return this.asSetup('reset', () => this.resetWork(seed));
+  }
+
+  /** @param {number} seed */
+  resetWork(seed) {
     if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return refuse(`reset(seed) needs an integer from 0 to 4294967295 (got ${JSON.stringify(seed)})`);
+    this.recorder.boundary('reset');
     const c = this.clock;
     c.seed = seed;
     c.frame = 0;
@@ -643,6 +705,7 @@ export class PlaytestCore {
     }
     this.seq += 1;
     this.ring.push({ seq: this.seq, name, frame: this.clock.frame, ...(payload !== undefined ? { data: payload } : {}) });
+    if (this.trace) this.trace.event(name, this.clock.frame, this.seq);
     if (this.span && this.span.events.length < 8) this.span.events.push(name);
     if (this.ring.length > LIMITS.events) this.ring.splice(0, this.ring.length - LIMITS.events);
     this.counters[name] = (this.counters[name] ?? 0) + 1;
@@ -719,6 +782,11 @@ export class PlaytestCore {
       if (p.reactionMs !== undefined && !(typeof p.reactionMs === 'number' && p.reactionMs >= 0)) throw new TypeError(`bot '${id}': privileges.reactionMs must be a number of ms >= 0`);
       if (Object.hasOwn(this.def.bots, id)) throw new Error(`definePlaytest(): bot '${id}' is already declared; ids must be unique across the game`);
     }
+    if (def.input !== undefined && def.input !== null) {
+      const bad = adapterProblem(def.input);
+      if (bad) throw new TypeError(bad);
+      if (this.recorder.adapter) throw new Error('definePlaytest(): the input adapter is already defined; only one module may supply it');
+    }
     for (const hook of [...HOOKS, ...EXTRA_HOOKS]) {
       if (def[hook] === undefined) continue;
       if (typeof def[hook] !== 'function') throw new TypeError(`definePlaytest({ ${hook} }) must be a function`);
@@ -728,6 +796,7 @@ export class PlaytestCore {
       if (!isPlainObject(def.sound) || typeof def.sound.muted !== 'function' || typeof def.sound.mute !== 'function') throw new TypeError('definePlaytest({ sound }) must be { muted(): boolean, mute(on: boolean) }: the mute the game has, read and set');
       if (this.def.sound) throw new Error('definePlaytest(): the sound hook is already defined; only one module may supply it');
     }
+    const motion = def.motion === undefined ? {} : motionSignalsOf(def.motion, this.motionSignals);
     // All checks passed: merge.
     Object.assign(this.def.actions, actions);
     for (const o of objectives) {
@@ -739,6 +808,9 @@ export class PlaytestCore {
     for (const [id, b] of Object.entries(bots)) this.def.bots[id] = { ...b, describe: String(b.describe ?? ''), privileges: cloneJson(b.privileges) };
     for (const hook of [...HOOKS, ...EXTRA_HOOKS]) if (def[hook]) this.def[hook] = def[hook];
     if (def.sound) this.def.sound = { muted: def.sound.muted, mute: def.sound.mute };
+    Object.assign(this.motionSignals, motion);
+    // last: attaching may start a recording, which reads the game's settings and fingerprint
+    if (def.input) this.recorder.attach(def.input);
   }
 
   // --- introspection ---------------------------------------------------------------------------
@@ -804,6 +876,9 @@ export class PlaytestCore {
       activeBot: this.activeBot?.id ?? null,
       rngDraws: this.draws,
       limits: { ...LIMITS },
+      // optional capabilities: a client checks for one before it uses it
+      capabilities: { inputRecording: { version: RECORDING_VERSION, adapter: this.recorder.adapter?.name ?? null, state: this.recorder.state } },
+      motionSignals: { version: MOTION_VERSION, signals: this.motionSignalList() },
     };
   }
 
@@ -823,6 +898,7 @@ export class PlaytestCore {
     const ids = [IDLE_BOT, ...Object.keys(this.def.bots)];
     if (!spec) return refuse(`unknown bot '${id}'. ${declaredList(ids, 'bots')}`, { bots: ids });
     if (params !== undefined && params !== null && !isPlainObject(params)) return refuse(`bot '${id}': params must be an object`);
+    this.recorder.boundary('bot');
     this.stopBot();
     this.startingBot = true;
     try {
@@ -932,6 +1008,7 @@ export class PlaytestCore {
         { actions: this.actions().filter((x) => x.legal).map((x) => x.id) },
       );
     }
+    this.recorder.boundary('act');
     try {
       a.apply(params ?? {});
     } catch (err) {
@@ -942,8 +1019,13 @@ export class PlaytestCore {
 
   /** Run a declared setup scenario (jump to a boss, a level, the ending). */
   inject(name) {
+    return this.asSetup('inject', () => this.injectWork(name));
+  }
+
+  injectWork(name) {
     const names = Object.keys(this.def.scenarios);
     if (typeof name !== 'string' || !Object.hasOwn(this.def.scenarios, name)) return refuse(`unknown scenario '${name}'. ${declaredList(names, 'scenarios')}`, { scenarios: names });
+    this.recorder.boundary('inject');
     try {
       this.def.scenarios[name]();
     } catch (err) {
@@ -958,6 +1040,10 @@ export class PlaytestCore {
    * and moves things itself; the kit only checks it is plain data and that the game registered a hook.
    */
   stage(spec) {
+    return this.asSetup('stage', () => this.stageWork(spec));
+  }
+
+  stageWork(spec) {
     if (!this.def.stage) return refuse('This game registers no stage hook: definePlaytest({ stage(spec) { … } }) places the player, poses, stages enemies by id and holds the camera for a framing (the playtest kit page: staging a framing).');
     if (!isPlainObject(spec)) return refuse('stage(spec) needs an object, e.g. { "player": { "x": 52.5 }, "enemies": [{ "id": "shield-1", "x": 60.2 }], "only": true }');
     let text;
@@ -967,6 +1053,7 @@ export class PlaytestCore {
       return refuse('stage(spec) takes plain JSON');
     }
     if (text.length > MAX_STAGE_JSON) return refuse(`stage(spec) is ${text.length} characters of JSON: at most ${MAX_STAGE_JSON} (a cast, not a level)`);
+    this.recorder.boundary('stage');
     let r;
     try {
       r = this.def.stage(JSON.parse(text));
@@ -1033,9 +1120,14 @@ export class PlaytestCore {
 
   /** Put back the kit's half first, then hand the game its blob (the game's hook runs last). */
   restore(name) {
+    return this.asSetup('restore', () => this.restoreWork(name));
+  }
+
+  restoreWork(name) {
     if (!this.def.snapshot || !this.def.restore) return refuse('This game declares no snapshot and restore hooks (definePlaytest({ snapshot, restore })).');
     const entry = this.snapshots.get(name);
     if (!entry) return refuse(`unknown snapshot '${name}'. ${declaredList([...this.snapshots.keys()], 'snapshots')}`);
+    this.recorder.boundary('restore');
     const k = entry.core;
     const { mode } = this.clock;
     this.clock = { ...k.clock, mode, timeScale: this.clock.timeScale };
@@ -1060,6 +1152,71 @@ export class PlaytestCore {
     }
     this.paint();
     return { ok: true, clock: this.clockState() };
+  }
+
+  // --- motion traces ---------------------------------------------------------------------------
+
+  /** The declared motion signals: key, unit and whether an identity callback names the subject. */
+  motionSignalList() {
+    return Object.entries(this.motionSignals).map(([key, s]) => ({ key, unit: s.unit, identity: Boolean(s.identity) }));
+  }
+
+  /**
+   * Start the one motion trace: `{ signals: [keys], events?: [names], maxFrames? }`. It samples the signals now (the
+   * baseline at the current frame), then after every fixed step, and records each named event as it is emitted. A
+   * refusal (a trace already running, an unknown signal, a cap) keeps nothing.
+   */
+  motionStart(opts) {
+    if (this.trace) return refuse('a motion trace is already running: stop it first (one trace at a time)', { code: 'active' });
+    if (!isPlainObject(opts)) return refuse('motion.start() needs { signals: ["<key>", …], events?: ["<event>", …], maxFrames?: n }');
+    const unknown = Object.keys(opts).filter((k) => !['signals', 'events', 'maxFrames'].includes(k));
+    if (unknown.length) return refuse(`motion.start() has unknown field(s) ${unknown.join(', ')}; allowed: signals, events, maxFrames`);
+    const keys = opts.signals;
+    if (!Array.isArray(keys) || !keys.length || keys.some((k) => typeof k !== 'string')) return refuse('motion.start({ signals }) needs a non-empty array of signal keys');
+    const wanted = [...new Set(keys)];
+    if (wanted.length > MOTION_LIMITS.signals) return refuse(`motion.start(): at most ${MOTION_LIMITS.signals} signals in one trace (asked for ${wanted.length})`, { code: 'cap' });
+    const missing = wanted.filter((k) => !Object.hasOwn(this.motionSignals, k));
+    if (missing.length) return refuse(`motion.start(): this game declares no motion signal ${missing.map((k) => `'${k}'`).join(', ')}. ${declaredList(Object.keys(this.motionSignals), 'motion signals')}`, { code: 'unknown-signal', signals: this.motionSignalList() });
+    const events = opts.events ?? [];
+    if (!Array.isArray(events) || events.some((e) => typeof e !== 'string' || !e || e.length > 100)) return refuse('motion.start({ events }) must be an array of event names');
+    const maxFrames = opts.maxFrames ?? MOTION_LIMITS.frames;
+    if (!Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > MOTION_LIMITS.frames) return refuse(`motion.start({ maxFrames }) must be an integer from 1 to ${MOTION_LIMITS.frames} (got ${JSON.stringify(maxFrames)})`, { code: 'cap' });
+    this.traceDone = null;
+    this.trace = new MotionTrace(this, wanted.map((key) => ({ key, ...this.motionSignals[key] })), events, maxFrames);
+    return { ok: true, version: MOTION_VERSION, signals: this.trace.descriptors(), frame: this.clock.frame, clock: this.clockState() };
+  }
+
+  /** Stop the running motion trace (it stays readable until the next start). */
+  motionStop() {
+    const t = this.trace;
+    if (!t) return refuse('no motion trace is running');
+    t.stop();
+    this.trace = null;
+    this.traceDone = t;
+    return { ok: true, samples: t.samples.length, events: t.log.length, truncated: t.truncated, dropped: t.dropped, clock: this.clockState() };
+  }
+
+  /** The running (or last stopped) trace from the cursors `{ samples, events }` on: plain JSON. */
+  motionRead(opts) {
+    const t = this.trace ?? this.traceDone;
+    if (!t) return refuse('no motion trace: motion.start() first');
+    return t.read(opts);
+  }
+
+  /** A setup the kit cannot see (an editor operation) begins: the events the running trace records are the setup's. */
+  motionSetup(kind) {
+    const t = this.trace;
+    if (!t) return { ok: true, active: false };
+    t.setup = typeof kind === 'string' && kind ? kind.slice(0, 40) : 'setup';
+    return { ok: true, active: true };
+  }
+
+  /** That setup is done (or one ran that the kit cannot see): the running trace starts a new segment. */
+  motionBoundary(reason) {
+    const t = this.trace;
+    if (!t) return { ok: true, active: false };
+    t.endSetup(typeof reason === 'string' && reason ? reason.slice(0, 40) : 'boundary');
+    return { ok: true, active: true, segment: t.seg };
   }
 
   // --- the window.__playtest surface -----------------------------------------------------------
@@ -1110,6 +1267,24 @@ export class PlaytestCore {
       setReady: changes((ready) => this.setReady(ready)),
       invalidate: timed(() => this.invalidate()),
       hitches: timed((opts) => this.hitches(opts ?? {})),
+      // input recording and replay (Recorder, below): an optional capability, listed by discover().capabilities
+      recording: {
+        status: timed(() => this.recorder.info()),
+        start: timed((opts) => this.recorder.start(opts ?? {})),
+        freeze: timed(() => this.recorder.freeze()),
+        discard: timed(() => this.recorder.discard()),
+        replay: changes((trace, opts) => this.recorder.replay(trace, opts ?? {})),
+        observed: timed((since) => this.recorder.observed(since)),
+        finish: changes(() => this.recorder.finish()),
+        stop: changes(() => this.recorder.stop()),
+      },
+      motion: {
+        start: timed((opts) => this.motionStart(opts ?? {})),
+        stop: timed(() => this.motionStop()),
+        read: timed((opts) => this.motionRead(opts ?? {})),
+        setup: timed((kind) => this.motionSetup(kind)),
+        boundary: timed((reason) => this.motionBoundary(reason)),
+      },
     };
   }
 }
@@ -1118,8 +1293,9 @@ export class PlaytestCore {
 const LISTENING = '__playtestErrors';
 
 /**
- * Create the core and publish it as window.__playtest.
- * @param {{ seed?: number, fixedDtMs?: number, startPaused?: boolean, target?: any }} [opts]
+ * Create the core and publish it as window.__playtest. `record`: record the game's input from the fresh run's boundary
+ * (Recorder; the game's input adapter starts it).
+ * @param {{ seed?: number, fixedDtMs?: number, startPaused?: boolean, record?: boolean, target?: any }} [opts]
  */
 export function installPlaytest(opts = {}) {
   const target = opts.target ?? globalThis;
@@ -1149,4 +1325,896 @@ export function installPlaytest(opts = {}) {
     }
   }
   return core;
+}
+
+// --- input recording and replay: the optional capability `inputRecording` (version 1) -------------------------------
+//
+// A game opts in by giving definePlaytest({ input }) an input adapter (InputAdapter in playtest-core.d.ts): the one
+// place where its keyboard, pointer, touch, pad and menu input changes game state. A page opened with
+// ?playtest-record=1 records from the fresh run's boundary (frame 0; the RNG is reseeded when the game is ready) every
+// input the adapter reports, immediately before it changes anything, stamped with the frame it lands on and its phase:
+//   0, between-steps: after frame F completed and before frame F+1 begins (also while the clock is paused);
+//   1, before-step: read by the game's own step F+1 before its update (the pad sampled at the top of update), kept as F.
+// Every checkpointEvery frames (after the step) and at freeze() it reads the adapter's fingerprint: a small projection
+// of stable observations (screen, positions, counters) with per-field numeric tolerances. Whatever a replay could not
+// reproduce ends the recording with a reason (a reset, an injected setup, an action or bot, a live edit, a resize, a
+// limit); a game without an adapter, or an older kit, records nothing and says so.
+// replay(trace), on a page opened paused at frame 0, ignores live input and hands each recorded input to the same
+// handler at the same boundary, so tick(n) of any size injects at every step; observed() and finish() return the
+// fingerprints at the same checkpoints for the caller to compare.
+
+export const RECORDING_VERSION = 1;
+
+/** Hard limits of a recording (the same numbers on the CLI side, which checks a trace again before it keeps it). */
+export const RECORDING_LIMITS = {
+  /** Simulation frames from the boundary (10 minutes at 60 steps per second). */
+  maxFrames: 36000,
+  maxEvents: 50000,
+  /** Serialized bytes of the whole trace (events, checkpoints, manifest). */
+  maxBytes: 2 * 1024 * 1024,
+  /** Wall time from the boundary: a paused game never records forever. */
+  maxWallMs: 30 * 60 * 1000,
+  /** A fingerprint is read after every step whose frame is a multiple of this. */
+  checkpointEvery: 60,
+  fingerprintFields: 64,
+  stringLength: 200,
+  payloadKeys: 16,
+  listLength: 32,
+  kinds: 32,
+  settings: 32,
+};
+
+const BETWEEN = 0;
+const BEFORE = 1;
+const KIND_RE = /^[a-z][a-z0-9-]{0,15}$/;
+const KEY_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** A value the trace may hold: a finite number, a short string, a boolean or null; undefined for anything else. */
+function cleanValue(v) {
+  if (v === null || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (typeof v === 'string') return v.length <= RECORDING_LIMITS.stringLength ? v : undefined;
+  return undefined;
+}
+
+/**
+ * An input's payload as the trace keeps it: at most payloadKeys keys, each value a primitive or a short list of them;
+ * null when it is not one (the recording then ends: the adapter sent something it cannot replay).
+ */
+export function cleanPayload(p) {
+  if (!isPlainObject(p)) return null;
+  const keys = Object.keys(p);
+  if (keys.length > RECORDING_LIMITS.payloadKeys) return null;
+  const out = {};
+  for (const k of keys) {
+    if (!KEY_RE.test(k)) return null;
+    const v = p[k];
+    if (v === undefined) continue;
+    if (Array.isArray(v)) {
+      if (v.length > RECORDING_LIMITS.listLength) return null;
+      const list = v.map(cleanValue);
+      if (list.some((x) => x === undefined)) return null;
+      out[k] = list;
+    } else {
+      const c = cleanValue(v);
+      if (c === undefined) return null;
+      out[k] = c;
+    }
+  }
+  return out;
+}
+
+/**
+ * A fingerprint as the trace keeps it: nested plain objects flattened to dotted keys (four levels), primitives only
+ * (a non-finite number is refused, never rounded), at most fingerprintFields fields.
+ * @returns {{ ok: true, fp: Record<string, unknown> } | { ok: false, error: string }}
+ */
+export function flattenFingerprint(v) {
+  if (!isPlainObject(v)) return { ok: false, error: 'the fingerprint is not an object' };
+  const fp = {};
+  let n = 0;
+  const walk = (obj, prefix, depth) => {
+    for (const [k, val] of Object.entries(obj)) {
+      const key = prefix ? `${prefix}.${k}` : k;
+      if (!KEY_RE.test(key)) return `the fingerprint field "${String(key).slice(0, 40)}" is not a plain name`;
+      if (isPlainObject(val)) {
+        if (depth >= 4) return `the fingerprint nests deeper than four levels at "${key}"`;
+        const bad = walk(val, key, depth + 1);
+        if (bad) return bad;
+        continue;
+      }
+      if (val === undefined) continue;
+      const c = cleanValue(val);
+      if (c === undefined) return `the fingerprint field "${key}" is not a finite number, a short string, a boolean or null`;
+      n += 1;
+      if (n > RECORDING_LIMITS.fingerprintFields) return `the fingerprint has more than ${RECORDING_LIMITS.fingerprintFields} fields`;
+      fp[key] = c;
+    }
+    return null;
+  };
+  const bad = walk(v, '', 1);
+  return bad ? { ok: false, error: bad } : { ok: true, fp };
+}
+
+/** JSON with sorted keys: the same value always gives the same text. */
+function stableJson(v) {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (isPlainObject(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+
+/** A short hash of a value (two FNV-1a 32-bit passes): what the trace keeps of the adapter's control mapping. */
+export function mapHash(v) {
+  const text = stableJson(v);
+  let a = 0x811c9dc5;
+  let b = 0x9747b28c;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ ((c * 31) & 0xffff), 0x01000193) >>> 0;
+  }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+}
+
+/** What is wrong with an input adapter, or null (definePlaytest({ input }) throws it). */
+export function adapterProblem(a) {
+  if (!isPlainObject(a)) return 'definePlaytest({ input }) needs an input adapter object';
+  if (a.version !== RECORDING_VERSION) return `the input adapter's version must be ${RECORDING_VERSION}`;
+  if (typeof a.name !== 'string' || !/^[\w.-]{1,40}$/.test(a.name)) return 'the input adapter needs a name (letters, digits, . _ -, up to 40)';
+  if (!Array.isArray(a.kinds) || !a.kinds.length || a.kinds.length > RECORDING_LIMITS.kinds || a.kinds.some((k) => typeof k !== 'string' || !KIND_RE.test(k))) return `the input adapter's kinds must be 1-${RECORDING_LIMITS.kinds} short lowercase names`;
+  if (a.sampled !== undefined && (!Array.isArray(a.sampled) || a.sampled.some((k) => !a.kinds.includes(k)))) return 'the input adapter\'s sampled kinds must be among its kinds';
+  for (const fn of ['subscribe', 'seen', 'dispatch', 'replaying', 'reset']) if (typeof a[fn] !== 'function') return `the input adapter needs ${fn}()`;
+  if (a.coalesce !== undefined && typeof a.coalesce !== 'function') return 'the input adapter\'s coalesce must be a function';
+  if (!isPlainObject(a.fingerprint) || typeof a.fingerprint.read !== 'function') return 'the input adapter needs fingerprint: { read() } (the stable observations a replay compares)';
+  const tol = a.fingerprint.tolerance;
+  if (tol !== undefined && (!isPlainObject(tol) || Object.entries(tol).some(([k, v]) => !KEY_RE.test(k) || typeof v !== 'number' || !Number.isFinite(v) || v < 0))) return 'the input adapter\'s fingerprint.tolerance must map field names to numbers >= 0';
+  if (a.settings !== undefined) {
+    const s = a.settings;
+    if (!isPlainObject(s) || !isPlainObject(s.schema) || typeof s.read !== 'function' || typeof s.apply !== 'function') return 'the input adapter\'s settings must be { schema, read(), apply(values) }';
+    const keys = Object.keys(s.schema);
+    if (keys.length > RECORDING_LIMITS.settings) return `the input adapter declares more than ${RECORDING_LIMITS.settings} settings`;
+    for (const k of keys) if (!KEY_RE.test(k) || settingProblem(s.schema[k], undefined, k, true)) return `the input adapter's setting "${k}" needs { type: 'boolean' | 'number' (min, max) | 'enum' (values) }`;
+  }
+  return null;
+}
+
+/** What is wrong with a setting's value (or, `specOnly`, with its spec), or null. */
+function settingProblem(spec, value, key, specOnly = false) {
+  if (!isPlainObject(spec)) return `setting "${key}" has no spec`;
+  if (spec.type === 'boolean') return specOnly || typeof value === 'boolean' ? null : `setting "${key}" must be true or false`;
+  if (spec.type === 'number') {
+    if (typeof spec.min !== 'number' || typeof spec.max !== 'number' || !(spec.min <= spec.max)) return `setting "${key}" needs min <= max`;
+    return specOnly || (typeof value === 'number' && Number.isFinite(value) && value >= spec.min && value <= spec.max) ? null : `setting "${key}" must be a number from ${spec.min} to ${spec.max}`;
+  }
+  if (spec.type === 'enum') {
+    if (!Array.isArray(spec.values) || !spec.values.length || spec.values.some((x) => typeof x !== 'string')) return `setting "${key}" needs values`;
+    return specOnly || spec.values.includes(value) ? null : `setting "${key}" must be one of ${spec.values.join(', ')}`;
+  }
+  return `setting "${key}" has an unknown type`;
+}
+
+/** The boundaries that end a recording: what the kit did that a replay of the inputs alone cannot reproduce. */
+const BOUNDARY_WORDS = {
+  reset: 'the kit reset the game (reset(seed))',
+  inject: 'a setup scenario was injected',
+  act: 'a test action ran (act)',
+  bot: 'a bot played',
+  stage: 'a stage step placed things',
+  restore: 'a snapshot was restored',
+  edit: 'a live edit changed the game (a knob, an entity or an item)',
+  viewport: 'the game view was resized',
+};
+
+export class Recorder {
+  /**
+   * @param {PlaytestCore} core the core it records for
+   * @param {{ record?: boolean, now?: () => number, target?: { innerWidth?: number, innerHeight?: number, devicePixelRatio?: number, addEventListener?: Function, removeEventListener?: Function } }} [opts] record: the page asked for a recording
+   */
+  constructor(core, opts = {}) {
+    this.core = core;
+    this.wanted = Boolean(opts.record);
+    this.now = typeof opts.now === 'function' ? opts.now : () => globalThis.performance?.now?.() ?? Date.now();
+    this.target = opts.target ?? globalThis;
+    this.adapter = null;
+    /** off | recording | ended | replaying | replayed (the replay ran to its end: the game takes live input again) */
+    this.state = 'off';
+    this.inStep = false;
+    this.clear();
+  }
+
+  clear() {
+    this.status = null;
+    this.reason = null;
+    this.events = [];
+    this.checkpoints = [];
+    this.seq = 0;
+    this.bytes = 0;
+    this.manifest = null;
+    this.startWall = 0;
+    this.limits = { ...RECORDING_LIMITS };
+    this.mathRandom = 0;
+    this.unsub = null;
+    this.onResize = null;
+    this.restoreRandom = null;
+    this.editRev = 0;
+    this.queue = [];
+    this.pos = 0;
+    this.endMark = null;
+    this.observedList = [];
+    this.fault = null;
+    this.lastSeq = 0;
+  }
+
+  /**
+   * Frame `frame` counted from the fresh run's boundary: the frame the game became ready on (a game that boots over a
+   * few frames steps through them on wall time, a different number each load). 0 before the game is ready.
+   */
+  rel(frame) {
+    const b = this.core.readyFrame;
+    return b === null || b === undefined ? 0 : frame - b;
+  }
+
+  /** The run has gone past its fresh boundary: the game is ready and has stepped since. */
+  pastBoundary() {
+    const b = this.core.readyFrame;
+    return b !== null && b !== undefined && this.core.clock.frame !== b;
+  }
+
+  /** The game's adapter, from definePlaytest({ input }) (checked there). A page asked to record starts now. */
+  attach(adapter) {
+    this.adapter = adapter;
+    if (this.wanted && this.state === 'off') this.begin();
+  }
+
+  /** Where the recording stands (what the window shows and the CLI reads). */
+  info() {
+    const a = this.adapter;
+    return {
+      version: RECORDING_VERSION,
+      adapter: a ? a.name : null,
+      state: this.state,
+      ...(this.status ? { status: this.status, reason: this.reason } : {}),
+      frame: this.rel(this.core.clock.frame),
+      seq: this.seq,
+      events: this.events.length,
+      bytes: this.bytes,
+      ...(this.state === 'off' && !a ? { reason: 'This game defines no input adapter (definePlaytest({ input })), so its input is not recorded.' } : {}),
+    };
+  }
+
+  /** Start recording now: only at a fresh run's boundary (before the ready game stepped, before any input reached it). */
+  start(opts = {}) {
+    if (!this.adapter) return refuse('This game defines no input adapter (definePlaytest({ input })), so nothing can be recorded.');
+    if (this.state !== 'off') return refuse(`The recorder is ${this.state}: a recording starts once per page load.`);
+    if (this.pastBoundary()) return refuse(`A recording starts at a fresh run; this run is ${this.rel(this.core.clock.frame)} frames past it. Reload the page with the record flag instead.`);
+    const o = isPlainObject(opts) ? opts : {};
+    for (const k of ['maxFrames', 'maxEvents', 'maxBytes', 'maxWallMs']) {
+      if (o[k] === undefined) continue;
+      if (!Number.isInteger(o[k]) || o[k] < 1 || o[k] > RECORDING_LIMITS[k]) return refuse(`start({ ${k} }) must be a whole number from 1 to ${RECORDING_LIMITS[k]}`);
+    }
+    this.begin(o);
+    return this.state === 'recording' ? { ok: true, ...this.info() } : refuse(this.reason ?? 'the recording could not start', this.info());
+  }
+
+  /** The fresh boundary: the manifest, the adapter's subscription, and what ends a recording on its own. */
+  begin(limits = {}) {
+    this.clear();
+    this.limits = { ...RECORDING_LIMITS, ...limits };
+    const a = this.adapter;
+    const core = this.core;
+    if (this.pastBoundary()) return this.end('incomplete', `the recording would start ${this.rel(core.clock.frame)} frames after the game had become ready: its beginning is missing`);
+    let seen = 0;
+    try {
+      seen = Number(a.seen()) || 0;
+    } catch {
+      seen = 0;
+    }
+    if (seen > 0) return this.end('incomplete', 'input reached the game before the recording started: its beginning is missing');
+    let settings = null;
+    if (a.settings) {
+      try {
+        settings = this.checkedSettings(a.settings.read());
+      } catch (err) {
+        settings = { error: `settings.read() threw: ${errorMessage(err)}` };
+      }
+      if (settings.error) return this.end('unsupported', settings.error);
+    }
+    const t = this.target;
+    this.manifest = {
+      version: RECORDING_VERSION,
+      adapter: { name: a.name, version: a.version, kinds: [...a.kinds], sampled: [...(a.sampled ?? [])], map: mapHash(a.map ?? null) },
+      seed: core.clock.seed,
+      fixedDtMs: core.clock.fixedDtMs,
+      viewport: { w: Math.round(Number(t.innerWidth) || 0), h: Math.round(Number(t.innerHeight) || 0), dpr: Number(t.devicePixelRatio) || 1 },
+      settings: settings ? settings.values : {},
+      tolerance: { ...(a.fingerprint.tolerance ?? {}) },
+      limits: { maxFrames: this.limits.maxFrames, maxEvents: this.limits.maxEvents, maxBytes: this.limits.maxBytes, maxWallMs: this.limits.maxWallMs, checkpointEvery: RECORDING_LIMITS.checkpointEvery },
+    };
+    this.bytes = JSON.stringify(this.manifest).length;
+    this.startWall = this.now();
+    this.editRev = this.editorRev();
+    this.state = 'recording';
+    try {
+      this.unsub = a.subscribe((kind, payload) => this.onInput(kind, payload), (reason) => this.onFault(reason));
+    } catch (err) {
+      return this.end('unsupported', `the input adapter's subscribe() threw: ${errorMessage(err)}`);
+    }
+    if (typeof t.addEventListener === 'function') {
+      this.onResize = () => {
+        const w = Math.round(Number(t.innerWidth) || 0);
+        const h = Math.round(Number(t.innerHeight) || 0);
+        if (this.state === 'recording' && (w !== this.manifest.viewport.w || h !== this.manifest.viewport.h)) this.end('unsupported', `${BOUNDARY_WORDS.viewport} (${this.manifest.viewport.w}x${this.manifest.viewport.h} to ${w}x${h})`);
+      };
+      t.addEventListener('resize', this.onResize);
+    }
+    this.countMathRandom();
+  }
+
+  /** Math.random is not the kit's seeded RNG: calls of it during steps are counted and reported, never changed. */
+  countMathRandom() {
+    const M = globalThis.Math;
+    const orig = M.random;
+    const self = this;
+    const counted = function random() {
+      if (self.inStep) self.mathRandom += 1;
+      return orig.call(M);
+    };
+    try {
+      M.random = counted;
+      this.restoreRandom = () => {
+        if (M.random === counted) M.random = orig;
+      };
+    } catch {
+      this.restoreRandom = null;
+    }
+  }
+
+  editorRev() {
+    const e = this.core.editor;
+    return e && typeof e.valueRev === 'number' ? e.valueRev : 0;
+  }
+
+  /** The adapter's settings, checked against its schema: `{ values }` or `{ error }`. */
+  checkedSettings(raw) {
+    const schema = this.adapter.settings.schema;
+    if (!isPlainObject(raw)) return { error: 'settings.read() gave no object' };
+    const values = {};
+    for (const [k, spec] of Object.entries(schema)) {
+      const bad = settingProblem(spec, raw[k], k);
+      if (bad) return { error: `the game's ${bad} (settings.read() gave ${JSON.stringify(raw[k]) ?? 'nothing'})` };
+      values[k] = raw[k];
+    }
+    return { values };
+  }
+
+  /** The recording ends here: what it kept stays for freeze() to say why. */
+  end(status, reason) {
+    if (this.state === 'recording' || this.state === 'off') {
+      this.state = 'ended';
+      this.status = status;
+      this.reason = String(reason).slice(0, 300);
+    }
+    this.detach();
+    // nothing of an ended recording is replayable: drop its inputs
+    this.events = [];
+    this.checkpoints = [];
+    return null;
+  }
+
+  detach() {
+    if (this.unsub) {
+      try {
+        this.unsub();
+      } catch {
+        // the adapter's own problem
+      }
+      this.unsub = null;
+    }
+    if (this.onResize && typeof this.target.removeEventListener === 'function') this.target.removeEventListener('resize', this.onResize);
+    this.onResize = null;
+    if (this.restoreRandom) this.restoreRandom();
+    this.restoreRandom = null;
+  }
+
+  /** What the kit did that ends a recording (reset, inject, act, bot, stage, restore). */
+  boundary(what) {
+    if (this.state === 'recording') this.end('unsupported', BOUNDARY_WORDS[what] ?? what);
+  }
+
+  onFault(reason) {
+    if (this.state === 'recording') this.end('unsupported', typeof reason === 'string' && reason ? reason : 'the input adapter met an input it cannot record');
+  }
+
+  /** One live input from the adapter, before it changes the game. */
+  onInput(kind, payload) {
+    if (this.state !== 'recording') return;
+    const a = this.adapter;
+    // before the game is ready every input lands at the boundary (between steps, frame 0): the boot's own steps run on
+    // wall time and are not part of the run
+    const ready = this.core.readyFrame !== null && this.core.readyFrame !== undefined;
+    const phase = this.inStep && ready ? BEFORE : BETWEEN;
+    if (!a.kinds.includes(kind)) return this.end('unsupported', `the input adapter sent an undeclared input kind "${String(kind).slice(0, 20)}"`);
+    if (phase === BEFORE && !(a.sampled ?? []).includes(kind)) return this.end('unsupported', `a ${kind} input arrived during the game's update, so its timing cannot be replayed`);
+    const clean = cleanPayload(payload);
+    if (!clean) return this.end('unsupported', `the input adapter sent a ${kind} input the trace cannot hold`);
+    if (this.now() - this.startWall > this.limits.maxWallMs) return this.end('incomplete', `the recording reached its ${Math.round(this.limits.maxWallMs / 60000)}-minute limit`);
+    const frame = ready ? this.rel(this.core.clock.frame) - (phase === BEFORE ? 1 : 0) : 0;
+    const last = this.events[this.events.length - 1];
+    if (last && last[1] === frame && last[2] === phase && last[3] === kind && a.coalesce) {
+      let same = false;
+      try {
+        same = Boolean(a.coalesce(last[4], clean, kind));
+      } catch {
+        same = false;
+      }
+      if (same) {
+        this.bytes += JSON.stringify(clean).length - JSON.stringify(last[4]).length;
+        last[4] = clean;
+        return;
+      }
+    }
+    this.seq += 1;
+    const rec = [this.seq, frame, phase, kind, clean];
+    this.events.push(rec);
+    this.bytes += JSON.stringify(rec).length + 1;
+    if (this.events.length > this.limits.maxEvents) return this.end('incomplete', `the recording reached its limit of ${this.limits.maxEvents} inputs`);
+    if (this.bytes > this.limits.maxBytes) return this.end('incomplete', `the recording reached its ${Math.round(this.limits.maxBytes / 1024)} KB limit`);
+  }
+
+  /** The fingerprint now: `{ fp }` or `{ error }`. */
+  readFingerprint() {
+    let raw;
+    try {
+      raw = this.adapter.fingerprint.read();
+    } catch (err) {
+      return { error: `fingerprint.read() threw: ${errorMessage(err)}` };
+    }
+    const r = flattenFingerprint(raw);
+    return r.ok ? { fp: r.fp } : { error: r.error };
+  }
+
+  /** Called by the core before every step (frame F completed, F+1 about to begin). */
+  beforeStep() {
+    if (this.state === 'recording') {
+      if (this.editorRev() !== this.editRev) return this.end('unsupported', BOUNDARY_WORDS.edit);
+      // a loading step (the game not ready yet) after an input: what the input did during it ran on wall time
+      if ((this.core.readyFrame === null || this.core.readyFrame === undefined) && this.events.length) return this.end('incomplete', 'input reached the game while it was still loading, and the loading went on after it: its beginning cannot be replayed');
+      if (this.now() - this.startWall > this.limits.maxWallMs) return this.end('incomplete', `the recording reached its ${Math.round(this.limits.maxWallMs / 60000)}-minute limit`);
+      return;
+    }
+    if (this.state === 'replaying') this.deliver(this.rel(this.core.clock.frame), true);
+  }
+
+  /** Called by the core after every step (frame F completed). */
+  afterStep() {
+    // the boot's steps before the game is ready are no part of the run
+    if (this.core.readyFrame === null || this.core.readyFrame === undefined) return;
+    const frame = this.rel(this.core.clock.frame);
+    if (this.state === 'recording') {
+      if (frame > this.limits.maxFrames) return this.end('incomplete', `the recording reached its limit of ${this.limits.maxFrames} frames`);
+      if (frame % RECORDING_LIMITS.checkpointEvery !== 0) return;
+      const r = this.readFingerprint();
+      if (r.error) return this.end('unsupported', r.error);
+      const cp = { f: frame, s: this.seq, fp: r.fp };
+      this.checkpoints.push(cp);
+      this.bytes += JSON.stringify(cp).length + 1;
+      if (this.bytes > this.limits.maxBytes) return this.end('incomplete', `the recording reached its ${Math.round(this.limits.maxBytes / 1024)} KB limit`);
+      return;
+    }
+    if (this.state === 'replaying' && frame % RECORDING_LIMITS.checkpointEvery === 0) {
+      const r = this.readFingerprint();
+      this.observedList.push({ f: frame, s: this.lastSeq, ...(r.error ? { error: r.error } : { fp: r.fp }) });
+    }
+  }
+
+  /**
+   * The trace so far, frozen: a copy that later input never changes. `status` is available (a complete run from the
+   * boundary to now, with a final fingerprint), incomplete or unsupported (with the reason); only an available trace
+   * carries its inputs and checkpoints.
+   */
+  freeze() {
+    const core = this.core;
+    const base = { ok: true, version: RECORDING_VERSION, frame: this.rel(core.clock.frame), seq: this.seq };
+    if (this.state === 'off') return { ...base, status: 'unsupported', reason: this.adapter ? 'Input recording was not started for this run (the page was not opened with the record flag).' : 'This game defines no input adapter (definePlaytest({ input })), so its input is not recorded.' };
+    if (this.state === 'replaying') return { ...base, status: 'unsupported', reason: 'This page is replaying a recording.' };
+    if (this.state === 'replayed') return { ...base, status: 'unsupported', reason: 'This page replayed a recording.' };
+    if (this.state === 'ended') return { ...base, status: this.status, reason: this.reason };
+    if (this.editorRev() !== this.editRev) {
+      this.end('unsupported', BOUNDARY_WORDS.edit);
+      return { ...base, status: this.status, reason: this.reason };
+    }
+    const r = this.readFingerprint();
+    if (r.error) return { ...base, status: 'unsupported', reason: r.error };
+    if (!Object.keys(r.fp).length) return { ...base, status: 'unsupported', reason: 'the game\'s fingerprint is empty: a replay would have nothing to compare' };
+    const trace = {
+      ...base,
+      status: 'available',
+      reason: null,
+      // start: the page's own frame of the boundary (the frame the game became ready on)
+      manifest: { ...JSON.parse(JSON.stringify(this.manifest)), start: core.readyFrame ?? core.clock.frame },
+      events: this.events.map((e) => [e[0], e[1], e[2], e[3], JSON.parse(JSON.stringify(e[4]))]),
+      checkpoints: this.checkpoints.map((c) => ({ f: c.f, s: c.s, fp: { ...c.fp } })),
+      final: { f: this.rel(core.clock.frame), s: this.seq, fp: r.fp },
+      ...(this.mathRandom ? { limitations: [`the game called Math.random ${this.mathRandom} times during its steps (not the kit's seeded random)`] } : {}),
+    };
+    const bytes = JSON.stringify(trace).length;
+    if (bytes > this.limits.maxBytes) return { ...base, status: 'incomplete', reason: `the recording is ${Math.round(bytes / 1024)} KB, over its ${Math.round(this.limits.maxBytes / 1024)} KB limit` };
+    return trace;
+  }
+
+  /** Stop recording and drop what was kept (the window's own choice, never the game's). */
+  discard() {
+    if (this.state === 'recording') this.end('incomplete', 'the recording was discarded');
+    return { ok: true, ...this.info() };
+  }
+
+  // --- replay ----------------------------------------------------------------------------------
+
+  /**
+   * Replay `trace` (a frozen trace, checked by the caller) on this page, opened paused (so it stops the moment the game is
+   * ready, at the fresh run's boundary) and not stepped since: the adapter goes into
+   * replay mode (live input and hardware ignored), the declared settings are applied, and each input is dispatched at
+   * its frame boundary from the next step on. `allowControls`: a different control mapping is reported, not refused
+   * (a change investigation on a newer build).
+   */
+  replay(trace, opts = {}) {
+    const a = this.adapter;
+    if (!a) return refuse('This game defines no input adapter (definePlaytest({ input })), so it cannot replay a recording.', { status: 'unsupported' });
+    if (this.state === 'recording' || this.state === 'replaying') return refuse(`The recorder is ${this.state}: open a fresh page (paused, without the record flag) to replay.`, { status: 'incomplete' });
+    const core = this.core;
+    if (core.readyFrame === null || core.readyFrame === undefined) return refuse('A replay starts once the game is ready: this page\'s game is not ready yet.', { status: 'incomplete' });
+    if (this.pastBoundary()) return refuse(`A replay starts at the fresh run's boundary (the frame the game became ready on); this page has stepped ${this.rel(core.clock.frame)} frames past it.`, { status: 'incomplete' });
+    if (!isPlainObject(trace) || !isPlainObject(trace.manifest) || !Array.isArray(trace.events) || !isPlainObject(trace.final)) return refuse('replay(trace) needs a frozen trace (manifest, events, final).', { status: 'incomplete' });
+    const m = trace.manifest;
+    const ma = isPlainObject(m.adapter) ? m.adapter : {};
+    if (ma.name !== a.name || ma.version !== a.version) return refuse(`The recording was made with the input adapter "${ma.name}" v${ma.version}; this build has "${a.name}" v${a.version}.`, { status: 'unsupported' });
+    const notes = [];
+    if (ma.map !== mapHash(a.map ?? null)) {
+      if (!opts.allowControls) return refuse('This build maps its controls differently from the recorded one (its keys, buttons or touch controls changed).', { status: 'unsupported' });
+      notes.push('the controls are mapped differently from the recorded build');
+    }
+    const kinds = new Set(trace.events.map((e) => e[3]));
+    const unknown = [...kinds].filter((k) => !a.kinds.includes(k));
+    if (unknown.length) return refuse(`The recording holds input kinds this build's adapter does not take: ${unknown.join(', ')}.`, { status: 'unsupported' });
+    if (m.seed !== core.clock.seed) return refuse(`The recording ran with seed ${m.seed}; this page runs seed ${core.clock.seed}.`, { status: 'unsupported' });
+    if (m.fixedDtMs !== core.clock.fixedDtMs) return refuse(`The recording stepped ${m.fixedDtMs} ms; this page steps ${core.clock.fixedDtMs} ms.`, { status: 'unsupported' });
+    const t = this.target;
+    const vp = isPlainObject(m.viewport) ? m.viewport : {};
+    const w = Math.round(Number(t.innerWidth) || 0);
+    const h = Math.round(Number(t.innerHeight) || 0);
+    if (vp.w !== w || vp.h !== h) return refuse(`The recording's game view was ${vp.w}x${vp.h}; this page is ${w}x${h}.`, { status: 'unsupported' });
+    const want = isPlainObject(m.settings) ? m.settings : {};
+    const keys = Object.keys(want);
+    if (keys.length) {
+      const schema = a.settings?.schema ?? {};
+      const missing = keys.filter((k) => !Object.hasOwn(schema, k));
+      if (missing.length) return refuse(`The recording needs settings this build does not declare: ${missing.join(', ')}.`, { status: 'unsupported' });
+      for (const k of keys) {
+        const bad = settingProblem(schema[k], want[k], k);
+        if (bad) return refuse(`The recording's ${bad}.`, { status: 'unsupported' });
+      }
+      try {
+        a.settings.apply({ ...want });
+      } catch (err) {
+        return refuse(`The game's settings.apply() threw: ${errorMessage(err)}`, { status: 'unsupported' });
+      }
+    }
+    try {
+      a.reset();
+      a.replaying(true);
+    } catch (err) {
+      return refuse(`The input adapter could not enter replay mode: ${errorMessage(err)}`, { status: 'unsupported' });
+    }
+    this.clear();
+    this.queue = trace.events;
+    this.endMark = { f: trace.final.f, s: trace.final.s };
+    this.state = 'replaying';
+    this.countMathRandom();
+    return { ok: true, events: this.queue.length, end: { ...this.endMark }, ...(notes.length ? { notes } : {}) };
+  }
+
+  /**
+   * Hand the recorded inputs of frame `frame` to the game: the between-steps ones now, in order; with `step` (a step is
+   * about to begin) the before-step ones are staged for the step's own sampling.
+   */
+  deliver(frame, step) {
+    const a = this.adapter;
+    while (this.pos < this.queue.length && !this.fault) {
+      const e = this.queue[this.pos];
+      if (e[1] > frame || (e[1] === frame && e[2] === BEFORE && !step)) break;
+      if (e[1] < frame) {
+        this.fault = `input ${e[0]} of frame ${e[1]} was never delivered (the replay skipped its boundary)`;
+        break;
+      }
+      this.pos += 1;
+      try {
+        a.dispatch(e[3], e[4], e[2] === BEFORE ? 'before-step' : 'between-steps');
+      } catch (err) {
+        this.fault = `the game threw while replaying input ${e[0]} (${e[3]}) at frame ${e[1]}: ${errorMessage(err)}`;
+      }
+      this.lastSeq = e[0];
+    }
+  }
+
+  /** The checkpoints the replay has read since index `since`, and what stopped it, if anything. */
+  observed(since = 0) {
+    const from = Number.isInteger(since) && since >= 0 ? since : 0;
+    return { ok: true, list: this.observedList.slice(from), next: this.observedList.length, frame: this.rel(this.core.clock.frame), seq: this.lastSeq, fault: this.fault };
+  }
+
+  /**
+   * At the recorded end frame: the last between-steps inputs, then the final fingerprint. The replay is over: what it
+   * still held is let go, the game takes live input again (a script's later key, pad, click or visibility step acts on
+   * it), and the page records nothing.
+   */
+  finish() {
+    if (this.state !== 'replaying') return refuse('Nothing is replaying: call replay(trace) first.');
+    const frame = this.rel(this.core.clock.frame);
+    if (frame !== this.endMark.f) return refuse(`The replay is at frame ${frame}; its recording ends at frame ${this.endMark.f}.`, { frame });
+    this.deliver(frame, false);
+    const left = this.queue.length - this.pos;
+    const r = this.readFingerprint();
+    const stuck = this.leaveReplay();
+    if (stuck) this.fault ??= stuck;
+    return { ok: true, frame, seq: this.lastSeq, left, fault: this.fault, ...(r.error ? { error: r.error } : { fp: r.fp }), ...(this.mathRandom ? { mathRandom: this.mathRandom } : {}) };
+  }
+
+  /**
+   * End a replay before its recorded end (its driver stopped: a fault, a refused step, the time out): the inputs left
+   * are never delivered, what it held is let go, and the game takes live input again.
+   */
+  stop() {
+    if (this.state !== 'replaying') return refuse('Nothing is replaying.');
+    const stuck = this.leaveReplay();
+    if (stuck) return refuse(stuck);
+    return { ok: true, frame: this.rel(this.core.clock.frame), seq: this.lastSeq, left: this.queue.length - this.pos };
+  }
+
+  /**
+   * The replay is over: Math.random is the game's again, the adapter lets go of everything held (a direction held at the
+   * recording's end steers no further) and leaves replay mode. Returns why it could not, or null.
+   */
+  leaveReplay() {
+    if (this.restoreRandom) this.restoreRandom();
+    this.restoreRandom = null;
+    this.state = 'replayed';
+    const a = this.adapter;
+    let stuck = null;
+    try {
+      a.reset();
+    } catch (err) {
+      stuck = `the input adapter could not let go of the replay's input: ${errorMessage(err)}`;
+    }
+    try {
+      a.replaying(false);
+    } catch (err) {
+      stuck ??= `the input adapter could not leave replay mode: ${errorMessage(err)}`;
+    }
+    return stuck;
+  }
+}
+
+// --- motion traces --------------------------------------------------------------------------------
+// A game declares named numeric signals (definePlaytest({ motion: { signals } })); a scenario's {"motion": …} step
+// starts one trace of some of them. Nothing runs and nothing is kept while no trace is running.
+
+/** Motion trace limits, shared with the CLI: signals one trace samples, samples it keeps, its JSON size, events it keeps. */
+export const MOTION_LIMITS = { signals: 8, frames: 36000, bytes: 8 * 1024 * 1024, events: 4096 };
+/**
+ * The units a motion signal may declare: world units, pixels, continuous (unwrapped) degrees, their speeds per second
+ * of game time, and 1 for a plain scalar. A game converts its own per-frame velocities before exposing them.
+ */
+export const MOTION_UNITS = ['wu', 'px', 'deg', 'wu/s', 'px/s', 'deg/s', '1'];
+/** The version of the motionSignals capability (discover().motionSignals, the motion.* calls). */
+export const MOTION_VERSION = 1;
+const MOTION_KEY = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
+const MOTION_IDENTITY_CHARS = 128;
+
+/**
+ * A definition's motion block checked: `{ signals: { "<key>": { unit, read(), identity?() } } }` as the signals to add.
+ * @param {unknown} motion
+ * @param {Record<string, unknown>} have the signals declared before
+ */
+function motionSignalsOf(motion, have) {
+  const shape = 'definePlaytest({ motion }) must be { signals: { "<key>": { unit, read(), identity?() } } }';
+  if (!isPlainObject(motion) || !isPlainObject(motion.signals)) throw new TypeError(shape);
+  const extra = Object.keys(motion).filter((k) => k !== 'signals');
+  if (extra.length) throw new TypeError(`definePlaytest({ motion }): unknown field(s) ${extra.join(', ')}; allowed: signals`);
+  /** @type {Record<string, { unit: string, read: () => unknown, identity: (() => unknown) | null }>} */
+  const out = {};
+  for (const [key, s] of Object.entries(motion.signals)) {
+    if (!MOTION_KEY.test(key)) throw new TypeError(`motion signal '${key}': a key is letters, digits, _ . and - (up to 64, not starting with a digit)`);
+    if (!isPlainObject(s) || typeof s.read !== 'function') throw new TypeError(`motion signal '${key}' needs { unit, read() }`);
+    const bad = Object.keys(s).filter((k) => !['unit', 'read', 'identity'].includes(k));
+    if (bad.length) throw new TypeError(`motion signal '${key}': unknown field(s) ${bad.join(', ')}; allowed: unit, read, identity`);
+    if (typeof s.unit !== 'string' || !MOTION_UNITS.includes(s.unit)) throw new TypeError(`motion signal '${key}': unit must be one of ${MOTION_UNITS.join(', ')} (got ${JSON.stringify(s.unit)}; wu/s is world units per second of game time, never per frame)`);
+    if (s.identity !== undefined && typeof s.identity !== 'function') throw new TypeError(`motion signal '${key}': identity must be a function (the subject's id)`);
+    if (Object.hasOwn(have, key) || Object.hasOwn(out, key)) throw new Error(`definePlaytest(): motion signal '${key}' is already declared; keys must be unique across the game`);
+    out[key] = { unit: s.unit, read: /** @type {() => unknown} */ (s.read), identity: typeof s.identity === 'function' ? /** @type {() => unknown} */ (s.identity) : null };
+  }
+  return out;
+}
+
+/**
+ * One motion trace: the selected signals sampled at the start (the baseline) and after every fixed step, after the
+ * step's events; the events the trace was started for, each with the order it was emitted in (`n`), its frame and
+ * whether it came during a step or between steps (a kit call, input on a paused clock); a new segment after every
+ * setup (reset, restore, inject, stage, an editor operation). A read that throws or gives a value that is not a finite
+ * number or null invalidates that signal in its segment. Past a cap the trace is truncated: it keeps what it had.
+ */
+class MotionTrace {
+  /**
+   * @param {PlaytestCore} core
+   * @param {Array<{ key: string, unit: string, read: () => unknown, identity: (() => unknown) | null }>} signals
+   * @param {string[]} events
+   * @param {number} maxFrames
+   */
+  constructor(core, signals, events, maxFrames) {
+    this.core = core;
+    this.signals = signals;
+    this.events = new Set(events);
+    this.maxFrames = maxFrames;
+    /** @type {Array<{ f: number, t: number, g: number, v: Array<number | null>, i?: Array<string | number | null> }>} */
+    this.samples = [];
+    /** @type {Array<{ n: number, name: string, frame: number, seq: number, seg: number, phase: 'step' | 'between', setup?: string }>} */
+    this.log = [];
+    this.seg = 0;
+    /** @type {Array<{ id: number, frame: number, reason: string }>} */
+    this.segments = [{ id: 0, frame: core.clock.frame, reason: 'start' }];
+    /** @type {Array<{ signal: string, seg: number, frame: number, error: string }>} */
+    this.invalid = [];
+    this.bytes = 0;
+    /** @type {null | 'frames' | 'bytes' | 'events'} */
+    this.truncated = null;
+    this.dropped = 0;
+    this.active = true;
+    this.inStep = false;
+    /** @type {string | null} */
+    this.setup = null;
+    this.startFrame = core.clock.frame;
+    this.endFrame = core.clock.frame;
+    this.sample();
+  }
+
+  descriptors() {
+    return this.signals.map((s) => ({ key: s.key, unit: s.unit, identity: Boolean(s.identity) }));
+  }
+
+  /** A step begins; a step before it that never finished (it threw) left no sample: what follows is a new segment. */
+  beforeStep() {
+    if (this.inStep) this.boundary('step threw');
+    this.inStep = true;
+  }
+
+  afterStep() {
+    this.inStep = false;
+    this.sample();
+  }
+
+  /**
+   * @param {string} name
+   * @param {number} frame
+   * @param {number} seq
+   */
+  event(name, frame, seq) {
+    if (!this.active || !this.events.has(name)) return;
+    if (this.truncated || this.log.length >= MOTION_LIMITS.events) {
+      this.truncated ??= 'events';
+      this.dropped += 1;
+      return;
+    }
+    this.log.push({ n: this.log.length, name, frame, seq, seg: this.seg, phase: this.inStep ? 'step' : 'between', ...(this.setup ? { setup: this.setup } : {}) });
+  }
+
+  /** @param {string} kind */
+  endSetup(kind) {
+    this.setup = null;
+    this.boundary(kind);
+  }
+
+  /** A new segment from here, with a sample of the state as it is now. @param {string} reason */
+  boundary(reason) {
+    if (!this.active) return;
+    this.inStep = false;
+    this.seg += 1;
+    this.segments.push({ id: this.seg, frame: this.core.clock.frame, reason });
+    this.sample();
+  }
+
+  /**
+   * @param {{ key: string }} s
+   * @param {string} error
+   * @returns {null}
+   */
+  invalidate(s, error) {
+    if (!this.invalid.some((x) => x.signal === s.key && x.seg === this.seg)) this.invalid.push({ signal: s.key, seg: this.seg, frame: this.core.clock.frame, error: error.slice(0, 300) });
+    return null;
+  }
+
+  /**
+   * @param {{ key: string, read: () => unknown }} s
+   * @returns {number | null}
+   */
+  value(s) {
+    let v;
+    try {
+      v = s.read();
+    } catch (err) {
+      return this.invalidate(s, `read() threw: ${errorMessage(err)}`);
+    }
+    if (v === null) return null;
+    if (typeof v !== 'number' || !Number.isFinite(v)) return this.invalidate(s, `read() gave ${typeof v === 'number' ? String(v) : v === undefined ? 'undefined' : typeof v}, not a finite number or null`);
+    return v;
+  }
+
+  /**
+   * @param {{ key: string, identity: (() => unknown) | null }} s
+   * @returns {string | number | null}
+   */
+  identityOf(s) {
+    if (!s.identity) return null;
+    let id;
+    try {
+      id = s.identity();
+    } catch (err) {
+      return this.invalidate(s, `identity() threw: ${errorMessage(err)}`);
+    }
+    if (id === null) return null;
+    if (typeof id === 'string' && id.length <= MOTION_IDENTITY_CHARS) return id;
+    if (typeof id === 'number' && Number.isInteger(id)) return id;
+    return this.invalidate(s, `identity() gave ${typeof id === 'string' ? `a string of ${id.length} characters` : typeof id}, not a string of up to ${MOTION_IDENTITY_CHARS} characters, an integer or null`);
+  }
+
+  /** One sample of every selected signal at the current completed frame. */
+  sample() {
+    if (!this.active) return;
+    if (this.truncated || this.samples.length >= this.maxFrames) {
+      this.truncated ??= 'frames';
+      this.dropped += 1;
+      return;
+    }
+    const c = this.core.clock;
+    const v = this.signals.map((s) => this.value(s));
+    const ids = this.signals.some((s) => s.identity) ? this.signals.map((s) => this.identityOf(s)) : null;
+    const row = { f: c.frame, t: c.simTimeMs, g: this.seg, v, ...(ids ? { i: ids } : {}) };
+    const size = JSON.stringify(row).length + 1;
+    if (this.bytes + size > MOTION_LIMITS.bytes) {
+      this.truncated = 'bytes';
+      this.dropped += 1;
+      return;
+    }
+    this.bytes += size;
+    this.samples.push(row);
+    this.endFrame = c.frame;
+  }
+
+  stop() {
+    this.active = false;
+    this.inStep = false;
+  }
+
+  /** The trace as plain JSON from the cursors `{ samples, events }` on (what a reader has not taken yet). @param {unknown} opts */
+  read(opts) {
+    const o = isPlainObject(opts) ? opts : {};
+    const from = (/** @type {unknown} */ v) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
+    return {
+      ok: /** @type {true} */ (true),
+      version: /** @type {1} */ (MOTION_VERSION),
+      active: this.active,
+      signals: this.descriptors(),
+      fixedDtMs: this.core.clock.fixedDtMs,
+      maxFrames: this.maxFrames,
+      startFrame: this.startFrame,
+      endFrame: this.endFrame,
+      samples: this.samples.slice(from(o.samples)).map((r) => ({ ...r, v: r.v.slice(), ...(r.i ? { i: r.i.slice() } : {}) })),
+      events: this.log.slice(from(o.events)).map((e) => ({ ...e })),
+      nextSamples: this.samples.length,
+      nextEvents: this.log.length,
+      segments: this.segments.map((s) => ({ ...s })),
+      invalid: this.invalid.map((x) => ({ ...x })),
+      truncated: this.truncated,
+      dropped: this.dropped,
+      bytes: this.bytes,
+    };
+  }
 }

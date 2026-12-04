@@ -54,7 +54,10 @@ interface Run {
   streakTimer: number;
   bestStreak: number;
   over: boolean;
+  /** Seconds from the end of the run to its end card (TUNING.feel.endDelayMs, 0 included: the card shows at once). */
   endIn: number;
+  /** The end card was asked for (flow.gameOver() or flow.victory()). */
+  ended: boolean;
   won: boolean;
 }
 
@@ -80,6 +83,7 @@ const freshRun = (): Run => ({
   bestStreak: 0,
   over: false,
   endIn: 0,
+  ended: false,
   won: false,
 });
 
@@ -175,9 +179,11 @@ export class Play {
     this.handleEvents();
     this.afterStep(dt);
 
-    if (run.over && run.endIn > 0) {
+    if (run.over && !run.ended) {
+      // the end card's countdown, once: a delay of 0 shows the card on this step (a guard on endIn > 0 never would)
       run.endIn -= dt;
       if (run.endIn <= 0) {
+        run.ended = true;
         if (run.won) flow.victory(this.result());
         else flow.gameOver(this.result());
       }
@@ -208,6 +214,11 @@ export class Play {
       invulnerable: r.invuln > 0,
       over: r.over,
     };
+  }
+
+  /** The run has ended (the last life or the last pad): its end card follows, and pause waits for it. */
+  get over(): boolean {
+    return this.active && this.run.over;
   }
 
   // --- player ---------------------------------------------------------------------------------

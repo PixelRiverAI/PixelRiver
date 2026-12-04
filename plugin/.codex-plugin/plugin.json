@@ -1,6 +1,6 @@
 {
   "name": "pixelriver",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Build better games with AI agents: an interview that turns a vague idea into a concrete, polished game; a game knowledge wiki used throughout development; target images; \"turn it to 11\" polish; evidence-based verification; and services: image, 3D, audio and model providers, local apps and local models, with keys kept out of the agent's chat, commands, files and logs.",
   "author": {
     "name": "Pixel River Inc.",

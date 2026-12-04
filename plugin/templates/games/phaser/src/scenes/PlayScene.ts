@@ -168,7 +168,10 @@ export class PlayScene extends Phaser.Scene {
     };
   }
 
-  /** A run is on and not ended yet: the Win and Lose test actions (main.ts) are legal. */
+  /**
+   * A run is on and not ended yet: the Win and Lose test actions (main.ts) are legal. Once it ends, the end card
+   * follows after F.endDelayMs and pause waits for it (the flow adapter's runOver in main.ts).
+   */
   get running(): boolean {
     return !this.run.over;
   }

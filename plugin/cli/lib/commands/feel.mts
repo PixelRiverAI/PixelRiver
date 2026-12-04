@@ -1,6 +1,9 @@
 // `pixelriver feel check [<scenario>…] [--run] [--json]`: the feel contract (pixelriver/wiki/design/feel.md ## Contract) checked
 // over the newest event log of each scenario (.pixelriver/feel/events/, kept by pixelriver scenario run); --run runs those
-// scenarios first. PASS / MISS / UNMEASURED / NOTE per row; exit 0 only when every measurable row passes.
+// scenarios first, in its turn at the game's browser (browser-run.mts inBrowserTurn): it waits while the scenario gate
+// or another browser run of the game runs, then records itself while its scenarios run (what the suite refuses with no
+// browser, an unknown name, no scenarios or a Babylon Lite game, is refused before that wait, at once). PASS / MISS /
+// UNMEASURED / NOTE per row; exit 0 only when every measurable row passes.
 // `pixelriver feel init [--preset <genre>]`: write pixelriver/wiki/design/feel.md from the template, with a genre's start rows.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,6 +14,8 @@ import { generatedBy, toPosix } from '../paths.mts';
 import { isoDateTime, localDate } from '../dates.mts';
 import { fillTemplate, loadTemplates } from '../templates.mts';
 import { appendLog, buildIndexes, wikiRootFor } from '../wiki.mts';
+import type { BrowserWaitSeams } from '../browser-run.mts';
+import type { runScenarioSuite } from '../scenarios.mts';
 import type { CommandContext } from './index.mts';
 
 const USAGE = 'usage: pixelriver feel check [<scenario>…] [--run] [--json]';
@@ -30,11 +35,34 @@ const MARK: Record<string, string | undefined> = { pass: 'PASS', miss: 'MISS', u
 export type FeelCheckText = {
   ok: boolean; page?: string | null; file?: string | null; missing?: string[]; stale?: Array<{ name: string; why: unknown }>;
   logs: Array<{ name: string; at?: unknown; old?: boolean }>;
-  rows: Array<{ kind: string; metric: string; note?: unknown; pass: boolean | null; samples?: number }>;
+  rows: Array<{ kind: string; metric: string; note?: unknown; pass: boolean | null; samples?: number; targetWas?: string; targetBy?: string; motion?: MotionText }>;
 };
 
-/** The deps a test passes in place of the plugin's templates. */
-type FeelDeps = { loadTemplates?: typeof loadTemplates };
+/** A motion row's evidence as the text shows it: aggregate, window stats, and each trace's scenario, seed, frames and file. */
+type MotionText = {
+  aggregate?: string; stats?: { n: number; min: number; max: number } | null; windows?: string;
+  traces?: Array<{ scenario: string; seed: number | null; path: string; starts: number[] }>;
+};
+
+/** ", median of 3 windows (min 2.7, max 2.8); jump seed 1 at frames 12, 80 (.pixelriver/feel/motion/…/<run>.json)". */
+function motionDetail(m: MotionText) {
+  const st = m.stats;
+  const agg = st ? `, ${m.aggregate ?? 'median'} of ${st.n} window${st.n === 1 ? '' : 's'}${st.n > 1 ? ` (min ${st.min}, max ${st.max})` : ''}` : '';
+  const ev = (m.traces ?? []).map((t) => `${t.scenario}${t.seed !== null ? ` seed ${t.seed}` : ''}${t.starts.length ? ` at frame${t.starts.length === 1 ? '' : 's'} ${t.starts.slice(0, 8).join(', ')}${t.starts.length > 8 ? ', …' : ''}` : ''} (${t.path})`);
+  return `${agg}${ev.length ? `; evidence: ${ev.join('; ')}` : ''}`;
+}
+
+/**
+ * The deps a test passes in place of the plugin's templates, of the scenario suite --run runs (runScenarioSuite, with
+ * the refusals it makes before its turn: a stand-in has none of scenarioSuiteRefusal's), and the test seams of --run's
+ * wait for the game's browser (`browserWait`).
+ */
+type FeelDeps = { loadTemplates?: typeof loadTemplates; runScenarioSuite?: typeof runScenarioSuite; browserWait?: BrowserWaitSeams };
+/**
+ * The context `feel` reads: the shared one, the environment (GATE_RUN_ENV: the gate this run was started inside), and
+ * the test deps.
+ */
+type FeelContext = CommandContext & { env?: Record<string, string | undefined>; deps?: FeelDeps };
 
 /** The check as text: a header naming the logs, one line per row, then the counts and what to do. */
 export function formatFeelCheck(r: FeelCheckText) {
@@ -45,7 +73,7 @@ export function formatFeelCheck(r: FeelCheckText) {
       lines.push(`  NOTE        ${row.metric}: ${row.note}`);
       continue;
     }
-    const samples = row.pass !== null ? `, ${row.samples} sample${row.samples === 1 ? '' : 's'}` : '';
+    const samples = row.motion ? motionDetail(row.motion) : row.pass !== null ? `, ${row.samples} sample${row.samples === 1 ? '' : 's'}` : '';
     lines.push(`  ${mark.padEnd(10)}  ${rowText(row)}${samples}${row.note ? `: ${row.note}` : ''}`);
   }
   for (const n of r.missing ?? []) lines.push(`note: no stored event log for ${n}`);
@@ -56,8 +84,8 @@ export function formatFeelCheck(r: FeelCheckText) {
   const tail = [`${c.passed} pass`, `${c.missed} miss`, `${c.unmeasured} unmeasured`, ...(c.badUnits ? [`${c.badUnits} target unit${c.badUnits === 1 ? '' : 's'} to fix`] : []), ...(c.notes ? [`${c.notes} note${c.notes === 1 ? '' : 's'}`] : [])].join(', ');
   const todo = [
     c.missed ? 'tune the game toward each missed row (or agree a new target with the owner and record why on the page)' : null,
-    c.unmeasured ? 'add or extend a scenario (a bot that plays that part) so each unmeasured row gets events, or rerun the ones whose events were lost' : null,
-    c.badUnits ? "fix the target's unit in each row whose note says it does not fit (a time in ms or s, a share in %, a count or rate with none)" : null,
+    c.unmeasured ? 'add or extend a scenario (a bot that plays that part) so each unmeasured row gets events, or rerun the ones whose events were lost (a motion row: fix its instrumentation, or rerun the scenario its stale trace names)' : null,
+    c.badUnits ? "fix the target's unit in each row whose note says it does not fit (a time in ms or s, a share in %, a count or rate with none, a motion distance in its signal's wu, px or deg)" : null,
     !c.passed && !c.missed && !c.unmeasured && !c.badUnits ? 'write rows the seed metrics can measure' : null,
   ].filter(Boolean);
   lines.push(r.ok ? `${tail}: the contract is met` : `${tail}: NOT met: ${todo.join('; ')}`);
@@ -65,15 +93,26 @@ export function formatFeelCheck(r: FeelCheckText) {
   return lines.join('\n');
 }
 
-async function runCheck({ argv, flags, cwd }: CommandContext) {
+async function runCheck({ argv, flags, cwd, stderr, env = process.env, deps }: FeelContext) {
   for (const k of Object.keys(flags)) if (!FLAGS.includes(k)) usage(`pixelriver feel check takes scenario names, --run and --json. ${USAGE}`);
   const root = requireProject(cwd);
   const names = argv.flatMap((a) => a.split(',')).map((n) => n.trim()).filter(Boolean);
   const notes = [];
   if (flags.run === true) {
-    const { runScenarioSuite, formatScenarioRun } = await import('../scenarios.mts');
+    const [{ runScenarioSuite, formatScenarioRun, scenarioSuiteRefusal }, { inBrowserTurn }, { GATE_RUN_ENV }] = await Promise.all([import('../scenarios.mts'), import('../browser-run.mts'), import('../gate-run.mts')]);
+    const suite = deps?.runScenarioSuite ?? runScenarioSuite;
+    // what the suite refuses with no browser (an unknown name: exit 2; no scenarios; a Babylon Lite game), at once and
+    // never after the wait below (scenarioSuiteRefusal; the suite asks it again in its turn). A test's stand-in suite
+    // (deps) stands for the suite and its refusals both
+    if (!deps?.runScenarioSuite) scenarioSuiteRefusal({ cwd, names });
+    // its turn at the game's browser, as the gate takes its own: it waits while the scenario gate (a feel run is not
+    // one) or another browser run of the game runs (up to 15 min, its lines on stderr, then refused: browser-busy), and
+    // only then records itself, until its scenarios end, on error too: a gate, a critic packet or a playtest started
+    // meanwhile waits for it, since two browser runs of one game at once starve each other. A run inside a gate (its
+    // commit's hooks: GATE_RUN_ENV) never waits: the gate around it holds
+    const command = `pixelriver feel check${names.length ? ` ${names.join(' ')}` : ''} --run`;
     // the event logs are SwiftShader's: no GPU check (a feel run is never the gate)
-    const report = await runScenarioSuite({ cwd, names, gpuCheck: false });
+    const report = await inBrowserTurn(root, { command }, () => suite({ cwd, names, gpuCheck: false }), { say: (line) => stderr?.write(`${line}\n`), inside: env[GATE_RUN_ENV] ?? null, ...deps?.browserWait });
     // a big run prints its counts line first and last: only the last one is kept
     const kept = formatScenarioRun(report, cwd).split('\n').filter((l) => /^\d+ passed|^report:/.test(l));
     const lastCounts = kept.findLastIndex((l) => /^\d+ passed/.test(l));
@@ -148,7 +187,7 @@ async function runInit({ argv, flags, cwd, deps }: CommandContext & { deps?: Fee
   };
 }
 
-export async function run(ctx: CommandContext & { deps?: FeelDeps }) {
+export async function run(ctx: FeelContext) {
   const [sub, ...rest] = ctx.argv;
   if (sub === 'check') return runCheck({ ...ctx, argv: rest });
   if (sub === 'init') return runInit({ ...ctx, argv: rest });

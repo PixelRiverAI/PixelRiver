@@ -1,22 +1,22 @@
 export const meta = {
   "name": "target-check",
-  "description": "PixelRiver target check on the packet pixelriver targets packet wrote: 1 reader, 1-3 fresh scorers (the targets split by category), then only when needed 1 collector, and 1 recorder that writes the merged scores file. At most 6 agents.",
-  "whenToUse": "After `pixelriver targets packet` wrote .pixelriver/targets/check-<n>/ (at the end of a milestone, or at Finishing). Args: { \"packet\": \"<the absolute path of .pixelriver/targets/check-<n>>\" } (a relative packet is found in the game's folder; \"game\": \"<the game's absolute folder>\" names it when the session runs elsewhere), optional \"scorers\" (1-3), \"minutes\" and \"scope\" (milestone, finishing or other; default: the packet's). When it returns, run its recordCommand (pixelriver targets score <file> --by \"target-check workflow\" --scope <scope>).",
+  "description": "PixelRiver target check on the packet pixelriver targets packet wrote: 1 reader, 1-3 fresh scorers (the targets split by category), then only when needed 1 collector. At most 5 agents. Returns the merged scores for pixelriver targets score.",
+  "whenToUse": "After `pixelriver targets packet` wrote .pixelriver/targets/check-<n>/ (at the end of a milestone, or at Finishing). Args: { \"packet\": \"<the absolute path of .pixelriver/targets/check-<n>>\" } (a relative packet is found in the game's folder; \"game\": \"<the game's absolute folder>\" names it when the session runs elsewhere), optional \"scorers\" (1-3), \"minutes\" and \"scope\" (milestone, finishing or other; default: the packet's). When it returns, run its recordCommand with <output> replaced by this workflow's output file (pixelriver targets score <output> --by \"target-check workflow\" --scope <scope>).",
   "phases": [
     { "title": "Read", "detail": "1 low-effort agent checks the packet, lists its targets and reads pixelriver budget" },
     { "title": "Score", "detail": "1-3 fresh scorers, the targets split by category, each with its own scores file" },
-    { "title": "Collect", "detail": "only when a scorer died: 1 low-effort agent reads its scores file" },
-    { "title": "Merge", "detail": "the scores merged here; 1 low-effort recorder writes scores.json" }
+    { "title": "Collect", "detail": "only when a scorer died: 1 low-effort agent reads its scores file" }
   ]
 }
 
 // Shipped with PixelRiver as /pixelriver:target-check (pixelriver-target-art references/game-targets.md section 8). The caps live here,
-// not in prose: at most 3 scorers, 1 collector and 1 recorder, at most 6 agents in all. A workflow script writes no
-// files, so the merged list goes to scores.json through the recorder, and the root records it with pixelriver targets score.
+// not in prose: at most 3 scorers and 1 collector, at most 5 agents in all. A workflow script writes no files: it
+// returns the merged list as `scores`, and the root records it with pixelriver targets score <this workflow's output
+// file>, which checks every score and refuses a list it cannot record.
 // The Workflow runtime forbids Date.now, Math.random and new Date() (a resumed run replays the same agents).
 
 const MAX_SCORERS = 3;
-const MAX_AGENTS = 6;
+const MAX_AGENTS = 5;
 const DEFAULT_MINUTES = 15;
 /** Targets one scorer takes before a second (then a third) starts, when "scorers" is not given. */
 const TARGETS_PER_SCORER = 15;
@@ -34,7 +34,7 @@ const RULES = [
   '- Run every command in the foreground, a long one (a playtest, a build) too, with a timeout that ends inside your box: nothing wakes you when a command of yours ends in the background. Never end your turn while a command of yours runs.',
   '- Delete only paths you name in full; never rm -rf a shell variable or a glob. Start no subagents or workflows.',
 ].join('\n');
-// the reader, the collector and the recorder: the same rules in one line (they delete nothing)
+// the reader and the collector: the same rules in one line (they delete nothing)
 const READER_RULES = 'PixelRiver rules: bare `pixelriver` (on PATH in the Bash tool), else in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs"` (in PowerShell `node "$(if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { "$HOME/.pixelriver" })/bin/pixelriver.mjs"`), never a versioned plugin path. Run each command once and read its output: never sleep-poll and never run a foreground until/while ... sleep loop. Delete nothing (never rm -rf a shell variable or a glob). Start no subagents or workflows.';
 
 // ------------------------------------------------- the game's folder (the same block in every PixelRiver workflow)
@@ -97,11 +97,6 @@ const COLLECT_SCHEMA = {
     files: { type: 'array', items: { type: 'object', properties: { scorer: { type: 'integer' }, scores: { type: 'array', items: SCORE_ITEM } }, required: ['scorer', 'scores'] } },
   },
   required: ['files'],
-};
-const RECORD_SCHEMA = {
-  type: 'object',
-  properties: { written: { type: 'boolean' }, path: { type: 'string' }, problem: { type: 'string' } },
-  required: ['written', 'path'],
 };
 
 /** @type {string[]} */ const notes = [];
@@ -404,9 +399,8 @@ if (short) {
   for (let i = 1; i < groups.length; i += 1) if (/** @type {ReturnType<typeof splitByCategory>} */ (groups)[i].ids.length < /** @type {ReturnType<typeof splitByCategory>} */ (groups)[restScorer].ids.length) restScorer = i;
   note('the reader listed ' + targets.length + ' of the packet\'s ' + total + ' targets: scorer ' + (restScorer + 1) + ' also scores every target in targets.json not on the list');
 }
-// each scorer writes its own file; the merged list goes to scores.json
+// each scorer writes its own file
 const scoresFile = (/** @type {number} */ k) => packet + '/scores-' + k + '.json';
-const mergedFile = packet + '/scores.json';
 
 /** One scorer's prompt: the packet, the targets it scores, its own scores file and its box. */
 function scorerPrompt(/** @type {number} */ k, /** @type {number} */ of, /** @type {ReturnType<typeof splitByCategory>[number] | null} */ group) {
@@ -418,7 +412,7 @@ function scorerPrompt(/** @type {number} */ k, /** @type {number} */ of, /** @ty
     'Packet: ' + packet + '/ (brief.md: how to score, the 0.0-10.0 scale, typed evidence and gap lines; targets.json: the targets; images/, captures/, compare/, and motion/ when the critic packet took strips). Follow brief.md. A target that moves (flicker, a cycle, a flash) is never scored from one still: judge it in motion/, or lay two or more frames of your own side by side with `pixelriver diff <a.png> <b.png>` (there is no other diff command).',
     group ? 'Score only these ' + group.ids.length + ' targets (' + group.categories.join(', ') + '): ' + group.ids.join(', ') + '.' + (of > 1 ? ' Other scorers take the rest.' : '') : 'Score every target in targets.json.',
     short && k === restScorer + 1 ? 'The packet holds ' + total + ' targets but only ' + targets.length + ' were listed: read targets.json yourself and also score every target in it that is not one of these: ' + targets.map((t) => t.id).join(', ') + '.' : '',
-    'Your notes file is ' + scoresFile(k) + ' (not scores.json: the merged list goes there): a JSON list exactly as `pixelriver targets score` reads it, [{ "id": "GT-...", "score": 7.5, "evidence": ["compare:..."], "gap": "what is still off" }], rewritten whole after each score so it always parses.',
+    'Your notes file is ' + scoresFile(k) + ': a JSON list exactly as `pixelriver targets score` reads it, [{ "id": "GT-...", "score": 7.5, "evidence": ["compare:..."], "gap": "what is still off" }], rewritten whole after each score so it always parses.',
     'Wiki brief: `pixelriver wiki brief art --for review`.',
     'Time box: ' + minutes + ' minutes.',
     'Return every score: id, score (0.0-10.0, one decimal), evidence (a list of typed entries), gap (one line; empty only at 10), and for a HERO target (brief.md lists its techniques and caps) techniques: { "<technique>": "present|partial|absent" }.',
@@ -496,30 +490,15 @@ const missing = listed ? targets.filter((t) => !byId[t.id]).map((t) => t.id) : [
 const unlisted = short ? Math.max(0, total - targets.length - order.filter((id) => !known[id]).length) : 0;
 if (unlisted) note(unlisted + ' target(s) of the packet were not listed and got no score: pixelriver targets check names the unscored ones');
 const scorerRows = reports.map((r) => ({ scorer: r.scorer, status: r.status, categories: r.categories, targets: r.ids ? r.ids.length : null, scored: r.scores.length, file: r.file }));
-// a rescore packet (pixelriver targets packet --rescore) joins the pass that missed its targets: --pass <n>
-const recordCommand = 'pixelriver targets score ' + quoted(mergedFile) + ' --by "target-check workflow" --scope ' + scope + (rescoreOf ? ' --pass ' + rescoreOf : '') + ' --cwd ' + quoted(root);
+// a rescore packet (pixelriver targets packet --rescore) joins the pass that missed its targets: --pass <n>. A workflow
+// writes no files, so <output> is this workflow's output file (the host's record of the run, which holds this result),
+// or a file the root saves `scores` to; pixelriver targets score reads either and checks every score
+const recordCommand = 'pixelriver targets score <output> --by "target-check workflow" --scope ' + scope + (rescoreOf ? ' --pass ' + rescoreOf : '') + ' --cwd ' + quoted(root);
 if (rescoreOf) note('this packet rescores targets pass ' + rescoreOf + ' missed: the scores join pass ' + rescoreOf + ' (--pass ' + rescoreOf + ')');
 const rescore = missing.length ? 'pixelriver targets packet --ids ' + missing.join(',') + ' --scope ' + scope + ' --rescore ' + (rescoreOf || 'latest') + ' and /pixelriver:target-check on it' : '';
 if (!merged.length) {
-  return { root, packet, scope, minutes, rescoreOf, scoresFile: null, written: false, recordCommand: null, missing, unlisted, scores: [], scorers: scorerRows, orchestration: orch(), notes, error: 'no scorer returned a usable score: nothing to record. Run /pixelriver:target-check again (or ' + (rescore || 'pixelriver targets packet again') + ').' };
+  return { root, packet, scope, minutes, rescoreOf, recordCommand: null, missing, unlisted, scores: [], scorers: scorerRows, orchestration: orch(), notes, error: 'no scorer returned a usable score: nothing to record. Run /pixelriver:target-check again (or ' + (rescore || 'pixelriver targets packet again') + ').' };
 }
-
-phase('Merge');
-const recorded = await spawn(
-  [
-    READER_RULES,
-    gameLine(root),
-    'Mechanical: write the text between <<<SCORES_JSON and SCORES_JSON>>> to ' + mergedFile + ' byte for byte (no edits, no reformatting), and write nothing else. It is a JSON list, the form pixelriver targets score reads, not one object: check that it parses as a list whose every item has id, score and evidence; if it does not, write nothing and return written: false with the problem. Then read the file back once and check that it parses.',
-    'Return { "written": true, "path": "' + mergedFile + '" }, or written: false with the problem.',
-    '',
-    '<<<SCORES_JSON',
-    JSON.stringify(merged, null, 2),
-    'SCORES_JSON>>>',
-  ].join('\n'),
-  { label: 'write scores.json', phase: 'Merge', schema: RECORD_SCHEMA, effort: 'low', agentType: 'pixelriver:recorder' },
-);
-const written = Boolean(recorded && recorded.written === true);
-if (!written) note('the recorder did not write ' + mergedFile + (recorded && str(recorded.problem) ? ' (' + clip(recorded.problem, 200) + ')' : '') + ': write `scores` from this result there (a JSON list), then run the recordCommand');
 if (missing.length) note(missing.length + ' target(s) have no usable score: ' + missing.join(', '));
 
 return {
@@ -528,8 +507,6 @@ return {
   scope,
   minutes,
   rescoreOf,
-  scoresFile: mergedFile,
-  written,
   recordCommand,
   missing,
   unlisted,
@@ -537,5 +514,5 @@ return {
   scorers: scorerRows,
   orchestration: orch(),
   notes,
-  next: 'In the game at ' + root + ': ' + (written ? '' : 'write `scores` to ' + mergedFile + ' (a JSON list), then ') + 'run ' + recordCommand + ', then pixelriver targets check' + (missing.length ? '; the ' + missing.length + ' unscored target(s) still need a score: ' + rescore : '') + (unlisted ? '; ' + unlisted + ' unlisted target(s) got no score: pixelriver targets check names them, then pixelriver targets packet --ids <them> --scope ' + scope + ' --rescore ' + (rescoreOf || 'latest') : '') + '.',
+  next: 'In the game at ' + root + ': run ' + recordCommand + ' with <output> replaced by this workflow\'s output file (or a file holding `scores` from it as a JSON list), then pixelriver targets check' + (missing.length ? '; the ' + missing.length + ' unscored target(s) still need a score: ' + rescore : '') + (unlisted ? '; ' + unlisted + ' unlisted target(s) got no score: pixelriver targets check names them, then pixelriver targets packet --ids <them> --scope ' + scope + ' --rescore ' + (rescoreOf || 'latest') : '') + '.',
 };

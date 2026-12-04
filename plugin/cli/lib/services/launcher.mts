@@ -11,9 +11,12 @@
 // from the user's real install.
 // Writes are atomic (temp file + rename). `pixelriver.cmd` and `pixelriver` (sh) next to it let users run it by name; they are
 // rewritten when missing or different, unless a newer PixelRiver wrote them.
+// bareCli tells which CLI a bare `pixelriver` runs in a shell (a PATH lookup in Node), so a session can be told when that
+// is another copy than its own plugin.
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { which } from '../which.mts';
 import { writeFileAtomic } from './fsutil.mts';
 import { homePaths } from './home.mts';
 
@@ -73,7 +76,9 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 | null {
 const jsString = (s: unknown) => JSON.stringify(s).replace(/[\u2028\u2029]/g, (c: string) => `\\u${c.charCodeAt(0).toString(16)}`);
 
 /**
- * The launcher's source. The first line is fixed (ensureLauncher reads the version from it).
+ * The launcher's source. The first line is fixed (ensureLauncher reads the version from it). A CLI that cannot load
+ * gets the repair advice, except when its error carries an `owner:` fix of its own (a Node too old for the CLI, from
+ * oldNodeImportError in pixelriver.mjs), which no repair helps.
  * @param cliPath absolute path of the CLI entry (plugin/cli/pixelriver.mjs)
  * @param version the PixelRiver version writing it
  */
@@ -96,7 +101,8 @@ export function launcherSource(cliPath: string, version: string, { pinned = fals
     '    cliModule = await import(pathToFileURL(cli).href);',
     '  } catch (err) {',
     "    const why = String(err?.message ?? err).replace(/\\s+/g, ' ').trim();",
-    '    process.stderr.write(`pixelriver launcher: the PixelRiver CLI it points at cannot load (${cli}): ${why}; ${repair}\\n`);',
+    "    const tail = /^pixelriver: .*; owner: /.test(why) ? '' : `; ${repair}`;",
+    '    process.stderr.write(`pixelriver launcher: the PixelRiver CLI it points at cannot load (${cli}): ${why}${tail}\\n`);',
     '    process.exitCode = 1;',
     '  }',
     '  if (cliModule) process.exitCode = await cliModule.main(process.argv.slice(2));',
@@ -268,6 +274,58 @@ function realPath(p: string) {
 function defaultTempDirs(env = process.env) {
   const dirs = [os.tmpdir(), env.TEMP, env.TMP, env.TMPDIR].filter((d) => typeof d === 'string' && d.trim() && path.isAbsolute(d.trim())).flatMap((d) => [path.resolve(d!.trim()), realPath(d!.trim())]); // the filter proves each d a string
   return [...new Set(dirs)];
+}
+
+/** The version a plugin copy's manifest records (.claude-plugin/plugin.json, then .codex-plugin/plugin.json), or null. */
+function pluginVersion(pluginRoot: string): string | null {
+  for (const manifest of ['.claude-plugin', '.codex-plugin']) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(path.join(pluginRoot, manifest, 'plugin.json'), 'utf8'));
+      const version: unknown = typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'version') : null;
+      if (typeof version === 'string' && SEMVER_RE.test(version)) return version;
+    } catch {
+      // no manifest there, or not JSON: the next one
+    }
+  }
+  return null;
+}
+
+/** A PATH lookup as which.mts does it (tests pass their own). */
+type Lookup = (name: string, o: { env?: Record<string, string | undefined>; platform?: string }) => string | null;
+
+/**
+ * The CLI a bare `pixelriver` runs in a shell whose PATH is `env`'s: the first `pixelriver` on it (which.mts: a lookup
+ * in Node, no shell spawned), its links followed; in the launcher folder ($PIXELRIVER_HOME/bin) the CLI the launcher
+ * points at, in a plugin's bin folder that plugin's cli/pixelriver.mjs; then the newer installed CLI that copy hands its
+ * commands to (handoffTarget). `cliPath` is null for a file of another shape (a wrapper of the user's own). Null when
+ * PATH holds no pixelriver. On Windows only the extensions a launcher there has (.exe, .cmd, .bat) are tried: with a
+ * PATHEXT of 13 the session-start lookup took about 150 ms over 86 PATH folders, with these three about 20 ms.
+ */
+export function bareCli({ env = process.env, platform = process.platform, home, lookup = which }: { env?: Record<string, string | undefined>; platform?: string; home: string; lookup?: Lookup }): { file: string; cliPath: string | null } | null {
+  const file = lookup('pixelriver', { env: platform === 'win32' ? { ...env, PATHEXT: '.EXE;.CMD;.BAT' } : env, platform });
+  if (!file) return null;
+  const dir = path.dirname(realPath(file));
+  const { binDir, launcher } = homePaths(home);
+  let cliPath: string | null = null;
+  if (pathKey(dir) === pathKey(binDir) || pathKey(dir) === pathKey(realPath(binDir))) cliPath = readLauncher(launcher)?.cliPath ?? null;
+  else if (existsSync(path.join(dir, '..', 'cli', 'pixelriver.mjs'))) cliPath = path.resolve(dir, '..', 'cli', 'pixelriver.mjs');
+  if (!cliPath) return { file, cliPath: null };
+  const version = pluginVersion(path.resolve(cliPath, '..', '..'));
+  // the shell's own run is not a handed-off one, whatever this process is
+  const target = version ? handoffTarget(home, cliPath, version, { env: { ...env, PIXELRIVER_HANDED_OFF: undefined } }) : null;
+  return { file, cliPath: target?.cliPath ?? cliPath };
+}
+
+/**
+ * What a bare `pixelriver` runs (bareCli) when it is not one of `own` (the CLI files that count as the session's own),
+ * else null: also null when PATH holds no pixelriver. Compared with links resolved and, on Windows and macOS, case folded.
+ */
+export function otherBareCli(own: string[], o: Parameters<typeof bareCli>[0]): { file: string; cliPath: string | null } | null {
+  const bare = bareCli(o);
+  if (!bare) return null;
+  const cli = bare.cliPath;
+  if (cli && own.some((c) => pathKey(realPath(c)) === pathKey(realPath(cli)))) return null;
+  return bare;
 }
 
 /**

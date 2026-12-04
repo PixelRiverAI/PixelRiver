@@ -323,7 +323,7 @@ export function lockTargets(root: string, { scope = 'game', subject = null, roun
     }
     if (!SLUG_RE.test(String(img.state ?? ''))) throw fail(`${source}: a game lock names the state each image shows (<state>=<file>, e.g. play=${source})`, 'targets-state');
     // the lead is the bar the critic packet, the scene review and the target check read: PNG only, and kept lossless
-    if (!img.alternate && ext !== '.png') throw fail(`${source}: a state's lead must be a PNG (the critic packet, the scene review and the target check read PNG only, and a lead is kept lossless)`, 'targets-image', `make a PNG of it (pixelriver image --ref ${source} …, or save it as PNG), or lock it as an alternate (--alternate ${img.state}=${source})`);
+    if (!img.alternate && ext !== '.png') throw fail(`${source}: a state's lead must be a PNG (the critic packet, the scene review and the target check read PNG only, and a lead is kept lossless)`, 'targets-image', `save it as PNG, lock an SVG drawn in code in its place (pixelriver targets lock ${img.state}=<file>.svg draws it into a PNG of its size with the game's Chromium; no key needed), or lock it as an alternate (--alternate ${img.state}=${source})`);
     return { state: img.state, source, ext, alternate: Boolean(img.alternate) };
   });
   const out = [];
@@ -571,10 +571,15 @@ export function shortenGaps<T>(scores: T[]): { scores: T[]; shortened: Array<{ i
   return { scores: out, shortened };
 }
 
+/** A score checkScores let through: an object whose id names an accepted target, with a 0-10 score and typed evidence. */
+type CheckedScore = { id: string; score: number; evidence: string[]; gap?: unknown; techniquesUnjudged?: unknown };
+/** The targets by id. */
+const targetsById = (data: ReturnType<typeof load>) => new Map<unknown, Target>(data.targets.map((t) => [t.id, t]));
+
 /** Refuse a scores list unless every entry is an accepted target's 0-10 score with typed evidence and (below 10) a gap. */
-function checkScores(data: ReturnType<typeof load>, scores: unknown[]) {
+function checkScores(data: ReturnType<typeof load>, scores: unknown[]): asserts scores is CheckedScore[] {
   const problems: string[] = [];
-  const byId = new Map<unknown, Target>(data.targets.map((t) => [t.id, t]));
+  const byId = targetsById(data);
   for (const s of scores) {
     const who = isRecord(s) && typeof s.id === 'string' ? s.id : 'a score';
     const t = isRecord(s) ? byId.get(s.id) : null;
@@ -587,17 +592,18 @@ function checkScores(data: ReturnType<typeof load>, scores: unknown[]) {
     if (gapFault) problems.push(gapFault === 'empty' ? `${who}: a score below 10 needs its gap in one line` : `${who}: the gap is ${gapFault}`);
   }
   if (problems.length) throw fail(problems.join('; '), 'targets-score', 'every score: { "id": "GT-…", "score": 7.5, "evidence": ["capture:…"], "gap": "what is still off" }');
-  return byId;
 }
 
 /**
- * Record a target check: a new pass with the scores given (each with typed evidence, and a gap below 10).
+ * Record a target check: a new pass with the scores given (each with typed evidence, and a gap below 10). The scores
+ * may come straight from a file (`pixelriver targets score`): checkScores refuses the whole list unless every score passes.
  */
-export function recordScores(root: string, scores: { id: string; score: number; evidence: string[]; gap?: string; techniquesUnjudged?: boolean }[], { by = 'agent', scope = 'other', commit = null, pass: into = null, now = new Date() }: { by?: string; scope?: string; commit?: string | null; pass?: number | null; now?: Date } = {}) {
+export function recordScores(root: string, scores: unknown[], { by = 'agent', scope = 'other', commit = null, pass: into = null, now = new Date() }: { by?: string; scope?: string; commit?: string | null; pass?: number | null; now?: Date } = {}) {
   const data = load(root);
   if (!Array.isArray(scores) || scores.length === 0) throw fail('give a JSON list of scores: [{ id, score, evidence, gap }]', 'targets-score');
   if (!PASS_SCOPES.includes(scope)) throw fail(`the scope must be one of ${PASS_SCOPES.join(', ')}`, 'targets-score');
-  const byId = checkScores(data, scores);
+  checkScores(data, scores);
+  const byId = targetsById(data);
   // `pass`: the scores join that pass (the latest target check: a check's missing targets, scored after it), so one
   // check stays one point of the trend; a score already in it for the same target is replaced. A scene round's pass
   // recorded since does not stand in the way: it is no point of the trend.
@@ -623,7 +629,7 @@ export function recordScores(root: string, scores: { id: string; score: number; 
 }
 
 /** The importance-weighted mean of some scores (each target's importance), or null for none. */
-function scoredMean(byId: ReturnType<typeof checkScores>, scores: Array<{ id: string; score: number }>) {
+function scoredMean(byId: Map<unknown, Target>, scores: Array<{ id: string; score: number }>) {
   const w = scores.reduce((s, x) => s + (byId.get(x.id)?.importance ?? 1), 0);
   return w ? round2(scores.reduce((s, x) => s + (byId.get(x.id)?.importance ?? 1) * x.score, 0) / w) : null;
 }
@@ -639,7 +645,8 @@ function scoredMean(byId: ReturnType<typeof checkScores>, scores: Array<{ id: st
 export function recordScenePass(root: string, scores: { id: string; score: number; evidence: string[]; gap?: string; techniquesUnjudged?: boolean }[], { by, commit = null, subjectIds = null, sceneId = null, now = new Date() }: { by: string; commit?: string | null; subjectIds?: string[] | null; sceneId?: string | null; now?: Date }): { pass: TargetPass; replaced: boolean } | null {
   const data = load(root);
   const list = Array.isArray(scores) ? scores : [];
-  const byId = checkScores(data, list);
+  checkScores(data, list);
+  const byId = targetsById(data);
   const name = String(by || 'scene-review').slice(0, 100);
   const existing = data.passes.find((p) => p.scope === SCENE_SCOPE && p.by === name) ?? null;
   if (!list.length && !existing) return null;

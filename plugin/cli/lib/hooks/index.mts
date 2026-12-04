@@ -530,7 +530,7 @@ export function hooksStatus(root: string, { now = new Date(), host }: { now?: Da
   return { lastEvent, host: by, at, ageMin: ageMin(at), ...(last ? { cutOff: { count: cut.length, event: last.event, ageMin: ageMin(last.start) } } : {}) };
 }
 
-const TRUST_HINT = 'if the host asks, trust the PixelRiver hooks (under Codex in /hooks; after an update, trust any it shows as changed)';
+const TRUST_HINT = 'if the host asks, trust the PixelRiver hooks (under Codex in /hooks; after an update, trust any it shows as changed); they also stay off where the host finds a Node older than 24 (node --version)';
 /** What the status lines print about the hooks. */
 export const NO_HOOKS_LINE = `no PixelRiver hook has run here: ${TRUST_HINT}`;
 

@@ -88,6 +88,26 @@ export function nearestToHeight(img: Frame, height: number): Frame {
 
 const lum = (r: number, g: number, b: number) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 
+/** Each pixel's luminance (0-1, Rec. 709 weights on the sRGB values) of an RGBA image, -1 where it is transparent (alpha under 128). */
+export function lumaPlane({ width, height, data }: { width: number; height: number; data: Uint8Array | Uint8ClampedArray }): Float32Array {
+  const N = width * height;
+  const L = new Float32Array(N);
+  for (let p = 0, i = 0; p < N; p++, i += 4) L[p] = data[i + 3] < 128 ? -1 : lum(data[i], data[i + 1], data[i + 2]);
+  return L;
+}
+
+/** RMS contrast: the standard deviation of the opaque pixels' luminance in a lumaPlane (0-1), 0 with none. */
+export function rmsContrast(L: Float32Array): number {
+  let n = 0;
+  let sum = 0;
+  for (const v of L) if (v >= 0) { n += 1; sum += v; }
+  if (!n) return 0;
+  const mean = sum / n;
+  let varL = 0;
+  for (const v of L) if (v >= 0) varL += (v - mean) ** 2;
+  return Math.sqrt(varL / n);
+}
+
 /**
  * Runs of alike pixels (opaque, luminance within EDGE_STEP of the neighbour) along the direction (dx, dy), dy >= 0:
  * `len` is each pixel's run length; `sum(mark)` gives, per pixel, how many pixels of its run `mark` holds.
@@ -124,8 +144,7 @@ function runsAlong(L: Float32Array, width: number, height: number, dx: number, d
  */
 function edgeMap({ width, height, data }: Frame) {
   const N = width * height;
-  const L = new Float32Array(N);
-  for (let p = 0, i = 0; p < N; p++, i += 4) L[p] = data[i + 3] < 128 ? -1 : lum(data[i], data[i + 1], data[i + 2]);
+  const L = lumaPlane({ width, height, data });
   const H = runsAlong(L, width, height, 1, 0);
   const V = runsAlong(L, width, height, 0, 1);
   const D1 = runsAlong(L, width, height, 1, 1).len;
@@ -349,8 +368,6 @@ export function imageStats(img: Frame, { colors = SWATCHES } = {}) {
   }
   if (!n) return { brightness: 0, contrast: 0, saturation: 0, 'near-black': 0, density: 0, dither: 0, speckle: 0, regions: REGION_NAMES.map(() => 0), palette: [], litPalette: [], strong: 0 };
   const mean = sumL / n;
-  let varL = 0;
-  for (let p = 0; p < width * height; p++) if (L[p] >= 0) varL += (L[p] - mean) ** 2;
   const top = (counts: Map<number, number>, of: number) => [...counts.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, colors)
@@ -360,7 +377,7 @@ export function imageStats(img: Frame, { colors = SWATCHES } = {}) {
     });
   return {
     brightness: r3(mean),
-    contrast: r3(Math.sqrt(varL / n)),
+    contrast: r3(rmsContrast(L)),
     saturation: r3(lit ? sumS / lit : 0),
     'near-black': r3(1 - lit / n),
     density: r3(edges / n),

@@ -13,6 +13,8 @@
   "docs": {
     "api": "https://docs.mistral.ai/api/",
     "modelsEndpoint": "https://docs.mistral.ai/api/endpoint/models",
+    "modelsPage": "https://docs.mistral.ai/models",
+    "pricing": "https://docs.mistral.ai/inference/pricing",
     "models": { "method": "GET", "path": "/v1/models" }
   },
   "capabilities": [
@@ -24,13 +26,13 @@
       "surface": "http",
       "docs": "https://docs.mistral.ai/api/",
       "runtime": "build-or-server",
-      "notes": "Chat completions at POST https://api.mistral.ai/v1/chat/completions. GET /v1/models lists the models.",
-      "cost": { "tier": "free-tier", "note": "Studio has a Free mode that gives an API key at no cost; paid use is billed", "source": "https://docs.mistral.ai/getting-started/quickstart/", "checked": "2026-10-15" },
+      "notes": "Chat completions at POST https://api.mistral.ai/v1/chat/completions. GET /v1/models lists the models. The newest flagship is Mistral Large 4 (mistral-large-4-0, 1M context). mistral-large-2512 and mistral-medium-3-5 are scheduled to retire on 2027-04-30 and codestral-2508 (codestral-latest) on 2026-12-31; a retired id then fails with invalid_model or goes to its replacement.",
+      "cost": { "tier": "free-tier", "note": "Studio has a Free mode that gives an API key at no cost; paid use is billed; mistral-large-4-0: input $0.70 and output $2.10 per 1M tokens", "source": "https://docs.mistral.ai/inference/pricing", "checked": "2026-12-03" },
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-15",
-  "sources": ["https://docs.mistral.ai/api/", "https://docs.mistral.ai/api/endpoint/models"],
+  "checked": "2026-12-03",
+  "sources": ["https://docs.mistral.ai/api/", "https://docs.mistral.ai/api/endpoint/models", "https://docs.mistral.ai/models", "https://docs.mistral.ai/models/mistral-large-4-0", "https://docs.mistral.ai/inference/pricing", "https://docs.mistral.ai/getting-started/quickstart/"],
   "notes": "Server-only key. Output terms, vision and other capabilities are not on this card (not verified on 2026-10-13): read the current docs before relying on them."
 }

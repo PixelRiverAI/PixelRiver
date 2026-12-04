@@ -9,15 +9,22 @@
     "headers": { "Authorization": "Bearer {key}" },
     "apiHosts": ["api.hyper3d.com"],
     "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
-    "check": { "method": "GET", "url": "https://api.hyper3d.com/api/v2/check_balance", "valid": [200], "invalid": [401, 403] }
+    "check": { "method": "GET", "url": "https://api.hyper3d.com/api/v2/check_balance", "valid": [200], "invalid": [401, 403] },
+    "balance": { "method": "GET", "url": "https://api.hyper3d.com/api/v2/check_balance", "valid": [200], "invalid": [401, 403], "extract": { "balance": "balance" } },
+    "usage": { "extract": { "credits": "consumed" } }
   },
   "docs": {
     "llmsTxt": "https://hyper3d.ai/llms.txt",
     "api": "https://docs.hyper3d.ai/",
     "gen25": "https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5",
+    "checkStatus": "https://docs.hyper3d.ai/en/api-specification/check-status",
+    "download": "https://docs.hyper3d.ai/en/api-specification/download-results",
     "checkBalance": "https://docs.hyper3d.ai/en/api-specification/check-balance",
+    "errors": "https://docs.hyper3d.ai/en/api-specification/errors",
+    "mcp": "https://hyper3d.ai/features/mcp",
     "skills": "https://github.com/DeemosTech/rodin3d-skills",
-    "pricing": "https://hyper3d.ai/pricing?lang=en"
+    "pricing": "https://hyper3d.ai/pricing?lang=en",
+    "dataRetention": "https://hyper3d.ai/legal/data-retention-policy"
   },
   "capabilities": [
     {
@@ -29,23 +36,81 @@
       "docs": "https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5",
       "runtime": "build",
       "license": {
-        "byPlan": { "*": { "commercial": "conditional", "summary": "Not verified: only the pricing page was read (it says Creator plan and up allow unlimited export and any use; the API needs the Business plan), not the full terms. Check them before you ship anything made with it", "source": "https://hyper3d.ai/pricing?lang=en" } },
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Not verified: only the pricing page was read (it says Creator plan and up allow unlimited export and any use; the API needs the Business plan), not the full terms. Check them before you ship anything made with it",
+            "source": "https://hyper3d.ai/pricing?lang=en"
+          }
+        },
         "source": "https://hyper3d.ai/pricing?lang=en",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "subscription", "note": "no API on the Free plan; Business $120 a month includes full API access", "source": "https://hyper3d.ai/pricing?lang=en", "checked": "2026-10-13" },
-      "notes": "1 to 5 images and/or text to GLB, USDZ, FBX or OBJ; Quad mode 4k to 50k faces; PBR. High quality, expensive API. REST at https://api.hyper3d.com/api/v2.",
+      "cost": {
+        "tier": "subscription",
+        "note": "no API on the Free or Creator ($30 a month) plans; Business $120 a month includes full API access (120 or 240 requests a minute; higher Business tiers up to $1,200). Credits beyond the plan cost $1.5 each. Gen-2.5 costs 0.5 credits a generation; tier Gen-2.5-Extreme-High adds 0.5 and texture_mode extreme-high adds 2.0; uhd_texture and HighPack add no credits. Every submission answer reports consumed (credits charged), which PixelRiver records as the call's cost",
+        "source": "https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5",
+        "checked": "2026-12-03"
+      },
+      "notes": "Rodin Gen-2.5 (checked 2026-12-03): POST https://api.hyper3d.com/api/v2/rodin as multipart form (pixelriver http rodin POST ... --form images=@<file> --form prompt=... --form tier=Gen-2.5-High ...): 1 to 5 images and/or a prompt to GLB, USDZ, FBX, OBJ or STL; PBR; quad or raw mesh. Always send tier (Gen-2.5-Extreme-Low, Gen-2.5-Low, Gen-2.5-Medium, Gen-2.5-High or Gen-2.5-Extreme-High, which also returns a mesh of up to 10M faces): without it the endpoint falls back to Regular, an older Gen-1/1.5 asset. The answer is HTTP 201 with uuid, jobs.uuids, jobs.subscription_key and consumed; a refused submission is ALSO HTTP 201, with error (INVALID_REQUEST, API_NO_ACTIVE_SUBSCRIPTION, API_SUBSCRIPTION_PLAN_TOO_LOW, API_PARALLELISM_LIMIT_REACHED: too many tasks running, retry once one finishes, API_INSUFFICIENT_FUNDS, ...) and message: pixelriver http fails such an answer (limits.bodyError) as plan-limit, busy, no-credits or http-error, never as a job; do not resend it unchanged. Poll POST /api/v2/status with {\"subscription_key\": <jobs.subscription_key>} until every jobs[].status is Done (Failed is final; Waiting and Generating run); then POST /api/v2/download with {\"task_uuid\": <the top-level uuid>} for list[].name and url. Download at once: the links expire (the official skill says in 10 minutes) and inputs and outputs are deleted after 7 days. Fast mode runs by itself when the tier is not Extreme-High, the format is glb, fbx or usdz, mesh_mode is Raw and quality_override is 20,000 or less. Textures: 2K, 4K with uhd_texture (base colour only), 4K or 8K with HighPack (needs high-resolution export access), 6K or 12K with texture_mode extreme-high. geometry_instruct_mode defaults to creative. Other endpoints (0.5 credits each unless noted): /api/v2/polygen (smart low poly, 200 to 10,000 faces, quad, raw or n-gon), /api/v2/rigging, /api/v2/rodin_texture_only (extreme-high 2.0), /api/v2/rodin_agentic (0.5, 1.0 or 2.0), /api/v2/bang (part split), /api/v2/images. Settings that decide the look, and what never to do after download: the pixelriver-services skill's references/3d-models.md. High quality, expensive API.",
+      "status": "active"
+    },
+    {
+      "id": "rodin.3d-gen-mcp",
+      "kind": "3d-gen",
+      "provides": ["3d-model", "pbr"],
+      "traits": ["3d", "3d-realistic"],
+      "surface": "mcp-remote",
+      "docs": "https://hyper3d.ai/features/mcp",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "*": {
+            "commercial": "conditional",
+            "summary": "Not verified: only the pricing page was read (it says Creator plan and up allow unlimited export and any use; the API needs the Business plan), not the full terms. Check them before you ship anything made with it",
+            "source": "https://hyper3d.ai/pricing?lang=en"
+          }
+        },
+        "source": "https://hyper3d.ai/pricing?lang=en",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "subscription",
+        "note": "Generations through the server use the plan and credits of the workspace chosen at sign-in, at the API prices (rodin.3d-gen); which plans may use it is not stated",
+        "source": "https://hyper3d.ai/features/mcp",
+        "checked": "2026-12-03"
+      },
+      "notes": "Hyper3D's remote MCP server (https://api.hyper3d.com/api/mcp, Streamable HTTP, OAuth sign-in in the browser with the Hyper3D account, no API key; you pick the workspace it bills). Register it with pixelriver services connect rodin, then sign in (/mcp in Claude Code). Calls through it bypass PixelRiver's broker: no spend ledger line and no provenance record, so record each downloaded model with pixelriver provenance add <file> --source rodin.3d-gen-mcp --how <the tool and prompt>.",
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://docs.hyper3d.ai/",
     "https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5",
+    "https://docs.hyper3d.ai/en/api-specification/check-status",
+    "https://docs.hyper3d.ai/en/api-specification/download-results",
     "https://docs.hyper3d.ai/en/api-specification/check-balance",
+    "https://docs.hyper3d.ai/en/api-specification/errors",
+    "https://docs.hyper3d.ai/en/get-started/quick-start",
+    "https://docs.hyper3d.ai/en/get-started/changelog",
+    "https://hyper3d.ai/features/mcp",
+    "https://hyper3d.ai/features/mcp/mcp-claude",
     "https://hyper3d.ai/pricing?lang=en",
+    "https://hyper3d.ai/legal/data-retention-policy",
     "https://github.com/DeemosTech/rodin3d-skills"
   ],
-  "notes": "No downloadHosts: the download API docs show only placeholder file URLs (example.invalid), so a result URL is refused (host-not-allowed) until a user card adds its exact host, checked against a live answer and approved by the user. RODIN_API_KEY is the name in the docs example. Old developer.hyper3d.ai URLs redirect to the new docs; the docs site's own llms.txt is an app shell, so llmsTxt here is the marketing site's."
+  "notes": "No downloadHosts: the download API docs show only placeholder file URLs (example.invalid), so a result URL is refused (host-not-allowed) until a user card adds its exact host, checked against a live answer and approved by the user. RODIN_API_KEY is the name in the docs examples; the official agent skill (DeemosTech/rodin3d-skills) reads HYPER3D_API_KEY instead, and without it its script falls back to a shared test key: give it the user's own key. Creating a key needs Basic or Full API access. The key check and the balance recipe read GET /api/v2/check_balance (balance: credits available; ?usage_page=N adds the usage list). Every submission answer's consumed is recorded on the spend ledger as the call's credits. 429 comes with Retry-After. Subscription route: the remote MCP server https://api.hyper3d.com/api/mcp (OAuth, billed to the chosen workspace; pixelriver services connect rodin). Old developer.hyper3d.ai URLs redirect to the new docs; the docs site's own llms.txt is an app shell, so llmsTxt here is the marketing site's.",
+  "limits": {
+    "bodyError": "error",
+    "busy": [{ "status": [200, 201], "match": "API_PARALLELISM_LIMIT_REACHED", "fix": "too many Rodin tasks are running on the account: wait until one is Done (poll /api/v2/status), then submit again" }],
+    "planLimit": [
+      { "status": [200, 201], "match": "API_SUBSCRIPTION_PLAN_TOO_LOW", "fix": "the Rodin API needs the Business plan (Free and Creator have no API); or use the remote MCP server (pixelriver services connect rodin), billed to the workspace chosen at sign-in" },
+      { "status": [200, 201], "match": "API_NO_ACTIVE_SUBSCRIPTION", "fix": "the account has no active Rodin subscription: the API needs the Business plan; ask the user to subscribe, or use another 3D provider" }
+    ],
+    "noCredits": [{ "status": [200, 201], "match": "API_INSUFFICIENT_FUNDS" }],
+    "note": "A refused submission is HTTP 201 with error and message in the body (bodyError): it fails like an error status and is never read as a job."
+  },
+  "mcp": { "url": "https://api.hyper3d.com/api/mcp", "transport": "http", "auth": "oauth" }
 }

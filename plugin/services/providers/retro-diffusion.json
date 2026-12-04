@@ -14,7 +14,8 @@
   "docs": {
     "llmsTxt": "https://www.retrodiffusion.ai/llms.txt",
     "examples": "https://github.com/Retro-Diffusion/api-examples",
-    "mcp": "https://github.com/Retro-Diffusion/retro-diffusion-mcp"
+    "mcp": "https://github.com/Retro-Diffusion/retro-diffusion-mcp",
+    "claudePlugin": "https://github.com/Retro-Diffusion/retro-diffusion-mcp"
   },
   "capabilities": [
     {
@@ -26,21 +27,22 @@
       "docs": "https://github.com/Retro-Diffusion/api-examples",
       "runtime": "build",
       "license": {
-        "byPlan": { "*": { "commercial": "conditional", "summary": "Not verified: the terms page renders only with JavaScript and could not be read on 2026-10-13. Check it before you ship anything made with it", "source": "https://retrodiffusion.ai/terms" } },
-        "source": "https://retrodiffusion.ai/terms"
+        "byPlan": { "*": { "commercial": true, "summary": "Retro Diffusion's llms.txt says commercial use of generated art is allowed; its terms page renders only with JavaScript, so PixelRiver did not review it", "source": "https://www.retrodiffusion.ai/llms.txt" } },
+        "source": "https://www.retrodiffusion.ai/llms.txt",
+        "checked": "2026-12-03"
       },
-      "cost": { "tier": "free-tier", "note": "prepaid, about $0.015 to $0.25 per image or animation; free starter credits; check_cost is free", "source": "https://github.com/Retro-Diffusion/retro-diffusion-mcp", "checked": "2026-10-13" },
-      "notes": "Pixel art from 12 to 512 px, animations as sprite sheets (return_spritesheet), 16 to 32 px tilesets, remove_bg, palettes and seamless tiling. REST API v2 at https://api.retrodiffusion.ai/v2; GET /v2/styles/selector lists the styles. Cheap animated sprite sheets and tiles.",
+      "cost": { "tier": "free-tier", "note": "RD Lite $0.05 per image (replaces RD Fast on the website); RD Core $0.10 per image; RD Pro $0.18 per image; prepaid from $5 (never expires) or monthly plans; free starter credits; check_cost is free (the MCP README still quotes RD Fast from about $0.015, animations $0.07 to $0.25 and tilesets $0.10)", "source": "https://www.retrodiffusion.ai/llms.txt", "checked": "2026-12-03" },
+      "notes": "Pixel art from 12 to 512 px, animations as sprite sheets (return_spritesheet), 16 to 32 px tilesets, remove_bg, palettes and seamless tiling. REST API v2 at https://api.retrodiffusion.ai/v2; GET /v2/styles/selector lists the styles. Also Low-Poly 3D (https://api.retrodiffusion.ai/v2/lowpoly: generate, revise, animate, export; Lite $0.10, Standard from $0.25), an assistant (/v1/assistant, $0.01 per message) and the Pixel Art Fixer (free on the website; the MCP's fix_pixel_art). Cheap animated sprite sheets and tiles.",
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://github.com/Retro-Diffusion/api-examples",
     "https://github.com/Retro-Diffusion/retro-diffusion-mcp",
     "https://www.retrodiffusion.ai/llms.txt",
     "https://retrodiffusion.ai/terms"
   ],
-  "notes": "The key goes in the X-RD-Token header (keys start with rdpk-); no env var is documented. Without a key the credits endpoint answers 422 (X-RD-Token required). The official MCP (mcp.retrodiffusion.ai/mcp, 33 tools) takes the token as a Bearer header, so PixelRiver does not register it: use pixelriver http."
+  "notes": "The key goes in the X-RD-Token header (keys start with rdpk-); no env var is documented. Without a key the credits endpoint answers 422 (X-RD-Token required). The official MCP (mcp.retrodiffusion.ai/mcp, 20 tools in its README) takes the token as a Bearer header, so PixelRiver does not register it: use pixelriver http. Retro Diffusion also ships a Claude Code plugin with that MCP and a pixel-art skill (/plugin marketplace add Retro-Diffusion/retro-diffusion-mcp, then /plugin install pixel-art@retro-diffusion)."
 }

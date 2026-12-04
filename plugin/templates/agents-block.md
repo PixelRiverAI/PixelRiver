@@ -15,8 +15,9 @@ prompt, and every helper its time box (`agentMinutes` from `pixelriver budget`).
 **After a meaningful change** (during a multi-milestone `pixelriver-build`, batched at each milestone's
 end): update the one page that owns each changed fact (new entities get a page via
 `pixelriver wiki new`), record decisions in `pixelriver/wiki/decisions/` and each tool workaround with
-`pixelriver wiki learn`, then `pixelriver wiki index` and `pixelriver wiki log "<what changed>"`. Before saying a
-change or milestone is done, run `pixelriver wiki lint` and fix every error.
+`pixelriver wiki learn`, then, once at the end of the change and in one call (the Bash tool on Windows: PowerShell 5.1
+has no `&&`), `pixelriver wiki index && pixelriver wiki log "<what changed>" && pixelriver wiki lint` and fix every
+lint error (during a build `pixelriver milestone close` does all three).
 
 **Before saying anything works:** run `pixelriver playtest .`, look at the screenshots yourself, and
 report anything below its rung as unproven (`pixelriver-build` references/verify.md). When executing

@@ -4,28 +4,56 @@ import os from 'node:os';
 import path from 'node:path';
 import { windowsSystemRoot } from './proc.mts';
 
-/** How long the process list may take before the count is left out. */
-export const PROCESS_LIST_MS = 5000;
+/** How long the process list may take before the count is left out (powershell.exe alone takes about a second). */
+export const PROCESS_LIST_MS = 10_000;
 /**
  * A Chromium process by its image name: Chrome, Chromium, Playwright's headless shell (with or without .exe; Linux cuts
- * a command name at 15 characters, "chrome-headless"), and macOS's helpers ("Google Chrome Helper (Renderer)").
+ * a command name at 15 characters, "chrome-headless"), and macOS's helpers ("Chromium Helper (Renderer)").
  */
 const CHROMIUM_IMAGE = /^(?:chrome|chromium-browser|chrome-headless(?:-shell)?|headless_shell|(?:google chrome|chromium)(?: helper.*)?)(?:\.exe)?$/i;
+/** A headless shell: only browser automation (Playwright, Puppeteer) starts one, wherever it is installed. */
+const HEADLESS_SHELL = /^(?:chrome-headless(?:-shell)?|headless_shell)(?:\.exe)?$/i;
+/**
+ * A Chromium build Playwright downloaded: its browsers folder (ms-playwright, or .local-browsers inside node_modules
+ * with PLAYWRIGHT_BROWSERS_PATH=0), then a chromium* build folder (chromium-1255, chromium_headless_shell-1255).
+ */
+const PLAYWRIGHT_CHROMIUM = /[\\/](?:ms-playwright|\.local-browsers)[\\/]chromium[^\\/]*[\\/]/i;
+/**
+ * The process list on Windows (PowerShell): every process's image name and program path, a tab between them, from
+ * Win32_Process (tasklist names no path). The path is empty for another account's process.
+ */
+export const WINDOWS_PROCESS_LIST = 'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { "{0}`t{1}" -f $_.Name, $_.ExecutablePath }';
 
 /**
- * How many Chromium processes a process list names: `tasklist /FO CSV /NH` on Windows (the image name is the first
- * quoted field), `ps -A -o comm=` elsewhere (a command name or path per line). null when the text lists no process at
- * all (an empty or foreign answer: unreadable, never "0").
+ * Is this program a test browser: a Chromium image (`name`) from a Chromium build Playwright downloaded (`exe`, its
+ * path), or a headless shell anywhere? The user's own Chrome, Edge or Chromium is none of them.
+ */
+function testChromium(name: string, exe: string): boolean {
+  return CHROMIUM_IMAGE.test(name) && (HEADLESS_SHELL.test(name) || PLAYWRIGHT_CHROMIUM.test(exe));
+}
+
+/**
+ * How many test-browser Chromium processes a process list names (testChromium: Playwright's Chromium and headless
+ * shells, never the user's own browser). The list: on Windows WINDOWS_PROCESS_LIST's lines ("<image>\t<path>"),
+ * elsewhere `ps -A -ww -o args=` (a command line per line: its program is the text before the first flag, as a macOS
+ * path holds spaces). null when the text lists no process at all (an empty or foreign answer: unreadable, never "0").
  */
 export function countChromium(text: string, platform: string = process.platform): number | null {
+  if (platform === 'win32') {
+    // a row whose path is empty keeps its tab: the line is not trimmed before it is split
+    const rows = text.split(/\r?\n/).flatMap((l) => {
+      const m = /^([^\t]+)\t(.*)$/.exec(l);
+      return m ? [{ name: m[1].trim(), exe: m[2].trim() }] : [];
+    });
+    if (!rows.length) return null;
+    return rows.filter((r) => testChromium(r.name, r.exe)).length;
+  }
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return null;
-  if (platform === 'win32') {
-    const names = lines.map((l) => /^"([^"]+)"/.exec(l)?.[1]).filter((n): n is string => typeof n === 'string');
-    if (!names.length) return null;
-    return names.filter((n) => CHROMIUM_IMAGE.test(n)).length;
-  }
-  return lines.filter((l) => CHROMIUM_IMAGE.test(l.split('/').at(-1) ?? l)).length;
+  return lines.filter((l) => {
+    const exe = l.split(/\s+-/)[0];
+    return testChromium(exe.split('/').at(-1) ?? exe, exe);
+  }).length;
 }
 
 /** A process list command's output, or null when it could not run, failed or took over `ms` (killed through its handle). */
@@ -62,26 +90,38 @@ const listProcesses: ListProcesses = (file, args, ms) =>
   });
 
 /**
- * How many Chromium processes run on the machine now (the user's browser and other runs' headless ones), counted with
- * the OS's process list (tasklist on Windows, ps elsewhere; spawned without a shell), for a stalled capture's message
- * ("renderer starved; 93 other Chromium processes running"). Best effort: null when the list cannot be read in
- * PROCESS_LIST_MS; it never throws. A caller counts after closing its own browsers, so the count is the others'.
- * On Windows tasklist is started as <SystemRoot>\System32\tasklist.exe, never by its bare name, which Windows may look up
- * in the current folder first.
+ * How many test-browser Chromium processes run on the machine now (other runs' and other builds' Playwright Chromium
+ * and headless shells, countChromium; never the user's own browser, which a count by image name took for load), from
+ * the OS's process list (WINDOWS_PROCESS_LIST through PowerShell on Windows, ps elsewhere; spawned without a shell),
+ * for a stalled capture's message ("renderer starved; 93 other headless Chromium processes running"). Best effort:
+ * null when the list cannot be read in PROCESS_LIST_MS; it never throws. A caller counts after closing its own
+ * browsers, so the count is the others'. On Windows powershell.exe is started by its absolute path under <SystemRoot>,
+ * never by its bare name, which Windows may look up in the current folder first.
  */
 export async function chromiumProcesses({ platform = process.platform, run = listProcesses, ms = PROCESS_LIST_MS, env = process.env }: { platform?: string; run?: ListProcesses; ms?: number; env?: Record<string, string | undefined> } = {}): Promise<number | null> {
   try {
-    const out = platform === 'win32' ? await run(path.win32.join(windowsSystemRoot(env), 'System32', 'tasklist.exe'), ['/FO', 'CSV', '/NH'], ms) : await run('ps', ['-A', '-o', 'comm='], ms);
+    const out = platform === 'win32'
+      ? await run(path.win32.join(windowsSystemRoot(env), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WINDOWS_PROCESS_LIST, 'utf16le').toString('base64')], ms)
+      : await run('ps', ['-A', '-ww', '-o', 'args='], ms);
     return out === null ? null : countChromium(out, platform);
   } catch {
     return null;
   }
 }
 
-/** "; 93 other Chromium processes running" for a stalled capture's message, or '' when the count is unknown. */
-export function chromiumText(n: number | null | undefined): string {
+/**
+ * "93 other headless Chromium processes running" (the test browsers chromiumProcesses counts), or '' when the count is
+ * unknown.
+ */
+export function chromiumCountText(n: number | null | undefined): string {
   if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) return '';
-  return `; ${n} other Chromium process${n === 1 ? '' : 'es'} running`;
+  return `${n} other headless Chromium process${n === 1 ? '' : 'es'} running`;
+}
+
+/** "; 93 other headless Chromium processes running" for a stalled capture's message, or '' when the count is unknown. */
+export function chromiumText(n: number | null | undefined): string {
+  const counted = chromiumCountText(n);
+  return counted ? `; ${counted}` : '';
 }
 
 /**

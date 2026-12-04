@@ -27,6 +27,15 @@ function prefersReducedMotion(): boolean {
   }
 }
 
+/** The settings an input recording keeps and a replay gives the game first (core/input.ts recordingAdapter). */
+export const SETTINGS_SCHEMA = {
+  master: { type: 'number', min: 0, max: 1 },
+  music: { type: 'number', min: 0, max: 1 },
+  sfx: { type: 'number', min: 0, max: 1 },
+  muted: { type: 'boolean' },
+  reducedShake: { type: 'boolean' },
+} as const;
+
 export function defaultSave(): SaveData {
   return {
     settings: { master: 0.8, music: 0.6, sfx: 0.9, muted: false, reducedShake: prefersReducedMotion() },

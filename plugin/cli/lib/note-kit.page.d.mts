@@ -14,12 +14,14 @@ export interface NoteOpenPoint { tags?: string[]; text?: string; mark?: NoteMark
 export interface NoteOpen {
   image: string | null; iw?: number; ih?: number; context?: object | null; pausedByUs?: boolean | null; subject?: NoteSubject | null;
   why?: string | null; edit?: number | null; name?: string; items?: NoteOpenPoint[] | null;
+  /** The page's input recording of the moment (the playtest window's frozen trace, or why there is none): sent with the note. */
+  recording?: object | null;
 }
 /** The editor's state: open or not, the note being written (or edited) and its points, the tool and what is drawn. */
 export interface NoteSnap {
   open: boolean; edit: number | null; image: string | null; iw: number; ih: number; name: string; items: NotePoint[]; hist: string[];
   tool: string; kind: string; subject: NoteSubject | null; context: object | null; pausedByUs: boolean | null; sending: boolean;
-  error: string | null; draft: object | null; sel: number | null; why: string | null; origin?: string;
+  error: string | null; draft: object | null; sel: number | null; why: string | null; origin?: string; recording: object | null;
 }
 /** A mark as a page lists it: its box always (a pin's is a point), its pen line or its pin's point. */
 export interface NoteViewMark { kind: string; shape: string; box: number[]; points?: number[][]; at?: number[] }
@@ -29,6 +31,8 @@ export interface NoteView {
   items: { tags: string[]; text: string; mark?: NoteViewMark }[]; image: boolean; frame: boolean; size: { w: number; h: number } | null;
   subject: NoteSubject | null; thread: { at: unknown; status: string | null; say: string; item: number | null; rev: number }[];
   edit: { changes: number; files: string[] } | null;
+  /** Its input recording's status (a playtest note's: available, incomplete, …), or null. */
+  recording: string | null;
 }
 /** What a page gives the note kit: its marks' ink, tags and limits, its send, its notes and what it says around them. */
 export interface NoteHost {
@@ -37,7 +41,7 @@ export interface NoteHost {
   autoName: (text: string) => string; notes: () => readonly NoteView[]; frameUrl: (note: NoteView, clean: boolean) => string;
   title: (snap: NoteSnap) => string; sub: (snap: NoteSnap) => KitChild; hint?: (snap: NoteSnap) => string; noFrame?: (snap: NoteSnap) => string;
   nameExample: string; saves?: boolean; crisp?: boolean; tooLarge?: string; firstTags?: (subject: NoteSubject | null) => string[];
-  isFresh?: (n: number) => boolean; subjectChip?: (note: NoteView) => Element | null;
+  isFresh?: (n: number) => boolean; subjectChip?: (note: NoteView) => Element | null; noteChips?: (note: NoteView) => Element | null;
   onClose: (snap: NoteSnap, cancelled: boolean) => void; onSaved: (note: NoteView | null, edited: number | null) => void; onDeleted: (n: number) => void;
 }
 /** What the note kit gives the page: the editor's state and elements, and what opens, sends and draws a note. */

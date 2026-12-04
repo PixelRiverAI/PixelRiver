@@ -59,13 +59,13 @@ output folder from the path it prints, never the newest folder under `.pixelrive
 
 - At most `maxParallelAgents` open at once (`pixelriver budget`; the host line's "parallel agents" may be
   lower; Codex 4). Helpers never start helpers of their own: one level.
-- `criticsPerRound` critics, 1 auditor, at most 4 correctness reviews, each helper boxed to
+- `criticsPerRound` critics, 1 auditor, `reviews` correctness reviews, each helper boxed to
   `agentMinutes`.
 - Under 10 agents per workflow; the shipped workflows hold their caps in code. A review sized from
   recorded consent to large orchestration: `pixelriver review packet --max-agents 20`, which the packet
   picks by itself once `orchestration.size=large` is recorded beside the consent.
 - Effort per role (references/budget-mode.md "Background agents"): asset work, cleanup and wiki
-  writing at medium, the recorder at low, judges inherit the session's effort.
+  writing at medium, judges inherit the session's effort.
 
 ## 4. Consent and the cost notice
 
@@ -82,7 +82,7 @@ output folder from the path it prints, never the newest folder under `.pixelrive
   words, never a bare multiplier and never one build's figure against another's. On Claude Code:
   "Multi-agent checks are on, which uses more of your usage: PixelRiver builds have used about 3.5-4.5%
   of a week per game on the Claude Max plan, more on smaller plans; a review workflow is
-  0.3-2.6M tokens." On any other host, no figure (every figure was measured on Claude Code):
+  0.3-2.6M tokens." Tiny: it ends at "usage". Elsewhere, no figure (every figure was measured on Claude Code):
   "Multi-agent checks are on, which uses more of your usage; PixelRiver has no cost measurement on
   <host> yet." Then `pixelriver project set orchestration.costNoticeAt=now`.
 
@@ -140,21 +140,21 @@ items under the same name. Otherwise use what it wrote and go on.
   relayed word for word. The message shapes: pixelriver references/talking-to-the-owner.md.
 - **Task list.** When your tools include a task-list tool (the host line's "task list"), mirror
   `pixelriver status --tasklist --json` into it: at most 12 items, one per milestone plus Finishing, the
-  current milestone expanded while it fits, exactly one in progress. Replace the list from that
-  JSON after each accepted tick and milestone close, and rebuild it after a compaction. plan.md
-  stays the record: the list never shows more done than plan.md proves. No such tool: the progress
+  current milestone expanded while it fits, exactly one in progress. Mark an item done at its accepted
+  tick; replace the list from that JSON only at milestone close and after a compaction. plan.md
+  stays the record: the list never shows more done than plan.md proves. No such tool: a progress
   line in your message is the minimum.
 - **Progress lines.** At each milestone close relay the "tell the owner:" line of
   `pixelriver milestone close`; after each logged critic round, `pixelriver critic scores`; at a forced stage, a
   cap change, a scope cut or a late milestone, one line at once ("Cut: touch controls (time
   budget). Say if you want them back.").
 - **Heartbeat.** A phase that runs more than about 10 min without a message to the owner (design
-  pages, a critic round, the review, the done audit) gets one line at its start and its end: what
+  pages, a critic round, the review, the done audit) gets one line at its start and end: what
   runs and when it should end.
 - **Push and files.** Where a push-notification tool is listed: M1 playable (with the URL), a
   question that truly blocks the work, done (URL, at the bar or not, known-gap count) and an
-  out-of-credits stop. Where a file-sending tool is listed, send the capture sheet at milestone
-  close; otherwise give its path.
+  out-of-credits stop. Where a file-sending tool is listed, send a milestone close's capture
+  sheet, if any; otherwise give its path.
 - **Chapters.** Where a chapter tool is listed: Interview, Design round, each M<n>, Critic rounds,
   Finishing, with the task list's titles.
 - **Codex goal.** At the build hand-off, where a goal tool is listed, start a goal whose completion

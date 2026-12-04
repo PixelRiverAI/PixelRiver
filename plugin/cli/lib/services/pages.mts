@@ -112,8 +112,11 @@ export function stablePort(kind: string, name: string) {
   return STABLE_PORTS.from + (h.readUInt32BE(0) % STABLE_PORTS.count);
 }
 const MAX_BODY_BYTES = 64 * 1024;
-/** The largest form a page kind may ask for with `maxBodyBytes` (the playtest window sends a PNG frame). */
-const MAX_BODY_BYTES_CAP = 16 * 1024 * 1024;
+/**
+ * The largest form a page kind may ask for with `maxBodyBytes` (the playtest window sends a PNG frame and the input
+ * recording that goes with it).
+ */
+const MAX_BODY_BYTES_CAP = 24 * 1024 * 1024;
 /** The sessions a `reopenable` page keeps (each browser that loaded its token); the oldest gives way past it. */
 export const MAX_SESSIONS = 8;
 /** The CLI entry point, by absolute path (the detached page server runs `process.execPath <CLI> _page-server …`). */

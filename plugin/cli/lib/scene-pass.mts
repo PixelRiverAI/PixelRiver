@@ -1169,8 +1169,8 @@ function nextCommand(root: string, { id, scene, kind, title, working, lead, open
     case 'scored': {
       // a scene round's record scores the scene's own targets (scene-record.mts recordPacket: a Game Targets scene pass)
       const left = `${unscored.length} unscored: ${unscored.slice(0, 4).map((t) => t.id).join(', ')}${unscored.length > 4 ? ', …' : ''}`;
-      if (lead) return `a scene round scores them (${left}): ${packetCommand(id, kind, scene, targets)}; or a target check: pixelriver targets packet --scene ${id}, then /pixelriver:target-check and pixelriver targets score <scores.json>`;
-      return `score its targets: pixelriver targets packet --scene ${id}, then /pixelriver:target-check (Codex: game-targets.md §8) and pixelriver targets score <scores.json> (${unscored.length} unscored)`;
+      if (lead) return `a scene round scores them (${left}): ${packetCommand(id, kind, scene, targets)}; or a target check: pixelriver targets packet --scene ${id}, then /pixelriver:target-check and its recordCommand (pixelriver targets score <its output file>)`;
+      return `score its targets: pixelriver targets packet --scene ${id}, then /pixelriver:target-check and its recordCommand (pixelriver targets score <its output file>; Codex: game-targets.md §8) (${unscored.length} unscored)`;
     }
     case 'met':
       return stopUnset

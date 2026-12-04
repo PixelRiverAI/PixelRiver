@@ -29,7 +29,7 @@ import { PROJECT_FILE, readProject } from '../project.mts';
 import { isRecord } from '../guards.mts';
 import { grantedView } from '../machine-record.mts';
 import { programNameList } from './apppaths.mts';
-import { COST_TIERS, findCapability } from './cards.mts';
+import { COST_TIERS, findCapability, isSignInRoute } from './cards.mts';
 import type { LoadedCard } from './cards.mts';
 import { USABLE_STATES, rowLicense } from './detect.mts';
 import type { Row } from './detect.mts';
@@ -219,13 +219,13 @@ function licensedPlans(card: LoadedCard | undefined, capability: CardCapability 
 }
 
 /**
- * The card's free plan, when it can be used for this capability: not marked `api: false`, and (when the capability
- * has per-plan license terms) one they cover.
+ * The card's free plan, when it can be used for this capability: not marked `api: false` (a sign-in route works on it
+ * all the same: no key is involved), and (when the capability has per-plan license terms) one they cover.
  */
 function freePlanFor(card: LoadedCard | undefined, capability: CardCapability | null) {
   const plans = Array.isArray(card?.plans) ? card.plans.filter((p) => isRecord(p) && isText(p.id)) : [];
   const plan = plans.find((p) => p.id === 'free') ?? plans.find(isFreePlan);
-  if (!plan || plan.api === false) return null;
+  if (!plan || (plan.api === false && !isSignInRoute(card, capability))) return null;
   const byPlan = isRecord(capability?.license?.byPlan) ? capability.license.byPlan : null;
   if (byPlan && Object.keys(byPlan).some((k) => k !== '*') && !Object.hasOwn(byPlan, plan.id)) return null;
   return plan;
@@ -269,7 +269,7 @@ function licenseCaveat(row: Row, card: LoadedCard | undefined, cards: Cards, pri
   if (price === 'free-tier') chosen = freePlanFor(card, capability);
   if (!chosen) {
     const costs = price === 'paid' || price === 'subscription';
-    const usable = licensedPlans(card, capability).filter((p) => p.api !== false && !(costs && isFreePlan(p)));
+    const usable = licensedPlans(card, capability).filter((p) => (p.api !== false || isSignInRoute(card, capability)) && !(costs && isFreePlan(p)));
     if (usable.length && usable.length < licensedPlans(card, capability).length) {
       // usable is not empty, so licensedPlans found capability.license.byPlan an object
       chosen = usable.map((p) => ({ p, rank: LICENSE_RANK(capability!.license!.byPlan[p.id]?.commercial) })).sort((a, b) => b.rank - a.rank)[0].p;
@@ -412,7 +412,7 @@ function foundGroups(rows: Row[], credentials: unknown) {
 
 // ------------------------------------------------------------------------------------- ask and suggest
 
-function candidateOf(row: Row, card: LoadedCard | undefined, cards: Cards, host: string | null, gateway: boolean) {
+function candidateBase(row: Row, card: LoadedCard | undefined, cards: Cards, host: string | null, gateway: boolean) {
   const { price, verified } = priceOf(row, card, cards);
   return {
     provider: row.provider,
@@ -430,6 +430,11 @@ function candidateOf(row: Row, card: LoadedCard | undefined, cards: Cards, host:
   };
 }
 
+/** A provider's sign-in route offered beside its asked-about row: no key, the plan the account has (Free included). */
+type SignInRoute = Pick<ReturnType<typeof candidateBase>, 'capability' | 'state' | 'price' | 'priceVerified' | 'cost' | 'freeTier' | 'license' | 'connect'>;
+type Candidate = ReturnType<typeof candidateBase> & { signIn?: SignInRoute };
+const candidateOf = (row: Row, card: LoadedCard | undefined, cards: Cards, host: string | null, gateway: boolean): Candidate => candidateBase(row, card, cards, host, gateway);
+
 /** Where a price ranks: an unverified one (from a card's wording, or a non-seed card's own claim) ranks as unknown. */
 function priceRank(row: Row, card: LoadedCard | undefined, cards: Cards) {
   const { price, verified } = priceOf(row, card, cards);
@@ -440,6 +445,23 @@ function priceRank(row: Row, card: LoadedCard | undefined, cards: Cards) {
 function bestPerProvider<T extends Record<string, unknown>>(rows: T[]) {
   const seen = new Set();
   return rows.filter((r) => (seen.has(r.provider) ? false : (seen.add(r.provider), true)));
+}
+
+/**
+ * One row per provider, in the rows' order, a key route ahead of the same provider's sign-in route (`isSignInRoute`:
+ * its hosted MCP server signs in with the vendor account, no key); `signIn` maps a provider whose kept row is not its
+ * sign-in route to the best sign-in row it also has, offered beside it.
+ */
+function routesPerProvider<T extends Record<string, unknown>>(rows: T[], signsIn: (r: T) => boolean) {
+  const keep = new Map<unknown, T>();
+  const signIn = new Map<unknown, T>();
+  for (const r of rows) {
+    const kept = keep.get(r.provider);
+    if (!kept) keep.set(r.provider, r);
+    else if (signsIn(kept) && !signsIn(r)) keep.set(r.provider, r);
+  }
+  for (const r of rows) if (signsIn(r) && keep.get(r.provider) !== r && !signIn.has(r.provider)) signIn.set(r.provider, r);
+  return { pool: rows.filter((r) => keep.get(r.provider) === r), signIn };
 }
 
 type SuggestRow = ReturnType<typeof suggestResult>['rows'][number];
@@ -465,7 +487,16 @@ export function setupResult({ rows, errors = [], cards, credentials = {}, needs,
   const wantTraits = uniq((Array.isArray(traits) ? traits : []).filter(isText).map(norm));
   const rankOf = (r: Row) => commonRank(providers.get(r.provider));
   const isCommon = (r: Row) => rankOf(r) !== null;
-  const candidate = (r: Row) => candidateOf(r, providers.get(r.provider), cards, host, gateway);
+  const signsIn = (r: Row) => isSignInRoute(providers.get(r.provider), capabilityOf(cards, r));
+  const signInRoutes = new Map<unknown, Row>(); // provider -> the sign-in route offered beside its asked-about row
+  /** A candidate, with its provider's sign-in route beside it (no key; the plan the account has, Free included). */
+  const candidate = (r: Row) => {
+    const c = candidateOf(r, providers.get(r.provider), cards, host, gateway);
+    const alt = signInRoutes.get(r.provider);
+    if (!alt || alt === r) return c;
+    const s = candidateOf(alt, providers.get(alt.provider), cards, host, gateway);
+    return { ...c, signIn: { capability: s.capability, state: s.state, price: s.price, priceVerified: s.priceVerified, cost: s.cost, freeTier: s.freeTier, license: s.license, connect: s.connect } };
+  };
   // suggest's one-line why names the CLI's key step; through the gateway a key goes to its tool instead
   const whyFor = (why: unknown) => (gateway && typeof why === 'string' ? why.replace(/\(pixelriver keys add [^)]*\)/g, '(keys_add, then keys_wait)') : why);
   const askAbout = [];
@@ -477,9 +508,12 @@ export function setupResult({ rows, errors = [], cards, credentials = {}, needs,
     const ranked = suggestResult({ rows: list, needs: [need], traits: wantTraits, cards });
     for (const n of ranked.notes) notes.push(n);
     const have = new Set(ranked.rows.filter((r) => USABLE.has(r.state) && r.review === 'approved').map((r) => r.provider));
-    const pool = bestPerProvider(
+    const routes = routesPerProvider(
       ranked.rows.filter((r) => ASK.has(r.state) && r.review === 'approved' && r.provider !== AGENT_PROVIDER && r.surface !== 'host-native' && !have.has(r.provider) && providers.has(r.provider)),
+      signsIn,
     );
+    const pool = routes.pool;
+    for (const [p, r] of routes.signIn) signInRoutes.set(p, r);
 
     // Common accounts first and always (up to MAX_ASK + ASK_OVERFLOW of them), then the trait-ranked ones; the list
     // may run ASK_OVERFLOW past the common accounts so that the best fits for this game still show. A local server
@@ -528,11 +562,12 @@ export function setupResult({ rows, errors = [], cards, credentials = {}, needs,
   const generalIds = new Set(general.map((r) => r.provider));
   const generalItem = (r: Row) => byProvider.get(r.provider) ?? { provider: r.provider, name: r.name ?? r.provider, needs: [], state: r.state, connect: connectOf(r, providers.get(r.provider), host, gateway), common: true };
   const ranked = general.filter((r) => rankOf(r) < 10_000).map((r) => ({ ...generalItem(r), general: true }));
-  // the rest: common accounts first, then the most needs covered, then the best fit for the game's traits (a 3D
-  // vendor before a pixel-art tool in a 3D game), then the order they were asked about in
+  // the rest: common accounts first, then those that fit the game's traits at all (a 3D vendor before a pixel-art tool
+  // in a 3D game, even one that also makes sound), then the most needs covered, then the best fit, then the order they
+  // were asked about in
   const rest = [...byProvider.values()]
     .map((item, i) => ({ item: generalIds.has(item.provider) ? { ...item, general: true } : item, i, fit: fitOf.get(item.provider) ?? 0 }))
-    .sort((a, b) => (b.item.common ? 1 : 0) - (a.item.common ? 1 : 0) || b.item.needs.length - a.item.needs.length || b.fit - a.fit || a.i - b.i)
+    .sort((a, b) => (b.item.common ? 1 : 0) - (a.item.common ? 1 : 0) || (b.fit > 0 ? 1 : 0) - (a.fit > 0 ? 1 : 0) || b.item.needs.length - a.item.needs.length || b.fit - a.fit || a.i - b.i)
     .map(({ item }) => item);
   const unranked = general.filter((r) => rankOf(r) >= 10_000).map((r) => ({ ...generalItem(r), general: true }));
   const allItems = bestPerProvider([...ranked, ...rest, ...unranked]);
@@ -584,9 +619,9 @@ const PRICE_PHRASE: Readonly<Record<string, string>> = Object.freeze({ free: 'fr
 /** Longest line the text view aims for; longer card text is clipped (the JSON has it whole). */
 const LINE = 110;
 
-const priceText = (o: ReturnType<typeof candidateOf>) => `${PRICE_PHRASE[o.price] ?? o.price}${o.priceVerified === false && o.price !== 'unknown' ? ' (unverified)' : ''}`;
+const priceText = (o: Pick<ReturnType<typeof candidateOf>, 'price' | 'priceVerified'>) => `${PRICE_PHRASE[o.price] ?? o.price}${o.priceVerified === false && o.price !== 'unknown' ? ' (unverified)' : ''}`;
 /** A free tier worth its own words: a plan's label, not the cost note again. */
-const freeTierText = (o: ReturnType<typeof candidateOf>) => (o.freeTier && o.freeTier !== 'free' && o.freeTier !== 'yes' && !(o.cost && o.cost.startsWith(o.freeTier.replace(/…$/, ''))) ? o.freeTier : null);
+const freeTierText = (o: Pick<ReturnType<typeof candidateOf>, 'freeTier' | 'cost'>) => (o.freeTier && o.freeTier !== 'free' && o.freeTier !== 'yes' && !(o.cost && o.cost.startsWith(o.freeTier.replace(/…$/, ''))) ? o.freeTier : null);
 
 /** `label: a · b · c`, wrapped at LINE characters under the label. */
 function wrapList(indent: string, label: string, items: string[], sep = ' · ') {
@@ -656,7 +691,8 @@ function foundItems(group: string, entries: ReturnType<typeof foundGroups>[strin
 function detailBlocks(data: ReturnType<typeof setupResult>) {
   const blocks = new Map();
   const add = (need: string, o: ReturnType<typeof candidateOf> & { why?: unknown; local?: boolean }, suggested: boolean) => {
-    const b = blocks.get(o.provider) ?? { o, needs: [], lines: new Map(), licenses: new Map(), why: null, local: false };
+    const b = blocks.get(o.provider) ?? { o, needs: [], lines: new Map(), licenses: new Map(), why: null, local: false, signIn: null };
+    if (o.signIn) b.signIn ??= o.signIn;
     if (!b.needs.includes(need)) b.needs.push(need);
     b.lines.set(need, [priceText(o), o.cost ? clip(o.cost, 80) : null, freeTierText(o) ? `free tier: ${freeTierText(o)}` : null].filter(Boolean).join(' · '));
     b.licenses.set(need, o.license);
@@ -730,6 +766,12 @@ export function renderSetup(data: SetupResult, { host = data.host ?? null, gatew
       else for (const need of b.needs) lines.push(clip(`    license (${need}): ${b.licenses.get(need)}`, LINE));
       // hands-off: nothing is connected, so no "you run pixelriver keys add" line an agent could act on
       lines.push(data.handsOff ? '    not connected: a stop rule decides (hands-off: connect nothing; name it in the final report)' : `    connect: ${connectText(b.o.connect, host)}`);
+      if (b.signIn) {
+        const s = b.signIn;
+        const terms = s.freeTier && s.freeTier !== 'yes' && s.freeTier !== 'free' ? `free tier: ${s.freeTier}` : priceText(s);
+        lines.push(clip(`    or sign in instead (no key; ${terms})${data.handsOff ? '' : `: ${connectText(s.connect, host)}`}`, LINE));
+        if (licenses.length > 1 || s.license !== licenses[0]) lines.push(clip(`    license signed in: ${s.license}`, LINE));
+      }
       // hands-off: the how-to-connect part of a reason ("needs a key (pixelriver keys add x)") is left out
       const why = data.handsOff && b.why ? b.why.replace(/\s*\([^()]*\b(?:pixelriver\s+(?:keys|services)\s+\w+|keys_\w+|mcp\s+add)\b[^()]*\)/g, '') : b.why;
       if (why) lines.push(clip(`    why: ${why}`, LINE));

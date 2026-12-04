@@ -20,7 +20,7 @@ TODO(pixelriver): one row per outcome of the core loop the owner cares about, fr
 
 ## Tuning
 
-TODO(pixelriver): the knobs that set the contract (enemy HP, damage per hit, spawn interval, cooldowns), one row each naming its knob: the constant name or key path the code uses (`SPAWN_INTERVAL_MS`, `enemy.hp`), whose value lives in `defineKnobs` and is read where it is used, so the owner tunes it live in the play window's Tune (pixelriver-build references/pixelriver-editor.md §1). Lint keeps each row in step with the code (tuning-drift) and warns on a plain constant (feel-not-knob); a value that must stay a constant says "not a knob: <why>" in its Notes.
+TODO(pixelriver): the knobs that set the contract (enemy HP, damage per hit, spawn interval, cooldowns) and every timing, speed and position art/direction.md names, one row each naming its knob: the constant name or key path the code uses (`SPAWN_INTERVAL_MS`, `enemy.hp`), whose value lives in `defineKnobs` and is read where it is used, so the owner tunes it live in the play window's Tune (pixelriver-build references/pixelriver-editor.md §1). Lint keeps each row in step with the code (tuning-drift) and warns on a plain constant (feel-not-knob); a value that must stay a constant says "not a knob: <why>" in its Notes, and a row the code holds no value for says "not in code: <why>" (else tuning-unnamed is an error at Finishing).
 
 | Knob | Value | Unit | Notes |
 |---|---|---|---|

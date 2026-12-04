@@ -339,7 +339,8 @@ Fill the template's sections, in its order, with the recipe's values, and add th
 - Outline: 1 px darkest on sprites; none on scenery. Light from <side>. Hero reads first (ring delta >= +20).
 - Key light (direction, colour, litMap); each point light: type (K.LIGHTS), position, colours, flicker; the light
   budget when the game sets its own (`- Light budget: …`; else section 3's default).
-## Animation style  6-12 fps; the poses per animation.
+## Animation style  6-12 fps; the poses per animation; gameplay timings (a hit flash, an attack window) are knob
+                   rows on design/feel.md `## Tuning`, linked from here, never restated.
 ## Depth            layer table: parallax, ramps, contrast, fog colour per layer.
 ## Fog              fog-1, fog-2, wisp (y, h, max, px, drift, colour); mist stripe and foot fade per layer.
 ## Terrain          masonry (K.masonry unit, bond, cap) and its masonry bands; dark core settings; cast shadows.

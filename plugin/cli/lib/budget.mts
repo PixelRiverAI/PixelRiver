@@ -34,12 +34,24 @@ const CLOCK_KEYS = Object.freeze(['hours', 'startedAt', 'pausedMinutes']);
 /** Every `budget.approvals` key. */
 export const APPROVAL_KEYS = Object.freeze([...WINDOW_KEYS, ...CLOCK_KEYS]);
 /**
- * Minutes before Finishing time (87.5%) above which a build past the quality floor with dimensions below the bar keeps
+ * Minutes before Finishing time (finishingMinute) above which a build past the quality floor with dimensions below the bar keeps
  * building them: the floor is the earliest finish, not the trigger (a build must not finish at the floor with dimensions below the bar).
  */
 export const KEEP_BUILDING_MIN = 45;
-/** Minutes before the quality floor from which tuning gets one more pass (a fast build's sanctioned use of spare time). */
+/**
+ * Minutes before the quality floor from which tuning gets one more pass (a fast build's sanctioned use of spare time);
+ * never under SHORT_BUDGET_MIN, where that window closes before tuning can start (0:12 of 1 h) and the printed cap
+ * would drop by one partway.
+ */
 export const TUNING_BONUS_MIN = 30;
+/**
+ * A budget under this many minutes is short: one critic round with no last-round window, no fun pass, one tuning pass,
+ * one correctness review, and Finishing 15 minutes before the end, never before the quality floor's default 70%
+ * (finishingMinute: under 50 minutes that floor comes later).
+ */
+export const SHORT_BUDGET_MIN = 120;
+/** Finishing starts this many minutes before the end at the latest (0:45 of a 1-hour budget). */
+const FINISHING_LEFT_MIN = 15;
 /** Where the target match is checked when the critic rounds are spent before the floor. */
 export const TARGET_MATCH_HINT = 'the target match: pixelriver compare <capture.png> pixelriver/wiki/art/targets/<frame>.png';
 /** Who set the budget: the user (asked in the interview), the brief (stated in the request), or the agent. */
@@ -50,7 +62,7 @@ export const CONTENT_TIERS = Object.freeze(['small-complete', 'genre-standard'])
 export const CRITIC_MAX_ROUNDS = 4;
 /** A first playthrough this long or shorter gets the small complete content tier. */
 export const SMALL_TIER_MAX_MINUTES = 10;
-/** Finishing starts at this share of the budget (3.5 h of 4): stop adding anything. */
+/** Finishing starts at this share of the budget (3.5 h of 4), or sooner under 2 h (finishingMinute): stop adding anything. */
 export const FINISHING_AT = 0.875;
 /**
  * The quality floor's default share of the budget (3:30 of 5 h; `budget.floorAt` sets it in budget minutes): stage
@@ -83,6 +95,7 @@ export const CAP_SPECS: Readonly<Record<string, IntCapSpec | EnumCapSpec>> = Obj
   funPass: oneOf(['required', 'optional', 'skip'], 'the fun pass (under a budget beside round 2 or before the last critic round, never after it)'),
   funPassMinutes: int(1, 240, 'time box of the fun pass'),
   funPassRuns: int(1, 20, 'one-shot `playtest script --preview` runs in the fun pass'),
+  reviews: int(1, 10, 'correctness reviews per build, each in the background, boxed to about 10 minutes'),
   auditors: int(1, 3, 'fresh auditors per done audit'),
   auditReruns: int(0, 5, 're-audits, each only after fixing a blocker and scoped to that fix'),
   tuningPasses: int(0, 10, 'difficulty tuning passes'),
@@ -104,6 +117,7 @@ export const OPEN_CAPS: Readonly<Record<string, number | string | null>> = Objec
   funPass: 'required',
   funPassMinutes: 15,
   funPassRuns: 4,
+  reviews: null,
   auditors: 1,
   auditReruns: 2,
   tuningPasses: null,
@@ -125,21 +139,165 @@ export const PHASES = Object.freeze([
   Object.freeze({ id: 'finishing', end: 1, target: 'Finishing 5-8: ship checks, the done audit (behaviour first), stage=done, the final note' }),
 ]);
 
-/** Minutes per phase in a 4-hour budget, scaled by hours / 4 for other budgets. */
-const PHASE_CAPS_4H: ReadonlyArray<readonly [string, number]> = Object.freeze([
-  ['setup and target frames', 20],
-  ['core build (M1)', 45],
-  ['content', 25],
-  ['assets and bake-offs (in the background)', 20],
-  ['critic rounds with fixes', 60],
-  ['juice / look pass', 15],
-  ['difficulty tuning', 15],
-  ['done audit', 15],
-  ['ship checks', 10],
-  ['buffer', 15],
+/**
+ * The setup target of a build whose target frames come only from an image service: a hands-off build draws none in
+ * code (pixelriver-target-art references/code-art.md §8), so with no image service it makes none (framesNeedImages).
+ */
+const SETUP_FRAMES_NEED_IMAGES = 'design and the scaffold done; target frames only if an image service can make them (a hands-off build draws none in code: the written art direction is the bar)';
+
+/**
+ * Does this build make its target frames only with an image service? A hands-off build (`handsOff`) draws none in code,
+ * and whether a key or an image tool is usable is not in pixelriver/project.json, so the setup target says the condition;
+ * a `services.imageProvider` the user set names the service, and then the frames are due.
+ */
+function framesNeedImages(project: unknown) {
+  return field(project, 'handsOff') === true && field(field(project, 'services'), 'imageProvider') == null;
+}
+
+/**
+ * The target match as the work after the last round's fixes (TARGET_MATCH_HINT). A build whose target frames need an
+ * image service (`framesOptional`: framesNeedImages) may have no frame, and nothing here reads the targets folder, so
+ * for it the hint says when it applies and what is the bar without a frame.
+ */
+function targetMatch(framesOptional: boolean) {
+  return framesOptional ? `${TARGET_MATCH_HINT}, if a target frame is locked (with none, the written art direction is the bar)` : TARGET_MATCH_HINT;
+}
+
+/** The content and quality-work targets of a build whose critic pass is waived (an accepted "n/a:"): no round is due. */
+const WAIVED_TARGETS: Readonly<Record<string, string>> = Object.freeze({
+  content: 'content, art and audio in; then Finishing (the critic pass is waived)',
+  critic: 'the critic pass is waived: Finishing may start; then stop adding',
+});
+
+/**
+ * The budget minute Finishing starts at in a `total`-minute budget: 87.5%, or FINISHING_LEFT_MIN before the end when
+ * that is sooner (under 2 h: 0:45 of 1 h, 1:15 of 1.5 h; both give 1:45 at 2 h), never before the default quality floor.
+ */
+export function finishingMinute(total: number) {
+  return Math.max(Math.round(total * QUALITY_FLOOR_AT), Math.min(Math.round(total * FINISHING_AT), total - FINISHING_LEFT_MIN));
+}
+
+/** The budget minute a phase ends at in a `total`-minute budget: its share, the quality work's at Finishing time. */
+function phaseEnd(p: { id: string; end: number }, total: number) {
+  return p.id === 'critic' ? finishingMinute(total) : Math.round(total * p.end);
+}
+
+/** The content and quality-work targets of a build with one critic round (under 2 h): no last round, no window. */
+const ONE_ROUND_TARGETS: Readonly<Record<string, string>> = Object.freeze({
+  content: 'content, art and audio in; then quality work: the critic round and its fixes',
+  critic: 'quality work: the critic round and its fixes; Finishing from the quality floor unless every dimension is 8+; then stop adding',
+});
+
+/**
+ * A phase's target in the schedule: PHASES', with the critic pass waived (floorException `waived`) WAIVED_TARGETS', with
+ * one critic round (`rounds` 1) ONE_ROUND_TARGETS'; setup's, when the target frames need an image service
+ * (`framesOptional`: framesNeedImages), SETUP_FRAMES_NEED_IMAGES.
+ */
+function phaseTarget(p: { id: string; target: string }, waived: boolean, rounds: unknown = null, framesOptional = false) {
+  if (framesOptional && p.id === 'setup') return SETUP_FRAMES_NEED_IMAGES;
+  if (waived && Object.hasOwn(WAIVED_TARGETS, p.id)) return WAIVED_TARGETS[p.id];
+  return rounds === 1 && Object.hasOwn(ONE_ROUND_TARGETS, p.id) ? ONE_ROUND_TARGETS[p.id] : p.target;
+}
+
+/**
+ * Minutes per phase in a 4-hour budget (240 in all), scaled for other budgets (phaseCaps). `finish`: the Finishing work
+ * that gets FINISHING_RESERVE_MIN at least.
+ */
+const PHASE_CAPS_4H: ReadonlyArray<readonly [string, number, boolean]> = Object.freeze([
+  ['setup and target frames', 20, false],
+  ['core build (M1)', 45, false],
+  ['content', 25, false],
+  ['assets and bake-offs (in the background)', 20, false],
+  ['critic rounds with fixes', 60, false],
+  ['juice / look pass', 15, false],
+  ['difficulty tuning', 15, false],
+  ['done audit', 15, true],
+  ['ship checks', 10, true],
+  ['buffer', 15, false],
 ]);
+/**
+ * The done audit and the ship checks get at least this many minutes together (Finishing's 15 under 2 h), or all of
+ * Finishing when it is shorter (a budget under 50 minutes).
+ */
+const FINISHING_RESERVE_MIN = 15;
+/** No phase cap is printed below this many minutes while the budget has room for it. */
+const PHASE_CAP_MIN = 3;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/**
+ * `total` whole minutes shared by `weights`, adding up to `total`: a part whose share falls below `min` gets `min` and
+ * the rest is shared again, as long as every other part still gets `min` that way (else no part gets a floor: a part
+ * at the floor never outgrows a heavier one); the leftover minutes after rounding down go to the largest remainders,
+ * to all parts of one weight or none (equal weights print equal minutes), and only when that leaves minutes over, to
+ * the earlier part first on a tie.
+ */
+function apportion(total: number, weights: readonly number[], min: number): number[] {
+  const out = weights.map(() => 0);
+  const all = weights.map((_, i) => i);
+  let open = all;
+  let left = total;
+  for (;;) {
+    const sum = open.reduce((s, i) => s + weights[i], 0);
+    const low = open.filter((i) => (left * weights[i]) / sum < min);
+    if (!low.length) break;
+    if (low.length === open.length || low.length * min > left) {
+      // the floor does not fit: share it all by weight
+      out.fill(0);
+      open = all;
+      left = total;
+      break;
+    }
+    for (const i of low) out[i] = min;
+    left -= low.length * min;
+    open = open.filter((i) => !low.includes(i));
+  }
+  const sum = open.reduce((s, i) => s + weights[i], 0);
+  const exact = open.map((i) => ({ i, v: sum > 0 ? (left * weights[i]) / sum : 0 }));
+  for (const e of exact) out[e.i] = Math.floor(e.v);
+  let spare = left - exact.reduce((s, e) => s + Math.floor(e.v), 0);
+  const order = [...exact].sort((a, b) => (b.v - Math.floor(b.v)) - (a.v - Math.floor(a.v)) || a.i - b.i);
+  const given = new Set<number>();
+  for (const e of order) {
+    if (given.has(e.i)) continue;
+    const group = order.filter((g) => !given.has(g.i) && weights[g.i] === weights[e.i]);
+    if (group.length > spare) continue;
+    for (const g of group) given.add(g.i);
+    spare -= group.length;
+  }
+  for (const e of order) {
+    if (spare <= 0) break;
+    if (given.has(e.i)) continue;
+    given.add(e.i);
+    spare -= 1;
+  }
+  for (const i of given) out[i] += 1;
+  return out;
+}
+
+/**
+ * The phase caps of a `total`-minute budget, adding up to it: the done audit and the ship checks share their 4-hour
+ * share or FINISHING_RESERVE_MIN, whichever is more, but never more than the Finishing window (15 of a 1-hour budget,
+ * 30 of 4 hours), the done audit at least one auditor's box (`agentMinutes`) while the ship checks keep PHASE_CAP_MIN;
+ * the other phases share the rest, each by its 4-hour weight.
+ */
+function phaseCaps(total: number, agentMinutes: number): Array<{ phase: string; minutes: number }> {
+  const finish = PHASE_CAPS_4H.filter(([, , f]) => f);
+  const rest = PHASE_CAPS_4H.filter(([, , f]) => !f);
+  const weight = (rows: typeof PHASE_CAPS_4H) => rows.reduce((s, [, m]) => s + m, 0);
+  const scaled = (total * weight(finish)) / weight(PHASE_CAPS_4H);
+  const reserve = Math.round(Math.min(total - finishingMinute(total), Math.max(FINISHING_RESERVE_MIN, scaled)));
+  const finishMin = apportion(reserve, finish.map(([, m]) => m), PHASE_CAP_MIN);
+  const audit = finish.findIndex(([p]) => p === 'done audit');
+  const ship = finish.findIndex(([p]) => p === 'ship checks');
+  const box = Math.min(agentMinutes, reserve - PHASE_CAP_MIN);
+  if (finishMin[audit] < box) {
+    finishMin[ship] -= box - finishMin[audit];
+    finishMin[audit] = box;
+  }
+  const restMin = apportion(total - reserve, rest.map(([, m]) => m), PHASE_CAP_MIN);
+  return PHASE_CAPS_4H.map(([phase, , f]) => ({ phase, minutes: f ? finishMin[finish.findIndex(([p]) => p === phase)] : restMin[rest.findIndex(([p]) => p === phase)] }));
+}
 
 /**
  * The project's budget, or null when none is set (no positive `budget.hours`).
@@ -190,18 +348,21 @@ export function deriveCaps(b: ReturnType<typeof budgetOf>): Record<string, any> 
   if (!b) return { ...OPEN_CAPS, overridden: [] };
   const minutes = b.hours * 60;
   const small = minutes <= 360;
+  const short = minutes < SHORT_BUDGET_MIN;
   const derived: Record<string, unknown> = {
     criticsPerRound: 1,
-    criticMaxRounds: minutes < 120 ? 1 : minutes < FOUR_ROUNDS_FROM_MIN ? 3 : 4,
+    criticMaxRounds: short ? 1 : minutes < FOUR_ROUNDS_FROM_MIN ? 3 : 4,
     criticRoundMinLeft: clamp(Math.round(minutes * 0.3125), 30, 150),
-    lastRoundAt: Math.round(minutes * LAST_ROUND_AT),
+    lastRoundAt: null, // set below, from the round cap in force
     agentMinutes: small ? 10 : 15,
-    funPass: 'optional',
+    funPass: short ? 'skip' : 'optional',
     funPassMinutes: small ? 10 : 15,
     funPassRuns: 4,
+    // budget-mode.md: at content close and after the last critic round's fixes, at most 4; under 2 h the one at content close
+    reviews: short ? 1 : 4,
     auditors: 1,
     auditReruns: 1,
-    tuningPasses: 2,
+    tuningPasses: short ? 1 : 2,
     sweepSeeds: 10,
     contentTier: tierFor(b.playtimeMinutes, b.hours),
     maxParallelAgents: MAX_PARALLEL_AGENTS,
@@ -213,8 +374,20 @@ export function deriveCaps(b: ReturnType<typeof budgetOf>): Record<string, any> 
     derived[name] = value;
     overridden.push(name);
   }
+  if (!overridden.includes('lastRoundAt')) derived.lastRoundAt = lastRoundDefault(minutes, derived.criticMaxRounds);
   return { ...derived, overridden };
 }
+
+/**
+ * The last critic round's derived earliest start under a round cap of `rounds`: 60% of the budget, or 0 (no window)
+ * with one round, which is round 1 and runs while it fits.
+ */
+function lastRoundDefault(minutes: number, rounds: unknown) {
+  return isFiniteNumber(rounds) && rounds >= 2 ? Math.round(minutes * LAST_ROUND_AT) : 0;
+}
+
+/** Is the budget short (under SHORT_BUDGET_MIN minutes)? */
+export const isShortBudget = (b: Budget) => b.hours * 60 < SHORT_BUDGET_MIN;
 
 /** Why `value` is no valid `budget.caps.<name>`, or null. */
 function capProblem(name: string, value: unknown) {
@@ -223,9 +396,9 @@ function capProblem(name: string, value: unknown) {
   return spec.values.includes(value) ? null : `one of ${spec.values.join(', ')}`;
 }
 
-/** The phase at `share` (0..) of the budget, or null past it. */
-export function phaseAt(share: number) {
-  return PHASES.find((p) => share < p.end) ?? null;
+/** The phase at budget minute `elapsed` of a `total`-minute budget, or null past it. */
+export function phaseAt(elapsed: number, total: number) {
+  return PHASES.find((p) => elapsed < phaseEnd(p, total)) ?? null;
 }
 
 /** The budget clock when the start time is unknown: only the totals are known. */
@@ -251,11 +424,11 @@ export function budgetClock(b: Budget | null | undefined, now: Date = new Date()
   if (!b) return null;
   const total = Math.round(b.hours * 60);
   const start = b.startedAt ? Date.parse(b.startedAt) : NaN;
-  const finishingAt = Math.round(total * FINISHING_AT);
+  const finishingAt = finishingMinute(total);
   if (!Number.isFinite(start)) return { known: false, total, finishingAt };
   const end = b.doneAt ? Date.parse(b.doneAt) : now.getTime();
   const elapsed = Math.max(0, Math.floor((end - start) / 60000 - b.pausedMinutes));
-  const phase = phaseAt(elapsed / total);
+  const phase = phaseAt(elapsed, total);
   return {
     known: true,
     total,
@@ -266,7 +439,7 @@ export function budgetClock(b: Budget | null | undefined, now: Date = new Date()
     past: elapsed >= total,
     finishingAt,
     finishingDue: elapsed >= finishingAt,
-    phase: phase ? { id: phase.id, target: phase.target, by: Math.round(total * phase.end) } : null,
+    phase: phase ? { id: phase.id, target: phase.target, by: phaseEnd(phase, total) } : null,
     deadline: isoDateTime(new Date(start + (total + b.pausedMinutes) * 60000)),
   };
 }
@@ -315,7 +488,7 @@ type CriticRound = { fits: boolean; why: string; notBefore?: undefined; startBy?
 
 /**
  * May another critic round start, after `rounds` logged rounds? With no budget (or an unknown clock) round 1 always may
- * (Finishing needs a critic log). Under a budget, round 1 may only before Finishing is due (87.5%): a build that reaches
+ * (Finishing needs a critic log). Under a budget, round 1 may only before Finishing is due (finishingMinute): a build that reaches
  * Finishing without one skips it and records the gap. A later round only below the round cap and, under a budget, with
  * at least `criticRoundMinLeft` minutes left; the last round (the cap) not before `lastRoundAt`, so it rates the shipped
  * game: until then `notBefore` says when, and `startBy` (until the round is logged) the last minute it still fits (never
@@ -344,10 +517,13 @@ export function nextCriticRound(caps: Caps, clock: BudgetClock | null | undefine
 
 // ---------------------------------------------------------------------------------------------
 // The quality floor: Finishing waits for it unless the last critic round has every dimension at the bar, or every round
-// is spent and each dimension below has a Could not raise row
+// is spent and each dimension below has a Could not raise row, or the critic pass is waived (an accepted "n/a:")
 
-/** The last critic round as wiki.mts criticLastRound reads it: its number, bar, dimensions below it and Could not raise rows. */
-type CriticLast = { n: number; bar: number; below: Array<{ dim: string; score: number | null }>; couldNotRaise?: string[]; capped?: Array<{ dim: string; score: number | null; quote: string }> };
+/**
+ * The last critic round as wiki.mts criticLastRound reads it: its number, bar, dimensions below it and Could not raise
+ * rows; `waived` (round 0) the reason of an accepted waiver of the critic pass.
+ */
+type CriticLast = { n: number; bar: number; below: Array<{ dim: string; score: number | null }>; couldNotRaise?: string[]; capped?: Array<{ dim: string; score: number | null; quote: string }>; waived?: string };
 
 /** "audio 7.5, uiUx 7 below 8; not scored: mobileReadiness" for a last round's dimensions below the bar. */
 function belowText(e: { bar: number; below: Array<DimScore> }) {
@@ -358,17 +534,21 @@ function belowText(e: { bar: number; below: Array<DimScore> }) {
 
 /**
  * The early-finish exception in words (floorException), for the lines that name it: "the last critic round has every
- * dimension at 8+, or every critic round is spent and each dimension below has a Could not raise row".
+ * dimension at 8+, or every critic round is spent and each dimension below has a Could not raise row, or the critic
+ * pass is waived ("n/a: <reason>" that lint accepts)".
  */
-export const earlyFinishRule = (bar: number) => `the last critic round has every dimension at ${bar}+, or every critic round is spent and each dimension below has a Could not raise row`;
+export const earlyFinishRule = (bar: number) => `the last critic round has every dimension at ${bar}+, or every critic round is spent and each dimension below has a Could not raise row, or the critic pass is waived ("n/a: <reason>" that lint accepts)`;
 
 /**
  * Does the last critic round (by number) let Finishing start before the floor: all 13 dimensions scored at the bar or
- * above, or (`spent`: every critic round is spent) each dimension still below with a filled Could not raise row?
+ * above, or (`spent`: every critic round is spent) each dimension still below with a filled Could not raise row? An
+ * accepted waiver of the critic pass (`waived`) does too, and the result says `waived`: no round is due, so the floor
+ * has nothing to wait for.
  * `last` is wiki.mts `criticLastRound` (`{ n, bar, below: [{ dim, score|null }] }`), null when none is logged.
  */
-export function floorException(last: CriticLast | null, { spent = false }: { spent?: boolean } = {}): { applies: boolean; round: number | null; bar: number; below: Array<{ dim: string; score: number | null }>; why: string } {
+export function floorException(last: CriticLast | null, { spent = false }: { spent?: boolean } = {}): { applies: boolean; round: number | null; bar: number; below: Array<{ dim: string; score: number | null }>; why: string; waived?: true } {
   if (!last) return { applies: false, round: null, bar: DEFAULT_BAR, below: [], why: 'no critic round logged' };
+  if (last.waived) return { applies: true, waived: true, round: null, bar: last.bar ?? DEFAULT_BAR, below: [], why: `the critic pass is waived ("n/a: ${oneLine(last.waived).slice(0, 80)}", accepted by design/scope.md's Shape of work)` };
   const e = { round: last.n, bar: last.bar ?? DEFAULT_BAR, below: last.below ?? [] };
   // a dimension the brief caps (wiki.mts briefCaps) below the bar is met at its cap: named, so the waiver shows
   const held = (last.capped ?? []).map((c) => `${c.dim} ${c.score ?? 'not scored'} capped by the brief ("${c.quote.slice(0, 60)}")`);
@@ -381,8 +561,8 @@ export function floorException(last: CriticLast | null, { spent = false }: { spe
   return { ...e, applies: false, why: `round ${e.round}: ${belowText(e)}${capText}` };
 }
 
-/** The quality floor of a budget on its clock (qualityFloor). */
-type FloorBase = { at: number; defaultAt: number; overridden: boolean; exception: ReturnType<typeof floorException> };
+/** The quality floor of a budget on its clock (qualityFloor); `spent`: every critic round is spent (floorException). */
+type FloorBase = { at: number; defaultAt: number; overridden: boolean; spent: boolean; exception: ReturnType<typeof floorException> };
 export type QualityFloor = (FloorBase & { known: false; passed: false; toGo: null }) | (FloorBase & { known: true; passed: boolean; toGo: number });
 /**
  * The quality floor of a budget on its clock: `at` (budget minutes), `passed`, `toGo` (minutes until it) and the
@@ -402,8 +582,8 @@ export function qualityFloor(b: Budget | null | undefined, clock: BudgetClock | 
   const inWindow = windowFrom === null || (isFiniteNumber(clock?.elapsed) && clock.elapsed >= windowFrom);
   const spent = last !== null && clock?.known === true && inWindow && (last.n > caps.criticMaxRounds || (last.n === caps.criticMaxRounds && !extraCriticRound(caps, clock, last.n, last).fits));
   const exception = floorException(last, { spent });
-  if (!clock?.known) return { ...set, known: false, passed: false, toGo: null, exception };
-  return { ...set, known: true, passed: clock.elapsed >= at, toGo: Math.max(0, Math.ceil(at - clock.elapsed)), exception };
+  if (!clock?.known) return { ...set, known: false, passed: false, toGo: null, spent, exception };
+  return { ...set, known: true, passed: clock.elapsed >= at, toGo: Math.max(0, Math.ceil(at - clock.elapsed)), spent, exception };
 }
 
 /**
@@ -525,17 +705,22 @@ export function approvedWindowStart(project: Record<string, any> | null): { at: 
   if (!b) return null;
   const d = derivedCaps(b);
   const values = (key: string) => approvalsOf(project).filter((a) => a.key === key && isFiniteNumber(a.value)).map((a) => a.value);
-  const lastRoundAt = Math.min(d.lastRoundAt, ...values('caps.lastRoundAt'));
+  // the default start follows the round cap in force (an override of criticMaxRounds included): none with one round
+  const lastDefault = lastRoundDefault(b.hours * 60, deriveCaps(b).criticMaxRounds);
+  const lastRoundAt = Math.min(lastDefault, ...values('caps.lastRoundAt'));
   const criticRoundMinLeft = Math.max(d.criticRoundMinLeft, ...values('caps.criticRoundMinLeft'));
   const at = windowStartOf(b, { lastRoundAt, criticRoundMinLeft });
-  const derived = windowStartOf(b, d);
+  const derived = windowStartOf(b, { ...d, lastRoundAt: lastDefault });
   return at === null ? null : { at, derived, approved: derived !== null && at < derived };
 }
 
-/** A window setting moved earlier than allowed (windowLowered): `from` comes with criticRoundMinLeft only. */
+/**
+ * A window setting moved earlier than allowed (windowLowered): `from` comes with criticRoundMinLeft only; `noWindow`
+ * with a floor under one critic round, whose `windowAt` is 60% of the budget, not a window.
+ */
 type WindowLowered =
-  | { key: 'floorAt' | 'caps.lastRoundAt'; value: number; default: number; beforeWindow: boolean; windowAt: number; from?: undefined }
-  | { key: 'caps.criticRoundMinLeft'; value: number; default: number; beforeWindow: boolean; windowAt: number; from: number };
+  | { key: 'floorAt' | 'caps.lastRoundAt'; value: number; default: number; beforeWindow: boolean; windowAt: number; from?: undefined; noWindow?: true }
+  | { key: 'caps.criticRoundMinLeft'; value: number; default: number; beforeWindow: boolean; windowAt: number; from: number; noWindow?: undefined };
 
 /**
  * The window settings a command moves earlier than the user allowed: `budget.floorAt` or `budget.caps.lastRoundAt`
@@ -564,8 +749,12 @@ export function windowLowered(before: Record<string, any>, after: Record<string,
     // raised, or an approved value set again: not lowered now (a value written by hand and set again needs the user's
     // words, which records them)
     if (isFiniteNumber(was) && (value > was || (value === was && approved(key, value)))) return;
-    const windowAt = key === 'floorAt' && isFiniteNumber(caps.lastRoundAt) ? caps.lastRoundAt : Math.round(total * LAST_ROUND_AT);
-    out.push({ key, value, default: def, beforeWindow: key === 'floorAt' && value < windowAt, windowAt });
+    // the floor's limit is the last round's window: a lastRoundAt set (approved), else 60% of the budget, with one critic
+    // round too, whose derived lastRoundAt is 0 (no window: `noWindow`)
+    const lastSet = key === 'floorAt' && caps.overridden.includes('lastRoundAt') && isFiniteNumber(caps.lastRoundAt);
+    const windowAt = lastSet ? caps.lastRoundAt : Math.round(total * LAST_ROUND_AT);
+    const noWindow = key === 'floorAt' && !lastSet && caps.lastRoundAt === 0;
+    out.push({ key, value, default: def, beforeWindow: key === 'floorAt' && value < windowAt, windowAt, ...(noWindow ? { noWindow } : {}) });
   };
   check('floorAt', b.floorAt, prev.floorAt, defaultFloorAt(b));
   check('caps.lastRoundAt', b.caps?.lastRoundAt, prev.caps?.lastRoundAt, Math.round(total * LAST_ROUND_AT));
@@ -586,13 +775,14 @@ export function windowRefusal(w: WindowLowered) {
     ? `it moves the quality floor before its derived default (${fmtClock(w.default)} budget time, 70% of the budget)`
     : w.key === 'caps.criticRoundMinLeft'
       ? `a round that needs ${w.value} min left must start by ${fmtClock(w.from)} budget time, which opens the last critic round's window before its derived start (${fmtClock(w.windowAt)} budget time; criticRoundMinLeft's default is ${w.default})`
-      : `it moves the last critic round before its derived default (${fmtClock(w.default)} budget time, 60% of the budget)`;
+      : `it moves the last critic round before 60% of the budget (${fmtClock(w.default)} budget time)`;
   return `budget.${w.key}=${w.value} refused: ${what}, and only the user can do that. Spare time before the last round goes to the lowest dimensions and ${TARGET_MATCH_HINT}, never to moving the window (pixelriver-build references/budget-mode.md). If the user asked for it in their own words: pixelriver project set budget.${w.key}=${w.value} ${USER_APPROVAL_FORM}`;
 }
 
 /** The refusal for a floor before the last critic round's window (`windowLowered` entry with `beforeWindow`). */
 export function windowOrderRefusal(w: WindowLowered) {
-  return `budget.floorAt=${w.value} refused: the quality floor cannot come before the last critic round's window (from ${fmtClock(w.windowAt)} budget time), or Finishing would start before the last round rates the shipped game; to finish sooner, only the user cuts the budget: pixelriver project set budget.hours=<hours> ${USER_APPROVAL_FORM}`;
+  const limit = w.noWindow ? `${fmtClock(w.windowAt)} budget time (60% of the budget)` : `the last critic round's window (from ${fmtClock(w.windowAt)} budget time)`;
+  return `budget.floorAt=${w.value} refused: the quality floor cannot come before ${limit}, or Finishing would start before the last round rates the shipped game; to finish sooner, only the user cuts the budget: pixelriver project set budget.hours=<hours> ${USER_APPROVAL_FORM}`;
 }
 
 /** What a command did to a running clock (clockCut): the setting, its new value and the one before. */
@@ -697,6 +887,34 @@ export function clockCutNote(c: ClockCut, words: string) {
 
 const STAGE_RANK: Readonly<Record<string, number>> = Object.freeze({ interviewing: 0, building: 1, finishing: 2, done: 3 });
 
+/**
+ * When a "### Could not raise" row is filled, as wiki.mts criticLog counts one (`couldNotRaise`): the one wording of it,
+ * for the stage refusal here and lint's critic messages.
+ */
+export const FILLED_ROW = 'filled: Tried and Why it could not be raised in 2 or more words each, Measured result a number or 2 or more words; "none" or a dash is not filled';
+
+/**
+ * The dimensions below the bar that hold the early finish once every critic round is spent: `missing`, scored with no
+ * filled "### Could not raise" row (none, or one a cell short; `rows` are the dimensions with a filled one, wiki.mts
+ * criticLastRound `couldNotRaise`), and `unscored`, which no row stands for (floorException).
+ */
+function rowsOwed(below: ReadonlyArray<DimScore>, rows: readonly string[]): { missing: string[]; unscored: string[] } {
+  const filled = new Set(rows);
+  return {
+    missing: below.filter((d) => d.score !== null && !filled.has(d.dim)).map((d) => d.dim),
+    unscored: below.filter((d) => d.score === null).map((d) => d.dim),
+  };
+}
+
+/**
+ * The stage gate's sentence on rowsOwed, for a build whose critic rounds are spent. A dimension with no score holds
+ * Finishing to the floor whatever rows are filled, so the rows the others lack are named only when none is unscored.
+ */
+function rowsOwedText({ missing, unscored }: { missing: string[]; unscored: string[] }) {
+  if (unscored.length) return `Every critic round is spent, but no row stands for a dimension with no score (${unscored.join(', ')}), so Finishing waits for the floor.`;
+  return `Every critic round is spent, so Finishing may start now once each dimension below has a filled row; with no "### Could not raise" row, or one not filled: ${missing.join(', ')}.`;
+}
+
 /** Does a stage set move forward into Finishing or done (`from` the stage before; a hand-written done word is done)? */
 function movesIntoFinishing(to: string, from: string | undefined) {
   const fromRank = (from === undefined ? undefined : STAGE_RANK[from]) ?? (typeof from === 'string' && /\b(?:done|complete[d]?|shipped|finished)\b/i.test(from) ? STAGE_RANK.done : STAGE_RANK.building);
@@ -712,7 +930,7 @@ function movesIntoFinishing(to: string, from: string | undefined) {
  * @param project as it will be written (stage=done has set budget.doneAt)
  * @param from the stage before the set
  */
-export function stageGate(project: Record<string, any>, from: string | undefined, { now = new Date(), criticLast = null }: { now?: Date; criticLast?: { n: number; bar: number; below: Array<{ dim: string; score: number | null }> } | null } = {}): { message: string; warning: string; atMin: number; stage: string } | null {
+export function stageGate(project: Record<string, any>, from: string | undefined, { now = new Date(), criticLast = null }: { now?: Date; criticLast?: CriticLast | null } = {}): { message: string; warning: string; atMin: number; stage: string } | null {
   const to = project?.stage;
   if (!movesIntoFinishing(to, from)) return null;
   const b = budgetOf(project);
@@ -724,26 +942,34 @@ export function stageGate(project: Record<string, any>, from: string | undefined
   const at = `${fmtClock(floor.at)} budget time`;
   const list = e.below.map((d) => (d.score === null ? `${d.dim} (not scored)` : `${d.dim} ${d.score}`)).join(', ');
   const low = e.round === null ? 'no critic round is logged' : `the last critic round (${e.round}) has dimensions below ${e.bar}: ${list}`;
+  // the rounds spent: no next round to name, only the last round's fixes and then the target match
+  const match = targetMatch(framesNeedImages(project));
   const use = e.round === null
     ? 'Run the critic rounds and their fixes first'
-    : `Use the time on them: the last round's fixes, the next critic round when \`pixelriver budget\` says it fits, and once the rounds are spent ${TARGET_MATCH_HINT}`;
+    : floor.spent
+      ? `Use the time on them: the last round's fixes, then ${match}`
+      : `Use the time on them: the last round's fixes, the next critic round when \`pixelriver budget\` says it fits, and once the rounds are spent ${match}`;
+  // the waiver is an exit only while no round is logged (wiki.mts criticWaiverAt); the shapes are wiki.mts CRITIC_SHAPE_RE's
+  const waiver = e.round === null ? ', or once the critic pass is waived (polish/juice.md "## Critic pass" "n/a: <reason>", which lint accepts only when design/scope.md\'s Shape of work is no one-shot, vertical slice, polished or full (complete, finished) game)' : '';
+  // the rounds spent: the rows are all that holds Finishing back, so the dimensions still without a filled one are named
+  const rows = e.round !== null && floor.spent ? ` ${rowsOwedText(rowsOwed(e.below, criticLast?.couldNotRaise ?? []))}` : '';
   return {
     stage: to,
     // floor.known is true only on a known clock (qualityFloor)
     atMin: clock.elapsed!,
-    message: `stage=${to} refused: the quality floor is at ${at}, ${floor.toGo} min to go (${clock.elapsed} of ${clock.total} min used), and ${low}. ${use}. Finishing starts at the floor, or earlier once a round has every dimension at ${e.bar}+ (a dimension the brief caps in design/scope.md "## Capped by the brief" counts as met), or once every critic round is spent (from the last round's window on, budget.caps.lastRoundAt) and each dimension still below has a filled "### Could not raise" row; a round cap reached is no reason to finish early by itself. The Finishing steps wait for it too: the done audit (pixelriver critic record --audit refuses before stage=finishing), stage=done and the final note. Only the user can finish before the floor: if they asked to, pixelriver project set stage=${to} ${USER_REASON_FORM}`,
+    message: `stage=${to} refused: the quality floor is at ${at}, ${floor.toGo} min to go (${clock.elapsed} of ${clock.total} min used), and ${low}.${rows} ${use}. Finishing starts at the floor, or earlier once a round has every dimension at ${e.bar}+ (a dimension the brief caps in design/scope.md "## Capped by the brief" counts as met), or once every critic round is spent (from the last round's window on, budget.caps.lastRoundAt) and each dimension still below has a filled "### Could not raise" row (${FILLED_ROW})${waiver}; a round cap reached is no reason to finish early by itself. The Finishing steps wait for it too: the done audit (pixelriver critic record --audit refuses before stage=finishing), stage=done and the final note. Otherwise only the user can finish before the floor: if they asked to, pixelriver project set stage=${to} ${USER_REASON_FORM}`,
     warning: `warning: stage=${to} set before the quality floor (${at}, ${floor.toGo} min to go) with ${e.round === null ? 'no critic round logged' : belowText(e)}, at the user's request (recorded in budget.forced); an earlier finish is not a precedent: the floor still holds next time`,
   };
 }
 
 /**
  * The note `pixelriver project set stage=finishing|done` prints after the quality floor while the last critic round still
- * has dimensions below the bar and more than KEEP_BUILDING_MIN minutes are left before Finishing time (87.5%): the
+ * has dimensions below the bar and more than KEEP_BUILDING_MIN minutes are left before Finishing time (finishingMinute): the
  * floor is the earliest finish, not the finish trigger. Null otherwise.
  * @param project as it will be written
  * @param from the stage before the set
  */
-export function earlyFinishNote(project: Record<string, any>, from: string | undefined, { now = new Date(), criticLast = null }: { now?: Date; criticLast?: { n: number; bar: number; below: Array<{ dim: string; score: number | null }> } | null } = {}) {
+export function earlyFinishNote(project: Record<string, any>, from: string | undefined, { now = new Date(), criticLast = null }: { now?: Date; criticLast?: CriticLast | null } = {}) {
   if (!movesIntoFinishing(project?.stage, from)) return null;
   const b = budgetOf(project);
   const clock = b ? budgetClock(b, project.stage === 'done' && b.doneAt ? new Date(Date.parse(b.doneAt)) : now) : null;
@@ -790,11 +1016,13 @@ const PHASE_IDS: string[] = PHASES.map((p) => p.id);
  * stopped or past the budget.
  * A stage set to finishing before the floor (at the user's request) keeps the quality work's target: the last round's
  * fixes until the floor. Past the floor with dimensions below the bar and more than KEEP_BUILDING_MIN minutes before
- * Finishing time, the target is to keep building them: the floor is the earliest finish.
+ * Finishing time, the target is to keep building them: the floor is the earliest finish. With the critic pass waived,
+ * no target names a critic round (WAIVED_TARGETS). `framesOptional` (framesNeedImages): setup's target frames need an
+ * image service, and the target match applies only where a frame is locked (targetMatch).
  */
-export function phaseNow(clock: BudgetClock | null | undefined, { caps = null, floor = null, stage = null, rounds = null, milestones = null, extra = null }: {
+export function phaseNow(clock: BudgetClock | null | undefined, { caps = null, floor = null, stage = null, rounds = null, milestones = null, extra = null, framesOptional = false }: {
   caps?: Caps | null; floor?: QualityFloor | null; stage?: string | null; rounds?: number | null;
-  milestones?: { first: boolean; all: boolean } | null; extra?: ReturnType<typeof extraCriticRound> | null;
+  milestones?: { first: boolean; all: boolean } | null; extra?: ReturnType<typeof extraCriticRound> | null; framesOptional?: boolean;
 } = {}): { id: string; ahead: boolean; by: number; target: string } | null {
   if (!clock?.known || clock.done || clock.past || !clock.phase) return null;
   const at = (id: string) => PHASE_IDS.indexOf(id);
@@ -806,7 +1034,7 @@ export function phaseNow(clock: BudgetClock | null | undefined, { caps = null, f
   if (finishingStage && floor?.known && !clock.finishingDue) {
     // set before the floor (the user asked): the quality work goes on until the floor, as the refusal said
     if (!floor.passed && !floor.exception.applies) {
-      const spent = caps && isFiniteNumber(rounds) && rounds >= caps.criticMaxRounds ? `, then ${TARGET_MATCH_HINT}` : '';
+      const spent = caps && isFiniteNumber(rounds) && rounds >= caps.criticMaxRounds ? `, then ${targetMatch(framesOptional)}` : '';
       return { id: 'critic', ahead: false, by: floor.at, target: `stage ${stage} was set before the quality floor: fix the last round's items until ${fmtClock(floor.at)}${spent}; Finishing 5-8 from the floor (an earlier stage set is not a precedent)` };
     }
     const keep = keepBuilding(clock, floor);
@@ -816,11 +1044,21 @@ export function phaseNow(clock: BudgetClock | null | undefined, { caps = null, f
   const id = PHASE_IDS[idx];
   // stage=finishing from the floor on is the schedule, not ahead of it
   const ahead = idx > timeIdx && !(finishingStage && floor?.passed);
-  if (id === 'critic' && isFiniteNumber(rounds) && caps && floor) return { id, ahead, ...criticNow(clock, { caps, floor, rounds, extra }) };
+  if (id === 'critic' && isFiniteNumber(rounds) && caps && floor) return { id, ahead, ...criticNow(clock, { caps, floor, rounds, extra, framesOptional }) };
   if (id === 'finishing' && !clock.finishingDue) {
     return { id, ahead, by: clock.total, target: `Finishing: the records, ship checks, the done audit (behaviour first), stage=done, the final note; stop adding from ${fmtClock(clock.finishingAt)}` };
   }
-  return { id, ahead, by: Math.round(clock.total * PHASES[idx].end), target: PHASES[idx].target };
+  return { id, ahead, by: phaseEnd(PHASES[idx], clock.total), target: phaseTarget(PHASES[idx], floor?.exception.waived === true, caps?.criticMaxRounds, framesOptional) };
+}
+
+/**
+ * The early finish still open once every critic round is spent and some row is owed (floorException): filled Could not
+ * raise rows end the wait for the floor, as the stage refusal and lint say; never while a dimension has no score, which
+ * no row stands for. '' otherwise.
+ */
+function rowsEndWait(floor: QualityFloor) {
+  const e = floor.exception;
+  return floor.spent && !e.applies && e.round !== null && e.below.every((d) => d.score !== null) ? `, or before it once each dimension below ${e.bar} has a filled "### Could not raise" row` : '';
 }
 
 /** "the quality floor (3:30) has passed with 5 dimensions below 8: it is the earliest finish, not the trigger: …" */
@@ -828,8 +1066,11 @@ function keepBuildingText(clock: { finishingAt: number }, floor: QualityFloor, k
   return `the quality floor (${fmtClock(floor.at)}) has passed with ${count(keep.below, 'dimension')} below ${floor.exception.bar}: it is the earliest finish, not the trigger: keep building the lowest dimensions' Mandatory-first changes until ${fmtClock(clock.finishingAt)}, then Finishing 5-8`;
 }
 
-/** The quality work's target and "by" time, from the rounds logged, the round cap, the last round's time and the floor. */
-function criticNow(clock: KnownClock, { caps, floor, rounds, extra = null }: { caps: Caps; floor: QualityFloor; rounds: number; extra?: ReturnType<typeof extraCriticRound> | null }) {
+/**
+ * The quality work's target and "by" time, from the rounds logged, the round cap, the last round's time and the floor.
+ * `framesOptional` (framesNeedImages): the target match applies only where a target frame is locked (targetMatch).
+ */
+function criticNow(clock: KnownClock, { caps, floor, rounds, extra = null, framesOptional = false }: { caps: Caps; floor: QualityFloor; rounds: number; extra?: ReturnType<typeof extraCriticRound> | null; framesOptional?: boolean }) {
   const fl = fmtClock(floor.at);
   const by = floor.passed ? clock.finishingAt : floor.at;
   const e = floor.exception;
@@ -839,7 +1080,8 @@ function criticNow(clock: KnownClock, { caps, floor, rounds, extra = null }: { c
   if (rounds >= caps.criticMaxRounds) {
     const more = extra?.fits ? `; optional: one scoped extra critic round ${extra.round} fits (${extra.why})` : '';
     if (keep) return { by, target: `rounds done: ${keepBuildingText(clock, floor, keep)}${more}` };
-    if (!floor.passed) return { by, target: `rounds done: fix the last round's items until the quality floor (${fl}), then ${TARGET_MATCH_HINT} and the lowest dimensions${more}; Finishing from ${fl}` };
+    const after = framesOptional ? `the lowest dimensions and ${targetMatch(true)}` : `${TARGET_MATCH_HINT} and the lowest dimensions`;
+    if (!floor.passed) return { by, target: `rounds done: fix the last round's items until the quality floor (${fl}), then ${after}${more}; Finishing from ${fl}${rowsEndWait(floor)}` };
     return { by, target: `rounds done: fix the last round's items${more}; Finishing from ${fl}` };
   }
   const next = nextCriticRound(caps, clock, rounds, e);
@@ -851,8 +1093,14 @@ function criticNow(clock: KnownClock, { caps, floor, rounds, extra = null }: { c
   const last = `the last, round ${caps.criticMaxRounds}`;
   const wait = !win || clock.elapsed > win.by ? '' : clock.elapsed < win.from ? `; ${last}, from ${fmtClock(win.from)} (start by ${fmtClock(win.by)})` : `; ${last}, start it by ${fmtClock(win.by)}`;
   const self = next.startBy != null ? ` (the last; start it by ${fmtClock(next.startBy)})` : '';
-  return { by, target: `critic round ${n}${self} and its fixes${wait}; Finishing from ${fl} unless every dimension is ${e.bar}+` };
+  return { by, target: `critic round ${n}${self} and its fixes: ${packetInBackground(n)}${wait}; Finishing from ${fl} unless every dimension is ${e.bar}+` };
 }
+
+/**
+ * How a due round's packet starts, on the "now:" line the build reads right before it runs the packet (its own start
+ * line comes only once it runs, and a foreground run holds the session for its minutes).
+ */
+const packetInBackground = (n: number) => `start pixelriver critic packet --round ${n} in the background (Claude Code: run_in_background; it takes minutes) and keep building, with no commit or other browser run of the game until it ends`;
 
 /** Text that gives the time budget as the reason ("the 4 h budget", "time limit", "round cap", "no time left"). */
 export function citesBudget(text: unknown) {
@@ -860,7 +1108,7 @@ export function citesBudget(text: unknown) {
 }
 
 /** The critic rounds in a report: rounds logged, whether another fits and the optional scoped extra round. */
-type ReportCritic = { rounds: number } & CriticRound & { extra?: ReturnType<typeof extraCriticRound> };
+type ReportCritic = { rounds: number } & CriticRound & { extra?: ReturnType<typeof extraCriticRound>; waived?: true };
 /** The report of a project with a budget (budgetReport). */
 type BudgetReportSet = {
   set: true; hours: number; playtimeMinutes: number | null; by: string | null; startedAt: string | null; pausedMinutes: number;
@@ -883,7 +1131,7 @@ export type BudgetReport = BudgetReportSet | BudgetReportUnset;
  *   Without them the floor's exception reads "no critic round logged" and the phase now comes from the clock and stage.
  */
 export function budgetReport(project: Record<string, any> | null, { now = new Date(), criticRounds = null, criticLast = null, milestones = null }: {
-  now?: Date; criticRounds?: number | null; criticLast?: { n: number; bar: number; below: any[] } | null;
+  now?: Date; criticRounds?: number | null; criticLast?: CriticLast | null;
   milestones?: { first: boolean; all: boolean } | null;
 } = {}): BudgetReport {
   const b = budgetOf(project);
@@ -892,12 +1140,12 @@ export function budgetReport(project: Record<string, any> | null, { now = new Da
   const clock = budgetClock(b, now);
   const floor = qualityFloor(b, clock, criticLast);
   // a fast build's spare time: one more tuning pass while TUNING_BONUS_MIN+ minutes remain before the floor (not when
-  // the agent set the cap itself)
-  if (floor.known && !floor.passed && !clock.done && floor.toGo >= TUNING_BONUS_MIN && !caps.overridden.includes('tuningPasses')) {
+  // the agent set the cap itself, nor under 2 h, where the window closes before tuning can start)
+  if (!isShortBudget(b) && floor.known && !floor.passed && !clock.done && floor.toGo >= TUNING_BONUS_MIN && !caps.overridden.includes('tuningPasses')) {
     caps = { ...caps, tuningPasses: caps.tuningPasses + 1, tuningBonus: 1 };
   }
   const extra = extraCriticRound(caps, clock, criticRounds, criticLast);
-  const scale = b.hours / 4;
+  const framesOptional = framesNeedImages(project);
   const notes: string[] = [];
   if (!clock.known) notes.push('the budget has no start time: set it with "pixelriver project set budget.startedAt=<ISO time or now>"');
   if (b.playtimeMinutes && b.playtimeMinutes > 3 * b.hours) {
@@ -914,10 +1162,10 @@ export function budgetReport(project: Record<string, any> | null, { now = new Da
     caps,
     clock,
     floor,
-    now: phaseNow(clock, { caps, floor, stage: typeof project?.stage === 'string' ? project.stage : null, rounds: criticRounds, milestones, extra }),
-    schedule: PHASES.map((p) => ({ id: p.id, by: Math.round(b.hours * 60 * p.end), target: p.target })),
-    phaseCaps: PHASE_CAPS_4H.map(([phase, min]) => ({ phase, minutes: Math.max(5, Math.round(min * scale)) })),
-    critic: criticRounds === null ? null : { rounds: criticRounds, ...nextCriticRound(caps, clock, criticRounds, criticLast), ...(extra.fits ? { extra } : {}) },
+    now: phaseNow(clock, { caps, floor, stage: typeof project?.stage === 'string' ? project.stage : null, rounds: criticRounds, milestones, extra, framesOptional }),
+    schedule: PHASES.map((p) => ({ id: p.id, by: phaseEnd(p, clock.total), target: phaseTarget(p, floor.exception.waived === true, caps.criticMaxRounds, framesOptional) })),
+    phaseCaps: phaseCaps(clock.total, caps.agentMinutes),
+    critic: criticRounds === null ? null : { rounds: criticRounds, ...nextCriticRound(caps, clock, criticRounds, criticLast), ...(extra.fits ? { extra } : {}), ...(criticLast?.waived ? { waived: true as const } : {}) },
     notes,
   };
 }
@@ -953,14 +1201,15 @@ export function clockLine(r: BudgetReport | null | undefined): string | null {
 
 /**
  * The quality floor: "quality floor at 3:30 budget time: 52 min to go; the early-finish exception does not apply
- * (round 3: audio 7.5 below 8): Finishing starts at the floor", or "…: passed". Null with no budget.
+ * (round 3: audio 7.5 below 8): Finishing starts at the floor" (with every round spent: "…, or before it once each
+ * dimension below 8 has a filled …", rowsEndWait), or "…: passed". Null with no budget.
  */
 export function floorLine(r: BudgetReport | null | undefined) {
   const f = r?.set ? r.floor : null;
   if (!f) return null;
   const head = `quality floor at ${fmtClock(f.at)} budget time${f.overridden ? ` (budget.floorAt; the default is ${fmtClock(f.defaultAt)})` : ''}`;
   const e = f.exception;
-  const ex = e.applies ? `the early-finish exception applies (${e.why}): Finishing may start` : `the early-finish exception does not apply (${e.why}): Finishing starts at the floor`;
+  const ex = e.applies ? `the early-finish exception applies (${e.why}): Finishing may start` : `the early-finish exception does not apply (${e.why}): Finishing starts at the floor${rowsEndWait(f)}`;
   if (!f.known) return `${head} (the clock is unknown); ${ex}`;
   // f is set only when r.set (above)
   if ((r as BudgetReportSet).clock.done) return `${head}: ${f.passed ? 'passed' : `done ${f.toGo} min before it`}`;
@@ -971,9 +1220,10 @@ export function floorLine(r: BudgetReport | null | undefined) {
 /**
  * "critic round 4: from 3:00, start by 3:26 budget time (…)": the last allowed round's window, until it is logged, the
  * window closes (a round needs criticRoundMinLeft left), no further round fits, or the game is done or past the budget.
+ * None while the critic pass is waived: no round is due.
  */
 export function lastRoundLine(r: BudgetReport | null | undefined) {
-  if (!r?.set) return null;
+  if (!r?.set || r.floor.exception.waived) return null;
   const cap = r.caps.criticMaxRounds;
   const win = lastRoundWindow(r.caps, r.clock);
   if (cap < 2 || !win || r.clock?.done || r.clock?.past || (r.critic && r.critic.rounds >= cap)) return null;
@@ -1013,9 +1263,12 @@ export function budgetLines(r: BudgetReport | null | undefined) {
   ].filter(Boolean);
   const another = (c: CriticRound) => (c.fits ? 'fits' : c.notBefore != null ? `fits from ${fmtClock(c.notBefore)}` : 'does not fit');
   const extra = r.critic?.extra ? `; optional: one scoped extra round ${r.critic.extra.round} fits (${r.critic.extra.why})` : '';
-  const critic = r.critic ? `; ${count(r.critic.rounds, 'round')} logged, another ${another(r.critic)} (${r.critic.why})${extra}` : `; a round after round 1 needs ${caps.criticRoundMinLeft}+ min left`;
+  const critic = !r.critic ? `; a round after round 1 needs ${caps.criticRoundMinLeft}+ min left`
+    : r.critic.waived ? `; the critic pass is waived (n/a): no round is due; if wanted, ${r.critic.why}`
+      : `; ${count(r.critic.rounds, 'round')} logged, another ${another(r.critic)} (${r.critic.why})${extra}`;
   const tuning = caps.tuningBonus ? ` (+1 while ${TUNING_BONUS_MIN}+ min remain before the quality floor)` : '';
-  lines.push(`caps: critic ${caps.criticsPerRound} per round, at most ${caps.criticMaxRounds} rounds${critic}; fun pass ${caps.funPass}, ${caps.funPassMinutes} min; done audit behaviour first, ${caps.auditors} auditor, ${caps.auditReruns} scoped re-audit; tuning ${caps.tuningPasses} passes${tuning} x ${caps.sweepSeeds} seeds; every background agent ${caps.agentMinutes} min, at most ${caps.maxParallelAgents} at once, then use what it wrote${caps.overridden.length ? ` (overridden: ${caps.overridden.join(', ')})` : ''}`);
+  const fun = caps.funPass === 'skip' ? 'off (skip)' : `${caps.funPass}, ${caps.funPassMinutes} min`;
+  lines.push(`caps: critic ${caps.criticsPerRound} per round, at most ${count(caps.criticMaxRounds, 'round')}${critic}; fun pass ${fun}; ${count(caps.reviews, 'correctness review')} per build; done audit behaviour first, ${caps.auditors} auditor, ${caps.auditReruns} scoped re-audit; tuning ${count(caps.tuningPasses, 'pass', 'passes')}${tuning} x ${caps.sweepSeeds} seeds; every background agent ${caps.agentMinutes} min, at most ${caps.maxParallelAgents} at once, then use what it wrote${caps.overridden.length ? ` (overridden: ${caps.overridden.join(', ')})` : ''}`);
   for (const m of r.late ?? []) lines.push(`behind: ${m.text}`);
   for (const n of r.notes) lines.push(`note: ${n}`);
   return lines;

@@ -1461,7 +1461,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
    */
   function useText() {
     const C = S.compose;
-    const info = S.bubble ? S.bubble.info : null;
+    const info = S.bubble ? bubbleInfo(S.bubble) : null;
     if (!C || !info) return;
     const sel = window.getSelection();
     if (sel) sel.removeAllRanges();
@@ -1533,6 +1533,13 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     }, 200);
   }
   document.addEventListener('selectionchange', onSelectionChange);
+  /**
+   * What a press on the bubble asks about: the selection as it is at the press. The bubble learns of a change 200 ms
+   * after it, so a drag that paused on its way shows the bubble early, and a press right after the release would ask
+   * about the part selected at the pause. With no selection left to read (it went less than 200 ms ago), the one the
+   * bubble shows.
+   */
+  const bubbleInfo = (B) => selectionInfo() || B.info;
   function showBubble(info) {
     const hosts = ctx.hosts();
     if (!hosts) return;
@@ -1547,8 +1554,8 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     const C = S.compose && !S.compose.hidden ? S.compose : null;
     fill(B.el,
       C ? h('button', { class: 'tb', type: 'button', 'data-fk': 'use-text', on: { click: useText } }, ic('quote', 15), 'Use this text') : null,
-      h('button', { class: 'tb', type: 'button', 'data-fk': 'ask-change', on: { click: () => askSelection(B.info, 'change') } }, ic('pen', 15), 'Ask to change this'),
-      h('button', { class: 'tb', type: 'button', 'data-fk': 'ask-question', on: { click: () => askSelection(B.info, 'ask') } }, ic('chat', 15), 'Ask a question'));
+      h('button', { class: 'tb', type: 'button', 'data-fk': 'ask-change', on: { click: () => askSelection(bubbleInfo(B), 'change') } }, ic('pen', 15), 'Ask to change this'),
+      h('button', { class: 'tb', type: 'button', 'data-fk': 'ask-question', on: { click: () => askSelection(bubbleInfo(B), 'ask') } }, ic('chat', 15), 'Ask a question'));
     // above the selection's end with a mouse; below it on touch, clear of the system's own menu
     const rects = info.range.getClientRects();
     const last = rects.length ? rects[rects.length - 1] : info.range.getBoundingClientRect();

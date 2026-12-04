@@ -86,7 +86,10 @@ pixelriver targets lock gameplay=.pixelriver/drafts/images/gameplay-3.png title=
 
 - **The lead per state** is your pick among that state's checked images (the one the notes like best and that reads
   best as an in-game screenshot). It is copied to `pixelriver/wiki/art/targets/<state>.png`: the bar that `pixelriver compare`,
-  the critic packet and the target checks use.
+  the critic packet and the target checks use. With no image key, a frame drawn in code as a self-contained SVG that
+  paints the whole frame (root `xmlns`, `width` and `height` in px) is a lead: the lock draws it with the game's
+  Playwright into `<file>.svg.png` and locks that, so lock it in M1 once Chromium is there. How to draw it:
+  [code-art.md](code-art.md) §8.
 - **Alternates**: the state's other checked images, `--alternate` (copied to `targets/alternates/`). They show the
   range the user is happy with; the bar stays the lead.
 - **Subjects** (§9): `--subject <slug>` with plain files, copied to `targets/subjects/<slug>/`.
@@ -201,8 +204,10 @@ captures of the current build (reused when newer than HEAD, else one `pixelriver
 per state lead (a lead with no key state of its own against a play or mid-run shot, never the title, and never a shot
 whose brightness marks a flash or a fade: the brief names one passed over), the critic packet's motion strips (`motion/`), `brief.md` (the scale, evidence, gap lines, the output format) and `packet.json`. On Claude Code run
 `/pixelriver:target-check` with `{ "packet": "<the absolute path of .pixelriver/targets/check-<n>>" }`: 1-3 fresh
-`pixelriver:target-scorer` agents split by category, a merged `scores.json` and the `pixelriver targets score` command to run.
-Elsewhere hand `brief.md` and the folder to 1-3 fresh `claude -p` / `codex exec` scorers (pixelriver-build
+`pixelriver:target-scorer` agents split by category. It writes no file: it returns the merged `scores` and a
+`recordCommand`; run that with `<output>` replaced by the run's output file (the background task's output file, or
+`<transcript>/workflows/<runId>.json`), which `pixelriver targets score` reads as it reads a JSON list, checking every
+score before it records any. Elsewhere hand `brief.md` and the folder to 1-3 fresh `claude -p` / `codex exec` scorers (pixelriver-build
 references/orchestration.md's ladder), merge their JSON lists and record them:
 
 ```bash

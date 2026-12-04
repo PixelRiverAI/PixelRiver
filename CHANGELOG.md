@@ -3,6 +3,361 @@
 Notable changes to PixelRiver, newest first. Versions follow the `version` in the plugin manifests; hosts cache a
 plugin by its version, so every release bumps it.
 
+## 0.12.0
+
+- **`pixelriver image --transparent` checks what it delivered.** A model may ignore or refuse the transparent
+  background, so each file is checked (a WebP from its header). One that comes back opaque is recorded as opaque
+  (`deliveredBackground` in --json, the sidecar and its provenance record, never carried to a file derived from it)
+  and gets a not-transparent warning with the next step, in a run's text and in a batch's item line, log and
+  summary.json. The sidecar's `background` field is now `backgroundAsked`, since it is the request.
+- **`pixelriver http --out x.png` writes only an image there.** It decodes the image a JSON answer holds in any
+  vendor's shape (Gemini inlineData parts, a data URL, a base64 field, not only data[].b64_json), and never the input a
+  prediction or task echoes back. An image of another type gets its own extension (x.webp, or x.svg for an SVG
+  answer), and x.png.webp when a file is already at that name, which stays. An answer with no image (a link, a job, an
+  error page, bytes that only claim to be a PNG) is refused (`no-image`) and kept beside the path as x.png.json,
+  x.png.txt or x.png.bin; a file already at x.png stays as it was. For a link, the fix gives the GET that fetches it.
+- **`pixelriver sprite clean` says when it kept a flat background.** A note, and `background: { colour, cleared: false }`
+  in --json; for a sprite, the note says how to clear it (`--fit WxH`, dropping any --size, --cell and --offset).
+- **A killed scenario gate no longer holds up the next browser run.** Its record is judged by its process (pid plus
+  start time), as the other browser runs' records already were. A long wait asks about a holder about once every
+  20 s instead of on every look, which spawned a process check every 5 s on Windows.
+- **`pixelriver playtest --max-seconds N`, and `playtest script --max-seconds N`.** The run stops itself at the limit
+  instead of being killed by the shell tool's timeout. The limit also covers the wait for the browser, the build and
+  the browser launches. At the limit the run cuts what is still running (for a script, the step in progress, a wait or
+  a held key included), closes its own browser and server, frees its browser turn and writes the report of what
+  finished. What it cut is named and counts as not checked, never as passed. It exits 3, or 1 when something that did
+  run failed, and its last line gives the `--sizes` that runs the rest. Pass it about 20 s under the shell tool's
+  timeout.
+- **Pause waits for the end card in the starter games.** Pausing in the moment between "Time's up!" (or the last hit)
+  and the end card, then restarting or quitting, no longer loses the round and its best score. Each starter's game
+  adapter answers `runOver()`, and pause is refused until the card shows. The phaser, canvas and three starters ship a
+  scenario, `end-card-through-pause.json`, that keeps this true; it sets its own end beat, so a game tuned to a 0 ms
+  end card keeps it green. The Babylon.js starter now shows its end card when the end delay is 0.
+- **The starters say to keep the menu blur at 0px.** A backdrop blur over the game canvas re-reads it every frame,
+  which stalls software rendering and the playtest screenshots. The starter comments, READMEs, the build skill and the
+  polish catalog no longer suggest one.
+- **A stalled capture names the game's own CSS.** When a screenshot or a kit call times out, `pixelriver playtest`,
+  `pixelriver playtest script` and the critic packet ask the page for the CSS filters its canvas is redrawn through
+  (a `backdrop-filter` over it, a `filter` on it, or a hidden pause or settings screen that will cover it). One that
+  is found is named as the likely cost, with "take it off and run again", instead of a busy machine. A filter that
+  changes nothing (`blur(0px)`) is never named. The count of other Chromium processes covers only test browsers,
+  never your own Chrome.
+- **Longer waits in playtest scripts.** A `wait` step goes up to 120000 ms, so a 60-second round fits in one. A
+  committed scenario whose waits add up to its 60 s cap is refused by `pixelriver scenario check`, since it could only
+  time out. A script run at several sizes reports the whole run's `durationMs`, each size its own.
+- **A script stops at a reload that finds no kit.** When a `reload` or `goto` step in `pixelriver playtest script`
+  lands on a page with no usable playtest kit (a game that throws while it boots, an older kit), that step fails with
+  the reason and the run stops there. It no longer goes on to later steps that each waited 3 s and then said the kit
+  "disappeared during" them, a source edit's wording for a page that never had it.
+- **A hands-off build loads the build skill at once.** The one-shot path says to load pixelriver-build first.
+  `pixelriver milestone close` warns while pixelriver/project.json has no stage, and `pixelriver scaffold <stack>`
+  starts its next steps with `pixelriver project set stage=building` in such a project.
+- **`pixelriver budget` fits a build with no image service.** Its critic step says to start the critic packet in the
+  background. A hands-off build with no image service is no longer told to make target frames or to match one; the
+  written art direction is the bar. A refused early `stage=finishing` names the dimensions still missing a filled
+  "Could not raise" row and says what filled means; lint says it once per rule and still says to fix the last round's
+  items first.
+- **The final note says who ran the done audit.** It names who ran each audit run (the auditor or the lead, and at
+  which sizes) and quotes the auditor's own result line as the auditor left it: the SubagentStop hook, and `pixelriver
+  agent done` on other hosts, keep each auditor's notes at its stop in `.pixelriver/audit/at-stop.jsonl`. A build done
+  with a lane open says "done under (or past) the N-hour time budget with Looks open (11 of 13 below the bar)" in the
+  note and the last message. The note repeats the done audit's Gamepad line, and lint `done-audit-gamepad` asks for it
+  in a game with a gamepad. The note's build time is the minute `project set stage=done` printed.
+- **An auditor's fail stands until it is answered.** `pixelriver critic record --audit` refuses a "Result: pass" while
+  an auditor's fail stands, whether a later line of the lead's passes it or no line does: a record check until the
+  `Known gaps:` line names it or the lead's line cites a capture made after the auditor stopped, a behaviour or
+  blocking check until a fresh re-audit passes it. It tells the lead's lines from the auditor's by the auditor's kept
+  notes, so a line rewritten in place counts as the lead's. The record keeps what stands, and lint
+  `done-audit-overridden` holds a later "Result: pass". Under 2 hours the auditor also checks that each change of the
+  last critic round's `Changes built:` line shows in a capture of the audited build, on its one check 9 line.
+- **The done audit plays the round.** The behaviour script's last run plays with held keys and a dash. `pixelriver
+  audit ready` lists a missing touch-controls run at the phone size (a game without touch controls deletes
+  `pixelriver/audit/touch.json`) and a behaviour run that gives no input for 15 s after Play, unless the script's
+  `"idle"` field says why. Once the review cap is spent, `pixelriver review status` says so and names the round to
+  recheck; check 14 then passes with the gap named while no finding is open.
+- **Small command fixes.** `pixelriver wiki tick <page> "<item>" --na "<why>"` marks a task that does not apply.
+  `pixelriver critic record --audit` with no flags takes the mode, the reason and the number of auditors from the
+  build's last record and says so. `pixelriver wiki learn` says whether a cited starter file is still the starter's,
+  so a starter bug can be marked `--pixelriver`. The art direction template covers art drawn in code (never "pending
+  (art trial)").
+
+- **The GPU check no longer calls a healthy game's timed card or fade blank on a busy machine.** When a frame looks
+  blank on the GPU, the check takes it again and looks at it several times. Those looks now run on the page's own
+  clock, which PixelRiver holds while it works the page, so slow page calls and screenshots can no longer let a
+  2.5 s card or a fade come and go between two looks. A frame that is really blank still fails at every look. Looks
+  that the run's time limit cuts short leave the frame owed to the next run, never failed. A game whose Playwright is
+  older than 1.45 (no page clock) gets no retake verdict and is told to update it.
+- **A Node that is too old says so.** On a Node older than 24, a new session now tells you and the agent which Node
+  it found, where it is, and to install Node 24 or newer and start a new session; before, every hook failed silently.
+  A `pixelriver` command run on that Node, directly or through the stable launcher, names the Node's path and gives
+  the fix. When no PixelRiver hook has run, the status hint also names an old Node as a cause.
+- **The build and new-game skills survive a compaction.** Claude Code gives back only the start of a reloaded skill,
+  so both skills are down to about 17 KB. The build skill's first-milestone setup, its full Finishing checklist and
+  its commit rules are references (`pixelriver guide first-milestone`, `finishing`, `commits`); the new-game skill's
+  design round, services exchange and one-shot path are too (`design-round`, `services-exchange`, `one-shot`). Each
+  skill says when to read them. After a compaction, the session-start line names the skill for your stage (and says
+  the interview is over when this session ran it), the reference the next step needs, and how to load the references a
+  skill names with `pixelriver guide <name> --section`.
+- **Fewer bookkeeping calls during a build.** Record commands that need no reading in between (several ticks; wiki
+  index, log and lint) go in one shell call. The wiki is linted by `pixelriver milestone close` during a build and once
+  per change outside one. A tick marks its task done instead of rebuilding the task list, a milestone runs its new
+  scenarios by name, and the close's full gate is the only `--all` run.
+- **`pixelriver milestone close` prints each wiki lint error in full** (page, rule and message), up to 50, then how
+  many are left, so the agent fixes them without running lint again. Warnings stay a count. `pixelriver wiki sync` no
+  longer says to run lint afterwards.
+- **A build that waits no longer looks finished.** When a turn ends while a gate, playtest or scenario run keeps
+  going, the agent's last line says what is running and that it carries on by itself when it finishes (just above a
+  link line that waits, which stays last). On Claude Code, in any build past the design round, PixelRiver's Stop hook
+  also shows a line under the turn that names what runs (a gate with how long it has run, another PixelRiver
+  command, or the helpers inside their time box) and says the same; none shows under a question to you or a link
+  line.
+- **The browser download is announced and measured.** Before the first browser install, the agent tells you in one
+  line that it downloads a browser of several hundred MB, once. `pixelriver playtest install-browser` then prints each
+  folder the install added to Playwright's browser folder, its size on disk and the total; a folder of the build that
+  was there before is named and left out of the total. Measured on Windows for Chromium build 1255: 790 MB on disk
+  (Chromium 474 MB, its headless shell 312 MB, ffmpeg 4 MB).
+- **The agent hands you the steps a command asks of you.** It no longer refuses a step that a PixelRiver command's
+  `owner:` line gives you to do.
+- **Tiny is a scope you can pick.** The interview's time question offers Tiny by name: about 1 hour for a 1-2 minute
+  game, with one critic round, the playtest gate and an independent audit. It starts finishing by 0:42, or earlier
+  (from about 0:30) once that critic round is in and what it could not improve is written down, and stops once done,
+  so it may end before the hour is up. If you say "stop when done", it starts finishing by 0:36, and your agent
+  records that with your words (`pixelriver project set budget.floorAt=<m> --user-approved "…"`).
+- **A budget under 2 hours spends less time on structure.** Finishing starts 15 minutes before the end (0:45 of a
+  1-hour budget, was 0:53; 1:15 of 1.5 hours), never before the quality floor's default 70% (under 50 minutes the floor
+  comes later: 0:21 of 30 minutes); from 2 hours it still starts at 87.5%. Under 2 hours the build gets one
+  critic round with no last-round window, no fun pass, one tuning pass and one correctness review. The new cap
+  `budget.caps.reviews` (correctness reviews per build: 4, or 1 under 2 hours) shows in `pixelriver budget` and
+  `pixelriver status` with the other caps. From the first done audit, its fresh auditor runs only the behaviour and
+  security checks (and 14 and 15); your agent writes record checks 9-13 in their short form. `pixelriver watch` names
+  the Finishing time instead of 87.5%.
+- **`pixelriver budget`'s phase caps add up to the budget.** A 1-hour budget printed 67 minutes of phases. The done
+  audit and the ship checks now get at least 15 minutes together within Finishing (all of Finishing when it is
+  shorter, under 50 minutes), the done audit at least one auditor's time box while it fits (10 and 5 minutes at 1 hour;
+  6 and 3 at 30 minutes), and phases of equal weight print equal minutes.
+- **A milestone close under a 2-hour budget needs no production playtest.** `pixelriver milestone close` says to run
+  `pixelriver playtest . --sizes auto` at the start of Finishing instead (and again before the done audit, at the sizes
+  `pixelriver audit ready` names, when the game changed since), and `pixelriver project set stage=finishing` names
+  that playtest. Its line for you then carries a screenshot only when a production playtest of the current code
+  exists. From 2 hours nothing changes.
+- **`pixelriver milestone close` refuses a `--playable` that says nothing you can play:** a bare pointer such as "see
+  plan", a status word such as "done", "TODO" or "n/a", or punctuation only. The text becomes game.md's Current
+  status and the line for you, where "M1 is done: see plan." told you nothing.
+- **The done audit reads the lead's long runs.** `pixelriver audit ready` lists a blocker while the production
+  playtest (check 8) or the `--prod` behaviour run (check 6) is missing, started before the last game change (a run is
+  dated by when it started, from its run folder, not by when its report was written), or has not passed every size
+  `--sizes auto` names; runs done one size at a time add up, and a `--sizes auto` playtest where one size stalled or
+  failed to load still counts for the sizes that loaded and captured. A milestone closed with `--skip-playtest` excuses
+  the two runs only while no production run has loaded and captured here. It names the runs of the current code,
+  and the done-audit workflow hands them to the auditor, which reads them instead of spending its time box on its own
+  4-6 minute runs. A commit of records only after the runs leaves them standing. The auditor never stops a process by
+  its command line or a bare pid, which also stopped other sessions' runs.
+- **`pixelriver feel check` no longer passes a 0 on its own.** A rate of 0 that would pass, or a count of 0 under a
+  ceiling (`rate bonk <= 8`, `count bonk <= 3`), is UNMEASURED unless the row names its scenarios (`… in <scenario>`)
+  and a stored run shows the game emits the event, so name the scenarios whose play reaches it: a named smoke run from
+  the title passes at 0 without measuring anything, and the note says so. A 0 that misses its target is still a MISS
+  (unmeasured while only set-up scenarios' runs hold the event). A target changed since the last full check shows what
+  it was (`(target <= 12, was <= 8)`), with "set by agent" in a hands-off build, in `feel check` and in the scenario
+  run's feel line, and `pixelriver wiki note final` lists each one under Awaiting your judgment.
+- **The commit reminder names the records-only route.** A bare commit's warning now says the gate commits what is
+  staged (`git add` first), and that a commit of wiki pages only goes through `pixelriver scenario run --changed
+  --commit -m "…"`, which runs nothing while the game is unchanged.
+- **`pixelriver critic packet` says it takes minutes, and waits its turn.** Its first line gives the last packet's time
+  in this game, or a lower bound from the opening and the sizes, and says to run it in the background and to start no
+  other browser run of the game until it ends. It waits its turn like the game's other browser runs (below). Its last
+  line is the `critic record` command the round ends with.
+- **Browser runs of a game take turns.** The scenario gate and every PixelRiver command that drives the game in a
+  browser (`pixelriver critic packet`, `pixelriver playtest` and `playtest script`, `pixelriver targets packet` when it
+  runs the game, `pixelriver perf hitch`, `pixelriver perf probe`, `pixelriver sweep`, `pixelriver scene packet`,
+  `pixelriver scene variants` (its `--knob`, `--hide` and `--bisect` runs alike), `pixelriver scene fit` (not
+  `--apply`, which starts no browser), the bake-off close-ups, `pixelriver hold check`, `pixelriver rig check` and
+  `pixelriver feel check --run`) each wait up to 15 minutes while another of them runs in the same game, saying what
+  they wait for and once a minute, then refuse (`browser-busy`) and name what still runs. Two browser runs at once
+  starve each other: screenshots time out, timed shots come late, frame times show the other run's stalls, and the
+  critics scored them. None waits while it holds its turn, and a run inside a gate's commit never waits. What needs no
+  running game is refused at once, never after the wait or hidden behind `browser-busy`: `perf hitch`, `perf probe`, a
+  sweep, `scene variants`, `scene fit`, the scripted close-ups, `hold check` and `rig check` refuse a game they cannot
+  serve (a Babylon Lite game, a `--url` that is not http(s), a `--dir` that is not there, dependencies with no
+  `node_modules`, a dev script with no port known); `feel check --run`, and a gate on the working tree, refuse an
+  unknown scenario name, a game with no scenarios or a Babylon Lite game. A quick check that waited for the run it
+  pre-empted looks at the browser again before it starts; a targets packet that waited for a critic packet or playtest
+  reuses its captures instead of running the game again; a gate's "running since" and expected end count from when it
+  started running, not from its wait. A run killed outright (a tool's timeout) holds nothing up: once its process is
+  gone, the next run neither waits for it nor finds it again.
+- **Scripted bake-off close-ups crop the shot they name.** With `--script`, each candidate's close-up is cropped from
+  the screenshot step its run stopped at (`--shot`, else the script's first screenshot); before, the first file whose
+  name began with the shot's name was taken, so `--shot lamp` could crop `lamp-wide.png`. `--shot` names a step as the
+  script writes it, with its label and file placeholders filled in for each candidate. A script with no screenshot
+  step of that name is refused at once (`closeups-no-shot`), before any wait, build or browser; it used to run every
+  candidate and end in "no close-up rendered" with no reason. A candidate whose run never reached its shot now says
+  why. A turntable whose browser gives no page context no longer leaves its file server running.
+- **`pixelriver critic record` and `pixelriver review log` name every missing flag at once.** A flag left out comes
+  from the game's records when they say it: `--mode` (and, for subagents or single, the `--fallback` reason) from
+  `orchestration` in pixelriver/project.json, and for a critic round run as subagents `--agents` from the critic runs
+  in .pixelriver/agents.jsonl since the packet. `review log` reads the records once any of the three flags is given,
+  never takes a recorded workflow as the `--mode` beside a `--fallback`, and takes `--agents` only from the flag (single
+  is 1). The output names each flag it took.
+- **A small game writes the pages it needs.** For a game of about 10 minutes of play or less, the interview writes one
+  entity page (the player character), keeps every other kind as a row of the content roster, and writes decision
+  pages only for a locked look and a title it coined: about 18 wiki pages for a Tiny game instead of about 29. A polish
+  milestone of its own is kept for one-shot builds, vertical slices and "make it polished"; otherwise its items go
+  into each feature's criteria.
+- **A waived critic pass no longer waits at the quality floor.** A build whose `## Critic pass` says "n/a: <reason>"
+  (accepted by lint when design/scope.md's Shape of work is no one-shot, vertical slice, polished or full (complete,
+  finished) game) may set `stage=finishing` before the floor. `pixelriver status` and `pixelriver budget` say the
+  early-finish exception applies and that no critic round is due, instead of telling it to run critic rounds.
+- **No image key, still a look to pick and a target to lock.** With nothing that can generate images, the interview
+  offers the Style Browser, where 82 of the 112 styles show a picture an agent built in code. `pixelriver targets lock
+  play=frame.svg` takes a self-contained SVG drawn in code as the lead: Playwright's Chromium draws it into
+  `frame.svg.png` at its own size and that PNG is locked, so the compare sheet and target checks work with no key. It
+  never writes over another picture, a refused lock leaves no PNG, and with no Playwright it says how to get it. The
+  interview builds M1 with a settled SVG lead pending; the build locks it right after the M1 scaffold, once Chromium
+  is there, and writes its Game Targets.
+- **With no image key, the interview draws you a target frame.** When nothing can generate images and you take part
+  in the interview, the agent's default is one gameplay frame drawn in code: a self-contained SVG at the game's view
+  size with the player, a threat, a pickup and the HUD at gameplay scale, in the palette. You mark it in the look
+  review like a generated frame. The build locks it in M1 once Chromium is installed, measures each gameplay object
+  against what is around it, and writes Game Targets from it (a Tiny game: 3-5 targets and one scorer at Finishing),
+  which the game is scored against. A hands-off one-shot build keeps the written art direction.
+- **Code-drawn art starts from a value plan.** The no-key art method sorts the screen into 3-5 value groups first:
+  every gameplay kind at least 20 L* from anything it can be in front of, no play-lane decoration brighter or more
+  saturated than a pickup, no large bright shape behind moving objects, and background detail lower in contrast and
+  saturation than the gameplay. The art direction template asks for that play-lane line under Silhouettes and
+  readability, which the critic reads, and for a value plan below it (`- Value plan (L*): background … · play lane …
+  · player … · threats … · pickups …`), read off the target frame and measured on a capture with `pixelriver pixel
+  stats --item`. `pixelriver pixel stats` prints the frame's RMS contrast and its L* spread, and for each `--item` how
+  far its pixels sit from a ring around it (the mean L* distance and the share 20 or more apart).
+- **Art trial and Target match no longer keep their template lines ("Not run yet", "Not filled yet") through
+  sign-off.** Each template line gives its exit: "n/a: drawn in code, no bulk spend; look judged in the critic round",
+  "n/a: no target frame", or a link to /targets/game-targets.md once the Game Targets check is complete. `pixelriver
+  wiki lint` fails the untouched line at Finishing (`art-record-placeholder`; a warning in an onboarded game). With no
+  art trial recorded, `pixelriver gates` says "art trial: none needed (drawn in code)" once the Art trial section says
+  "n/a: drawn in code …" or every `--family` it is given is drawn in code, never while one of them spends. The new-game
+  example builds its code-drawn art in a content milestone instead of an art trial.
+- **Design pages point at the code's knobs.** The art direction template keeps every gameplay timing, speed and
+  position as a knob row on design/feel.md `## Tuning`, linked from the art page and never restated there.
+  `tuning-unnamed` is now an error at Finishing (a warning in an onboarded game) unless the row says
+  "not in code: <why>".
+- **Claude Code at high effort is no longer nudged to xhigh** (in the terminal and in the desktop app): high is a
+  measured setting too. In
+  `pixelriver capabilities --host --json`, `measuredEffort` is now a list of levels (`[]` when the host names none).
+- **The first message says your effort plainly.** When it is a setting PixelRiver was measured at, that is the whole
+  line. A Tiny build names only high, the setting a Tiny build was measured at, quotes no share of a week (those
+  figures come from longer builds) and offers no Ultracode or xhigh; its hands-off read-back says what Tiny includes
+  in one line.
+- **A hands-off build loads the build skill.** After a no-questions interview your agent now loads `pixelriver-build`
+  and follows it, as the interactive path does, and `pixelriver project set stage=building` ends with that step.
+  Before, a hands-off one-shot built without the build loop's rules.
+- **`pixelriver guide` with a skill's name says it is a skill.** `pixelriver guide pixelriver-wiki` (any PixelRiver
+  skill, also as `pixelriver:<name>`) says to load that skill with your host's skill tool and lists its references
+  (exit 2, `guide-is-skill`). Before, it said only that no reference has that name.
+- **PixelRiver output is read whole.** The skills tell your agent not to cut `pixelriver` output
+  with tail, head, grep, cut or sed (a milestone close's lint lines were cut), to use `--json` when it needs a value,
+  and to print a long reference one section at a time (`pixelriver guide <name> --section "<heading>"`).
+- **The review and target-check workflows hand their result to the CLI.** They no longer start a recorder agent to
+  write it. After a review workflow, `pixelriver review log --round <n> --from <the workflow's output file>` checks the
+  result and writes result.json. After `/pixelriver:target-check`, its `recordCommand` passes the run's output file to
+  `pixelriver targets score`, which reads it as it reads a JSON list of scores and checks every score before it
+  records any. Each run starts one agent fewer: the target check runs at most 5, and the review keeps its cap of 9 and
+  gives the freed place to its skeptics (`pixelriver review packet --max-agents` now takes 6 to 30). The
+  `pixelriver:recorder` agent is gone: the plugin ships eight agents.
+- **The status line records what a build costs.** Once you set it up (`pixelriver statusline setup --yes`),
+  `pixelriver statusline` also records each Claude Code session's cost, at API list price as Claude Code reports it,
+  in `.pixelriver/usage.json`, and the final note and `pixelriver budget` show the build's total ("Claude Code
+  cost"). Without the status line no cost is shown.
+- **The game's hand-over fits print runs.** Under `claude -p` and the Agent SDK, whose background shells end with the
+  run, `pixelriver wiki note final` no longer tells the agent to start the dev server in the background: it gives you
+  the command, the folder and the URL. Elsewhere it adds that when that shell stops later and the URL still answers,
+  the server still runs, so no second one is started.
+- **PixelRiver says which copy runs.** `pixelriver detect` and `pixelriver init` name the PixelRiver copy that ran them
+  (`cli` in `--json`). In a game folder and in an empty one, the session start warns in one line when a bare
+  `pixelriver` in the session's shell runs another PixelRiver copy than the session's plugin. It names the stable
+  launcher when that runs this plugin (for the agent and the helper prompts it writes), else the `node` command for the
+  agent's own commands, and says that helpers told to try bare `pixelriver` run the other copy until you remove it. In
+  an empty folder, the session start also says how to call the PixelRiver CLI wherever a bare `pixelriver` may not run
+  it (every host but Claude Code outside Windows).
+- **Image and language services checked against their docs (2026-12-03).** Leonardo's and fal's own MCP servers,
+  which you sign in to in the browser and which bill your Leonardo or fal account, are now registered by
+  `pixelriver services connect leonardo` / `fal` (Leonardo's new server needs no API plan). PixelLab makes sound effects
+  and music, and Stability makes music with Stable Audio 3.0, each with its documented prices and limits. fal,
+  Stability and PixelLab balances show in `pixelriver services balance`. New prices and models on the cards: fal (Nano
+  Banana 2 and Pro, FLUX 2, Seedream 4.5), Stability (every model and tool, read from its pricing page), Recraft
+  (V4.1 by default), Retro Diffusion (RD Lite, Core and Pro; commercial use allowed; Low-Poly 3D), Gemini (Gemini 4,
+  the Decisions API, speech, docs at aistudio.google.com), Anthropic (current models and terms; `anthropic-version`
+  2026-10-21 refuses `temperature`), xAI (grok-4.7, docs at docs.grok.com), Groq (gpt-oss in place of the Llama
+  models), Mistral (Large 4 and retirement dates), Cloudflare Clef, OpenRouter's key fields and Jev 1.14 (it reads
+  PNG and JPEG). Spend estimates price vendor-prefixed model ids such as `openai/gpt-oss-20b` at their own rates.
+- **Setup puts services that suit your game first.** Among the accounts setup asks about, one that fits the game's
+  style now comes before one that covers more needs but does not fit (a 3D game sees its 3D vendors before a
+  pixel-art tool that also makes sound).
+- **Notes you send from the Play window can be replayed.** The window now records your input from the moment the game
+  loads (keys, mouse and touch on the game, touch controls, gamepad, the game's menus; moving the mouse while it is
+  still loading is fine), and each note carries it up to the moment you pressed F2, with the build you were playing
+  kept for it. Your agent runs `pixelriver play replay <n>` to replay it in a fresh browser on that exact build and see
+  whether the game ends up where you saw it (verified), or where it first went another way (diverged); `--current`
+  tries the same input on the game as it is now, and `pixelriver play export-replay <n> --name <scenario>` turns it into
+  a regression scenario candidate, whose steps after the replayed input act on the game as usual (a key you were still
+  holding at the note is let go as the replay ends). Nothing you type into a note or a text field is recorded. A note
+  says why it has no replay when it cannot have one (an older kit, a game without the new input adapter, a resize, a
+  live edit, a run over 10 minutes); its words and picture still go to your agent. The canvas, three.js and Phaser
+  starters record out of the box (the Babylon.js Lite starter has no playtest kit yet); an older game needs
+  `pixelriver kit add` and the starter's input module.
+- **Scene fitting.** `pixelriver scene fit <scene> --config <fit.json>` tunes up to four of your game's knobs toward a
+  scene's target on a frozen build: a bounded, repeatable search that keeps a change only when it beats the measured
+  noise and leaves no named part of the frame worse, checks the winner on shots it was not fitted to, puts every knob
+  back and edits nothing. It writes a proposal with a sheet (target, before, after); `--apply <proposal.json>` writes
+  the values into the knobs' JSON file and refuses when anything the fit measured has changed since.
+- **The feel contract measures how the game moves.** A game names numeric signals in its playtest kit definition
+  (`definePlaytest({ motion: { signals: { "player.y": { unit: "wu", read } } } })`; units wu, px, deg, their speeds per
+  second, or 1) and `pixelriver/motion.json` defines checks over them: jump height, time to apex, response latency,
+  stopping distance, camera overshoot and settling time, each bounded by the game's own events. A scenario's
+  `{"motion": {"start": ["jump-height"]}}` step samples those signals after every fixed step (nothing runs otherwise),
+  and a feel row `motion jump-height` with a target such as `2.5-3.0 wu` passes or misses in `pixelriver feel check`
+  with its value, windows, scenario, seed, frames and trace file. A row stays unmeasured, never green, when a trace is
+  missing, interrupted by a setup or reload, incomplete, from a failed run, or stale (the game, the scenario or the
+  check changed since); a changed target is judged again on the same trace. Older kits keep working: their motion rows
+  say `pixelriver kit add` updates the kit.
+- **Audio and OpenAI models moved ahead of their shutdowns.** ElevenLabs music and sound effects now name
+  `music_v2_5` and `eleven_text_to_sound_v3` in every example and note (the API still defaults to `music_v1` and
+  `eleven_text_to_sound_v2`, both being removed early in 2027), and a music composition plan is written as `chunks`.
+  `eleven_v4_turbo` is priced at its half-credit rate. The OpenAI vision judge now picks GPT-6's terra tier
+  (`gpt-6.1-terra`) instead of staying on `gpt-5.4-mini`, since GPT-6 has no mini. Transcription points to
+  `gpt-transcribe`, priced at its own per-minute rate. OpenAI text-to-speech is marked deprecated (its models shut down
+  on 2027-01-06 and the replacement is Realtime-only):
+  use ElevenLabs, Gemini speech or a local voice model for new lines.
+- **Asking about selected words quotes all of them.** In the game wiki, a drag that paused on its way showed the
+  "Ask to change this" bubble early, and a press on it right after letting go asked about the words selected at the
+  pause. The bubble now asks about the selection as it is when you press it.
+- **The GPU check no longer fails a healthy fade when the GPU browser is slow to start.** A frame that looked blank on
+  the GPU is taken again over the wall time SwiftShader took to reach it. That time now counts from the page's ready
+  moment and from each step before the shot, so a GPU browser that takes seconds longer to open its page or to take
+  its first screenshot still looks after a boot fade, a fade from a setup, or a card from a click has ended, instead of
+  calling the game blank.
+- **The hold check stops when the game stops answering its state read.** A game step that stalls the page now ends
+  the check after the state read's 5 s, with a note that says so, instead of waiting it out in silence and then
+  another 10 s on the first aim.
+- **Meshy moves to its API v2.** The Meshy card now uses Meshy's API v2 (generally available since 2026-12-02; Meshy
+  plans to switch off the v1 routes on 2027-03-15): the example request names its texture model (`texture_model`),
+  polls `GET /openapi/v2/tasks/<id>` and reads `output.model_urls`, Smart Topology is chosen by `ai_model`
+  (`meshy-t2.5`), and the spend ledger prices v2 calls, one-call text-to-3D, rigging checks, text-to-motion and relief.
+  A free Meshy plan can now generate through Meshy's own sign-in MCP server (`pixelriver services connect meshy`). A
+  character without finger bones is told it can be re-rigged by Meshy with `include_fingers: true`.
+- **Meshy game models follow Meshy's own advice.** The default request is now Smart Topology (`meshy-t2.5`) at the
+  game's face budget, painted by Meshy N1 (`meshy-n1`: clean colour, few seams), for 15 credits instead of 30.
+  Meshy 7.1 with PBR maps and a remesh stays the choice for realistic or close-up models, quads and multi-image input.
+- **Sign in instead of a key.** Where a vendor runs its own sign-in MCP server that bills your plan (Meshy, Rodin),
+  `pixelriver services setup` offers it beside the API key: no key, and for Meshy it works on the Free plan too.
+- **Tripo, Rodin and Scenario cards are current.** Tripo: prices for rigging, retargeting, texturing, conversion,
+  segmentation, part completion, splats and multiview images, the cheaper P1 text-to-model, rigging v3.0 and the
+  retired v2.5 model; an out-of-balance answer (403, code 2010) no longer marks a good key invalid, and a full
+  concurrency queue (429, code 2000) waits and retries. Rodin: Gen-2.5 (the tier must be sent), the balance, and the
+  credits each submission reports recorded in the spend ledger. Scenario: its plans and its 101 3D models, a second
+  route to Tripo, Rodin, Meshy and Tencent on a Scenario plan.
+- **A Rodin job it refused is no longer taken for a job.** Rodin answers a refused submission with HTTP 201 and the
+  error in the body; `pixelriver http` now fails it (out of credits, plan too low, too many tasks running, or the
+  vendor's error) instead of returning it as a success, and the spend ledger marks the call refused. A card can name
+  that field for any vendor (`limits.bodyError`).
+
 ## 0.11.0
 
 - **Reload latest with nothing new keeps the build number.** A rebuild that comes out byte for byte the build you are

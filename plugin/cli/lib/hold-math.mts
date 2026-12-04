@@ -152,7 +152,7 @@ export const HOLD_REMEDIES: Readonly<Record<string, string>> = Object.freeze({
 export function holdRemedies(failing: string[], readout: HoldReadout | null = null) {
   const out: string[] = [];
   if (readout?.fingerJoints?.main === 0 && failing.some((m) => ['gripToPalm', 'palmVsGrip', 'insideMain'].includes(m))) {
-    out.push(`${readout.hand ?? 'the hand'} has no finger joints (the rig stops at the wrist): an open hand cannot close on the grip, so socket offsets cannot pass. Re-rig with finger bones (pixelriver run --app blender, AccuRIG or Mixamo), give the clip loose fists and fit the grip to the fist, or swap in a hand-holding-the-object mesh (pixelriver model check warns no-finger-bones)`);
+    out.push(`${readout.hand ?? 'the hand'} has no finger joints (the rig stops at the wrist): an open hand cannot close on the grip, so socket offsets cannot pass. Re-rig with finger bones (a Meshy model: Meshy rigging with include_fingers: true; else pixelriver run --app blender, AccuRIG or Mixamo), give the clip loose fists and fit the grip to the fist, or swap in a hand-holding-the-object mesh (pixelriver model check warns no-finger-bones)`);
   }
   for (const m of failing) if (HOLD_REMEDIES[m] && !out.includes(HOLD_REMEDIES[m])) out.push(HOLD_REMEDIES[m]);
   return out;

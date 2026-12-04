@@ -99,9 +99,19 @@ game's Home page runs, the window's top bar has a Home link to it.
    HTML's text). The note gives the moment: build, seed, size and full screen, the kit's game frame and time, game
    state, objectives, last events, uncaught errors, console errors and warnings. A note with `About the object:` was
    started from that object's menu in Edit mode: the pin is on it, and the line gives its type, id, place and props.
-4. Reproduce where it matters: inject the nearest setup scenario and play it with `pixelriver playtest script --preview`
-   (the seed reproduces seeded randomness; the player's inputs are not recorded). Fix it and size it as SKILL.md's
-   Commits says: a tune is shown first (step 5 at once, its quick check
+4. Reproduce where it matters. A note whose text says `Input recording: available` carries the player's input from the
+   game's load to the note's moment: `pixelriver play replay <n>` replays it in a fresh browser on the build the note
+   was played on (kept for it) and compares the game's declared observations at every checkpoint. `verified`
+   reproduces the note (those observations, not every pixel); `diverged` names the first checkpoint that differed (the
+   build did not reproduce its own recording: input the game does not record, `Math.random` or wall-clock time in a
+   step); `source-missing`, `incomplete` and `unsupported` say why there is no replay. `--current` replays the same
+   input on the game as it is now: `changed` after your fix is expected when it is the change the note asked for.
+   `pixelriver play export-replay <n> --name <scenario>` makes it a regression candidate in
+   `pixelriver/scenarios/candidates/` (an `{"inputs": …}` step, no expect): add an expect that fails before the fix and
+   passes after, then move it to `pixelriver/scenarios/`. A note without an available recording: inject the nearest
+   setup scenario and play it with `pixelriver playtest script --preview` (the seed reproduces seeded randomness).
+   A reload (Reload with fixes, or the tab) starts a fresh recorded run. Fix it and size it as commits.md's
+   "Size every change" says: a tune is shown first (step 5 at once, its quick check
    `pixelriver scenario run --quick --commit -m "<msg>"` in the background; file it with
    `pixelriver wiki request "<their words>" --tune "<what> <old> → <new>"`), a change is quick-checked first, then
    replied, and a wide one runs the full gate first.

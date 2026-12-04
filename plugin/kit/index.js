@@ -53,6 +53,8 @@ function kit() {
     core = installPlaytest({
       seed: seed !== null && /^\d{1,10}$/.test(seed) ? Number(seed) : Math.floor(Math.random() * 4294967296),
       startPaused: urlParam('playtest-paused') === '1',
+      // the playtest window records the game's input from the fresh run on (the game's input adapter starts it)
+      record: urlParam('playtest-record') === '1',
     });
     installEditor(core);
     // the in-game half: menus over the game, the tweak menu, Edit mode (development builds; shipping is below)

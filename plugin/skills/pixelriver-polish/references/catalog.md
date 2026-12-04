@@ -80,7 +80,7 @@ from the code.
 - [ ] Screenshake uses a trauma model (decays smoothly, scales with event size) and respects a reduce-shake setting.
 - [ ] Big moments get a screen flash [palette color, 50-120 ms, low alpha] or a brief zoom punch [1.02-1.05x].
 - [ ] Low health or danger has a persistent cue (vignette pulse, desaturation, heartbeat) that is readable but not blinding.
-- [ ] Background has depth or motion (parallax, drifting particles, animated water/sky) so the world never looks like a flat fill.
+- [ ] Background has depth or motion (parallax, drifting particles, animated water/sky) so the world never looks like a flat fill, its detail lower in contrast and saturation than anything the player tracks.
 - Avoid: effects that hide threats, constant shake, full-screen flashes brighter than the gameplay.
 
 ## 6. Enemy telegraphs and readability
@@ -131,7 +131,8 @@ from the code.
 
 ## 11. Pause
 
-- [ ] Esc/P (and Start on gamepad) pauses gameplay completely (physics, timers, spawns) and dims or blurs the game behind a pause panel.
+- [ ] Esc/P (and Start on gamepad) pauses gameplay completely (physics, timers, spawns) and dims the game behind a pause panel (no backdrop blur over the game canvas: it re-reads the canvas every frame, which starves software rendering and stalls the playtests' screenshots).
+- [ ] Between a run's end and its end card (the death or win beat), pause waits for the card: the result and the best score always arrive, and a Restart or Quit never drops them.
 - [ ] Pause offers Resume, Restart, Settings and Quit to title; resume returns control without a stray input.
 - [ ] The game auto-pauses when the tab or window loses focus.
 - Avoid: timers or enemies that keep running while paused, no way back to the title.

@@ -14,6 +14,10 @@
   "docs": {
     "llmsTxt": "https://platform.claude.com/llms.txt",
     "auth": "https://platform.claude.com/docs/en/manage-claude/authentication",
+    "docsMcp": "https://platform.claude.com/docs/mcp",
+    "modelsOverview": "https://platform.claude.com/docs/en/models/overview.md",
+    "deprecations": "https://platform.claude.com/docs/en/about-claude/model-deprecations.md",
+    "versioning": "https://platform.claude.com/docs/en/api/versioning.md",
     "models": { "method": "GET", "path": "/v1/models" }
   },
   "capabilities": [
@@ -24,8 +28,13 @@
       "traits": ["any", "narrative"],
       "surface": "http",
       "runtime": "build-or-server",
-      "notes": "Messages API for dialogue and procedural text. There is no browser token for web games (App Attest tokens are for iOS and macOS apps only), so in-game text goes through the game's own server proxy. List models with GET /v1/models; never use a model name from memory.",
-      "cost": { "tier": "paid", "note": "billed per token (see the pricing page)", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-10-15" },
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Under Anthropic's Commercial Terms (API) you own your Outputs and Anthropic assigns you its rights in them; Anthropic does not train on API content", "source": "https://www.anthropic.com/legal/commercial-terms" } },
+        "source": "https://www.anthropic.com/legal/commercial-terms",
+        "checked": "2026-12-03"
+      },
+      "notes": "Messages API for dialogue and procedural text. Current models: claude-fable-5-2, claude-opus-5-5, claude-sonnet-5-5 and claude-haiku-5-5 (1M context, 128K output). claude-sonnet-4-5 was retired on 2026-11-30 (its calls fail with 404) and claude-opus-4-5 is scheduled to retire on 2027-01-22. With anthropic-version 2026-10-21, temperature, top_p and top_k are removed: a request that sends any of them gets a 400 (steer by prompting); the migration guide lets older code stay on 2023-06-01. There is no browser token for web games (App Attest tokens are for iOS and macOS apps only), so in-game text goes through the game's own server proxy. List models with GET /v1/models; never use a model name from memory.",
+      "cost": { "tier": "paid", "note": "claude-fable-5-2: input $8 and output $40 per 1M tokens; claude-opus-5-5: input $4 and output $20 per 1M tokens; claude-sonnet-5-5: input $2 and output $10 per 1M tokens; claude-haiku-5-5: input $0.10 and output $0.50 per 1M tokens (prompts over 100,000 tokens cost more); Batch API 50% off", "source": "https://platform.claude.com/docs/en/about-claude/pricing.md", "checked": "2026-12-03" },
       "status": "active"
     },
     {
@@ -35,19 +44,31 @@
       "traits": ["any"],
       "surface": "http",
       "runtime": "build-or-server",
-      "notes": "Image understanding through the Messages API. Read the current docs (llms.txt) for the request shape; this card ships no bake-off judge template.",
-      "cost": { "tier": "paid", "note": "billed per token (see the pricing page)", "source": "https://platform.claude.com/docs/en/about-claude/pricing", "checked": "2026-10-15" },
+      "license": {
+        "byPlan": { "*": { "commercial": true, "summary": "Under Anthropic's Commercial Terms (API) you own your Outputs and Anthropic assigns you its rights in them; Anthropic does not train on API content", "source": "https://www.anthropic.com/legal/commercial-terms" } },
+        "source": "https://www.anthropic.com/legal/commercial-terms",
+        "checked": "2026-12-03"
+      },
+      "notes": "Image understanding through the Messages API (every current model takes images). Read the current docs (llms.txt) for the request shape; this card ships no bake-off judge template.",
+      "cost": { "tier": "paid", "note": "claude-fable-5-2: input $8 and output $40 per 1M tokens; claude-opus-5-5: input $4 and output $20 per 1M tokens; claude-sonnet-5-5: input $2 and output $10 per 1M tokens; claude-haiku-5-5: input $0.10 and output $0.50 per 1M tokens (prompts over 100,000 tokens cost more); Batch API 50% off", "source": "https://platform.claude.com/docs/en/about-claude/pricing.md", "checked": "2026-12-03" },
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-15",
+  "checked": "2026-12-03",
   "sources": [
     "https://platform.claude.com/docs/en/manage-claude/authentication",
     "https://platform.claude.com/docs/en/api/models/list",
     "https://platform.claude.com/docs/en/api/errors",
     "https://platform.claude.com/llms.txt",
-    "https://github.com/anthropics/anthropic-sdk-typescript"
+    "https://github.com/anthropics/anthropic-sdk-typescript",
+    "https://platform.claude.com/docs/en/models/overview.md",
+    "https://platform.claude.com/docs/en/about-claude/model-deprecations.md",
+    "https://platform.claude.com/docs/en/api/versioning.md",
+    "https://platform.claude.com/docs/en/api/migration-2026-10-21.md",
+    "https://platform.claude.com/docs/en/about-claude/pricing.md",
+    "https://platform.claude.com/docs/mcp",
+    "https://www.anthropic.com/legal/commercial-terms"
   ],
-  "notes": "The key is sent as x-api-key (Bearer also works); the anthropic-version header is optional for the models list. A 200 from the key check does not mean the key has credit (billing errors show only on billable calls). Output license terms are not in PixelRiver's research: read Anthropic's terms before shipping generated text."
+  "notes": "The key is sent as x-api-key (Bearer also works); the anthropic-version header is optional for the models list. A 200 from the key check does not mean the key has credit (billing errors show only on billable calls). Anthropic's docs MCP server (https://platform.claude.com/docs/mcp: search_docs, get_doc and more) answers API questions from the current docs."
 }

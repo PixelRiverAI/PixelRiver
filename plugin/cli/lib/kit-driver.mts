@@ -4,26 +4,32 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { CliError, count as countOf } from './output.mts';
 import { isRecord } from './guards.mts';
-import { isPortOpen, launchWebgl, prepareTarget, reapDevServersAndWait, SERVED_ROOT_NOTE, startDevServer, viteCommand } from './playtest.mts';
+import { isPortOpen, launchWebgl, mergeCanvasFilters, prepareTarget, readCanvasFilters, reapDevServersAndWait, SERVED_ROOT_NOTE, startDevServer, untilStop, viteCommand } from './playtest.mts';
+import type { CanvasFilter } from './playtest.mts';
 import { devServerRecords, portHolder, startStaticServer, recordDevServerUser, forgetDevServer } from './serve.mts';
 import { runProcess, scriptRunEnv } from './proc.mts';
 import { findProjectRoot, PROJECT_FILE } from './project.mts';
 import { BABYLON_LITE_NA, isBabylonLiteGame } from './kit.mts';
 import { portFromViteConfig } from './scaffold.mts';
-import { describeStep, fileSafeName, gradeExpect, KIT_STEPS, PAD_BUTTONS, resolvePath } from './scenario-spec.mts';
+import { describeStep, fileSafeName, gradeExpect, KIT_STEPS, PAD_BUTTONS, resolvePath, SCENARIO_TIMEOUT_MS } from './scenario-spec.mts';
 import { contextOptions, DEFAULT_VIEWPORT, isPhoneSize, resizedViewport, sizeText } from './viewports.mts';
 import { AUDIO_PROBE_SCRIPT, mergeAudioRaw, mergeLegibility, mergeUiSystem, PAD_INIT_SCRIPT, readAudioState, readAudioStats, readLegibility, summarizeAudio, TARGET_PROBE_SCRIPT, watchPage } from './page-watch.mts';
 import { captureBlock, GL_PROBE_SCRIPT, readCaptureDiagnostics, timingSplit } from './page-watch.mts';
-import { buildNote, PREVIEW_BUILD_DIR, snapshotBuild } from './build-cache.mts';
+import { BUILD_LOCK_WAIT_MS, buildNote, PREVIEW_BUILD_DIR, snapshotBuild } from './build-cache.mts';
 import { botProof } from './feel.mts';
 import { LOADING_SELECTOR, programFindings, RELINK_EXPECTATION, stepPrograms } from './gl-programs.mts';
 import { THREE_PROBE_SCRIPT } from './three-probe.mts';
 import { closeupPrefix, readRig, rigRecord } from './rig-probe.mts';
 import { readHoldsFor } from './hold-probe.mts';
 import { readKitHitches, scenarioKitFrames } from './kit-hitches.mts';
+import { inputsStep } from './replay-drive.mts';
 import { installHmrFreeze } from './hmr-freeze.mjs';
+import { reportTimerErrors } from './kit-driver.page.mjs';
+import { drainMotion, finishMotion, motionAfterNavigation, motionBoundary, motionRecord, motionSetup, motionStep, newMotionRun } from './motion-driver.mts';
+import type { MotionDefsLoad, MotionRun } from './motion-driver.mts';
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright';
 import type { Clock, PlaytestApi, PlaytestEvent, PlaytestState, Refusal } from '../../kit/playtest-core.js';
 import type { EditorRef, parseStep } from './scenario-spec.mts';
@@ -75,6 +81,8 @@ type EventLog = {
   truncated: number; truncatedBy: Record<string, number>;
   /** Where each setup (an inject or a stage) ended: its segment and frame (feel.mts keeps gaps that start in a setup out). */
   setups: Array<{ seg: number; frame: number }>;
+  /** The run's ID, set when it starts a motion trace: the trace carries the same one (motion-driver.mts). */
+  runId?: string;
 };
 /** A bot a scenario ran, from the frame it started to the one it stopped at (null while it runs). */
 type BotRun = { id: string; privileges: object; proof: string; why?: string[]; fromFrame: number | null; toFrame: number | null; note?: string };
@@ -109,8 +117,23 @@ type RunCtx = {
   shotSuffix?: string;
   timeLeft?: () => number;
   capText?: string;
+  /**
+   * A script run's --max-seconds limit (runScript `stopAt`): aborted when the limit closes the run's page, which ends
+   * every wait a step makes in Node there (wallSleep: a wait, a hold or a drag on wall time under --prod, an until's
+   * polls, a reload's wait for the kit), as closing the page ends its page calls; runScript then reads the step as cut.
+   */
+  signal?: AbortSignal | null;
+  /** When the run's page was ready (its kit answered): the origin of each step's `at` and of the retake's pace (paceWaitMs). */
   started?: number;
   stepIndex?: number;
+  /** When each step of this run began (wall time, by step index; a scenario's inject is -1): the retake's pace (paceWaitMs). */
+  stepStarts?: Record<string, number>;
+  /**
+   * The GPU check's retake: the page's own time, held (holdPageTime) from right before its first step, at `heldAt` (the
+   * page's wall time then), and `ms` of it since. While it is set, `started` and `stepStarts` count in it, and the
+   * page's wall time moves only by passTime (and while a reload or goto boots the new document: afterNavigation).
+   */
+  pageTime?: PageTime | null;
   paceTo?: Pace | null;
   shotSettleMs?: number;
   inputSettleMs?: number;
@@ -129,6 +152,8 @@ type RunCtx = {
   programLog?: ProgramLog;
   loadEvents?: unknown[];
   watchFrom?: Map<string, number>;
+  /** The game folder (project-relative files a step reads, such as an {"inputs": …} fixture); null: the cwd's project. */
+  root?: string | null;
   stepOfEvent?: number[];
   ranOut?: RanOut[];
   /**
@@ -144,6 +169,8 @@ type RunCtx = {
    * between steps, so nothing fires in between).
    */
   eventsFrom?: number;
+  /** A scenario run's motion trace state (motion-driver.mts): none in scripts and replays, whose motion steps play on. */
+  motionRun?: MotionRun;
 };
 /** What the document checks (markDocument, unexpectedLoad) read of a run: its page, its loads and the document it expects. */
 type DocCtx = { page: Page; loads?: Loads; doc?: DocMark; firstSeq?: number; staticBuild?: boolean };
@@ -162,7 +189,8 @@ const finite = (x: unknown): x is number => Number.isFinite(x);
 
 /** Wall-time cap of one kit call. A long tick, watch or held key is split into calls of about a second each. */
 export const CALL_TIMEOUT_MS = 10_000;
-export const SCENARIO_TIMEOUT_MS = 60_000;
+// a scenario's own cap lives with the spec, whose parse refuses waits that fill it (scenario-spec.mts)
+export { SCENARIO_TIMEOUT_MS };
 /**
  * Wall-time cap of one screenshot (inside the scenario's own cap): a software renderer (SwiftShader) reads back every
  * pixel, seconds a capture for a 3D game, and under the game's own frame load that can cross the 10 s call cap, where an agent
@@ -277,19 +305,132 @@ export const SETTLED_STEPS = Object.freeze(['click', 'tap', 'drag', 'pointer', '
 /**
  * The GPU check's retake: how long to wait before a point of the run (a screenshot, an input or check step, a
  * scenario's final expectations) so it comes no sooner than the reference run reached it. `ctx.paceTo` holds the
- * reference run's wall time to each step (`steps[i]`: ms after its start, kit-driver's `at`) and to its final
- * expectations (`end`); `ctx.started` is this run's start. The wait reaches max(that time + `extraMs`, `floorMs`) of
- * this run's own wall time; a point the reference has no time for waits `floorMs` from now (the retake before pacing).
+ * reference run's wall time to each step (`steps[i]`: ms after its page was ready, kit-driver's `at`) and to its final
+ * expectations (`end`); `ctx.started` is when this run's page was ready and `ctx.stepStarts` when each of its steps
+ * began. The point comes no sooner after the page's ready moment, nor after any earlier step's start, than it did in
+ * the reference: a wall-time effect runs from whichever of them set it off (a boot fade from the load, a fade from an
+ * inject, a card from a click), and a retake slow somewhere before it (a browser that takes seconds longer to open a
+ * page or to take its first screenshot: a GPU process starting, a busy machine) would otherwise reach the point that
+ * much sooner after it, its looks ending before a fade did. The wait reaches the latest of those times + `extraMs`,
+ * and `floorMs` of this run's wall time after its page was ready; a point the reference has no time for waits
+ * `floorMs` from now (the retake before pacing). A retake counts in its page's held time (`ctx.pageTime`), as its
+ * `started` and `stepStarts` do.
  */
-export function paceWaitMs(ctx: { paceTo?: Pace | null; started?: number; stepIndex?: number }, floorMs: number, { point = ctx.stepIndex, extraMs = 0 }: { point?: number | 'end'; extraMs?: number } = {}) {
-  const target = point === 'end' ? ctx.paceTo?.end : ctx.paceTo?.steps?.[String(point)];
+export function paceWaitMs(ctx: { paceTo?: Pace | null; started?: number; stepIndex?: number; stepStarts?: Record<string, number>; pageTime?: PageTime | null }, floorMs: number, { point = ctx.stepIndex, extraMs = 0 }: { point?: number | 'end'; extraMs?: number } = {}) {
+  const ref = ctx.paceTo?.steps ?? {};
+  const target = point === 'end' ? ctx.paceTo?.end : ref[String(point)];
   if (!finite(target) || !finite(ctx.started)) return floorMs;
-  return Math.max(0, Math.round(Math.max(target + extraMs, floorMs) - (Date.now() - ctx.started)));
+  let due = ctx.started + target;
+  for (const [i, began] of Object.entries(ctx.stepStarts ?? {})) {
+    const at = ref[i];
+    if (finite(at) && finite(began) && at <= target) due = Math.max(due, began + (target - at));
+  }
+  return Math.max(0, Math.round(Math.max(due + extraMs, ctx.started + floorMs) - nowOf(ctx)));
+}
+
+/** A GPU retake's held page time (RunCtx `pageTime`): the page's wall time it was first held at, and the ms of it since. */
+type PageTime = { ms: number; heldAt: number };
+
+/** Now, on the clock a run's `started` and `stepStarts` count on: its held page time (a GPU retake), else the machine's. */
+const nowOf = (ctx: { pageTime?: PageTime | null }) => (ctx.pageTime ? ctx.pageTime.ms : Date.now());
+
+/**
+ * How far ahead of the page's own time a GPU retake asks its page's clock to stop (holdPageTime). Playwright stops it
+ * at a moment of the page's wall time and refuses one the page's clock has already passed, which a busy machine slow
+ * to deliver the call makes it do; it stops the clock before it refuses, so the hold then asks again, the same lead
+ * ahead of the time the clock stopped at, and that moment cannot pass.
+ */
+export const HOLD_LEAD_MS = 250;
+
+/** One animation frame of a GPU retake's held page time (passTime moves its clock in whole ms; a frame comes every 16). */
+export const PAGE_FRAME_MS = 17;
+
+/**
+ * The most page time one move of a GPU retake's held clock runs (passTime splits a longer one): each move is one page
+ * call with its own time cap, so a long wait of a heavy game runs as several calls, as a long tick does.
+ */
+const PASS_CHUNK_MS = 1000;
+
+/**
+ * What a GPU retake's call that ran out of time on held page time adds to its error. Its page's time moves only as the
+ * run moves it, so a page that waits for its own clock inside one call never sees it move; the retake then gives no
+ * verdict (gpu-check.mts reads the phrase as the machine's), never a blank frame or a failure of the game.
+ */
+const HELD_TIME_NOTE = 'the GPU retake holds the page\'s time (it moves only as the run moves it), so a page that waits for its own clock inside one call (a loop on performance.now() or Date.now()) never returns: this retake gives no verdict';
+
+/** Why a GPU retake cannot hold its page's time: the resolved Playwright has no page clock. */
+export const NO_PAGE_CLOCK = 'the GPU check\'s retake holds the page\'s time with Playwright\'s page clock (page.clock, Playwright 1.45 or newer), and the Playwright this game resolves has none: update it (in the game folder run: npm i -D playwright@latest, then pixelriver playtest install-browser), and the frames are compared on the next run';
+
+/** The page's wall time (Date.now() on its own clock: Playwright's page clock when it is installed). Self-contained. */
+const pageWallInPage: () => number = () => Date.now();
+
+/**
+ * Hold a GPU retake's page time (Playwright's page clock, installed before the page loaded: openKitPage `pageClock`):
+ * from here its timers, animation frames and clock reads (setTimeout, setInterval, requestAnimationFrame, Date,
+ * performance.now) stand still while the run works the page, and move only by passTime. Called right before the run's
+ * first step, so nothing a step sets off is on the clock yet, and again after a reload or goto (afterNavigation). The
+ * clock stops a lead ahead of the page's own wall time, never the machine's: a page held before runs behind the
+ * machine, and a stop at the machine's time would jump its clock by that lag, firing every timer due in it. The page's
+ * wall time it stopped at is returned.
+ */
+export async function holdPageTime(page: Pick<Page, 'clock' | 'evaluate'>, timeLeft: () => number) {
+  const cap = () => Math.max(1, Math.min(CALL_TIMEOUT_MS, timeLeft()));
+  for (let ask = 1; ; ask++) {
+    const at = (await withTimeout(page.evaluate(pageWallInPage), cap(), 'reading the page\'s time')) + HOLD_LEAD_MS;
+    try {
+      await withTimeout(page.clock.pauseAt(at), cap(), 'holding the page\'s time');
+      return at;
+    } catch (err) {
+      // the page's clock passed that moment before the call reached it (Playwright: "Cannot fast-forward to the past").
+      // Playwright stopped the clock before it refused, so the time read again stands still and the next ask lands
+      if (!/fast-forward to the past/i.test(errorText(err))) throw err;
+      // a clock still running after it refused (no Playwright's): the machine's, never the game's
+      if (ask >= 2) throw new KitTimeout(`holding the page's time timed out: its clock ran on past the moment asked for (${HOLD_LEAD_MS} ms ahead of it), also after it refused the first`);
+    }
+  }
 }
 
 /**
- * A reference run's pace for a retake (paceWaitMs): each step's wall time after the run started (`at`, recorded by
- * runScenario and runScript) and the time its final expectations were read (after its last step); null without times.
+ * Let `ms` of the page's wall time pass. A GPU retake (`ctx.pageTime`) moves its held page clock on by exactly that
+ * much (Playwright's clock.runFor: the timers and animation frames that come due run, in order), however long the
+ * machine takes over it, PASS_CHUNK_MS at a time, each move capped as a kit call is (a move that runs out of time says
+ * why: HELD_TIME_NOTE); with `real`, the machine's time passes too (a script's wait or an until's poll: loads run on the
+ * network and decoders, not on the page's timers). Any other run sleeps.
+ */
+async function passTime(ctx: RunCtx, ms: number, { real = false }: { real?: boolean } = {}) {
+  const n = Math.max(0, Math.round(ms));
+  if (!n) return;
+  const held = ctx.pageTime;
+  if (!held) {
+    await wallSleep(ctx, n);
+    return;
+  }
+  for (let left = n; left > 0; ) {
+    const step = Math.min(left, PASS_CHUNK_MS);
+    const cap = Math.max(1, Math.min(CALL_TIMEOUT_MS, ctx.timeLeft ? ctx.timeLeft() : CALL_TIMEOUT_MS));
+    try {
+      await withTimeout(ctx.page.clock.runFor(step), cap, `moving the page's held time on by ${step} ms`);
+    } catch (err) {
+      if (err instanceof KitTimeout) throw new KitTimeout(`${err.message}: ${HELD_TIME_NOTE}`);
+      throw err;
+    }
+    held.ms += step;
+    left -= step;
+  }
+  if (real) await wallSleep(ctx, n);
+}
+
+/**
+ * Before a GPU retake's reload or goto: its page's time runs again, so the new document boots on running time (a held
+ * one would run none of its timers before its kit is ready); afterNavigation holds it again.
+ */
+async function releasePageTime(ctx: RunCtx, cap: Cap) {
+  if (ctx.pageTime) await withTimeout(ctx.page.clock.resume(), cap(), 'letting the page\'s time run for the load');
+}
+
+/**
+ * A reference run's pace for a retake (paceWaitMs): each step's wall time after the run's page was ready (`at`, recorded
+ * by runScenario and runScript) and the time its final expectations were read (after its last step); null without times.
  */
 export function paceOf(res: { steps?: Array<{ i: number; at?: number; ms?: number }> } | null | undefined): { steps: Record<string, number>; end: number | null } | null {
   const timed = (res?.steps ?? []).filter((st): st is { i: number; at: number; ms?: number } => Number.isFinite(st?.at) && Number.isInteger(st?.i));
@@ -314,21 +455,28 @@ export const MAX_LOOKS = 40;
  * ticks run at GPU speed, so whatever showed a card (a click, a game event inside a tick) came sooner before the shot
  * than on SwiftShader, by up to SwiftShader's whole lag: the looks cover every delay from there up to SwiftShader's own
  * (review 3: one look at SwiftShader's pace came too late for a card shown 400 ms after a click for 2.5 s, and failed a
- * healthy game). Kept: the fine look, else an uncertain one, else the last; `verdict` is the judge's on it.
+ * healthy game). The looks are spaced on the page's held time (`ctx.pageTime`), never the machine's: the steps before
+ * the shot took none of it, and a look's screenshot and judge take none, so the looks see the page `gap` ms of its own
+ * time apart from the shot's settle on, however slow the machine (on the machine's time, page calls of 0.85 s put the
+ * first look 4.5 s after a click and the next ones 2.6 s apart, and a 2.5 s card a second after the click was in no
+ * look). Kept: the fine look, else an uncertain one, else the last; `verdict` is the judge's on it; `covered`: the looks
+ * reached the window's end or a fine look (false: the run's time cap cut them, so no "blank at every look").
  */
-async function retakeLooks(ctx: RunCtx, judge: Looks, k: number, own: number, shotCap: Cap): Promise<{ buf: Buffer; verdict: string | null; looks: number; lookMs: number; readbackMs: number }> {
-  const now = Date.now();
+async function retakeLooks(ctx: RunCtx, judge: Looks, k: number, own: number, shotCap: Cap): Promise<{ buf: Buffer; verdict: string | null; looks: number; lookMs: number; readbackMs: number; covered: boolean }> {
+  const clock = ctx.pageTime;
+  if (!clock) throw new Error('the GPU check\'s retake looks on its page\'s held time: runScript and runScenario hold it (pageTime) when they get `looks`');
+  const now = clock.ms;
   const from = now + own;
   const paced = ctx.paceTo ? paceWaitMs(ctx, 0, { extraMs: own }) : 0;
-  const end = now + Math.min(Math.max(own, ctx.shotSettleMs ?? 0, paced), paceCap(ctx));
+  const end = now + Math.max(own, ctx.shotSettleMs ?? 0, paced);
   const gap = Math.max(LOOK_GAP_MS, Math.ceil((end - from) / (MAX_LOOKS - 1)));
   let at = from;
   let keep: { buf: Buffer; verdict: string | null } | null = null;
   let looks = 0;
   let readbackMs = 0;
+  let covered = false;
   for (;;) {
-    const wait = at - Date.now();
-    if (wait > 0) await sleep(wait);
+    if (at > clock.ms) await passTime(ctx, at - clock.ms);
     if (ctx.kit) await finishAnimations(ctx.page, Math.min(2000, shotCap()));
     const t0 = Date.now();
     const buf = await withTimeout(ctx.page.screenshot(), shotCap(), 'screenshot');
@@ -342,14 +490,19 @@ async function retakeLooks(ctx: RunCtx, judge: Looks, k: number, own: number, sh
     }
     if (verdict === 'fine' || verdict === null) {
       keep = { buf, verdict };
+      covered = true;
       break;
     }
     // an uncertain look stands over blank ones (the frame is then not compared, never failed); else the latest
     if (verdict === 'unsure' || keep?.verdict !== 'unsure') keep = { buf, verdict };
-    if (at >= end || (ctx.timeLeft && ctx.timeLeft() < 3000)) break;
-    at = Math.min(end, Math.max(at + gap, Date.now()));
+    if (at >= end) {
+      covered = true;
+      break;
+    }
+    if (ctx.timeLeft && ctx.timeLeft() < 3000) break;
+    at = Math.min(end, at + gap);
   }
-  return { buf: keep.buf, verdict: keep.verdict, looks, lookMs: Date.now() - from, readbackMs };
+  return { buf: keep.buf, verdict: keep.verdict, looks, lookMs: clock.ms - from, readbackMs, covered };
 }
 /** Where playtest-mode builds go: one folder per build-input hash inside it (see build-cache.mts). */
 export const PREVIEW_DIR = PREVIEW_BUILD_DIR;
@@ -367,6 +520,11 @@ const REFUSED = /ERR_CONNECTION_REFUSED|NS_ERROR_CONNECTION_REFUSED|ECONNREFUSED
 export const RELOAD_FIX = 'while others edit the source, run on a frozen build: add --preview (a vite build snapshot; no type check needed)';
 /** A screenshot step that timed out (withTimeout's "screenshot timed out after 30 s", or Playwright's own time-out). */
 const SHOT_STALLED = /screenshot timed out|Timeout \d+ ?ms exceeded/i;
+/**
+ * A step the page ran out of time on: a page call or capture (withTimeout's and KitTimeout's "… timed out after 10 s",
+ * Playwright's own time-out). Never an `until` that was not reached or a tick that ran out of its time: the game's.
+ */
+const PAGE_TIMED_OUT = /\btimed out after \d|Timeout \d+ ?ms exceeded/i;
 /** A kit call or step that died with its document (the page loaded again under it). */
 const DIED_WITH_PAGE = /context was destroyed|reloaded or closed during|disappeared during/i;
 /** How long a run waits for a load that has started (or killed a kit call) to commit before it reads the document. */
@@ -374,6 +532,11 @@ const LOAD_SETTLE_MS = 3000;
 /** Wall-time cap of the animation frame a pointer press waits for (paintFirst); a page that paints none goes on after it. */
 export const POINTER_FRAME_WAIT_MS = 5000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * A step's wait in Node (wall time): it ends early, throwing, when the run's --max-seconds limit aborts `ctx.signal`
+ * (RunCtx), so a step the limit cuts ends there and nothing of it outlives the run. Without a signal, a plain sleep.
+ */
+const wallSleep = (ctx: { signal?: AbortSignal | null }, ms: number) => delay(ms, undefined, { signal: ctx.signal ?? undefined });
 const originOf = (url: string) => {
   try {
     return new URL(url).origin;
@@ -474,9 +637,10 @@ export function isViteProject(root: string) {
  * .pixelriver/preview-build/<inputs hash>/: parallel runs never empty each other's build, and `reuseBuild` serves an
  * existing build of unchanged inputs without building, unless a later build of the same inputs (a run without
  * `reuseBuild`, a forced `pixelriver play` build) differed from it (build-cache.mts marks it outdated; the notes then
- * say so).
+ * say so). `stopAt` (a run's --max-seconds limit): the wait for another run's build lock and the build get no more than
+ * the time left.
  */
-export async function servePreviewBuild({ root, env = process.env, reuseBuild = false, buildTimeoutMs = 300_000 }: { root: string; env?: Record<string, string | undefined>; reuseBuild?: boolean; buildTimeoutMs?: number }) {
+export async function servePreviewBuild({ root, env = process.env, reuseBuild = false, buildTimeoutMs = 300_000, stopAt = null }: { root: string; env?: Record<string, string | undefined>; reuseBuild?: boolean; buildTimeoutMs?: number; stopAt?: number | null }) {
   // the build runs the game's own Vite: one that is not installed is never fetched in its place
   const pkg = readJson(path.join(root, 'package.json'));
   if (Object.keys(allDeps(pkg)).length && !existsSync(path.join(root, 'node_modules'))) {
@@ -488,8 +652,9 @@ export async function servePreviewBuild({ root, env = process.env, reuseBuild = 
     parent: PREVIEW_DIR,
     kind: 'preview',
     reuse: reuseBuild,
+    ...(stopAt === null ? {} : { lockTimeoutMs: untilStop(BUILD_LOCK_WAIT_MS, stopAt) }),
     make: async (tmp) => {
-      const r = await runProcess({ cmd: vite.cmd, args: [...vite.args, 'build', '--mode', 'playtest', '--outDir', tmp, '--emptyOutDir'], cwd: root, env: scriptRunEnv(env), timeoutMs: buildTimeoutMs });
+      const r = await runProcess({ cmd: vite.cmd, args: [...vite.args, 'build', '--mode', 'playtest', '--outDir', tmp, '--emptyOutDir'], cwd: root, env: scriptRunEnv(env), timeoutMs: untilStop(buildTimeoutMs, stopAt) });
       if (r.code !== 0 || r.timedOut) {
         const tail = `${r.stderr || r.stdout}`.trim().slice(-800);
         throw gameFault(`The playtest-mode build failed (${vite.label} build --mode playtest, exit ${r.code}${r.timedOut ? ', timed out' : ''}):\n${tail}`);
@@ -520,34 +685,89 @@ export async function servePreviewBuild({ root, env = process.env, reuseBuild = 
   };
 }
 
+/** What resolveKitTarget takes to find where the game runs (checkKitTarget takes the same). */
+export type KitTargetOptions = {
+  dir?: string | null; url?: string | null; cmd?: string | null; port?: number | null; preview?: boolean; prod?: boolean; projectRoot?: string | null;
+};
+
+/**
+ * Where resolveKitTarget runs the game, as checkKitTarget finds it with nothing started: the --url as given, the
+ * production build of `root`, a --cmd on its --port, the preview build of `root`, `root`'s dev script on `port`, or
+ * `root` served as it is.
+ */
+export type KitTargetPlan =
+  | { kind: 'url'; url: string }
+  | { kind: 'prod'; root: string }
+  | { kind: 'cmd'; root: string; cmd: string; port: number }
+  | { kind: 'preview'; root: string }
+  | { kind: 'dev'; root: string; devScript: string; port: number }
+  | { kind: 'static'; root: string };
+
+/**
+ * Every refusal of resolveKitTarget that needs no served game, in its order, with its message and exit code; else where
+ * it will run the game. It reads files only and starts nothing: a Babylon Lite game (not with `prod`, the production
+ * build without the kit), a --url that is not http(s), a game folder that is not there, --cmd without --port,
+ * dependencies without node_modules (for a preview build or a dev script), a dev script with no port known, a folder
+ * with nothing to run. resolveKitTarget calls it first, so the rule lives here; a command that takes its turn at the
+ * game's browser (browser-run.mts) calls it with resolveKitTarget's arguments before its wait, so such a target is
+ * refused at once, never after up to 15 min (resolveKitTarget checks it again in the turn: files can change meanwhile).
+ */
+export function checkKitTarget(cwd: string, { dir = null, url = null, cmd = null, port = null, preview = false, prod = false, projectRoot = null }: KitTargetOptions = {}): KitTargetPlan {
+  // A Babylon Lite game has no kit binding yet: say so before any server or page wait ("pixelriver kit add" refuses
+  // it).
+  const records = projectRoot ?? findProjectRoot(cwd);
+  if (!prod && isBabylonLiteGame(records, dir ? path.resolve(cwd, dir) : records)) throw new KitUnavailable(BABYLON_LITE_NA, 'game');
+  if (url) {
+    if (!/^https?:\/\//i.test(url)) throw new CliError(`--url must be an http(s) URL (got ${url})`, 2);
+    return { kind: 'url', url };
+  }
+  const root = dir ? path.resolve(cwd, dir) : findProjectRoot(cwd);
+  if (!existsSync(root)) throw new CliError(`Game folder not found: ${root}`, 1);
+  if (prod) return { kind: 'prod', root };
+  if (cmd) {
+    if (!port) throw new CliError('--cmd needs --port N (the port the dev server listens on)', 2);
+    return { kind: 'cmd', root, cmd, port };
+  }
+  const pkg = readJson(path.join(root, 'package.json'));
+  const deps = allDeps(pkg);
+  const devScript = fields(fields(pkg).scripts).dev;
+  if (Object.keys(deps).length && !existsSync(path.join(root, 'node_modules')) && (preview || devScript)) {
+    throw new CliError(`${root} has dependencies but no node_modules: run "npm install" there first`, 1);
+  }
+  if (preview) return { kind: 'preview', root };
+  if (typeof devScript === 'string') {
+    const p = port ?? projectPort(root) ?? projectPort(findProjectRoot(cwd)) ?? portFromViteConfig(root);
+    if (!p) throw new CliError('No dev-server port known: pass --port N (or --url <url>, or --cmd "<dev cmd>" --port N). pixelriver/project.json has no "port" and vite.config sets none.', 2);
+    return { kind: 'dev', root, devScript, port: p };
+  }
+  if (existsSync(path.join(root, 'index.html'))) return { kind: 'static', root };
+  throw gameFault(`Nothing to run in ${root}: no package.json "dev" script and no index.html. Pass --url, or --cmd "<dev cmd>" --port N.`);
+}
+
 /**
  * Where the game runs. Default: the project's dev server on its port (reused when something already
  * listens there, else started with `npm run dev`); `--url`; `--cmd "<dev cmd>" --port N`;
  * `--preview` (a `vite build --mode playtest` build in .pixelriver/preview-build/<hash>/, served statically); or
  * `--prod` (the production build, as `pixelriver playtest .` makes it, served without the kit). `projectRoot`: where the
  * dev-server records go and are reaped (the staged gate serves its snapshot for the real project, so a server a killed
- * gate left is reaped from there); `devArgs`: more arguments for a Vite dev script (the snapshot's --config).
+ * gate left is reaped from there); `devArgs`: more arguments for a Vite dev script (the snapshot's --config). What it
+ * refuses before it builds or serves anything is checkKitTarget's. `stopAt` (a run's --max-seconds limit, playtest.mts
+ * TimeLimit): the wait for another run's build lock, the build and the dev server's start get no more than the time left.
  */
-export async function resolveKitTarget({ cwd, dir, url, cmd, port, preview = false, prod = false, reuseBuild = false, env = process.env, devTimeoutMs = 60_000, buildTimeoutMs = 300_000, projectRoot: recordsRoot = null, devArgs = [] }: {
-  cwd: string; dir?: string | null; url?: string | null; cmd?: string | null; port?: number | null; preview?: boolean; prod?: boolean; reuseBuild?: boolean;
-  env?: Record<string, string | undefined>; devTimeoutMs?: number; buildTimeoutMs?: number; projectRoot?: string | null; devArgs?: string[];
+export async function resolveKitTarget({ cwd, dir, url, cmd, port, preview = false, prod = false, reuseBuild = false, env = process.env, devTimeoutMs = 60_000, buildTimeoutMs = 300_000, projectRoot: recordsRoot = null, devArgs = [], stopAt = null }: KitTargetOptions & {
+  cwd: string; reuseBuild?: boolean; env?: Record<string, string | undefined>; devTimeoutMs?: number; buildTimeoutMs?: number; devArgs?: string[]; stopAt?: number | null;
 }): Promise<{ url: string; kind: string; notes: string[]; servedDir?: string | null; projectDir?: string; build?: object; degradedBuild?: boolean; stop: () => Promise<void> }> {
   const noop = async () => {};
   const notes: string[] = [];
-  // A Babylon Lite game has no kit binding yet: say so before any server or page wait ("pixelriver kit add" refuses it).
+  const plan = checkKitTarget(cwd, { dir, url, cmd, port, preview, prod, projectRoot: recordsRoot });
+  if (plan.kind === 'url') return { url: plan.url, kind: prod ? 'url-production' : 'url', notes, stop: noop };
   const projectRoot = recordsRoot ?? findProjectRoot(cwd);
-  if (!prod && isBabylonLiteGame(projectRoot, dir ? path.resolve(cwd, dir) : projectRoot)) throw new KitUnavailable(BABYLON_LITE_NA, 'game');
-  if (url) {
-    if (!/^https?:\/\//i.test(url)) throw new CliError(`--url must be an http(s) URL (got ${url})`, 2);
-    return { url, kind: prod ? 'url-production' : 'url', notes, stop: noop };
-  }
-  const root = dir ? path.resolve(cwd, dir) : findProjectRoot(cwd);
-  if (!existsSync(root)) throw new CliError(`Game folder not found: ${root}`, 1);
-  if (prod) {
+  const { root } = plan;
+  if (plan.kind === 'prod') {
     let t: Awaited<ReturnType<typeof prepareTarget>>;
     try {
       // prepareTarget's options name a dev command, a port and an out dir: none for a production build here
-      t = await prepareTarget({ target: root, cwd, build: true, reuseBuild, env, buildTimeoutMs, cmd: undefined, port: undefined, outDir: undefined });
+      t = await prepareTarget({ target: root, cwd, build: true, reuseBuild, env, buildTimeoutMs, cmd: undefined, port: undefined, outDir: undefined, stopAt });
     } catch (err) {
       if (err instanceof CliError && err.code === 2) throw err;
       throw gameFault(errorText(err));
@@ -556,24 +776,16 @@ export async function resolveKitTarget({ cwd, dir, url, cmd, port, preview = fal
     if (t.degradedBuild) notes.push('DEGRADED build: "npm run build" failed (type errors?) and the "vite build" fallback was served; fix the build before trusting this run.');
     return { url: t.url, kind: 'production-build', notes, servedDir: t.servedDir, projectDir: root, build: t.build, degradedBuild: t.degradedBuild, stop: t.stop };
   }
-  if (cmd) {
-    if (!port) throw new CliError('--cmd needs --port N (the port the dev server listens on)', 2);
-    const dev = await startDevServer({ cmd, port, cwd: root, env, timeoutMs: devTimeoutMs, projectRoot });
-    return { url: `http://localhost:${port}/`, kind: dev.reused ? 'running-server' : 'dev-server', notes: [...notes, ...dev.notes], projectDir: root, stop: dev.stop };
+  if (plan.kind === 'cmd') {
+    const dev = await startDevServer({ cmd: plan.cmd, port: plan.port, cwd: root, env, timeoutMs: untilStop(devTimeoutMs, stopAt), projectRoot });
+    return { url: `http://localhost:${plan.port}/`, kind: dev.reused ? 'running-server' : 'dev-server', notes: [...notes, ...dev.notes], projectDir: root, stop: dev.stop };
   }
-  const pkg = readJson(path.join(root, 'package.json'));
-  const deps = allDeps(pkg);
-  const devScript = fields(fields(pkg).scripts).dev;
-  if (Object.keys(deps).length && !existsSync(path.join(root, 'node_modules')) && (preview || devScript)) {
-    throw new CliError(`${root} has dependencies but no node_modules: run "npm install" there first`, 1);
-  }
-  if (preview) {
-    const p = await servePreviewBuild({ root, env, reuseBuild, buildTimeoutMs });
+  if (plan.kind === 'preview') {
+    const p = await servePreviewBuild({ root, env, reuseBuild, buildTimeoutMs, stopAt });
     return { url: p.url, kind: 'preview-build', notes: p.notes, servedDir: p.servedDir, projectDir: root, build: p.build, stop: p.stop };
   }
-  if (typeof devScript === 'string') {
-    const p = port ?? projectPort(root) ?? projectPort(findProjectRoot(cwd)) ?? portFromViteConfig(root);
-    if (!p) throw new CliError('No dev-server port known: pass --port N (or --url <url>, or --cmd "<dev cmd>" --port N). pixelriver/project.json has no "port" and vite.config sets none.', 2);
+  if (plan.kind === 'dev') {
+    const p = plan.port;
     // a server a killed earlier run left on the port is stopped first, so it is never reused as if it were current
     notes.push(...(await reapDevServersAndWait(projectRoot)));
     if (await isPortOpen(p)) {
@@ -582,18 +794,15 @@ export async function resolveKitTarget({ cwd, dir, url, cmd, port, preview = fal
       const user = recordDevServerUser(projectRoot, p);
       return { url: `http://localhost:${p}/`, kind: 'running-server', notes, projectDir: root, stop: async () => forgetDevServer(user) };
     }
-    const devCmd = isPlainViteScript(devScript) ? `npm run dev -- --port ${p} --strictPort${devArgs.length ? ` ${devArgs.join(' ')}` : ''}` : 'npm run dev';
-    const dev = await startDevServer({ cmd: devCmd, port: p, cwd: root, env, timeoutMs: devTimeoutMs, projectRoot });
+    const devCmd = isPlainViteScript(plan.devScript) ? `npm run dev -- --port ${p} --strictPort${devArgs.length ? ` ${devArgs.join(' ')}` : ''}` : 'npm run dev';
+    const dev = await startDevServer({ cmd: devCmd, port: p, cwd: root, env, timeoutMs: untilStop(devTimeoutMs, stopAt), projectRoot });
     return { url: `http://localhost:${p}/`, kind: dev.reused ? 'running-server' : 'dev-server', notes: [...notes, ...dev.notes], projectDir: root, stop: dev.stop };
   }
-  if (existsSync(path.join(root, 'index.html'))) {
-    // the whole game folder, not a build of it: the server answers 127.0.0.1 only and refuses dot files and dot folders
-    // (serve.mts), but any other user of this machine can ask it for the rest (source, notes, pixelriver/) until stop()
-    const srv = await startStaticServer(root);
-    notes.push(NO_KIT_STATIC_NOTE, SERVED_ROOT_NOTE);
-    return { url: srv.url, kind: 'static', notes, servedDir: root, projectDir: root, stop: () => srv.close() };
-  }
-  throw gameFault(`Nothing to run in ${root}: no package.json "dev" script and no index.html. Pass --url, or --cmd "<dev cmd>" --port N.`);
+  // the whole game folder, not a build of it: the server answers 127.0.0.1 only and refuses dot files and dot folders
+  // (serve.mts), but any other user of this machine can ask it for the rest (source, notes, pixelriver/) until stop()
+  const srv = await startStaticServer(root);
+  notes.push(NO_KIT_STATIC_NOTE, SERVED_ROOT_NOTE);
+  return { url: srv.url, kind: 'static', notes, servedDir: root, projectDir: root, stop: () => srv.close() };
 }
 
 /** The note of a run that served a folder with no dev script as it is: the kit is not there. */
@@ -648,9 +857,10 @@ function processCommand(pid: number): string | null {
 /**
  * The kit runs' WebGL launch. `dir` is the game folder `pw` was resolved for: a launch that finds no usable build then
  * says why (an install still running, a half-written build: playtest.mts launchError), not only "not installed".
+ * `timeoutMs`: the launch's cap (a run's --max-seconds time left); left out, Playwright's own.
  */
-export async function launchBrowser(pw: ResolvedPlaywright, dir: string | null = null) {
-  return launchWebgl(pw.chromium, {}, { pw, dir });
+export async function launchBrowser(pw: ResolvedPlaywright, dir: string | null = null, { timeoutMs }: { timeoutMs?: number } = {}) {
+  return launchWebgl(pw.chromium, timeoutMs === undefined ? {} : { timeout: timeoutMs }, { pw, dir });
 }
 
 /**
@@ -658,6 +868,13 @@ export async function launchBrowser(pw: ResolvedPlaywright, dir: string | null =
  * keeps the code it loaded. Its text ships, so the function stays JavaScript, typed by hmr-freeze.d.mts.
  */
 export const HMR_FREEZE_SCRIPT = `(${installHmrFreeze.toString()})(window);`;
+
+/**
+ * A GPU retake's page: its timer callbacks report what they throw as the page's uncaught error under Playwright's page
+ * clock (kit-driver.page.mjs reportTimerErrors, called on the page's window), added right after the clock's install.
+ */
+export const TIMER_ERRORS_SCRIPT = `(${reportTimerErrors.toString()})(window);`;
+export { reportTimerErrors };
 
 /**
  * A fresh page (a fresh game) with error collection, at a size (default 1280x720). `audio` installs the audio probe.
@@ -668,11 +885,26 @@ export const HMR_FREEZE_SCRIPT = `(${installHmrFreeze.toString()})(window);`;
  * through). `loads` tracks the page's documents and the dev server's messages (trackLoads).
  * The three probe (three-probe.mts) samples every visible skinned rig at each render: `threeProbe: false` leaves it out,
  * for runs that time frames (pixelriver perf probe), where that sampling would be part of every frame measured.
+ * `pageClock` (the GPU check's retake) installs Playwright's page clock before the page loads: it runs with the machine's
+ * time until the run holds it (holdPageTime), so the page's timers are on a clock the run can stop. The page's timer
+ * callbacks then run inside the clock, which keeps an error one throws from the page; TIMER_ERRORS_SCRIPT reports it
+ * as the page's uncaught error, as without the clock. A Playwright with no page clock is refused (NO_PAGE_CLOCK, the
+ * machine's), never run on the machine's time.
  */
-export async function openKitPage(browser: Browser, url: string, { timeoutMs = 30_000, viewport = DEFAULT_VIEWPORT, audio = false, pad = false, refusedRetryMs = REFUSED_RETRY_MS, coverage = false, freezeHmr = true, initScripts = [], threeProbe = true }: {
-  timeoutMs?: number; viewport?: Viewport; audio?: boolean; pad?: boolean; refusedRetryMs?: number; coverage?: boolean; freezeHmr?: boolean; initScripts?: string[]; threeProbe?: boolean;
+export async function openKitPage(browser: Browser, url: string, { timeoutMs = 30_000, viewport = DEFAULT_VIEWPORT, audio = false, pad = false, refusedRetryMs = REFUSED_RETRY_MS, coverage = false, freezeHmr = true, initScripts = [], threeProbe = true, pageClock = false }: {
+  timeoutMs?: number; viewport?: Viewport; audio?: boolean; pad?: boolean; refusedRetryMs?: number; coverage?: boolean; freezeHmr?: boolean; initScripts?: string[]; threeProbe?: boolean; pageClock?: boolean;
 } = {}): Promise<{ context: BrowserContext; page: Page; loads: Loads; coverage?: Coverage } & ReturnType<typeof watchPage>> {
   const context = await browser.newContext(contextOptions(viewport));
+  if (pageClock) {
+    // Playwright 1.45 added the clock: an older one's context has none (its types are this checkout's Playwright's)
+    const clock = fields(fields(context).clock);
+    if (typeof clock.install !== 'function' || typeof clock.pauseAt !== 'function' || typeof clock.runFor !== 'function' || typeof clock.resume !== 'function') {
+      await context.close().catch(() => {});
+      throw new KitUnavailable(NO_PAGE_CLOCK, 'environment');
+    }
+    await context.clock.install();
+    await context.addInitScript({ content: TIMER_ERRORS_SCRIPT });
+  }
   await context.addInitScript({ content: TARGET_PROBE_SCRIPT });
   await context.addInitScript({ content: GL_PROBE_SCRIPT });
   if (threeProbe) await context.addInitScript({ content: THREE_PROBE_SCRIPT });
@@ -1061,8 +1293,9 @@ export function moduleFailureText(broken: ModuleFailure[]) {
 /**
  * Wait for window.__playtest (version 2) and state().ready; the Babylon Lite starter's version-1 window.__pixelriver
  * test hook is named as such. A ready kit arms the page's hot-reload freeze (installHmrFreeze), when the page has one.
+ * `signal` (a script run's --max-seconds limit, RunCtx): the wait ends, throwing, when it is aborted.
  */
-export async function waitForKit(page: Page, timeoutMs = CALL_TIMEOUT_MS) {
+export async function waitForKit(page: Page, timeoutMs = CALL_TIMEOUT_MS, { signal = null }: { signal?: AbortSignal | null } = {}) {
   const deadline = Date.now() + timeoutMs;
   let seen: KitSeen | null = null;
   let legacy = false;
@@ -1073,7 +1306,7 @@ export async function waitForKit(page: Page, timeoutMs = CALL_TIMEOUT_MS) {
       seen = s;
       if (s.ready) return;
     } else if (s?.legacy) legacy = true;
-    await sleep(100);
+    await wallSleep({ signal }, 100);
   }
   const secs = Math.round(timeoutMs / 1000);
   if (seen) throw new KitUnavailable(`the kit never became ready within ${secs} s (no game loop attached: startLoop()/startPhaser() not called; or the engine did not boot; or the game called setReady(false) and never setReady(true))`, 'game');
@@ -1302,9 +1535,11 @@ async function chunked<R extends { ok: true; frames: number; clock: Clock }>(ctx
   let last: R | null = null;
   let msPerFrame: number | null = null;
   const secs = () => ((Date.now() - t0) / 1000).toFixed(1);
+  // a GPU retake's call on held page time that runs out of time: the page may wait for its own clock (HELD_TIME_NOTE)
+  const held = ctx.pageTime ? `; or ${HELD_TIME_NOTE}` : '';
   const outOfTime = (): ChunkFail => {
     const rate = fps(done, Date.now() - t0);
-    return { ok: false, timedOut: true, frames: done, clock: last?.clock ?? null, error: `${what} reached ${done} of ${total} frames in ${secs()} s (${rate} frames/s, ${(rate / 60).toFixed(2)}x real time) and ran out of time${ctx.capText ? ` (${ctx.capText})` : ''}: use fewer frames, or check the per-frame cost` };
+    return { ok: false, timedOut: true, frames: done, clock: last?.clock ?? null, error: `${what} reached ${done} of ${total} frames in ${secs()} s (${rate} frames/s, ${(rate / 60).toFixed(2)}x real time) and ran out of time${ctx.capText ? ` (${ctx.capText})` : ''}: use fewer frames, or check the per-frame cost${held}` };
   };
   while (done < total) {
     const left = deadline - Date.now();
@@ -1324,7 +1559,7 @@ async function chunked<R extends { ok: true; frames: number; clock: Clock }>(ctx
         timedOut: true,
         frames: done,
         clock: last?.clock ?? null,
-        error: `${what} reached ${done} of ${total} frames in ${secs()} s: a call of ${size} frames ran past the ${(capMs / 1000).toFixed(1)} s cap per call (${done ? `${fps(done, t - t0)} frames/s before it` : 'no frame finished'}), so the game steps slower than real time here; split the step into smaller ticks or check the per-frame cost`,
+        error: `${what} reached ${done} of ${total} frames in ${secs()} s: a call of ${size} frames ran past the ${(capMs / 1000).toFixed(1)} s cap per call (${done ? `${fps(done, t - t0)} frames/s before it` : 'no frame finished'}), so the game steps slower than real time here; split the step into smaller ticks or check the per-frame cost${held}`,
       };
     }
     if (r?.ok === false) return { ok: false, error: r.error, frames: done + (r.frames ?? 0), clock: r.clock ?? last?.clock ?? null };
@@ -1364,7 +1599,7 @@ type Advance = { frames?: number; clock?: Clock | null; waitedMs?: number; error
 async function advance(ctx: RunCtx, frames: number, cap: Cap): Promise<Advance> {
   if (!frames) return {};
   if (!ctx.kit) {
-    await sleep(Math.round(frames * FRAME_MS));
+    await wallSleep(ctx, Math.round(frames * FRAME_MS));
     return { waitedMs: Math.round(frames * FRAME_MS) };
   }
   const r = await tickChunked(ctx, frames, cap, `${countOf(frames, 'frame')} after the input`);
@@ -1378,10 +1613,15 @@ async function advance(ctx: RunCtx, frames: number, cap: Cap): Promise<Advance> 
  * click through the camera of a frame long gone: a game that paints in an animation frame while the kit is paused has its
  * mouse-aim scenario aim far off whenever the machine is loaded enough (another run's replays
  * beside the gate) that no frame comes between the inject's camera snap and the click. Nothing without the kit (--prod:
- * the game's own loop paints every frame).
+ * the game's own loop paints every frame). A GPU retake on held page time lets one frame of it pass: its animation
+ * frames run then and only then.
  */
 async function paintFirst(ctx: RunCtx, cap: Cap) {
   if (!ctx.kit) return false;
+  if (ctx.pageTime) {
+    await passTime(ctx, PAGE_FRAME_MS);
+    return true;
+  }
   const ms = Math.min(POINTER_FRAME_WAIT_MS, cap());
   const frame = ctx.page.evaluate(
     (wait) =>
@@ -1567,7 +1807,7 @@ async function runDrag(step: Step, ctx: RunCtx, cap: Cap): Promise<StepResult> {
   const t0 = Date.now();
   const rest = async (n: number): Promise<StepResult | null> => {
     if (!kit) {
-      await sleep(Math.round(n * FRAME_MS));
+      await wallSleep(ctx, Math.round(n * FRAME_MS));
       return null;
     }
     const r = await tickChunked(ctx, n, cap, `the drag (${countOf(n, 'frame')})`);
@@ -1586,7 +1826,7 @@ async function runDrag(step: Step, ctx: RunCtx, cap: Cap): Promise<StepResult> {
         }
       } else {
         const wait = t0 + plan.moveMs[k] - Date.now();
-        if (wait > 0) await sleep(wait);
+        if (wait > 0) await wallSleep(ctx, wait);
       }
       if (k === 0) {
         const stops: Point[] = [];
@@ -1648,7 +1888,7 @@ async function runViewport(step: Step, ctx: RunCtx, cap: Cap): Promise<StepResul
   ctx.startSize ??= { width: cur.width, height: cur.height };
   await withTimeout(page.setViewportSize({ width: w, height: h }), cap(), 'setViewportSize');
   ctx.liveTag = liveSizeTag(ctx.startSize, w, h);
-  if (step.settleMs) await sleep(Math.min(step.settleMs, cap()));
+  if (step.settleMs) await passTime(ctx, Math.min(step.settleMs, cap()), { real: true });
   const after = await advance(ctx, step.frames, cap);
   if (after.error) return { ok: false, error: after.error, clock: after.clock };
   const seen = await withTimeout(page.evaluate(() => ({ width: innerWidth, height: innerHeight, orientation: screen.orientation ? screen.orientation.type : null })), cap(), 'reading the new size').catch(() => null);
@@ -1723,7 +1963,7 @@ export function visibilityVerdict(state: string, a: { contexts?: string[]; signa
 /** A visibility step: hide or show the tab, settle, then read the audio state. */
 async function runVisibility(step: Step, ctx: RunCtx, cap: Cap): Promise<StepResult> {
   const r = await withTimeout(ctx.page.evaluate(setTabVisibility, step.state === 'hidden'), cap(), 'visibility');
-  if (step.settleMs) await sleep(Math.min(step.settleMs, cap()));
+  if (step.settleMs) await passTime(ctx, Math.min(step.settleMs, cap()), { real: true });
   const audio = await withTimeout(readAudioState(ctx.page), cap(), 'reading the audio state').catch(() => null);
   return { ok: true, state: step.state, fired: r.fired, ...(r.unchanged ? { note: `the tab was already ${step.state}: nothing fired` } : {}), ...(audio ? { audio, verdict: visibilityVerdict(step.state, audio) } : {}) };
 }
@@ -1742,12 +1982,14 @@ const BUTTON_INDEX = Object.freeze(Object.fromEntries(PAD_BUTTONS.map((n, i) => 
 
 /**
  * Change the stub pad (window.__pixelriverPad, see page-watch.mts padStub), then wait PAD_WAIT_FRAMES animation frames. The
- * clock is paused meanwhile (with the kit), so no game time passes: the frames only let the game's pad reader run.
+ * clock is paused meanwhile (with the kit), so no game time passes: the frames only let the game's pad reader run. A GPU
+ * retake's held page paints no frame by itself: those frames pass on its held time instead (passTime).
  */
 async function setPad(ctx: RunCtx, cap: Cap, next: PadChange) {
   const r = await withTimeout(ctx.page.evaluate((n) => (window.__pixelriverPad ? window.__pixelriverPad.set(n) : null), next), cap(), 'setting the pad');
   if (r === null) throw new Error('the stub gamepad is not in this page: it is installed before the game loads, for a script or scenario with a pad step (a page loaded by a goto or reload keeps it)');
-  await withTimeout(ctx.page.evaluate((n) => window.__pixelriverPad.frames(n), PAD_WAIT_FRAMES), cap(), `waiting ${PAD_WAIT_FRAMES} animation frames after the pad changed (the page paints no frames: a hidden or frozen tab?)`);
+  if (ctx.pageTime) await passTime(ctx, PAD_WAIT_FRAMES * PAGE_FRAME_MS);
+  else await withTimeout(ctx.page.evaluate((n) => window.__pixelriverPad.frames(n), PAD_WAIT_FRAMES), cap(), `waiting ${PAD_WAIT_FRAMES} animation frames after the pad changed (the page paints no frames: a hidden or frozen tab?)`);
   return r;
 }
 
@@ -1901,7 +2143,7 @@ function noteSetup(log: EventLog) {
 function eventLogRecord(log: EventLog | undefined) {
   if (!log) return null;
   const frames = log.segments.reduce((n, s) => n + Math.max(0, s.to - s.from), 0);
-  return { frameMs: log.frameMs, frames, segments: log.segments.length, dropped: log.dropped, ...(log.truncated ? { truncated: log.truncated, truncatedBy: log.truncatedBy } : {}), setups: log.setups, events: log.events };
+  return { frameMs: log.frameMs, frames, segments: log.segments.length, dropped: log.dropped, ...(log.truncated ? { truncated: log.truncated, truncatedBy: log.truncatedBy } : {}), setups: log.setups, events: log.events, ...(log.runId ? { runId: log.runId } : {}) };
 }
 
 /**
@@ -1934,11 +2176,17 @@ async function noteLegibility(ctx: RunCtx, at: string, cap: Cap) {
   if (r) ctx.legibility.push(r);
 }
 
-/** After a reload or goto: wait for the kit again and pause it (with the kit), or let the page settle (without). */
+/**
+ * After a reload or goto: wait for the kit again and pause it (with the kit), or let the page settle (without). A GPU
+ * retake's new document booted on running page time (releasePageTime, before the load) from where the old one's held
+ * time stood; it is held again once the kit is paused, and the run's page time counts that boot.
+ */
 async function afterNavigation(ctx: RunCtx, cap: Cap) {
   if (ctx.kit) {
-    await waitForKit(ctx.page, cap());
+    await waitForKit(ctx.page, cap(), { signal: ctx.signal });
     const r = await callKit(ctx.page, 'pause', [], cap());
+    const held = ctx.pageTime;
+    if (held) held.ms = (await holdPageTime(ctx.page, cap)) - held.heldAt;
     // a new document: a new game, with no bot running, whose events count from 0 again
     const open = ctx.bots?.[ctx.bots.length - 1];
     if (open && open.toFrame === null) Object.assign(open, { toFrame: (ctx.eventLog ? lastSegment(ctx.eventLog).to : undefined) ?? open.fromFrame, note: 'stopped by a page load' });
@@ -1946,7 +2194,8 @@ async function afterNavigation(ctx: RunCtx, cap: Cap) {
       ctx.eventLog.lastSeq = 0;
       newSegment(ctx.eventLog, r?.clock?.frame ?? 0);
     }
-  } else await sleep(PROD_SETTLE_MS);
+    await motionAfterNavigation(ctx, cap, 'page load');
+  } else await wallSleep(ctx, PROD_SETTLE_MS);
 }
 
 /**
@@ -1982,7 +2231,7 @@ async function runUntil(step: Step, ctx: RunCtx, cap: Cap): Promise<StepResult> 
       last = g.observed;
     }
     if (Date.now() + UNTIL_POLL_MS > end) break;
-    await sleep(UNTIL_POLL_MS);
+    await passTime(ctx, UNTIL_POLL_MS, { real: true });
   }
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   return { ok: false, hit: false, waitedMs: Date.now() - t0, error: `until: not reached in ${secs} s of wall time (timeout ${(step.timeoutMs / 1000).toFixed(0)} s; last read: ${last}): the load never finished, or the predicate names the wrong thing` };
@@ -2029,8 +2278,9 @@ async function runStepOnce(step: Step, ctx: RunCtx): Promise<StepResult> {
   }
   // `inputSettleMs` (the GPU check's retake of a step that failed only on the GPU): before every input or check step,
   // wall time until the reference run's own time there (paceWaitMs), for a menu, overlay or state a CSS transition or
-  // setTimeout shows on wall time, which the GPU reaches far sooner than SwiftShader
-  if (ctx.inputSettleMs && SETTLED_STEPS.includes(step.kind)) await sleep(Math.min(paceWaitMs(ctx, ctx.inputSettleMs), paceCap(ctx)));
+  // setTimeout shows on wall time, which the GPU reaches far sooner than SwiftShader (on its held page time: moved on
+  // at once, whatever the machine)
+  if (ctx.inputSettleMs && SETTLED_STEPS.includes(step.kind)) await passTime(ctx, Math.min(paceWaitMs(ctx, ctx.inputSettleMs), paceCap(ctx)));
   switch (step.kind) {
     case 'pause':
     case 'resume': {
@@ -2088,7 +2338,7 @@ async function runStepOnce(step: Step, ctx: RunCtx): Promise<StepResult> {
             if (r.ok === false) return { ok: false, error: r.error, clock: r.clock };
             last = { frames: r.frames, clock: r.clock };
           } else {
-            await sleep(Math.round(step.frames * FRAME_MS));
+            await wallSleep(ctx, Math.round(step.frames * FRAME_MS));
             last = { heldMs: Math.round(step.frames * FRAME_MS) };
           }
         } finally {
@@ -2112,13 +2362,17 @@ async function runStepOnce(step: Step, ctx: RunCtx): Promise<StepResult> {
     case 'blur': {
       // First let the page's pending focus moves land (BLUR_WAIT_FRAMES animation frames; menus that focus their primary
       // button one frame after a screen change): a focus landing after the blur would put the next key on a button
-      // again. A page that paints no frames (a hidden tab) waits BLUR_WAIT_MS instead.
-      const r = await withTimeout(page.evaluate<{ blurred: string | null }, [number, number]>(blurInPage, [BLUR_WAIT_FRAMES, BLUR_WAIT_MS]), cap(), 'blur');
+      // again. A page that paints no frames (a hidden tab) waits BLUR_WAIT_MS instead. A GPU retake's held page time
+      // lets those frames pass first, and the page then waits for none (its frames run only as the run moves its time)
+      if (ctx.pageTime) await passTime(ctx, BLUR_WAIT_FRAMES * PAGE_FRAME_MS);
+      const wait: [number, number] = ctx.pageTime ? [0, 0] : [BLUR_WAIT_FRAMES, BLUR_WAIT_MS];
+      const r = await withTimeout(page.evaluate<{ blurred: string | null }, [number, number]>(blurInPage, wait), cap(), 'blur');
       return { ok: true, blurred: r.blurred };
     }
     case 'reload': {
       if (ctx.audioParts) ctx.audioParts.push(await readAudioStats(page));
       try {
+        await releasePageTime(ctx, cap);
         await withTimeout(page.reload({ waitUntil: 'load' }), Math.max(cap(), Math.min(30_000, ctx.timeLeft ? ctx.timeLeft() : 30_000)), 'reload');
         await afterNavigation(ctx, cap);
       } finally {
@@ -2134,6 +2388,7 @@ async function runStepOnce(step: Step, ctx: RunCtx): Promise<StepResult> {
       for (const [k, v] of Object.entries(step.query ?? {})) u.searchParams.set(k, String(v));
       if (ctx.audioParts) ctx.audioParts.push(await readAudioStats(page));
       try {
+        await releasePageTime(ctx, cap);
         await withTimeout(page.goto(u.href, { waitUntil: 'load' }), Math.max(cap(), Math.min(30_000, ctx.timeLeft ? ctx.timeLeft() : 30_000)), 'goto');
         await afterNavigation(ctx, cap);
       } finally {
@@ -2143,9 +2398,13 @@ async function runStepOnce(step: Step, ctx: RunCtx): Promise<StepResult> {
     }
     case 'wait': {
       const ms = ctx.timeLeft ? Math.min(step.ms, Math.max(0, ctx.timeLeft())) : step.ms;
-      await sleep(ms);
+      // a script run's --max-seconds limit ends it there (ctx.signal), and runScript reads the step as cut
+      await passTime(ctx, ms, { real: true });
       return { ok: true, waitedMs: ms };
     }
+    // a recorded run's input, replayed through the game's input adapter (replay-drive.mts); the fixture is project-relative
+    case 'inputs':
+      return inputsStep(page, { file: step.file, sha256: step.sha256 }, ctx.root ?? findProjectRoot(process.cwd()), ctx.timeLeft ? ctx.timeLeft() : null);
     case 'storage': {
       const r = await withTimeout(page.evaluate(storageInPage, step.key ?? null), cap(), 'storage');
       return r.error ? { ok: false, error: `localStorage: ${r.error}` } : { ok: true, storage: r.values };
@@ -2157,20 +2416,20 @@ async function runStepOnce(step: Step, ctx: RunCtx): Promise<StepResult> {
       const file = path.join(ctx.outDir, `${ctx.shotPrefix ?? ''}${step.name}${ctx.shotSuffix ?? ''}${ctx.liveTag ?? ''}.png`);
       const own = step.settleMs ?? 0;
       const shotCap = () => Math.max(1, Math.min(SCREENSHOT_TIMEOUT_MS, ctx.timeLeft ? ctx.timeLeft() : SCREENSHOT_TIMEOUT_MS));
-      // the GPU check's retake of a frame with a reference to judge against: looks over wall time (retakeLooks)
+      // the GPU check's retake of a frame with a reference to judge against: looks over its page's held time (retakeLooks)
       const k = ctx.screenshots.length;
       if (ctx.looks?.has(k)) {
         const r = await retakeLooks(ctx, ctx.looks, k, own, shotCap);
         writeFileSync(file, r.buf);
         ctx.screenshots.push(file);
         await noteLegibility(ctx, step.name, cap);
-        return { ok: true, file, readbackMs: r.readbackMs, looks: r.looks, lookMs: r.lookMs, ...(r.verdict ? { lookVerdict: r.verdict } : {}) };
+        return { ok: true, file, readbackMs: r.readbackMs, looks: r.looks, lookMs: r.lookMs, ...(r.covered ? {} : { looksCut: true }), ...(r.verdict ? { lookVerdict: r.verdict } : {}) };
       }
       // `shotSettleMs` (the GPU check's retake): before every screenshot, wall time until the reference run's own shot
       // time (its step time plus its settle; paceWaitMs), for fades and screens on wall time
       const paced = ctx.shotSettleMs ? paceWaitMs(ctx, ctx.shotSettleMs, { extraMs: own }) : 0;
-      if (paced > own) await sleep(Math.min(paced, paceCap(ctx)));
-      else if (own) await sleep(Math.min(own, cap()));
+      if (paced > own) await passTime(ctx, Math.min(paced, paceCap(ctx)));
+      else if (own) await passTime(ctx, Math.min(own, cap()));
       // A running kit clock (a script that said "resume") is paused for the readback and runs again after it: a
       // readback takes seconds under software rendering, and the game would play them with no input held, while its
       // key steps play as exact frames (an own settleMs above still plays on wall time, as asked)
@@ -2216,17 +2475,20 @@ async function runStepOnce(step: Step, ctx: RunCtx): Promise<StepResult> {
         ? { ok: false, error: failed.map((f) => `expected ${f.expectation}: ${f.observed}`).join('; '), expectations }
         : { ok: true, expectations };
     }
+    case 'motion':
+      return motionStep(step, ctx, cap);
     default:
       return { ok: false, error: `unsupported step ${step.kind}` };
   }
 }
 
 /**
- * In the page: let `frames` animation frames pass (at most `ms` of wall time), then unfocus what has focus and focus
- * the body; what had focus (tag#id), or null. Self-contained.
+ * In the page: let `frames` animation frames pass (at most `ms` of wall time; none for 0: a GPU retake let them pass on
+ * its held page time first), then unfocus what has focus and focus the body; what had focus (tag#id), or null.
+ * Self-contained.
  */
 const blurInPage: (wait: [number, number]) => Promise<{ blurred: string | null }> = async ([frames, ms]) => {
-  await new Promise((done) => {
+  if (frames > 0) await new Promise((done) => {
     const timer = setTimeout(done, ms);
     let left = frames;
     const step = () => {
@@ -2332,7 +2594,9 @@ export async function drainPrograms(ctx: RunCtx, { paint = false }: { paint?: bo
   if (!log) return null;
   const left = ctx.timeLeft ? ctx.timeLeft() : PROGRAM_READ_MS;
   const ms = Math.max(1, Math.min(PROGRAM_READ_MS, left));
-  if (paint) {
+  // a GPU retake's held page time: its two frames are let pass (they run only as the run moves its time)
+  if (paint && ctx.pageTime) await passTime(ctx, 2 * PAGE_FRAME_MS);
+  else if (paint) {
     const frames = ctx.page.evaluate(() => new Promise((done) => {
       if (document.hidden || typeof requestAnimationFrame !== 'function') return done(false);
       requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
@@ -2451,7 +2715,8 @@ function finalOf(state: PlaytestState | null, lastState: PlaytestState | null, l
  * (paceOf of the reference run) and `shotSettleMs`, before every screenshot, wait until this run's wall time reaches the
  * reference's own time there and at least `shotSettleMs` (paceWaitMs); `inputSettleMs` does the same before every
  * input or check step (SETTLED_STEPS); `looks` (the reference's frames and a judge) looks at each shot that has a
- * reference over that time instead (retakeLooks). Each step records `at`: its start, in ms after the run started.
+ * reference over that time instead (retakeLooks). Each step records `at`: its start, in ms after the page was ready
+ * (its kit answered; under `prod`, loaded), the moment a retake's pace counts from.
  * `staticBuild`: the target serves files as they are (a preview build, a static folder): nothing but the game reloads
  * the page. Under --prod a new document is a navigation the game made (a multi-page game's Play link): the step notes
  * it (`navigated`) and the run goes on, as there is no kit state to lose and no dev server to reload it.
@@ -2459,11 +2724,23 @@ function finalOf(state: PlaytestState | null, lastState: PlaytestState | null, l
  * step, file, steps })` works on the live page (clock paused, seed fixed; `steps`: the steps run so far, a failed one
  * among them included) and the run stops there; the result carries `stoppedAt` (the step, the steps skipped) and
  * `atResult` (what onShot returned, or { error } when it threw).
+ * The first step the page runs out of time on (a screenshot, a kit call), and a screenshot that timed out and stopped
+ * the run (`captureStalled`) when that is a later step, have the page asked, while it is still open, for the CSS
+ * filters over its canvas (playtest.mts readCanvasFilters, at most 5 s each; the screen may have changed between the
+ * two). Each step whose reading named any carries it (`canvasFilters`); `captureStalled` carries its own reading, or
+ * the earlier one when its own named none; the result carries every reading as one list (mergeCanvasFilters).
+ * `stopAt` (a run's --max-seconds limit, playtest.mts TimeLimit): no step starts after it, and a step still running then
+ * is cut: the page is closed under it, which ends the page calls it waits on, and its waits in Node (a wait, a hold on
+ * wall time) end there too (RunCtx `signal`). A cut step is not recorded (what it did so far is no check of it), the
+ * run reads no final state from a closed page (only the last state a step read), and the result carries `cutAt` (the
+ * step, the steps not run: not checked, never passed) with `ok` false. A run cut before its page was ready has no step
+ * and no error.
  */
-export async function runScript(browser: Browser, baseUrl: string, script: { steps: Step[] }, { outDir, seed = 1, viewport = DEFAULT_VIEWPORT, shotSuffix = '', prod = false, audio = true, shotSettleMs = 0, inputSettleMs = 0, paceTo = null, looks = null, staticBuild = false, at = null }: {
+export async function runScript(browser: Browser, baseUrl: string, script: { steps: Step[] }, { outDir, seed = 1, viewport = DEFAULT_VIEWPORT, shotSuffix = '', prod = false, audio = true, shotSettleMs = 0, inputSettleMs = 0, paceTo = null, looks = null, staticBuild = false, at = null, root = null, stopAt = null }: {
   outDir: string; seed?: number; viewport?: Viewport; shotSuffix?: string; prod?: boolean; audio?: boolean; shotSettleMs?: number; inputSettleMs?: number;
-  paceTo?: Pace | null; looks?: Looks | null; staticBuild?: boolean;
+  paceTo?: Pace | null; looks?: Looks | null; staticBuild?: boolean; root?: string | null;
   at?: { shot: string; onShot: (live: { page: Page; ctx: RunCtx; step: Step; file: unknown; steps: StepRecord[] }) => unknown } | null;
+  stopAt?: number | null;
 }) {
   const started = Date.now();
   const url = prod ? baseUrl : kitUrl(baseUrl, { seed, paused: true });
@@ -2483,32 +2760,97 @@ export async function runScript(browser: Browser, baseUrl: string, script: { ste
   let capture: Awaited<ReturnType<typeof readCapture>> | null = null;
   let stoppedAt: { step: number; shot: string; skipped: string[] } | null = null;
   let atResult: unknown = null;
-  // a screenshot that timed out: the run stopped there (every later capture would time out behind it)
-  let captureStalled: { step: number; error: string; skipped: string[] } | null = null;
+  // a screenshot that timed out: the run stopped there (every later capture would time out behind it), with the CSS
+  // filters over the canvas the page showed then (scenarios.mts captureStalledText names them as the likely cost)
+  let captureStalled: { step: number; error: string; skipped: string[]; canvasFilters?: CanvasFilter[] } | null = null;
+  // a reload or goto that found no usable kit (KitUnavailable): the run stopped there, with that as its failure, since
+  // every later kit step would ask a page without one (and report the kit "disappeared", waiting for a load to settle)
+  let kitGone: string | null = null;
+  // the CSS filters over the canvas, read while the page is still open at the first step it ran out of time on and at a
+  // screenshot that stalled (playtest.mts readCanvasFilters: a backdrop blur over the canvas starves a software
+  // renderer, which a busy machine only makes worse): each reading that answered
+  const filterReads: CanvasFilter[][] = [];
+  let filtersRead = false;
+  // the --max-seconds limit (`stopAt`): where it cut the run (the step, the steps not run), whether it closed the page
+  // under a step, and whether the steps still run (after them the readings are capped by their own time-outs)
+  let cutAt: { step: number; skipped: string[] } | null = null;
+  // set by the limit's timer as well as here (an object: its field is read after awaits, never narrowed away)
+  const limitState = { closed: false, stepping: true };
+  // what the limit's timer aborts: the steps' waits in Node (RunCtx signal), which closing the page does not end
+  const limitAbort = stopAt === null ? null : new AbortController();
+  const limitTimer = stopAt === null ? null : setTimeout(() => {
+    if (!limitState.stepping) return;
+    limitState.closed = true;
+    limitAbort?.abort();
+    void session?.context.close().catch(() => {});
+  }, Math.max(0, stopAt - Date.now()));
+  const pastLimit = () => limitState.closed || (stopAt !== null && Date.now() >= stopAt);
+  const cutFrom = (i: number) => ({ step: i, skipped: script.steps.slice(i).map(describeStep) });
   try {
-    session = await openKitPage(browser, url, { viewport, audio, pad: script.steps.some((s) => s.kind === 'pad'), freezeHmr: !prod });
+    // the GPU check's retake (`looks`) runs its page on a clock it holds from its first step (holdPageTime)
+    const pageClock = Boolean(looks) && !prod;
+    // the page's load ends a second after the limit at most (openKitPage's own cap is 30 s): the limit's timer has
+    // marked the run cut by then, so a load the limit ended is a cut, never "the page did not load"
+    session = await openKitPage(browser, url, { viewport, audio, pad: script.steps.some((s) => s.kind === 'pad'), freezeHmr: !prod, pageClock, ...(stopAt === null ? {} : { timeoutMs: untilStop(29_000, stopAt) + 1000 }) });
+    // the limit passed while the page opened (its timer found no page to close): the page is closed here
+    if (pastLimit()) {
+      limitState.closed = true;
+      await session.context.close().catch(() => {});
+      throw new Error('cut by the --max-seconds limit');
+    }
     if (!prod) {
-      await waitForKit(session.page);
+      // its wait for the kit (which reads on through a closed page) ends at the limit too
+      await waitForKit(session.page, untilStop(CALL_TIMEOUT_MS, stopAt));
       loadMs = Date.now() - started;
-      await firstPause(session.page, () => CALL_TIMEOUT_MS, () => CALL_TIMEOUT_MS);
+      // the waits for a reload at boot end at the limit (the pause call itself ends as the limit closes the page; a
+      // time-out of its own at the limit could fire first and read as the game's failure)
+      await firstPause(session.page, () => CALL_TIMEOUT_MS, () => untilStop(CALL_TIMEOUT_MS, stopAt));
       kitReady = true;
       if (script.steps.some((st) => st.kind === 'screenshot')) await warmCapture(session.page);
     } else {
       loadMs = Date.now() - started;
       await sleep(PROD_SETTLE_MS);
     }
-    ctx = { page: session.page, outDir, screenshots, viewport, kit: !prod, shotSuffix, shotSettleMs, inputSettleMs, paceTo, looks, staticBuild, started, audioParts: audio ? [] : null, legibility: readings, loads: session.loads };
+    // the steps' times (and a retake's pace) count from the page's ready moment, not from opening it
+    const ready = started + loadMs;
+    const stepStarts: Record<string, number> = {};
+    ctx = { page: session.page, outDir, screenshots, viewport, kit: !prod, shotSuffix, shotSettleMs, inputSettleMs, paceTo, looks, staticBuild, started: ready, stepStarts, audioParts: audio ? [] : null, legibility: readings, loads: session.loads, root, signal: limitAbort?.signal ?? null };
     // the document the steps run on: a load the script did not ask for fails the step it lands in and stops the run
     await markDocument(ctx);
+    // a retake: the page's time held from here, before anything a step sets off; its ready moment in that time (until
+    // the hold the page's clock ran with the machine's)
+    if (pageClock) {
+      const heldAt = await holdPageTime(session.page, () => STEP_TIMEOUT_MS);
+      ctx.pageTime = { ms: 0, heldAt };
+      ctx.started = ready - heldAt;
+    }
     for (let i = 0; i < script.steps.length; i++) {
+      // past the limit no step starts
+      if (pastLimit()) {
+        cutAt = cutFrom(i);
+        break;
+      }
       const step = script.steps[i];
       const t0 = Date.now();
       ctx.stepIndex = i;
+      stepStarts[i] = ctx.pageTime ? ctx.pageTime.ms : t0;
       let res: StepResult;
       try {
         res = await runStep(step, ctx);
+        // a retake's held page time: two of its animation frames pass after a step that changes what the page draws, so
+        // what the step set off for the page's next frame or a 0 ms timer (a menu a click shows a frame later) runs
+        // before the next step reads or presses the page, as the machine's time between two calls lets it in any other
+        // run (runScenario's program read lets the same two pass: drainPrograms `paint`)
+        if (res.ok && ctx.pageTime && PAINTED_STEPS.has(step.kind)) await passTime(ctx, 2 * PAGE_FRAME_MS);
       } catch (err) {
         res = { ok: false, error: errorText(err) };
+        if (err instanceof KitUnavailable) kitGone = errorText(err);
+      }
+      // a step the limit reached while it ran (its page closed and its waits ended under it): not checked, so it is not
+      // recorded, never as failed
+      if (pastLimit()) {
+        cutAt = cutFrom(i);
+        break;
       }
       if (prod) {
         // the production build: a new document is the game's own navigation, noted, never a failure
@@ -2518,23 +2860,48 @@ export async function runScript(browser: Browser, baseUrl: string, script: { ste
         const moved = await unexpectedLoad(ctx, { waitMs: !res.ok && DIED_WITH_PAGE.test(res.error ?? '') ? LOAD_SETTLE_MS : 0 });
         if (moved) res = { ...res, ok: false, error: moved.error, reloaded: moved.by };
       }
+      // the page closed by the limit while the step's load check read it
+      if (limitState.closed) {
+        cutAt = cutFrom(i);
+        break;
+      }
       if (res.clock) lastClock = res.clock;
       if (res.state && typeof res.state === 'object') lastState = res.state;
       if (step.kind === 'viewport' && res.ok) resizes.push({ i, from: res.from, to: res.to });
-      steps.push({ i, step: describeStep(step), kind: step.kind, ...res, at: t0 - started, ms: Date.now() - t0 });
-      if (!res.ok && (res.reloaded || /disappeared during|the page reloaded|context was destroyed/.test(res.error ?? ''))) break;
-      // a screenshot that timed out: the renderer is starved (a busy machine, a heavy page on SwiftShader), and every
-      // later step would fail behind it, so the run stops here and says so in one line (scenarios.mts formatScript)
-      if (!res.ok && step.kind === 'screenshot' && SHOT_STALLED.test(res.error ?? '')) {
-        captureStalled = { step: i, error: res.error ?? 'screenshot timed out', skipped: script.steps.slice(i + 1).map(describeStep) };
-        break;
+      steps.push({ i, step: describeStep(step), kind: step.kind, ...res, at: t0 - ready, ms: Date.now() - t0 });
+      if (!res.ok && (res.reloaded || kitGone || /disappeared during|the page reloaded|context was destroyed/.test(res.error ?? ''))) break;
+      // a screenshot that timed out: the renderer is starved (a busy machine, a heavy page on SwiftShader, a filter over
+      // the canvas), and every later step would fail behind it, so the run stops here and says so in one line
+      // (scenarios.mts formatScript)
+      const stalled = !res.ok && step.kind === 'screenshot' && SHOT_STALLED.test(res.error ?? '');
+      // the page's filters now: at the first time-out, and again at the stall (an earlier time-out may have read another
+      // screen: a title before a blurred settings screen)
+      let atStep: CanvasFilter[] | null = null;
+      if (stalled || (!res.ok && !filtersRead && PAGE_TIMED_OUT.test(res.error ?? ''))) {
+        filtersRead = true;
+        atStep = await readCanvasFilters(session.page);
+        if (atStep?.length) steps[steps.length - 1] = { ...steps[steps.length - 1], canvasFilters: atStep };
       }
+      if (stalled) {
+        // this page's own reading, else what it showed at the earlier time-out
+        const filters = atStep?.length ? atStep : mergeCanvasFilters(...filterReads);
+        captureStalled = { step: i, error: res.error ?? 'screenshot timed out', skipped: script.steps.slice(i + 1).map(describeStep), ...(filters.length ? { canvasFilters: filters } : {}) };
+      }
+      if (atStep) filterReads.push(atStep);
+      if (stalled) break;
       if (at && res.ok && step.kind === 'screenshot' && step.name === at.shot) {
         stoppedAt = { step: i, shot: at.shot, skipped: script.steps.slice(i + 1).map(describeStep) };
         atResult = await Promise.resolve(at.onShot({ page: session.page, ctx, step, file: res.file, steps: steps.slice() })).catch((err: unknown) => ({ error: errorText(err).split('\n')[0] }));
         break;
       }
     }
+    // the steps are done: the limit closes no page from here (the readings below are capped by their own time-outs)
+    limitState.stepping = false;
+    if (limitTimer) clearTimeout(limitTimer);
+    // a page the limit closed after the last step was recorded: what is left is the end of the run
+    if (limitState.closed && !cutAt) cutAt = cutFrom(steps.length);
+    // a page the limit closed has nothing to read: the final state is the last one a step read
+    if (limitState.closed) throw new Error('cut by the --max-seconds limit');
     // a load the last step set off (a deferred location.reload()) before the final state is read: that state would be
     // a fresh game's, so the last step fails
     if (!prod && steps.length && !steps[steps.length - 1].reloaded) {
@@ -2544,11 +2911,14 @@ export async function runScript(browser: Browser, baseUrl: string, script: { ste
     }
     if (!captureStalled) await noteLegibility(ctx, 'end', () => CALL_TIMEOUT_MS);
     if (!prod) {
-      let endError: string | null = null;
-      const state = await callKit(session.page, 'state').catch((err: unknown) => {
-        endError = errorText(err).split('\n')[0];
-        return null;
-      });
+      // a page that has no usable kit is not asked: why is the error of the step that found it so
+      let endError: string | null = kitGone;
+      const state = kitGone
+        ? null
+        : await callKit(session.page, 'state').catch((err: unknown) => {
+            endError = errorText(err).split('\n')[0];
+            return null;
+          });
       final = finalOf(state, lastState, lastClock, endError);
     }
     // A reload or goto starts a new document: the audio of every document of the run is added up (audioParts is a
@@ -2557,9 +2927,18 @@ export async function runScript(browser: Browser, baseUrl: string, script: { ste
     // the kit steps the game's clock (ticks run frames at once): the mix it read is not the one a player hears
     if (!prod && audioBlock && 'mix' in audioBlock && audioBlock.mix) audioBlock = { ...audioBlock, mix: { ...audioBlock.mix, stepped: true } };
   } catch (err) {
-    error = errorText(err);
-    if (kitReady) final = finalOf(null, lastState, lastClock, error);
+    if (pastLimit()) {
+      // past the limit (the page closed while it opened, under a step or at the end, or a wait for the page that ended
+      // there): a cut, no error of the game's
+      if (!cutAt) cutAt = cutFrom(steps.length);
+      if (kitReady) final = finalOf(null, lastState, lastClock, `the run's --max-seconds limit closed the page before its final state was read`);
+    } else {
+      error = errorText(err);
+      if (kitReady) final = finalOf(null, lastState, lastClock, error);
+    }
   } finally {
+    limitState.stepping = false;
+    if (limitTimer) clearTimeout(limitTimer);
     await releaseHeld(ctx).catch(() => {});
     if (session) capture = await readCapture(session.page, { loadMs, steps, totalMs: Date.now() - started });
     if (session) await session.context.close().catch(() => {});
@@ -2570,13 +2949,16 @@ export async function runScript(browser: Browser, baseUrl: string, script: { ste
   const bots = botsRecord(ctx, final?.clock?.frame ?? lastClock?.frame);
   // the hot reloads the page held back (a run that a reload stopped held nothing back: it says why it stopped)
   const held = steps.some((s) => s.reloaded) ? null : heldReloads(ctx);
+  const canvasFilters = mergeCanvasFilters(...filterReads);
   return {
-    ok: !error && failed.length === 0,
+    // a run the limit cut is never ok: the steps it did not run were not checked
+    ok: !error && failed.length === 0 && !cutAt,
     ...(bots ? { bots } : {}),
     url,
     seed,
     mode: prod ? 'production' : 'kit',
     ...(error ? { error } : {}),
+    ...(cutAt ? { cutAt } : {}),
     ...(held ? { hotReloadsHeld: held } : {}),
     steps,
     failedSteps: failed.map((s) => s.i),
@@ -2592,6 +2974,9 @@ export async function runScript(browser: Browser, baseUrl: string, script: { ste
     ...(capture ? { capture } : {}),
     ...(stoppedAt ? { stoppedAt, atResult } : {}),
     ...(captureStalled ? { captureStalled } : {}),
+    // the CSS filters over the canvas when a step ran out of time on the page, every reading's (a critic packet's key
+    // state names them)
+    ...(canvasFilters.length ? { canvasFilters } : {}),
     screenshots,
     durationMs: Date.now() - started,
   };
@@ -2632,9 +3017,11 @@ async function readCapture(page: Page, { loadMs, steps, totalMs }: { loadMs: num
  * (`rig`) and flagged ones get close-ups in `outDir` (closeupPrefix names them); `rigCloseups: false` (the GPU check's
  * replays: up to 4 close-ups of up to 10 s each, already taken by the main run) reads the rigs without them.
  */
-export async function runScenario(browser: Browser, baseUrl: string, spec: ScenarioSpec, { outDir, scenarioTimeoutMs = SCENARIO_TIMEOUT_MS, shotPrefix, shotSuffix = '', viewport = DEFAULT_VIEWPORT, size, refusedRetryMs = REFUSED_RETRY_MS, coverage = false, shotSettleMs = 0, inputSettleMs = 0, paceTo = null, looks = null, staticBuild = false, loadEvents = [], rigCloseups = true }: {
+export async function runScenario(browser: Browser, baseUrl: string, spec: ScenarioSpec, { outDir, scenarioTimeoutMs = SCENARIO_TIMEOUT_MS, shotPrefix, shotSuffix = '', viewport = DEFAULT_VIEWPORT, size, refusedRetryMs = REFUSED_RETRY_MS, coverage = false, shotSettleMs = 0, inputSettleMs = 0, paceTo = null, looks = null, staticBuild = false, loadEvents = [], rigCloseups = true, root = null, motion = null }: {
   outDir?: string; scenarioTimeoutMs?: number; shotPrefix?: string; shotSuffix?: string; viewport?: Viewport; size?: string; refusedRetryMs?: number; coverage?: boolean;
-  shotSettleMs?: number; inputSettleMs?: number; paceTo?: Pace | null; looks?: Looks | null; staticBuild?: boolean; loadEvents?: unknown[]; rigCloseups?: boolean;
+  shotSettleMs?: number; inputSettleMs?: number; paceTo?: Pace | null; looks?: Looks | null; staticBuild?: boolean; loadEvents?: unknown[]; rigCloseups?: boolean; root?: string | null;
+  /** pixelriver/motion.json as the suite read it, for the scenario's motion steps (null: no file). */
+  motion?: MotionDefsLoad;
 } = {}): Promise<ScenarioOutcome> {
   const started = Date.now();
   const deadline = started + scenarioTimeoutMs;
@@ -2654,7 +3041,7 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
   // what a reload found outside a step's own check is reported under (the inject, a step, the final reading)
   let where = '';
   // a step that failed, while the checks after it run: when the scenario's time ends in them, its reason stands
-  let stepFailed: { i: number; step: Step; res: StepResult; t0: number } | null = null;
+  let stepFailed: { i: number; step: Step; res: StepResult; t0: number; at: number } | null = null;
   let outcome: ScenarioOutcome | undefined;
   const done = (status: ScenarioOutcome['status'], extra: DoneExtra) => {
     const legibility = mergeLegibility(readings);
@@ -2669,6 +3056,8 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
     // the bots that played (with proof labels) and the events, for the feel contract (feel.mts recordFeel)
     const log = eventLogRecord(ctx?.eventLog);
     const bots = botsRecord(ctx, ctx?.eventLog ? lastSegment(ctx.eventLog).to : undefined);
+    // the motion trace (partial when the run stopped before its end), linked to the event log by the run ID
+    const motionTrace = motionRecord(ctx?.motionRun);
     const at = status === 'fail' && current ? { failedStep: current } : {};
     // the dev server's hot reloads the page held back: the run tested the code it loaded, not those edits
     const held = status === 'skipped' || extra?.reloaded ? null : heldReloads(ctx);
@@ -2679,7 +3068,7 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
       const w = ranOut[0];
       extra = { ...extra, reason: `step ${w.i} (${w.step}) ran out first (frame ${w.frame ?? '?'}), so the steps after it ran without it; then: ${extra.reason}` };
     }
-    outcome = { ...base, status, ...extra, ...at, ...(ranOut.length ? { watchRanOut: ranOut } : {}), ...(gl ? { glPrograms: gl } : {}), steps, screenshots, ...(resizes.length ? { resizes } : {}), ...(legibility ? { legibility } : {}), ...(uiSystem ? { uiSystem } : {}), ...logged, ...(bots ? { bots } : {}), ...(log ? { eventLog: log } : {}), ...(held ? { hotReloadsHeld: held } : {}), durationMs: Date.now() - started };
+    outcome = { ...base, status, ...extra, ...at, ...(ranOut.length ? { watchRanOut: ranOut } : {}), ...(gl ? { glPrograms: gl } : {}), steps, screenshots, ...(resizes.length ? { resizes } : {}), ...(legibility ? { legibility } : {}), ...(uiSystem ? { uiSystem } : {}), ...logged, ...(bots ? { bots } : {}), ...(log ? { eventLog: log } : {}), ...(motionTrace ? { motion: motionTrace } : {}), ...(held ? { hotReloadsHeld: held } : {}), durationMs: Date.now() - started };
     return outcome;
   };
   try {
@@ -2687,7 +3076,8 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
       // a visibility step's music verdict needs the audio probe (AudioContext states), not just <html data-music>
       const audio = spec.steps.some((s) => s.kind === 'visibility');
       const pad = spec.steps.some((s) => s.kind === 'pad');
-      session = await openKitPage(browser, kitUrl(baseUrl, { seed, paused: true }), { timeoutMs: Math.min(30_000, timeLeft()), viewport, audio, pad, refusedRetryMs, coverage });
+      // the GPU check's retake (`looks`) runs its page on a clock it holds from the inject on (holdPageTime)
+      session = await openKitPage(browser, kitUrl(baseUrl, { seed, paused: true }), { timeoutMs: Math.min(30_000, timeLeft()), viewport, audio, pad, refusedRetryMs, coverage, pageClock: Boolean(looks) });
       await waitForKit(session.page, Math.min(CALL_TIMEOUT_MS, timeLeft()));
       loadMs = Date.now() - started;
       if (spec.steps.some((st) => st.kind === 'screenshot')) await warmCapture(session.page, Math.min(5000, timeLeft()));
@@ -2707,13 +3097,24 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
       return Math.min(CALL_TIMEOUT_MS, left);
     };
     const paused = await firstPause(page, cap, timeLeft);
-    ctx = { page, outDir, shotPrefix: shotPrefix ?? `${fileSafeName(spec.name)}-`, shotSuffix, shotSettleMs, inputSettleMs, paceTo, looks, staticBuild, started, screenshots, timeLeft, capText, viewport, kit: true, legibility: readings, eventLog: newEventLog(paused?.clock), loads: session.loads, watchFrom: new Map(), stepOfEvent: [], ranOut: [], loadEvents, programLog: { doc: null, next: 0, dropped: 0, steps: [] } };
+    // the steps' times (and a retake's pace) count from the page's ready moment, not from opening it
+    const ready = started + loadMs;
+    const stepStarts: Record<string, number> = {};
+    ctx = { page, outDir, shotPrefix: shotPrefix ?? `${fileSafeName(spec.name)}-`, shotSuffix, shotSettleMs, inputSettleMs, paceTo, looks, staticBuild, started: ready, stepStarts, screenshots, timeLeft, capText, viewport, kit: true, legibility: readings, eventLog: newEventLog(paused?.clock), loads: session.loads, watchFrom: new Map(), stepOfEvent: [], ranOut: [], loadEvents, programLog: { doc: null, next: 0, dropped: 0, steps: [] }, root, ...(spec.steps.some((st) => st.kind === 'motion') ? { motionRun: newMotionRun(motion) } : {}) };
     // what linked while the game booted: the load every later step is compared with
     logPrograms(ctx, { i: 'boot', kind: 'boot', label: 'boot', events: [] }, await drainPrograms(ctx));
     // the document the scenario runs on: a load it did not ask for fails the step it lands in (unexpectedLoad)
     await markDocument(ctx, cap());
+    // a retake: the page's time held from here, before the inject and anything a step sets off; its ready moment in it
+    // (until the hold the page's clock ran with the machine's)
+    if (looks) {
+      const heldAt = await holdPageTime(page, timeLeft);
+      ctx.pageTime = { ms: 0, heldAt };
+      ctx.started = ready - heldAt;
+    }
     if (spec.inject) {
       const t0 = Date.now();
+      stepStarts[-1] = ctx.pageTime ? ctx.pageTime.ms : t0;
       where = `inject "${spec.inject}" failed: `;
       const r = await callKit(page, 'inject', [spec.inject], cap());
       const ev0 = ctx.eventLog.events.length;
@@ -2723,7 +3124,7 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
       const injected = await drainPrograms(ctx, { paint: true });
       logPrograms(ctx, { i: -1, kind: 'inject', label: `inject ${spec.inject}`, events: ctx.eventLog.events.slice(ev0).map((e) => e.name) }, injected);
       const ip = stepPrograms(injected?.list);
-      steps.push({ i: -1, step: `inject ${spec.inject}`, kind: 'inject', ok: r.ok !== false, ...(r.ok === false ? { error: r.error } : {}), ...(ip ? { programs: ip } : {}), at: t0 - started, ms: Date.now() - t0 });
+      steps.push({ i: -1, step: `inject ${spec.inject}`, kind: 'inject', ok: r.ok !== false, ...(r.ok === false ? { error: r.error } : {}), ...(ip ? { programs: ip } : {}), at: t0 - ready, ms: Date.now() - t0 });
       if (r.ok === false) return done('fail', { reason: `inject "${spec.inject}" failed: ${r.error}` });
     }
     for (let i = 0; i < spec.steps.length; i++) {
@@ -2733,10 +3134,13 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
       where = `step ${i} (${describeStep(step)}) failed: `;
       const t0 = Date.now();
       ctx.stepIndex = i;
+      stepStarts[i] = ctx.pageTime ? ctx.pageTime.ms : t0;
       const ev0 = ctx.eventLog.events.length;
       // the step before was too busy to report its programs: this step's start splits what comes next between the two
       if (ctx.programLog.steps.at(-1)?.unread) ctx.programLog.stepStart = await pageNow(page, cap());
       let res: StepResult;
+      // an editor step is a setup the kit cannot see: its events are the setup's, and a new segment follows it
+      if (step.kind === 'editor') await motionSetup(ctx, cap, 'editor');
       try {
         res = await runStep(step, ctx);
       } catch (err) {
@@ -2748,13 +3152,15 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
         }
         res = { ok: false, error: moved.error, reloaded: moved.by };
       }
-      stepFailed = res.ok ? null : { i, step, res, t0 };
+      stepFailed = res.ok ? null : { i, step, res, t0, at: t0 - ready };
       if (!res.reloaded) {
         const moved = await unexpectedLoad(ctx, { ms: cap() });
         if (moved) res = { ...res, ok: false, error: moved.error, reloaded: moved.by };
       }
       if (!res.reloaded) await drainEvents(ctx, res.clock, cap);
       if (!res.reloaded && (step.kind === 'inject' || step.kind === 'stage' || step.kind === 'editor')) noteSetup(ctx.eventLog);
+      if (!res.reloaded && step.kind === 'editor') await motionBoundary(ctx, cap, 'editor');
+      if (!res.reloaded) await drainMotion(ctx, cap);
       while (ctx.stepOfEvent.length < ctx.eventLog.events.length) ctx.stepOfEvent.push(i);
       // a watch that ran out: an event that fired before it began is a hit, a later watch on it continues it, else it
       // is noted and the expect judges (watchRunOut)
@@ -2782,14 +3188,15 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
       }
       const sp = stepPrograms(logged?.list ?? null);
       if (step.kind === 'viewport' && res.ok) resizes.push({ i, from: res.from, to: res.to });
-      steps.push({ i, step: describeStep(step), kind: step.kind, ...res, ...(sp ? { programs: sp } : {}), at: t0 - started, ms: Date.now() - t0 });
+      steps.push({ i, step: describeStep(step), kind: step.kind, ...res, ...(sp ? { programs: sp } : {}), at: t0 - ready, ms: Date.now() - t0 });
       if (!res.ok) return done('fail', { reason: `step ${i} (${describeStep(step)}) failed: ${res.error}`, ...(res.expectations ? { expectations: res.expectations } : {}), ...(res.reloaded ? { reloaded: res.reloaded } : {}) });
     }
     current = null;
     where = 'before the final expectations: ';
+    await finishMotion(ctx, cap);
     await noteLegibility(ctx, 'end', cap);
     // the retake's settle before the final expectations too (they read the page as a step's expect does)
-    if (inputSettleMs && spec.expect) await sleep(Math.min(paceWaitMs(ctx, inputSettleMs, { point: 'end' }), Math.max(1, timeLeft())));
+    if (inputSettleMs && spec.expect) await passTime(ctx, Math.min(paceWaitMs(ctx, inputSettleMs, { point: 'end' }), Math.max(1, timeLeft())));
     const live = await readLive(page, cap());
     // a load the last step set off (a deferred location.reload()): the reading above may be a fresh game's
     const moved = await unexpectedLoad(ctx, { ms: cap() });
@@ -2814,8 +3221,8 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
   } catch (err) {
     const msg = errorText(err);
     if (stepFailed && err instanceof KitTimeout) {
-      const { i, step, res, t0 } = stepFailed;
-      steps.push({ i, step: describeStep(step), kind: step.kind, ...res, at: t0 - started, ms: Date.now() - t0 });
+      const { i, step, res, t0, at } = stepFailed;
+      steps.push({ i, step: describeStep(step), kind: step.kind, ...res, at, ms: Date.now() - t0 });
       return done('fail', { reason: `step ${i} (${describeStep(step)}) failed: ${res.error}`, ...(res.expectations ? { expectations: res.expectations } : {}), ...(res.reloaded ? { reloaded: res.reloaded } : {}) });
     }
     // a kit call outside a step (the inject, the final reading) that died with its document: say why it loaded again
@@ -2851,6 +3258,6 @@ type ScenarioOutcome = {
   steps: StepRecord[]; screenshots: string[]; resizes?: Array<{ i: number; from: unknown; to: unknown }>;
   legibility?: NonNullable<ReturnType<typeof mergeLegibility>>; uiSystem?: NonNullable<ReturnType<typeof mergeUiSystem>>;
   pageErrors?: string[]; consoleErrors?: string[]; consoleWarnings?: ReturnType<typeof watchPage>['consoleWarnings']; failedRequests?: ReturnType<typeof watchPage>['failedRequests'];
-  bots?: BotRun[]; eventLog?: NonNullable<ReturnType<typeof eventLogRecord>>; hotReloadsHeld?: NonNullable<ReturnType<typeof heldReloads>>; durationMs: number;
+  bots?: BotRun[]; eventLog?: NonNullable<ReturnType<typeof eventLogRecord>>; motion?: NonNullable<ReturnType<typeof motionRecord>>; hotReloadsHeld?: NonNullable<ReturnType<typeof heldReloads>>; durationMs: number;
   capture?: Awaited<ReturnType<typeof readCapture>>; rig?: NonNullable<ReturnType<typeof rigRecord>>; kitFrames?: NonNullable<ReturnType<typeof scenarioKitFrames>>; coverage?: CoverageRecord | null;
 } & DoneExtra;

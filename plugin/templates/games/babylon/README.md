@@ -78,8 +78,8 @@ The full list of verified APIs and traps is the PixelRiver `pixelriver-build` sk
 
 - [ ] `PALETTE` and `FONTS` in `src/core/constants.ts` from `art/direction.md` (load web fonts from
       `public/` with `@font-face`); they theme the DOM screens, clear color, lights and materials.
-- [ ] `UI_SHAPE`: panel and button radius, borders, shadows, title glow, backdrop blur to match the
-      target frames.
+- [ ] `UI_SHAPE`: panel and button radius, borders, shadows and title glow to match the target frames. Keep
+      `backdropBlur` at '0px': a blur over the canvas starves software rendering and stalls the playtests' screenshots.
 - [ ] **Template defaults to replace** (none may ship; grep for each): in `index.html` the
       `<!-- Template defaults … -->` comment, `theme-color`, the grey-square favicon (a data URI) and the page
       background; the greys #000000, #1a1a1a, #1e1e1e, #202020, #262626, #2a2a2a, #2e2e2e, #303030, #3a3a3a,
@@ -112,14 +112,14 @@ The full list of verified APIs and traps is the PixelRiver `pixelriver-build` sk
 
 | File | What to do |
 |---|---|
-| `src/game/play.ts` | **The example core loop (rolling ball, jump, trigger pads, boulders, crates). Replace it.** Keep `tick(dt)` as one fixed step (game logic → `world.step()` → physics events), `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `snapshot()` (the dev hook: player, pad, hits, falls…), `world.setTarget()` for the objective and `input.endFrame()` at the end of `tick()`. |
+| `src/game/play.ts` | **The example core loop (rolling ball, jump, trigger pads, boulders, crates). Replace it.** Keep `tick(dt)` as one fixed step (game logic → `world.step()` → physics events), `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `over` true from the run's end (the flow adapter's `runOver()`: pause waits for the end card), `snapshot()` (the dev hook: player, pad, hits, falls…), `world.setTarget()` for the objective and `input.endFrame()` at the end of `tick()`. |
 | `src/game/models.ts` | Code-made greybox meshes and materials (`material()`, `show()`). Rebuild to the art direction; load glTF from `public/` with `loadGltf` + `addToScene` if the game has files. |
 | `src/game/world.ts` | WebGPU engine and scene, lights, the platform (ground with an explicit collider), Havok on a headless null-engine scene, the follow camera (portrait screens pull it back), screenshake, the thin-instance particle renderer, device-loss handling, `rayDown()` (jump check), `pick()` (pointer → floor point), `floatText()` and `setTarget()` (an edge arrow points at an off-screen objective). |
 | `src/game/pool.ts` | Pooled props: hidden meshes made before `registerScene`, a Havok body per spawn. |
 | `src/game/title.ts` | Attract-mode backdrop behind the title screen (crates raining on the platform). |
 | `src/game/webgpu.ts` | The WebGPU check and the full-screen message panel (needs WebGPU / failed to start / device lost). |
 | `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `WORLD`, `PHYSICS`, `AUDIO`, `TUNING`: every look, sound and tuning value. |
-| `src/main.ts` | The boot (WebGPU check → engine → `registerScene`), the fixed-step loop with render on demand, the flow adapter (title/start/pause/snapshot), title-screen control hints (keys, pad and touch for every row), the touch layout (`stick`, `dpad`, or `direct` for a game played by touching it, with no stick) and its 1-3 action buttons. |
+| `src/main.ts` | The boot (WebGPU check → engine → `registerScene`), the fixed-step loop with render on demand, the flow adapter (title/start/pause/snapshot, and runOver: no pause between a run's end and its end card), title-screen control hints (keys, pad and touch for every row), the touch layout (`stick`, `dpad`, or `direct` for a game played by touching it, with no stick) and its 1-3 action buttons. |
 
 Coordinates: Babylon is left-handed: x right, y up, +z away from the camera, so
 `input.axis().y` (screen down) maps to -z. Metres and seconds.
@@ -225,6 +225,10 @@ Coordinates: Babylon is left-handed: x right, y up, +z away from the camera, so
   `input.grace()` when the game opens its own card during play (level clear, day summary, dialogue). On the end
   cards a pad confirm, back or restart also needs a deliberate press (`Press.rested`: the button rested
   `PAD_REST_MS` first), so a button mashed in play never restarts the run or quits.
+- **Pause waits for the end card.** From a run's end (the last life, the last pad, the clock at zero) to its end card
+  (`TUNING.feel.endDelayMs`) the flow adapter's `runOver()` is true and `flow.pause()` refuses, so Esc, P, the Pause
+  button, a blur or a hidden tab never hold the result back, and no Restart or Quit from that pause drops it and the
+  best score. Keep `Play.over` true from the run's end when you replace the core loop.
 - **Cosmetic randomness** (anything that never moves a body or a hit test: particles, bursts, sparkle) uses
   `fxRand` / `fxPick`; gameplay randomness, and anything that moves a Havok body, uses `rand` / `pick`
   (`core/juice.ts`).

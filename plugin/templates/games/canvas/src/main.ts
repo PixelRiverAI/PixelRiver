@@ -13,7 +13,7 @@ import { initAudio, musicState, play as playSound, sfxPlayed, SOUNDS } from './c
 import { input } from './core/input';
 import { initView, onViewChange } from './core/scale';
 import { flow } from './core/flow';
-import { store } from './core/save';
+import { SETTINGS_SCHEMA, store, type Settings } from './core/save';
 import { shake } from './core/juice';
 import { devScreenParam } from './core/testhook';
 import { createUI } from './ui/ui';
@@ -120,18 +120,20 @@ flow.init(
       paused = p;
     },
     snapshot: () => (mode === 'play' ? board.snapshot() : { score: 0 }),
+    // the run has ended and the board's end beat plays before the end card: pause waits for the card
+    runOver: () => mode === 'play' && board.over,
   },
   ui,
   { jump: devScreenParam() },
 );
 flow.ready();
 
-stage.canvas.addEventListener('pointerdown', (e) => {
+// The canvas's taps and hovers come through input.onPointer (never listeners of the game's own), so an input recording
+// replays them.
+input.onPointer(stage.canvas, (p) => {
   // the main button only (a touch and a pen tip are button 0): a right or middle click plays no turn
-  if (flow.screen === 'play' && e.button === 0) board.tap(e.clientX, e.clientY);
-});
-stage.canvas.addEventListener('pointermove', (e) => {
-  if (e.pointerType === 'mouse' && flow.screen === 'play') board.pointerMove(e.clientX, e.clientY);
+  if (p.type === 'down' && flow.screen === 'play' && p.button === 0) board.tap(p.x, p.y);
+  else if (p.type === 'move' && p.pointerType === 'mouse' && flow.screen === 'play') board.pointerMove(p.x, p.y);
 });
 
 let time = 0;
@@ -181,12 +183,10 @@ definePlaytest({
     restart: {
       label: 'Restart',
       group: 'Test',
-      hint: 'A new run, as Pause then Restart: the board size, lives and chasers read from Tuning again',
+      hint: 'A new run from play, pause or an end card: the board size, lives and chasers read from Tuning again',
       legal: () => ['play', 'pause', 'gameover', 'victory'].includes(flow.screen),
-      apply: () => {
-        if (flow.screen === 'play') flow.pause();
-        flow.restart();
-      },
+      // flow.restart() takes play too: in the moment between a run's end and its end card a pause is refused
+      apply: () => flow.restart(),
     },
     move: { params: { dir: 'left | right | up | down | wait' }, legal: () => flow.screen === 'play', apply: (p) => board.command(String(p.dir)) },
     // Keyboard focus to the page, off every button (as after a click on the game): keys steps then reach the page.
@@ -204,4 +204,12 @@ definePlaytest({
       board.nearWin();
     },
   },
+  // The input adapter (dev and playtest builds; null in production): the playtest window records a fresh run's input
+  // through it, and a replay hands that input back through the same code. The fingerprint is what a replay compares:
+  // stable observations only (never wall time, FPS or sound), with a tolerance per number that may drift. A replay
+  // gives the game the recorded settings first (validated against SETTINGS_SCHEMA, so the cast below holds).
+  input: input.recordingAdapter({
+    fingerprint: () => ({ screen: flow.screen, paused: flow.paused, ...(mode === 'play' ? board.snapshot() : {}) }),
+    settings: { schema: SETTINGS_SCHEMA, read: () => ({ ...store.data.settings }), apply: (v) => flow.useSettings({ ...store.data.settings, ...(v as Partial<Settings>) }) },
+  }),
 });

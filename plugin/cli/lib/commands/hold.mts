@@ -45,6 +45,9 @@ type HoldCheckOptions = {
   dir?: string; out?: string; state?: string; script?: string; seed?: number; gpu?: boolean; resolvePlaywright?: Parameters<typeof openProbeRun>[0]['resolvePlaywright'];
   aim?: string; param?: string; angles?: number[]; ticks?: number; tolerances?: HoldTolerancesPartial; loadMs?: number;
   holder?: string; holderAt?: number[] | string; aimOrigin?: number[] | string; held?: string; hand?: 'right' | 'left'; hands?: number;
+  say?: Parameters<typeof openProbeRun>[0]['say']; browserWait?: Parameters<typeof openProbeRun>[0]['browserWait'];
+  /** Tests: what opens the page, default openProbeRun. */
+  openRun?: typeof openProbeRun;
 };
 
 const str = (flags: CommandContext['flags'], k: string) => (flags[k] === undefined || flags[k] === false ? undefined : flags[k] === true ? usage(`--${k} needs a value`) : String(flags[k]));
@@ -112,20 +115,30 @@ export async function holdCheck(opts: HoldCheckOptions) {
   const ticks = opts.ticks ?? HOLD_TICKS;
   const tolerances = opts.tolerances ?? {};
   const find: HoldOpts = { held: opts.held, hand: opts.hand, hands: opts.hands, ...(opts.holder ? { holder: opts.holder } : {}) };
-  const run = await openProbeRun({ ...opts, kind: 'holds' });
+  const run = await (opts.openRun ?? openProbeRun)({ ...opts, kind: 'holds' });
   const poses: HoldReadout[] = [];
   const notes: string[] = [];
   const holder: { id: string | null; how: string | null; candidates: HoldCandidate[] } = { id: null, how: null, candidates: [] };
   let sheet = null;
   let reloaded = null as Reload | null;
   // a fresh game is not the setup: once the page has loaded again, the sweep stops (openProbeRun returns a run only
-  // after it set run.reloaded: probe-page.mts:117)
+  // after it set run.reloaded: probe-page.mts sets it in its try, before any `return run`)
   const moved = async () => (reloaded = reloaded ?? (await run.reloaded!()));
   try {
-    // openProbeRun returns a run only after it opened its page (probe-page.mts:107)
+    // openProbeRun returns a run only after it opened its page (probe-page.mts sets run.page in its try, before any
+    // `return run`)
     const page = run.page!;
     const loadMs = opts.loadMs ?? 20_000;
-    const state = () => capped(callKit(page, 'state', [], PAGE_CALL_MS).catch(() => null), PAGE_CALL_MS + 100, null);
+    // a state read the page did not answer within its cap ends the check, as act() does (below)
+    const state = () =>
+      capped(
+        callKit(page, 'state', [], PAGE_CALL_MS).catch((err) => {
+          if (err instanceof KitTimeout) throw err;
+          return null;
+        }),
+        PAGE_CALL_MS + 100,
+        null,
+      );
     // a load during the --state/--script setup (openProbeRun) ends the check before any measure
     if (await moved()) throw new Error('reloaded');
     if (opts.holderAt !== undefined) {
@@ -136,8 +149,8 @@ export async function holdCheck(opts: HoldCheckOptions) {
     const ready = await tickUntil(page, `(() => { const r = ${measureHoldCall({ ...find, tile: false })}; return Boolean(r && r.found); })()`, { maxMs: loadMs });
     if (await moved()) throw new Error('reloaded');
     if (!ready) notes.push(`no holder with a held object within 0.45 m of a hand was drawn within ${Math.round(loadMs / 1000)} s of the setup (--holder / --held narrow the search; --state names an armed setup)`);
-    // An act() the page did not answer within its cap ends the check, as a tick() that times out does: a game step is
-    // still running, and every later call would wait out its own cap (one per aim) on the same stalled page.
+    // An act() the page did not answer within its cap ends the check, as a tick() or a state read that times out does: a
+    // game step is still running, and every later call would wait out its own cap (one per aim) on the same stalled page.
     const act = async (deg: number): Promise<{ ok: boolean; error?: string }> => {
       const a = await callKit(page, 'act', [aim, { [param]: deg }]).catch((err) => {
         if (err instanceof KitTimeout) throw err;
@@ -231,7 +244,7 @@ export async function holdCheck(opts: HoldCheckOptions) {
   } catch (err) {
     if (!(await moved().catch(() => null))) notes.push(`the check stopped: ${firstLine(err)}`);
   } finally {
-    // openProbeRun sets run.stop before it can return (probe-page.mts:93)
+    // openProbeRun sets run.stop before it can return (probe-page.mts sets it before its try, before any `return run`)
     await run.stop!();
   }
   // measures taken before a reload are kept in the report, but the check fails: the setup was not measured through
@@ -304,7 +317,7 @@ export function formatHoldCheck(r: Awaited<ReturnType<typeof holdCheck>>, cwd: s
 }
 
 /** @param ctx */
-export async function run({ argv, flags, cwd, env, deps }: CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> }) {
+export async function run({ argv, flags, cwd, stderr, env, deps }: CommandContext & { env?: Record<string, string | undefined>; deps?: { resolvePlaywright?: HoldCheckOptions['resolvePlaywright']; browserWait?: HoldCheckOptions['browserWait'] } }) {
   const [sub, ...extra] = argv;
   if (sub !== 'check') usage(`pixelriver hold needs a subcommand: check${sub ? ` (got "${String(sub).slice(0, 40)}")` : ''}`);
   if (extra.length) usage(`pixelriver hold check takes no positional arguments (got "${String(extra[0]).slice(0, 40)}"): the game folder goes in --dir`);
@@ -349,7 +362,10 @@ export async function run({ argv, flags, cwd, env, deps }: CommandContext & { en
     seed: intFlag(flags, 'seed', 0, 0xffffffff, undefined),
     loadMs: intFlag(flags, 'load-ms', 0, 300_000, undefined),
     gpu: flags.gpu === true ? true : undefined,
+    // its wait for the game's other browser runs (probe-page.mts openProbeRun) says so on stderr
+    say: (line) => stderr?.write(`${line}\n`),
     ...(deps?.resolvePlaywright ? { resolvePlaywright: deps.resolvePlaywright } : {}),
+    ...(deps?.browserWait ? { browserWait: deps.browserWait } : {}),
   });
   return { data: r, text: formatHoldCheck(r, cwd), exitCode: r.ok ? 0 : 1 };
 }

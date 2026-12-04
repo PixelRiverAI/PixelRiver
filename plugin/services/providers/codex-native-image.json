@@ -30,9 +30,9 @@
       },
       "cost": {
         "tier": "subscription",
-        "note": "counts toward the general Codex usage limits, much faster than ordinary turns; for larger batches set OPENAI_API_KEY so API pricing applies",
+        "note": "counts toward the general Codex usage limits: an image uses them 3-5x faster on average than a similar turn without one (depending on image quality and size); for larger batches set OPENAI_API_KEY so API pricing applies",
         "source": "https://learn.chatgpt.com/docs/image-generation",
-        "checked": "2026-10-13"
+        "checked": "2026-12-03"
       },
       "notes": "When you are Codex: you can make images with no API key, on the Codex sign-in: your built-in image tool (image_gen, through the imagegen skill; or $imagegen in a prompt). It takes the prompt, transparent_background and reference image paths (to edit or match an image) and saves a PNG under ~/.codex/generated_images/<thread>/ (about 1254x1254; no size, model, GIF or SVG choice). Copy the PNG into the game, resize or trim it in code, then record it: pixelriver provenance add <file> --source codex-native-image.host --how \"<the prompt>\". For GIF, SVG, an exact size or many images, use pixelriver image with an OpenAI key.",
       "status": "active"
@@ -58,9 +58,9 @@
       },
       "cost": {
         "tier": "subscription",
-        "note": "counts toward the general Codex usage limits, much faster than ordinary turns; for larger batches set OPENAI_API_KEY so API pricing applies",
+        "note": "counts toward the general Codex usage limits: an image uses them 3-5x faster on average than a similar turn without one (depending on image quality and size); for larger batches set OPENAI_API_KEY so API pricing applies",
         "source": "https://learn.chatgpt.com/docs/image-generation",
-        "checked": "2026-10-13"
+        "checked": "2026-12-03"
       },
       "notes": "From any host, when the Codex CLI is installed and logged in: pixelriver image \"<prompt>\" --provider codex --out <file.png> runs codex exec to make the image with the built-in tool and writes provenance for it.",
       "status": "active"
@@ -68,11 +68,12 @@
   ],
   "detect": { "bins": ["codex"], "env": ["CODEX_CI", "CODEX_MANAGED_BY_NPM"], "hosts": ["codex"] },
   "status": "active",
-  "checked": "2026-11-08",
+  "checked": "2026-12-03",
   "sources": [
     "https://learn.chatgpt.com/docs/image-generation",
     "https://learn.chatgpt.com/docs/codex/cli",
+    "https://developers.openai.com/api/docs/deprecations",
     "https://openai.com/policies/terms-of-use/"
   ],
-  "notes": "The host row is ready when this session runs inside Codex: CODEX_CI is set in Codex's shell commands, by the Codex CLI and by the Codex desktop app (codex 0.167, checked 2026-11-08; the app does not set CODEX_MANAGED_BY_NPM). Image availability and limits depend on the ChatGPT plan and workspace settings."
+  "notes": "The host row is ready when this session runs inside Codex: CODEX_CI is set in Codex's shell commands, by the Codex CLI and by the Codex desktop app (codex 0.167, checked 2026-11-08; the app does not set CODEX_MANAGED_BY_NPM). Image availability and limits depend on the ChatGPT plan and workspace settings. The built-in tool uses gpt-image-2, which the API deprecations page has scheduled to shut down on 2027-02-10 (its API replacement is gpt-image-2.6-sunburst or gpt-image-2.6-flare); the Codex page does not yet say which model Codex moves to, and pixelriver image with an OpenAI key already uses gpt-image-2.6."
 }

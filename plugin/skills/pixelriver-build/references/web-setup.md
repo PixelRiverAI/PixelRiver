@@ -24,7 +24,7 @@ npm install
 npm view typescript dist-tags.latest                    # newest stable TypeScript, e.g. prints X.Y.Z
 npm install -D --save-exact typescript@<that version>   # the template does not pin TypeScript
 npx tsc -v                                              # must print that version
-pixelriver playtest install-browser   # only if `pixelriver capabilities` reports Chromium missing (the game's own Playwright; ~150 MB: run it in the background or with a longer timeout)
+pixelriver playtest install-browser   # only if `pixelriver capabilities` reports Chromium missing (the game's own Playwright; several hundred MB: tell the owner first, run it in the background or with a longer timeout)
 npm run dev                       # http://localhost:<port>/ (dev build, playtest kit on; babylon: test hook)
 npm run dev:lan                   # the same on the local network, for a phone (a trusted network; stop it after)
 ```
@@ -49,7 +49,8 @@ npm run dev:lan                   # the same on the local network, for a phone (
   (phaser, three and canvas; `babylon` has no kit binding yet);
   never touches the wiki, `.pixelriver/`, `AGENTS.md` or `CLAUDE.md` (in `pixelriver/` it only adds the example
   scenarios when there are none yet: `example-win.json` (replace it), and `one-press-one-action.json`,
-  `card-no-skip.json`, `input-devices.json` (a touch tap and pad A drive the main action) and
+  `card-no-skip.json`, `end-card-through-pause.json` (Esc between a run's end and its end card is refused: pause
+  waits for the card), `input-devices.json` (a touch tap and pad A drive the main action) and
   `volume-slider.json` (the pad steps a focused slider), all kept green (three also `boot-resize.json`: a resize right after boot reaches the renderer); and the done audit's
   `audit/behaviour.json` and `audit/touch.json`). Refuses to overwrite an existing
   `package.json` or `src/` unless `--force` (`.gitignore` is merged and always ignores `.env*` and
@@ -86,7 +87,9 @@ greybox example loop) so a game that ships its defaults is obviously unstyled. B
 milestone closes, in `src/core/constants.ts` and around it:
 
 - `PALETTE` and `FONTS` from `art/direction.md` (web fonts from `public/` via `@font-face`).
-- `UI_SHAPE`: panel and button radius, borders, shadows, title glow, backdrop blur.
+- `UI_SHAPE`: panel and button radius, borders, shadows and title glow. Keep `backdropBlur` at '0px': a blur over the
+  game canvas re-reads it every frame, which starves software rendering (no GPU, the headless playtests) and stalls
+  their screenshots; the panels' fill already sets the menus apart.
 - The UI system: the type scale, spacing steps, button and panel recipe from `art/direction.md`
   `## UI typography` and the motion times from `ui/flow.md` `## Transitions`, as custom properties in the `:root` block of `src/ui/ui.css`, read by every
   rule below it; the starter declares them there already (`--t-*`, `--space-*`, `--d-*`, `--ease-*`) with neutral
@@ -113,7 +116,9 @@ milestone closes, in `src/core/constants.ts` and around it:
   control hints and touch-button labels in `main.ts`: every line from the word sheet and voice card
   on `design/concept.md` `## Tone`, prompts as the key and the verb, the game-over line naming what
   ended the run (`pixelriver-polish` references/words.md).
-- The example core loop replaced entirely: rules, shapes or models, names, tuning.
+- The example core loop replaced entirely: rules, shapes or models, names, tuning. Keep the run-ended state the flow
+  adapter's `runOver()` reads, so pause waits for the end card (phaser, three and canvas: point the `"win"` step of
+  `pixelriver/scenarios/end-card-through-pause.json` at the game's own end of a run).
 - Its editor surface made the game's (phaser, three, canvas; [pixelriver-editor.md](pixelriver-editor.md) §1): the
   `TUNING` knob set becomes the game's feel values (each `design/feel.md` and `design/controls.md` row names its
   knob), the example `pickup` entity type becomes the game's placed kinds, each with its items, the readouts and labelled

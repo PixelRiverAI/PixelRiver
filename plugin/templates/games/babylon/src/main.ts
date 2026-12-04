@@ -79,6 +79,8 @@ flow.init(
       paused = p;
     },
     snapshot: () => (mode === 'play' && play ? play.snapshot() : { score: 0 }),
+    // the run has ended and its end beat plays before the end card: pause waits for the card
+    runOver: () => mode === 'play' && play !== null && play.over,
   },
   ui,
   { jump: devScreenParam() },

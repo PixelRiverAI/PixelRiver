@@ -18,6 +18,7 @@
     "modelsPage": "https://docs.typesafe.ai/models",
     "agentSkill": "https://docs.typesafe.ai/agent-skill.md",
     "limitations": "https://docs.typesafe.ai/model-jaggedness/jev-1.13.md",
+    "images": "https://docs.typesafe.ai/images.md",
     "models": { "method": "GET", "path": "/v1/models" }
   },
   "capabilities": [
@@ -29,21 +30,23 @@
       "surface": "http",
       "docs": "https://docs.typesafe.ai/api",
       "runtime": "build-or-server",
-      "cost": { "tier": "paid", "note": "$0.042 per 1M input tokens; output tokens free; 80 requests/s and 100K tokens/s (can change without notice)", "source": "https://docs.typesafe.ai/models", "checked": "2026-10-13" },
-      "notes": "POST /v1/systemone with {model: jev-latest, state, questions: an object keyed by question id, each with type noul, choice or score, instructions and optional criteria}; answers come back keyed by question id (choice and score carry probabilities and confidence). choice takes up to 255 options, score 2 to 10 levels. Text and JSON input only (64k tokens, state plus the longest question 32k), so it cannot judge image bake-offs and has no judge template. Known limits: reads questions literally, does not count or calculate, handles dates poorly, leans toward the first choice option, and can be steered adversarially. Server-only: never in a game bundle.",
+      "cost": { "tier": "paid", "note": "jev-1.14.0: $0.042 per 1M input tokens; output tokens free", "source": "https://docs.typesafe.ai/models", "checked": "2026-12-03" },
+      "notes": "POST /v1/systemone with {model: jev-latest, state, questions: an object keyed by question id, each with type noul, choice or score, instructions and optional criteria}; answers come back keyed by question id (choice and score carry probabilities and confidence). choice takes up to 255 options, score up to 10 levels; box (Jev 1.14) finds where something is in an image and answers the four edges as fractions of its width and height. Context: 64k tokens per request and 32k per question (state plus one question); the header TypeSafe-Danger-Zone-Long-Context: true raises both to 262k. Images: PNG or JPEG stills, sent with the header TypeSafe-Danger-Zone-Images: true, named in state or a question by a reference string and given in a top-level assets map (reference to {type: image, format: png or jpg, data_base64}) or as multipart file parts; 16 MiB per file, 280 to 1568 px a side, 32 MiB per request. TypeSafe says images and box questions are not yet ready for production, so this card ships no bake-off judge template (the assets and questions maps are keyed by name, which the template renderer cannot build yet). Rate limits are set per organization (tokens and requests per second, shown on the console); over them the API answers 429. Known limits: reads questions literally, does not count or calculate, handles dates poorly, leans toward the first choice option, and can be steered adversarially. Server-only: never in a game bundle.",
       "status": "beta"
     }
   ],
   "status": "beta",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://docs.typesafe.ai/models",
     "https://docs.typesafe.ai/api",
     "https://docs.typesafe.ai/introduction/quickstart.md",
     "https://docs.typesafe.ai/sdk/python.md",
     "https://docs.typesafe.ai/model-jaggedness/jev-1.13.md",
+    "https://docs.typesafe.ai/images.md",
+    "https://docs.typesafe.ai/llms.txt",
     "https://docs.typesafe.ai/legal.md",
     "https://typesafe.ai"
   ],
-  "notes": "Jev is TypeSafe's System One decision model, in early access (aliases jev-latest and jev-preview both point to jev-1.13.0). Its output terms are in TypeSafe's Master Customer Agreement, which PixelRiver has not reviewed; TypeSafe says it does not train on user data."
+  "notes": "Jev is TypeSafe's System One decision model, in early access (aliases jev-latest and jev-preview both point to jev-1.14.0, available since 2026-10-14; there is no separate preview build now). Its output terms are in TypeSafe's Master Customer Agreement, which PixelRiver has not reviewed; TypeSafe says it does not train on user data."
 }

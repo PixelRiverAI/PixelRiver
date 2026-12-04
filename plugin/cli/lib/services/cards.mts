@@ -296,6 +296,16 @@ const MAX_RESTRICTIONS = 64;
 /** The one line every page and `pixelriver services show` print for a card with `auth.thirdPartyCode: true`. */
 export const THIRD_PARTY_CODE_WARNING = "Runs community models: a model author's code receives the inputs you send. Send only what you would share with that author.";
 /** Does this card run code by third parties (community models) on what is sent to it (`auth.thirdPartyCode: true`)? */
+/**
+ * A sign-in route: an `mcp-remote` capability on a card whose own auth is a key (`api-key`) but whose hosted MCP server
+ * signs the user in with the vendor account (`mcp.auth: "oauth"` and an `mcp.url`), as Meshy's does. It needs no key
+ * and works on whatever plan the account has, a plan whose key cannot use the API (`api: false`) included.
+ */
+export function isSignInRoute(card: unknown, capability: unknown): boolean {
+  if (!isRecord(card) || !isRecord(card.auth) || card.auth.kind !== 'api-key' || !isRecord(card.mcp)) return false;
+  return card.mcp.auth === 'oauth' && typeof card.mcp.url === 'string' && card.mcp.url !== '' && isRecord(capability) && capability.surface === 'mcp-remote';
+}
+
 export const runsThirdPartyCode = (card: unknown) => isRecord(card) && isRecord(card.auth) && card.auth.thirdPartyCode === true;
 
 /**
@@ -656,7 +666,7 @@ function validatePriceTable(errors: string[], at: string, table: unknown) {
  */
 function validateLimits(errors: string[], at: string, limits: unknown, { card }: { card: boolean }) {
   if (!isRecord(limits)) return void errors.push(`type: ${at} must be an object`);
-  const allowed = card ? ['concurrent', 'note', ...LIMIT_RULE_KEYS] : ['concurrent', 'ranges', 'note'];
+  const allowed = card ? ['concurrent', 'note', 'bodyError', ...LIMIT_RULE_KEYS] : ['concurrent', 'ranges', 'note'];
   for (const key of Object.keys(limits)) {
     if (!allowed.includes(key)) errors.push(`unknown: ${at}.${clip(key)} is not a limit (allowed: ${oneOf(allowed)})`);
   }
@@ -664,6 +674,10 @@ function validateLimits(errors: string[], at: string, limits: unknown, { card }:
     errors.push(`type: ${at}.concurrent must be a whole number from 1 to 100 (how many keyed POSTs may be in flight at once)`);
   }
   if (!missing(limits.note) && typeof limits.note !== 'string') errors.push(`type: ${at}.note must be a string`);
+  const bodyError = card && !missing(limits.bodyError);
+  if (bodyError && !(typeof limits.bodyError === 'string' && TABLE_FIELD_RE.test(limits.bodyError))) {
+    errors.push(`type: ${at}.bodyError must be a dot path in a successful JSON answer (error), where the vendor puts the error of a request it refused`);
+  }
   for (const key of LIMIT_RULE_KEYS) {
     if (missing(limits[key])) continue;
     const list = limits[key];
@@ -675,7 +689,11 @@ function validateLimits(errors: string[], at: string, limits: unknown, { card }:
       const where = `${at}.${key}[${i}]`;
       if (!isRecord(rule)) return void errors.push(`type: ${where} must be an object`);
       const statuses = Array.isArray(rule.status) ? rule.status : [rule.status];
-      if (!statuses.length || statuses.some((n) => !Number.isInteger(n) || n < 400 || n > 599)) errors.push(`status: ${where}.status must be an HTTP error status (400-599) or a list of them`);
+      // a 2xx status only where the card names the field a 2xx answer's error is in (limits.bodyError)
+      const low = bodyError ? 200 : 400;
+      if (!statuses.length || statuses.some((n) => !Number.isInteger(n) || n < low || n > 599 || (n >= 300 && n < 400))) {
+        errors.push(`status: ${where}.status must be an HTTP error status (400-599)${bodyError ? ' or the 2xx status of an answer whose bodyError field is set' : ''}, or a list of them`);
+      }
       if (typeof rule.match !== 'string' || !LIMIT_MATCH_RE.test(rule.match)) errors.push(`type: ${where}.match must be the vendor's error code (letters, digits and _ . : -, up to 100 characters)`);
       if (!missing(rule.fix) && typeof rule.fix !== 'string') errors.push(`type: ${where}.fix must be a string`);
       if (key === 'refused' && !isStr(rule.fix)) errors.push(`required: ${where}.fix says how to reword the request (a refusal without one leaves the agent guessing)`);
@@ -1321,7 +1339,7 @@ export function cardJsonSchema() {
           properties: {
             id: { type: 'string' },
             label: { type: 'string' },
-            api: { type: 'boolean', description: 'false when this plan does not include the API or key route the card uses (a key on it cannot make these calls): pixelriver services setup then never offers it as the free tier.' },
+            api: { type: 'boolean', description: 'false when this plan does not include the API or key route the card uses (a key on it cannot make these calls): pixelriver services setup then never offers it as the free tier, except for a sign-in route (an mcp-remote capability whose hosted server signs in with the vendor account), which works on it.' },
           },
         },
       },
@@ -1333,10 +1351,11 @@ export function cardJsonSchema() {
       limits: {
         type: 'object',
         additionalProperties: false,
-        description: 'How the broker paces calls to this account (outside the approval hash: it only queues, waits or classifies). concurrent: at most this many keyed POSTs in flight at once across every process on the machine (a queue under the PixelRiver home; a capability may set a lower one). busy: answers that mean "too many requests in flight right now" (the broker waits and sends again, then reports busy; never a rate-limit stop). planLimit: refusals that mean the plan does not include the feature or format (plan-limit: the key is not marked invalid; fix says what the plan allows). noCredits: answers that mean the account is out of credits whatever their status (ElevenLabs\' 401 quota_exceeded), checked before a 401/403 is read as a refused key (no-credits: the hold starts, the key is not marked invalid). refused: answers that mean the vendor refused what the request asks for (ElevenLabs\' 400 bad_prompt for a prompt naming an artist): prompt-refused, with the card\'s fix and the vendor\'s suggested rewrite when it sends one; the key is not marked invalid.',
+        description: 'How the broker paces calls to this account (outside the approval hash: it only queues, waits or classifies). concurrent: at most this many keyed POSTs in flight at once across every process on the machine (a queue under the PixelRiver home; a capability may set a lower one). busy: answers that mean "too many requests in flight right now" (the broker waits and sends again, then reports busy; never a rate-limit stop). planLimit: refusals that mean the plan does not include the feature or format (plan-limit: the key is not marked invalid; fix says what the plan allows). noCredits: answers that mean the account is out of credits whatever their status (ElevenLabs\' 401 quota_exceeded), checked before a 401/403 is read as a refused key (no-credits: the hold starts, the key is not marked invalid). refused: answers that mean the vendor refused what the request asks for (ElevenLabs\' 400 bad_prompt for a prompt naming an artist): prompt-refused, with the card\'s fix and the vendor\'s suggested rewrite when it sends one; the key is not marked invalid. bodyError: where a 2xx answer carries the error of a refused request (Rodin\'s 201 with error), which then fails like an error status.',
         properties: {
           concurrent: { type: 'integer', minimum: 1, maximum: 100 },
           note: { type: 'string' },
+          bodyError: { type: 'string', pattern: TABLE_FIELD_RE.source, description: 'A dot path in a successful (2xx) JSON answer where the vendor puts the error of a request it refused (Rodin answers HTTP 201 with error: API_INSUFFICIENT_FUNDS): when it holds a value, the call fails like an error status, the busy, planLimit, noCredits and refused rules are read with that 2xx status, and the ledger line is marked refused.' },
           busy: { $ref: '#/$defs/limitRules' },
           planLimit: { $ref: '#/$defs/limitRules' },
           noCredits: { $ref: '#/$defs/limitRules' },
@@ -1427,7 +1446,7 @@ export function cardJsonSchema() {
           type: 'object',
           required: ['status', 'match'],
           properties: {
-            status: { anyOf: [{ type: 'integer', minimum: 400, maximum: 599 }, { type: 'array', items: { type: 'integer', minimum: 400, maximum: 599 } }] },
+            status: { anyOf: [{ type: 'integer', minimum: 200, maximum: 599 }, { type: 'array', items: { type: 'integer', minimum: 200, maximum: 599 } }], description: 'An HTTP error status (400-599) or a list of them; a 2xx status only on a card whose limits.bodyError is set.' },
             match: { type: 'string', pattern: '^[A-Za-z0-9_.:-]{1,100}$', description: 'The vendor error code, matched as a whole word anywhere in the error body.' },
             fix: { type: 'string', description: 'What to do instead (for planLimit: the formats or tier the plan allows).' },
           },
@@ -1441,7 +1460,7 @@ export function cardJsonSchema() {
           type: 'object',
           required: ['status', 'match', 'fix'],
           properties: {
-            status: { anyOf: [{ type: 'integer', minimum: 400, maximum: 599 }, { type: 'array', items: { type: 'integer', minimum: 400, maximum: 599 } }] },
+            status: { anyOf: [{ type: 'integer', minimum: 200, maximum: 599 }, { type: 'array', items: { type: 'integer', minimum: 200, maximum: 599 } }], description: 'An HTTP error status (400-599) or a list of them; a 2xx status only on a card whose limits.bodyError is set.' },
             match: { type: 'string', pattern: '^[A-Za-z0-9_.:-]{1,100}$', description: 'The vendor error code, matched as a whole word anywhere in the error body.' },
             fix: { type: 'string', description: 'How to reword the request (for ElevenLabs bad_prompt: describe the style; never name artists, bands or shows).' },
             suggestion: { type: 'string', pattern: BODY_PATH_RE.source, description: 'A dot path in the error body (detail.data.prompt_suggestion) whose text, when the vendor sends one, is quoted after the fix as its suggested rewrite.' },
@@ -1511,7 +1530,7 @@ export function cardJsonSchema() {
             properties: {
               tier: { enum: [...COST_TIERS], description: 'free (nothing to pay), free-tier (a free plan, free credits or a trial, then paid), paid (pay per use or prepaid credits), subscription (a paid plan, or a quota that comes with one). From the sourced cost note; pixelriver services setup orders and labels suggestions by it.' },
               note: { type: 'string', description: 'Prices as the vendor states them, in dollars or credits ("$30 per 1M image output tokens", "$15 per 1M characters", "$0.04 per image", "$0.006 per minute", "40 credits per second", "200 credits per generation"; model ids at the start of a ";" clause scope its rates). pixelriver http and pixelriver image estimate each successful call from it (marked estimated in the spend ledger): tokens from the answer\'s usage, characters from the text sent, seconds from the answer\'s usage or cost.measure, a per-call rate only when nothing else priced it. A note with no such rate leaves the call unpriced; tier free with no rate prices it at $0.' },
-              measure: { type: 'object', description: 'Where the request body says how long the output is: { "seconds": "duration_seconds" } or { "milliseconds": ["music_length_ms", "composition_plan.sections[].duration_ms"] } (the first path that holds a number; [] sums over an array). Used with per-second and per-minute rates.' },
+              measure: { type: 'object', description: 'Where the request body says how long the output is: { "seconds": "duration_seconds" } or { "milliseconds": ["music_length_ms", "composition_plan.chunks[].duration_ms"] } (the first path that holds a number; [] sums over an array). Used with per-second and per-minute rates.' },
               table: { type: 'array', items: { type: 'object' }, description: 'Prices that depend on the endpoint and the request options (Meshy, Tripo): rows { "method": "POST", "path": "/openapi/v1/image-to-3d", "when": { "<body dot path>": value or [values] }, "unless": { ... }, "credits" or "usd": N, "add": true, "perItem": "<body array path>" }. A row matches the method, the URL path and every when field of the JSON body (null matches a field left out: write a vendor default as null beside its value; a string ending in * is a prefix, "P1-*"), unless the body also matches every field of its unless (same shape as when). The first matching row without add is the price; every matching add row adds a surcharge; perItem multiplies a row by that array\'s length. A table row wins over the note; a call no base row matches is priced by the note. Keep note for people.' },
               source: { $ref: '#/$defs/url' },
               checked: { type: 'string' },

@@ -3,12 +3,16 @@
 // images and the alternate and subject images the targets cite (images/), current captures of the game (captures/),
 // a `pixelriver compare` sheet per state lead (compare/), how to score and the output format (brief.md) and the facts
 // (packet.json). Captures come from a critic packet or a `pixelriver playtest` run made after HEAD's commit (and after any
-// uncommitted game change) when there is one; else the game runs once through `pixelriver playtest`. The compare sheets are
+// uncommitted game change) when there is one; else the game runs once through `pixelriver playtest`, in its turn at the
+// game's browser (browser-run.mts: after the game's other browser runs, recorded while it runs). The compare sheets are
 // made by compare.mts, as the critic packet makes its own. /pixelriver:target-check (plugin/workflows/target-check.js) runs
 // the scorers on it; `pixelriver targets score` records what they wrote.
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ensureLocalDir } from './build-cache.mts';
+import { takeBrowserTurn } from './browser-run.mts';
+import type { BrowserWaitSeams } from './browser-run.mts';
+import { GATE_RUN_ENV } from './gate-run.mts';
 import { accentBrief, accentChecks, compareFiles, leadCapture } from './compare.mts';
 import { directionAccents } from './pixel-tools.mts';
 import { gitRunner, gitState, PACKET_DIR as CRITIC_DIR, packetHitch, packetHitchLine } from './critic-packet.mts';
@@ -321,34 +325,49 @@ async function runGame(root: string, { env }: { env: Record<string, string | und
 }
 
 /**
- * The captures to use: a capture set made after HEAD's commit and after the newest uncommitted game change (a critic
- * packet first, then a playtest run), else a fresh `pixelriver playtest` run. With no git there is nothing to compare a
- * capture set's time with, so the game runs. A run that fails leaves no captures (the reason is kept).
+ * A capture set to reuse: one made after HEAD's commit and after the newest uncommitted game change (a critic packet
+ * first, then a playtest run), with HEAD and why it is reused; else `set` null, with HEAD and why there is none. With no
+ * git there is nothing to compare a capture set's time with, so there is none.
  */
-async function pickCaptures(root: string, { env, deps, now }: { env: Record<string, string | undefined>; deps: TargetsPacketDeps; now: Date }) {
+function reusableCaptures(root: string, { env, deps }: { env: Record<string, string | undefined>; deps: TargetsPacketDeps }) {
   const head = deps.head ? deps.head(root) : headOf(root, env);
-  let reason;
-  if (!head || head.at === null) reason = 'no git commit to date the existing captures against';
-  else {
-    const changed = deps.gameChangedAt ? deps.gameChangedAt(root, head) : gameChangedAt(root, head);
-    if (changed === null) reason = 'git could not say which game files changed since HEAD';
-    else {
-      const since = Math.max(head.at, changed);
-      for (const find of [deps.criticCaptureSet ?? criticCaptureSet, deps.playtestCaptureSet ?? playtestCaptureSet]) {
-        const set = find(root);
-        if (!set || !set.shots.length) continue;
-        if (set.at < since) continue;
-        if (set.commit && head.commit && !head.commit.startsWith(String(set.commit).slice(0, 7))) continue;
-        return { set, head, reason: `reused: made at ${new Date(set.at).toISOString()}, after HEAD ${head.commit.slice(0, 7)} (${new Date(head.at).toISOString()})${changed > head.at ? ' and after the newest uncommitted game change' : ''}` };
-      }
-      reason = `no critic packet or playtest run newer than HEAD ${head.commit.slice(0, 7)}${changed > head.at ? ' and the uncommitted game changes' : ''}`;
-    }
+  if (!head || head.at === null) return { set: null, head, reason: 'no git commit to date the existing captures against' };
+  const changed = deps.gameChangedAt ? deps.gameChangedAt(root, head) : gameChangedAt(root, head);
+  if (changed === null) return { set: null, head, reason: 'git could not say which game files changed since HEAD' };
+  const since = Math.max(head.at, changed);
+  for (const find of [deps.criticCaptureSet ?? criticCaptureSet, deps.playtestCaptureSet ?? playtestCaptureSet]) {
+    const set = find(root);
+    if (!set || !set.shots.length) continue;
+    if (set.at < since) continue;
+    if (set.commit && head.commit && !head.commit.startsWith(String(set.commit).slice(0, 7))) continue;
+    return { set, head, reason: `reused: made at ${new Date(set.at).toISOString()}, after HEAD ${head.commit.slice(0, 7)} (${new Date(head.at).toISOString()})${changed > head.at ? ' and after the newest uncommitted game change' : ''}` };
   }
+  return { set: null, head, reason: `no critic packet or playtest run newer than HEAD ${head.commit.slice(0, 7)}${changed > head.at ? ' and the uncommitted game changes' : ''}` };
+}
+
+/**
+ * The captures to use: a capture set to reuse (reusableCaptures), else a fresh `pixelriver playtest` run. The run takes
+ * its turn at the game's browser (browser-run.mts takeBrowserTurn: `say` gets the wait's lines): it waits while the
+ * scenario gate or another browser run of the game runs, refused (browser-busy, thrown) when that one still runs after
+ * the wait, and records itself until it ends. Once its turn comes it looks for a capture set again: the run it waited
+ * for (a critic packet, `pixelriver playtest . --sizes auto`) may have made one, or a gate's commit moved HEAD, and a set
+ * it can reuse now is reused, the game not run. A run that fails leaves no captures (the reason is kept).
+ */
+async function pickCaptures(root: string, { env, deps, now, say }: { env: Record<string, string | undefined>; deps: TargetsPacketDeps; now: Date; say?: (line: string) => void }) {
+  const before = reusableCaptures(root, { env, deps });
+  if (before.set) return before;
+  const releaseRun = await takeBrowserTurn(root, { command: 'pixelriver targets packet' }, { say, inside: env[GATE_RUN_ENV] ?? null, ...deps.browserWait });
   try {
-    const r = await (deps.runGame ?? runGame)(root, { env });
-    return { set: { from: 'run', dir: toPosix(path.relative(root, path.dirname(r.file))), at: now.getTime(), commit: head?.commit ?? null, shots: playtestShots(r.report, r.file) }, head, reason: `ran the game (pixelriver playtest . --sizes auto): ${reason}` };
-  } catch (err) {
-    return { set: { from: 'none', dir: null, at: null, commit: null, shots: [] }, head, reason: `the game did not run (${String(errorMessage(err) ?? err).split('\n')[0]}): ${reason}` };
+    const { set, head, reason } = reusableCaptures(root, { env, deps });
+    if (set) return { set, head, reason };
+    try {
+      const r = await (deps.runGame ?? runGame)(root, { env });
+      return { set: { from: 'run', dir: toPosix(path.relative(root, path.dirname(r.file))), at: now.getTime(), commit: head?.commit ?? null, shots: playtestShots(r.report, r.file) }, head, reason: `ran the game (pixelriver playtest . --sizes auto): ${reason}` };
+    } catch (err) {
+      return { set: { from: 'none', dir: null, at: null, commit: null, shots: [] }, head, reason: `the game did not run (${String(errorMessage(err) ?? err).split('\n')[0]}): ${reason}` };
+    }
+  } finally {
+    releaseRun();
   }
 }
 
@@ -628,17 +647,22 @@ function makeComparisons(root: string, outDir: string, captures: ReturnType<type
 /** The packet targetsPacket makes (and writes to packet.json). */
 export type TargetsPacket = Awaited<ReturnType<typeof targetsPacket>>;
 
-/** The test seams of targetsPacket: HEAD's commit and time, the newest uncommitted game change, the capture-set finders, the game run, the frame-time report. */
-type TargetsPacketDeps = { head?: (root: string) => ReturnType<typeof headOf>; gameChangedAt?: typeof gameChangedAt; criticCaptureSet?: typeof criticCaptureSet; playtestCaptureSet?: typeof playtestCaptureSet; runGame?: typeof runGame; hitch?: (root: string) => ReturnType<typeof packetHitch> };
+/**
+ * The test seams of targetsPacket: HEAD's commit and time, the newest uncommitted game change, the capture-set finders,
+ * the game run, the frame-time report, the game run's wait for the browser.
+ */
+type TargetsPacketDeps = { head?: (root: string) => ReturnType<typeof headOf>; gameChangedAt?: typeof gameChangedAt; criticCaptureSet?: typeof criticCaptureSet; playtestCaptureSet?: typeof playtestCaptureSet; runGame?: typeof runGame; hitch?: (root: string) => ReturnType<typeof packetHitch>; browserWait?: BrowserWaitSeams };
 
 /**
  * Make the packet.
  * @param root the project root
  *   `rescore` (`latest` or the latest pass's number): the packet scores targets that pass missed, so its scores join
  *   that pass (packet.json rescoreOf; the score command gets --pass <n>)
+ *   `say`: the lines of the game run's wait for the browser (pickCaptures), before the check folder is made, so a
+ *   refusal after the wait leaves none
  *   test seams: HEAD's commit and time, the newest uncommitted game change, the capture-set finders, the game run
  */
-export async function targetsPacket(root: string, { scope, milestone = null, ids = [], rescore = null, env = process.env, now = new Date() }: { scope?: string; milestone?: string | null; ids?: string[]; rescore?: string | number | null; env?: Record<string, string | undefined>; now?: Date } = {}, deps: TargetsPacketDeps = {}) {
+export async function targetsPacket(root: string, { scope, milestone = null, ids = [], rescore = null, env = process.env, now = new Date(), say }: { scope?: string; milestone?: string | null; ids?: string[]; rescore?: string | number | null; env?: Record<string, string | undefined>; now?: Date; say?: (line: string) => void } = {}, deps: TargetsPacketDeps = {}) {
   if (scope !== undefined && scope !== null && !PASS_SCOPES.includes(scope)) throw fail(`--scope must be one of ${PASS_SCOPES.join(', ')}`, 'targets-packet');
   if (ids.length && milestone) throw fail('give --ids or --milestone, not both', 'targets-packet');
   const read = readTargets(root);
@@ -650,13 +674,14 @@ export async function targetsPacket(root: string, { scope, milestone = null, ids
   const left = sel.targets.slice(MAX_PACKET_TARGETS).map((t) => t.id);
   const targets = sel.targets.slice(0, MAX_PACKET_TARGETS);
   if (left.length) notes.push(`${sel.targets.length} targets in scope: this packet holds the first ${MAX_PACKET_TARGETS}; score the other ${left.length} in a second packet (--ids, listed in packet.json left)`);
+  // the captures first: a game run that waits for the browser and is refused leaves no check folder
+  const picked = await pickCaptures(root, { env, deps, now, say });
   ensureLocalDir(root);
   const n = nextCheck(root);
   const outDir = path.join(root, CHECKS_DIR, `check-${n}`);
   for (const d of ['images', 'captures', 'compare']) mkdirSync(path.join(outDir, d), { recursive: true });
 
   const { images, byTarget } = copyImages(root, outDir, targets, notes);
-  const picked = await pickCaptures(root, { env, deps, now });
   const captures = copyCaptures(outDir, picked.set.shots, notes);
   if (picked.set.from === 'none') notes.push(`no captures: ${picked.reason}; the scorers capture what they need (pixelriver playtest . --sizes auto, pixelriver scenario run)`);
   // motion: the critic packet's strips, for the targets that move (isMovingTarget, below)
@@ -853,6 +878,6 @@ export function formatTargetsPacket(p: TargetsPacket, cwd: string) {
   lines.push(`images: ${p.counts.images}; compare sheets: ${p.counts.comparisons}${p.comparisons.length ? ` (${p.comparisons.map((c) => c.state).join(', ')})` : ''}`);
   for (const n of p.notes) lines.push(`note: ${n}`);
   const abs = toPosix(p.outDir);
-  lines.push(`Next: run /pixelriver:target-check with { "packet": "${abs}" } (Claude Code), or hand brief.md and the folder to 1-3 fresh scorers (claude -p, codex exec), each writing a JSON scores file; merge them into one list, then: ${scoreCommand(p)}`);
+  lines.push(`Next: run /pixelriver:target-check with { "packet": "${abs}" } (Claude Code), then its recordCommand with the run's output file; or hand brief.md and the folder to 1-3 fresh scorers (claude -p, codex exec), each writing a JSON scores file; merge them into one list, then: ${scoreCommand(p)}`);
   return lines.join('\n');
 }

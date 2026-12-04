@@ -14,7 +14,9 @@
   "docs": {
     "llmsTxt": "https://docs.leonardo.ai/llms.txt",
     "pricingFaq": "https://docs.leonardo.ai/docs/pricing-and-plans-faq.md",
-    "mcp": "https://docs.leonardo.ai/docs/connect-to-leonardoai-mcp"
+    "payg": "https://docs.leonardo.ai/docs/payg-guide.md",
+    "mcp": "https://docs.leonardo.ai/docs/connect-to-leonardoai-mcp.md",
+    "models": { "method": "GET", "path": "/api/rest/v2/models" }
   },
   "capabilities": [
     {
@@ -23,24 +25,46 @@
       "provides": ["concept-art", "sprite"],
       "traits": ["2d", "2d-painted"],
       "surface": "http",
-      "docs": "https://docs.leonardo.ai/llms.txt",
+      "endpoints": ["POST /api/rest/v2/generations", "POST /api/rest/v2/generationssync"],
+      "docs": "https://docs.leonardo.ai/reference/creategeneration.md",
       "runtime": "build",
       "license": {
         "byPlan": { "*": { "commercial": "conditional", "summary": "Not verified: Leonardo's terms could not be read on 2026-10-13. Check them before you ship anything made with it", "source": "https://leonardo.ai/terms-of-service/" } },
         "source": "https://leonardo.ai/terms-of-service/"
       },
-      "cost": { "tier": "paid", "note": "the API is paid with pay-as-you-go top-ups", "source": "https://docs.leonardo.ai/docs/pricing-and-plans-faq.md", "checked": "2026-10-13" },
-      "notes": "Images (Lucid models) and 3D through partners. General concept art.",
+      "cost": { "tier": "paid", "note": "the API is pay-as-you-go from a US dollar balance (no monthly fee, the balance does not expire); each answer states its own cost (apiCreditCost, or cost with amount and unit); older API subscriptions stay until you move to pay-as-you-go", "source": "https://docs.leonardo.ai/docs/pricing-and-plans-faq.md", "checked": "2026-12-03" },
+      "notes": "REST API v2 (https://cloud.leonardo.ai/api/rest/v2). POST /generations with {model, parameters} answers generationId and apiCreditCost, then poll for the result; POST /generationssync takes only sync-capable models (remove-bg) and may take up to about 27 s. GET /api/rest/v2/models lists the models this key can use (productionApiAvailableModels): Lucid Origin and Lucid Realism (lucid-origin, lucid-realism), Phoenix (phoenix-v1.0), FLUX.2 Pro (flux-pro-2.0), GPT Image 2.x, Nano Banana 2 and Pro, Seedream 5.x, Recraft V4.1 (recraft/recraft-4.1), and 3D through Meshy 7, Rodin V2 and Tripo H3.1 on the same endpoint. Resolve ids from the list, never from memory.",
+      "status": "active"
+    },
+    {
+      "id": "leonardo.image-gen-mcp",
+      "kind": "image-gen",
+      "provides": ["concept-art", "sprite"],
+      "traits": ["2d", "2d-painted"],
+      "surface": "mcp-remote",
+      "docs": "https://docs.leonardo.ai/docs/connect-to-leonardoai-mcp.md",
+      "runtime": "build",
+      "license": {
+        "byPlan": { "*": { "commercial": "conditional", "summary": "Not verified: Leonardo's terms could not be read on 2026-10-13. Check them before you ship anything made with it", "source": "https://leonardo.ai/terms-of-service/" } },
+        "source": "https://leonardo.ai/terms-of-service/"
+      },
+      "cost": { "tier": "subscription", "note": "MCP V2 spends your Leonardo account's credits (personal credits, or team credits when a team is selected), not the API balance; no API plan is needed", "source": "https://docs.leonardo.ai/docs/connect-to-leonardoai-mcp.md", "checked": "2026-12-03" },
+      "notes": "The official hosted MCP V2 (https://mcp.leonardo.ai/v2/mcp, HTTP): images and videos from a prompt, and Leo Agent projects for briefs and iterative edits (a project keeps its conversation and generated assets on Leonardo). The docs page lists no tool names and no retention terms. Sign-in: pixelriver services connect leonardo registers it, then the user signs in with the Leonardo account to use in the browser (claude mcp login leonardo, or /mcp in Claude Code; codex mcp login leonardo); no key reaches PixelRiver. Calls go straight from the agent's host to Leonardo, so PixelRiver keeps no spend or provenance record of them: record each downloaded file with pixelriver provenance add <file> --source leonardo.image-gen-mcp --how \"<prompt and model>\".",
       "status": "active"
     }
   ],
+  "mcp": { "url": "https://mcp.leonardo.ai/v2/mcp", "transport": "http", "auth": "oauth", "match": ["mcp.leonardo.ai"] },
   "status": "active",
-  "checked": "2026-10-13",
+  "checked": "2026-12-03",
   "sources": [
     "https://docs.leonardo.ai/llms.txt",
     "https://docs.leonardo.ai/docs/pricing-and-plans-faq.md",
-    "https://docs.leonardo.ai/docs/connect-to-leonardoai-mcp",
-    "https://docs.leonardo.ai/reference/getmodels.md"
+    "https://docs.leonardo.ai/docs/payg-guide.md",
+    "https://docs.leonardo.ai/docs/connect-to-leonardoai-mcp.md",
+    "https://docs.leonardo.ai/reference/creategeneration.md",
+    "https://docs.leonardo.ai/reference/createsyncgeneration.md",
+    "https://docs.leonardo.ai/reference/getmodels.md",
+    "https://docs.leonardo.ai/docs/deprecations-changes.md"
   ],
-  "notes": "No downloadHosts: the official docs name no host for generated images, so a result URL is refused (host-not-allowed) until a user card adds its exact host, checked against a live answer and approved by the user. Bearer key; no official env var. The key check GET /api/rest/v1/me answered 401 without a key (probe 2026-10-13), but only third-party specs list it; GET /api/rest/v2/models is in the official reference. The official MCP (mcp.leonardo.ai/v1/mcp) takes the API key in an API-Key header and needs an API plan, so PixelRiver does not register it: use pixelriver http. The broker refuses webhook and callback parameters and a public flag, so nothing is published or sent to another address."
+  "notes": "No downloadHosts: the official docs name no host for generated images (the sync answer's url is a CDN URL, or a 30-minute presigned URL when ephemeral is true), so a result URL is refused (host-not-allowed) until a user card adds its exact host, checked against a live answer and approved by the user. Bearer key; no official env var. The key check GET /api/rest/v1/me answered 401 without a key (probe 2026-10-13), but it is not in the official reference, which lists only the v2 generation and model endpoints (GET /api/rest/v2/models declares bearer auth but documents no 401); the docs offer no balance call (the balance shows on the API Access page of the web app). The official MCP V2 bills the account's own credits with a browser sign-in, so PixelRiver registers it (pixelriver services connect leonardo); the docs page now shows V2 in place of the earlier V1 server, which took the API key. The broker refuses webhook and callback parameters and a public flag, so nothing is published or sent to another address."
 }

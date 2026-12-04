@@ -255,6 +255,11 @@ export class Play {
     return this.active && !this.run.over;
   }
 
+  /** The run has ended (the last hit or the last pickup): its end card follows, and pause waits for it. */
+  get over(): boolean {
+    return this.active && this.run.over;
+  }
+
   /** Test action: end the run now, won (every pickup collected) or lost (every life gone); the end card follows. */
   endNow(won: boolean): void {
     if (!this.live) return;

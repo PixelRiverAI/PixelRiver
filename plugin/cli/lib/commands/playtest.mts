@@ -1,11 +1,12 @@
 // `pixelriver playtest <url|dir> [--out dir] [--seconds N] [--keys a,b] [--no-click] [--shots N] [--no-build] [--reuse-build]
-//    [--sizes all|auto|<list>] [--sheet] [--audio-coverage] [--no-pad] [--no-touch] [--cmd "<dev cmd>" --port N]`
+//    [--sizes all|auto|<list>] [--sheet] [--audio-coverage] [--no-pad] [--no-touch] [--cmd "<dev cmd>" --port N] [--max-seconds N]`
 // `pixelriver playtest script <file.json> [dir] [--url U | --cmd "<dev cmd>" --port N | --preview | --prod] [--seed N]
-//    [--sizes all|<list>] [--sheet] [--audio-coverage] [--reuse-build] [--out dir]`
+//    [--sizes all|<list>] [--sheet] [--audio-coverage] [--reuse-build] [--out dir] [--max-seconds N]`
 // `pixelriver playtest install-browser [dir] [--with-deps] [--force] [--wait <seconds>]`
 import path from 'node:path';
-import { playtest, DEFAULT_KEYS, isUrlTarget, keysCostNote, keysForSize, OUTPUT_DIRS, playtestProject, smokeLine, starvedText } from '../playtest.mts';
-import { formatScript, runScriptFile } from '../scenarios.mts';
+import { playtest, DEFAULT_KEYS, isUrlTarget, keysCostNote, keysForSize, OUTPUT_DIRS, playtestProject, smokeLine, starvedText, TIME_LIMIT_EXIT, timeLimitReason } from '../playtest.mts';
+import type { TimeLimit } from '../playtest.mts';
+import { formatScript, runScriptFile, scriptFailed } from '../scenarios.mts';
 import { count, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
 import { parseSizes, SizeError, sizeText } from '../viewports.mts';
@@ -13,6 +14,10 @@ import { audioLine, captureLines, coverageLines, legibilityLines, rendererLine, 
 import type { pixelScale } from '../page-watch.mts';
 import { gpuCheckLines } from '../gpu-check.mts';
 import { gameFolderFor, installBrowser, installBrowserText } from '../browser-install.mts';
+import { BROWSER_WAIT_MS, inBrowserTurn } from '../browser-run.mts';
+import type { BrowserWaitSeams } from '../browser-run.mts';
+import { GATE_RUN_ENV } from '../gate-run.mts';
+import { nearestProjectRoot } from '../project-root.mts';
 import type { CommandContext } from './index.mts';
 
 /** What playtest() returns: the report this module prints. */
@@ -26,6 +31,19 @@ function intFlag(flags: Record<string, unknown>, k: string, min: number, max: nu
   const n = Number(v);
   if (!Number.isInteger(n) || n < min || n > max) usage(`--${k} must be an integer from ${min} to ${max}`);
   return n;
+}
+
+/**
+ * Run `fn` in its turn at the browser of the game at or above `dir` (browser-run.mts inBrowserTurn): it waits while the
+ * scenario gate or another browser run of the game runs (up to 15 min, then refused: browser-busy; `say` gets the
+ * lines), then records itself until `fn` ends, so a critic packet or gate started meanwhile waits for it (two browser
+ * runs of one game at once starve each other). A run inside a gate (`env` GATE_RUN_ENV: its commit's hooks) never waits;
+ * outside a PixelRiver project nothing waits and nothing is written. `wait`: the wait's test seams.
+ */
+export async function asBrowserRun<T>(dir: string, command: string, fn: () => Promise<T>, { say, env = process.env, wait = {} }: { say?: (line: string) => void; env?: Record<string, string | undefined>; wait?: BrowserWaitSeams } = {}): Promise<T> {
+  const root = nearestProjectRoot(dir);
+  if (!root) return fn();
+  return inBrowserTurn(root, { command }, fn, { say, inside: env[GATE_RUN_ENV] ?? null, ...wait });
 }
 
 /** --sizes all|<list>: checked here so a typo is a usage error before anything builds. */
@@ -56,7 +74,7 @@ export function targetFlags(flags: Record<string, unknown>) {
 
 /** @param ctx */
 export async function run({ argv, flags, cwd, stderr }: CommandContext) {
-  if (argv[0] === 'script') return runScript(argv.slice(1), flags, cwd);
+  if (argv[0] === 'script') return runScript(argv.slice(1), flags, cwd, stderr);
   if (argv[0] === 'install-browser') return runInstallBrowser(argv.slice(1), flags, cwd, stderr);
   const num = (k: string, def: number, min: number, max: number) => {
     const v = str(flags, k);
@@ -65,6 +83,8 @@ export async function run({ argv, flags, cwd, stderr }: CommandContext) {
     if (!Number.isFinite(n) || n < min || n > max) usage(`--${k} must be a number from ${min} to ${max}`);
     return n;
   };
+  // --max-seconds: the run stops itself that long after it started, the wait for the game's browser and the build included
+  const limit = maxSecondsFlag(flags);
   const target = argv[0] ?? '.';
   const seconds = num('seconds', 6, 1, 600);
   const shots = Math.round(num('shots', 4, 1, 50));
@@ -82,7 +102,8 @@ export async function run({ argv, flags, cwd, stderr }: CommandContext) {
   const note = keysCostNote(keys, sizes ? parseSizes(sizes, { project }).map((vp) => keysForSize(keys, vp, { keysGiven: Boolean(keysRaw) })) : 1);
   if (note && stderr) stderr.write(`note: ${note}\n`);
 
-  const report = await playtest({
+  const command = `pixelriver playtest ${target}${sizes ? ` --sizes ${sizes}` : ''}`;
+  const report = await asBrowserRun(isUrlTarget(target) ? cwd : path.resolve(cwd, target), command, () => playtest({
     target,
     cwd,
     out: str(flags, 'out'),
@@ -99,7 +120,8 @@ export async function run({ argv, flags, cwd, stderr }: CommandContext) {
     audioCoverage: flags['audio-coverage'] === true,
     pad: flags.pad !== false,
     touch: flags.touch !== false,
-  });
+    limit,
+  }), { say: (line) => stderr?.write(`${line}\n`), ...limitedWait(limit) });
   return { data: report, text: formatReport(report, cwd), exitCode: playtestExitCode(report) };
 }
 
@@ -121,13 +143,15 @@ async function runInstallBrowser(args: string[], flags: CommandContext['flags'],
   return { data: result, text: installBrowserText(result) };
 }
 
-async function runScript(args: string[], flags: CommandContext['flags'], cwd: string) {
+async function runScript(args: string[], flags: CommandContext['flags'], cwd: string, stderr: CommandContext['stderr']) {
   const [file, dir, ...extra] = args;
   if (!file) usage('pixelriver playtest script needs a JSON file: pixelriver playtest script <file.json> [game dir]');
   if (extra.length) usage(`Unexpected argument${extra.length === 1 ? '' : 's'}: ${extra.join(' ')}`);
+  const limit = maxSecondsFlag(flags);
   const seed = intFlag(flags, 'seed', 0, 4294967295);
   const target = targetFlags(flags);
-  const report = await runScriptFile({
+  const command = `pixelriver playtest script ${file}${target.prod ? ' --prod' : target.preview ? ' --preview' : ''}`;
+  const report = await asBrowserRun(path.resolve(cwd, dir ?? target.dir ?? '.'), command, () => runScriptFile({
     cwd,
     file,
     seed,
@@ -136,24 +160,52 @@ async function runScript(args: string[], flags: CommandContext['flags'], cwd: st
     sizes: sizesFlag(flags),
     sheet: flags.sheet === true,
     audioCoverage: flags['audio-coverage'] === true,
-  });
-  return { data: report, text: formatScript(report, cwd), exitCode: report.ok ? 0 : 1 };
+    limit,
+  }), { say: (line) => stderr?.write(`${line}\n`), ...limitedWait(limit) });
+  return { data: report, text: formatScript(report, cwd), exitCode: scriptExitCode(report) };
+}
+
+/**
+ * --max-seconds N (10-3600): the run stops itself N seconds after the command started, so the wait for the game's
+ * browser and the build count too; null without the flag.
+ */
+function maxSecondsFlag(flags: CommandContext['flags']): TimeLimit | null {
+  const maxSeconds = intFlag(flags, 'max-seconds', 10, 3600);
+  return maxSeconds === undefined ? null : { maxSeconds, stopAt: Date.now() + maxSeconds * 1000 };
+}
+
+/** The wait for the game's browser (asBrowserRun) under a --max-seconds limit: at most the limit, never past the 15 min. */
+const limitedWait = (limit: TimeLimit | null) => (limit ? { wait: { waitMs: Math.min(BROWSER_WAIT_MS, limit.maxSeconds * 1000) } } : {});
+
+/**
+ * A script run's exit code: 0 when ok; TIME_LIMIT_EXIT (3) when its --max-seconds limit cut it and nothing that ran
+ * failed (scenarios.mts scriptFailed); else 1.
+ */
+export function scriptExitCode(report: Parameters<typeof scriptFailed>[0] & { ok: boolean; timeLimit?: { reached: boolean } | null }) {
+  if (report.ok) return 0;
+  return report.timeLimit?.reached && !scriptFailed(report) ? TIME_LIMIT_EXIT : 1;
 }
 
 /**
  * 1 when the page did not load, when a capture stalled even run again alone (the run checked less than it should), when
  * a stored key value was found in the build output, or when the run is NOT CLEAN at Finishing or done (verdict.blocking:
- * pixelriver/project.json stage finishing or done); else 0.
+ * pixelriver/project.json stage finishing or done); else TIME_LIMIT_EXIT (3) when its --max-seconds limit cut a size, a
+ * smoke path or the GPU check; else 0.
  */
 export function playtestExitCode(report: Report) {
   const stalled = Array.isArray(report.captureStalled) && report.captureStalled.length > 0;
-  return report.loadOk && !stalled && report.secrets?.leak !== true && report.verdict?.blocking !== true ? 0 : 1;
+  if (!report.loadOk || stalled || report.secrets?.leak === true || report.verdict?.blocking === true) return 1;
+  return report.timeLimit?.reached ? TIME_LIMIT_EXIT : 0;
 }
 
-/** "CLEAN: …" or "NOT CLEAN: reason; reason", with what it means at this stage. */
-export function verdictLine(v: Report['verdict'] | null) {
+/**
+ * "CLEAN: …" or "NOT CLEAN: reason; reason", with what it means at this stage. `cut`: the run's --max-seconds limit cut
+ * it, and its last reason says so (cutVerdict); when that is the only reason, the run exits 3, never 1.
+ */
+export function verdictLine(v: Report['verdict'] | null, cut = false) {
   if (!v) return null;
   if (v.clean) return 'CLEAN: loaded, no failed requests, page or console errors, or asset warnings';
+  if (cut && v.reasons.length === 1) return `NOT CLEAN: ${v.reasons[0]} (exit ${TIME_LIMIT_EXIT}: the last line says how to run the rest)`;
   // only the reasons evidence.mts also checks refuse a capture (a pixel scale, a decode failure or a leaked key do not)
   const refused = v.capturesRefused ? '; a capture whose page logged a failed request, an error or an asset warning is refused as evidence' : '';
   const next = v.blocking ? `exit 1: Finishing needs a clean run; fix each, then run pixelriver playtest . again${refused}` : `fix each before Finishing, where NOT CLEAN exits 1${refused}`;
@@ -297,11 +349,23 @@ export function formatReport(r: Report, cwd: string) {
   const smokeShots = Object.values(r.smoke ?? {}).flatMap((s) => s.screenshots ?? []);
   if (smokeShots.length) lines.push(`smoke screenshots: ${smokeShots.map(rel).join(', ')}`);
   if (r.sheet) lines.push(`sheet: ${rel(r.sheet)}`);
-  const verdict = verdictLine(r.verdict);
+  const verdict = verdictLine(r.verdict, r.timeLimit?.reached === true);
   if (verdict) lines.push(safe(verdict));
   lines.push(`report: ${rel(path.join(r.outDir, 'report.json'))}`);
+  const stopped = timeLimitLine(r);
+  if (stopped) lines.push(stopped);
   // every line is one line: whatever a page put in its names or messages cannot start a line of its own
   return lines.map(safe).join('\n');
+}
+
+/**
+ * The last line of a run its --max-seconds limit cut (exit 3): what did not run to its end, never passed, and how to
+ * run the rest (the build kept: --reuse-build); null for any other run.
+ */
+export function timeLimitLine(r: Pick<Report, 'timeLimit' | 'build'>) {
+  const t = r.timeLimit;
+  if (!t?.reached || !t.rest) return null;
+  return `${timeLimitReason(t)}; run the rest: the same command with --sizes ${t.rest}${r.build ? ' --reuse-build' : ''}`;
 }
 
 /**

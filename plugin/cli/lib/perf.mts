@@ -9,12 +9,15 @@ import { launchWebgl, makeRunDir } from './playtest.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import { findProjectRoot } from './project.mts';
 import { toPosix } from './paths.mts';
-import { callKit, kitUrl, openKitPage, resolveKitTarget, waitForKit } from './kit-driver.mts';
+import { callKit, checkKitTarget, kitUrl, openKitPage, resolveKitTarget, waitForKit } from './kit-driver.mts';
 import { HITCH_SAMPLER_SCRIPT, playRealTime } from './hitch.mts';
 import { captureBlock, oversizedBackbuffer, oversizedTargets, probeRenderer, readCaptureDiagnostics, rendererLine } from './page-watch.mts';
 import { loadScenarios, selectScenarioNames, targetRecord } from './scenarios.mts';
 import { DEFAULT_VIEWPORT, parseSizes, SizeError, sizeText } from './viewports.mts';
 import { field } from './guards.mts';
+import { takeBrowserTurn } from './browser-run.mts';
+import type { BrowserWaitSeams } from './browser-run.mts';
+import { GATE_RUN_ENV } from './gate-run.mts';
 // the frame sampler, whose text ships into the page, typed by perf.page.d.mts (which also declares the sampler's window
 // global, window.__pixelriverPerf)
 import { startSampler } from './perf.page.mjs';
@@ -76,7 +79,7 @@ export function spikeStats(frames: number[][]) {
     out.count += 1;
     out.programs += (frames[i][3] ?? 0) - (frames[i - 1][3] ?? 0);
     out.compileMs += (frames[i][4] ?? 0) - (frames[i - 1][4] ?? 0);
-    // r1 gives null only for null (perf.mts:37), and dt is a number
+    // r1 gives null only for null (its own body: n === null ? null : ...), and dt is a number
     if (dt > out.worstMs) [out.worstMs, out.worstAt] = [r1(dt)!, Math.round(frames[i][0] - frames[0][0])];
   }
   out.compileMs = Math.round(out.compileMs);
@@ -147,12 +150,16 @@ export function likelyCosts({ stats, capture, diag, readback, renderer = null, s
  * sampled only after the steps would leave load, Play and every first use unseen), then sample for
  * `seconds`, time READBACK_SHOTS screenshots, read the capture diagnostics, and write .pixelriver/perf/<ts>/report.json.
  * The page has no three probe (kit runs sample every skinned rig at each render; here that would be measured too):
- * `threeProbe: true` puts it back, for a run that compares the two (the report says which).
+ * `threeProbe: true` puts it back, for a run that compares the two (the report says which). Once its options and what
+ * its target refuses with nothing served (kit-driver.mts checkKitTarget) are checked it takes its turn at the game's
+ * browser (browser-run.mts takeBrowserTurn: `say` gets the wait's lines, `browserWait` is its test seams): it waits
+ * while the scenario gate or another browser run of the game runs (up to 15 min, then refused: browser-busy), so its
+ * frame times are never that run's stalls, and records itself until its browser closes.
  */
 export async function perfProbe(opts: {
     cwd: string; seconds?: number; scenario?: string; size?: string; url?: string; cmd?: string; port?: number;
     preview?: boolean; prod?: boolean; reuseBuild?: boolean; software?: boolean; dir?: string; out?: string; env?: Record<string, string | undefined>; now?: Date;
-    threeProbe?: boolean; resolvePlaywright?: (dir: string, o?: object) => any;
+    threeProbe?: boolean; resolvePlaywright?: (dir: string, o?: object) => any; say?: (line: string) => void; browserWait?: BrowserWaitSeams;
   }) {
   const { cwd, env = process.env, now = new Date() } = opts;
   const seconds = opts.seconds ?? PROBE_SECONDS;
@@ -179,8 +186,20 @@ export async function perfProbe(opts: {
   const gameDir = opts.dir ? path.resolve(cwd, opts.dir) : root;
   const pw = (opts.resolvePlaywright ?? resolvePlaywright)(gameDir, { game: true });
   if (!pw) throw new CliError(PLAYWRIGHT_INSTALL_HINT, 1);
-  const outDir = makeRunDir({ out: opts.out, cwd, now, kind: 'perf' });
-  const target = await resolveKitTarget({ cwd, dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview: opts.preview, prod: opts.prod, reuseBuild: opts.reuseBuild, env });
+  // what the target refuses with nothing served (a Babylon Lite game, a --url that is not http(s), ...) is refused at
+  // once, never after the wait
+  const where = { dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview: opts.preview, prod: opts.prod };
+  checkKitTarget(cwd, where);
+  const release = await takeBrowserTurn(root, { command: 'pixelriver perf probe' }, { say: opts.say, inside: env[GATE_RUN_ENV] ?? null, ...opts.browserWait });
+  let outDir: string;
+  let target: Awaited<ReturnType<typeof resolveKitTarget>>;
+  try {
+    outDir = makeRunDir({ out: opts.out, cwd, now, kind: 'perf' });
+    target = await resolveKitTarget({ cwd, ...where, reuseBuild: opts.reuseBuild, env });
+  } catch (err) {
+    release();
+    throw err;
+  }
   const notes = [...target.notes];
   let browser = null;
   let session = null;
@@ -228,6 +247,7 @@ export async function perfProbe(opts: {
     if (session) await session.context.close().catch(() => {});
     if (browser) await browser.close().catch(() => {});
     await target.stop().catch(() => {});
+    release();
   }
   const stats = frameStats(sample?.frames ?? [], sample?.long, sample?.ms ?? null);
   const capture = captureBlock(diag);

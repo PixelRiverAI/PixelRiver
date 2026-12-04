@@ -88,7 +88,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   function gameUrl() {
     const seed = S.session.seed ?? Math.floor(Math.random() * 2147483646) + 1;
     S.seed = seed;
-    return `/?playtest=1&playtest-seed=${seed}`;
+    // playtest-record: a kit with input recording records this fresh run (an older kit ignores the flag)
+    return `/?playtest=1&playtest-seed=${seed}&playtest-record=1`;
   }
   function loadGame() {
     if (editor) editor.detach();
@@ -595,6 +596,28 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       return '';
     }
   }
+  /**
+   * The game's input recording, frozen at this moment (the kit's recording.freeze(): a copy later input never
+   * changes), or why there is none: a game without the kit, or with a kit older than input recording.
+   */
+  function freezeRecording() {
+    const k = kitApi();
+    const none = (reason) => ({ ok: true, version: 1, status: 'unsupported', reason, frame: null, seq: 0 });
+    if (!k) return none('This game has no playtest kit, so its input is not recorded.');
+    if (!k.recording || typeof k.recording.freeze !== 'function') return none('This game\'s playtest kit is older than input recording (pixelriver kit add updates it).');
+    try {
+      return k.recording.freeze();
+    } catch (err) {
+      return none(`The kit could not freeze the recording: ${String(err && err.message ? err.message : err).slice(0, 200)}`);
+    }
+  }
+  /** What the note editor says about the recording: that it goes with the note, or why there is no replay. */
+  function recordingHint(rec) {
+    if (!rec) return '';
+    if (rec.status === 'available') return 'Your inputs since the game loaded go with this note: your agent can replay them.';
+    const why = String(rec.reason || 'not recorded').replace(/\.$/, '');
+    return `No replay for this note: ${why.charAt(0).toLowerCase()}${why.slice(1)}.${rec.status === 'incomplete' ? ' Reloading the game (Reload with fixes, or this tab) starts a fresh recorded run.' : ''}`;
+  }
   /** The moment of a note: build, seed, size, the kit's clock, state and events, console, overlay text. */
   function momentContext(vp) {
     /** @type {Record<string, unknown>} */
@@ -630,7 +653,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     title: (snap) => (snap.subject && snap.subject.file ? 'Note on a file' : 'Note on this moment'),
     sub: (snap) => (snap.subject && snap.subject.file ? snap.subject.file : [snap.context ? `Build ${S.loadedBuild ?? '?'}${snap.context.clock ? ` · frame ${snap.context.clock.frame}` : ''}` : '', aboutChip(snap)]),
     // "paused while you write" only for a snap of the game the kit paused (not an edit or a note on a file)
-    hint: (snap) => (snap.edit === null && !snap.subject && S.kit && S.paused ? 'The game is paused while you write' : ''),
+    hint: (snap) => [snap.edit === null && !snap.subject && S.kit && S.paused ? 'The game is paused while you write' : '', snap.edit === null ? recordingHint(snap.recording) : ''].filter(Boolean).join(' · '),
     noFrame: (snap) => (snap.subject && snap.subject.object ? `This note is about ${snap.subject.object.label || snap.subject.object.id}. ` : '') + (snap.edit ? 'This note has no frame.' : snap.why === 'tainted' ? 'The game drew images from another site, so the browser does not let the window read its frame.' : snap.why === 'no-frame' ? 'The game drew no frame in time (is its tab in the background?), so the window could not read one: the note carries the text on screen instead.' : 'This game draws no canvas the window can read (its screen is HTML): the note carries the text on screen instead.'),
     nameExample: 'e.g. "Hold box too small"',
     tooLarge: 'This snapshot is too large to send. Use a smaller window size (or the Desktop size), then snap again.',
@@ -638,6 +661,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     firstTags: (subject) => (subject && subject.file ? [subject.kind === 'audio' ? 'audio' : 'art'] : []),
     // a note about an object names it on its card
     subjectChip: (note) => (note.subject && note.subject.object ? h('div', { class: 'nfile' }, ic('cube', 13), h('span', { text: `About: ${note.subject.object.label || note.subject.object.id}` })) : null),
+    // a note whose inputs were recorded: your agent can replay them (no chip for any other note)
+    noteChips: (note) => (note.recording === 'available' ? h('div', { class: 'nfile', title: 'The inputs that led to this moment went with the note: your agent can replay them on this build' }, ic('history', 13), h('span', { text: 'Inputs recorded' })) : null),
     isFresh: (n) => S.fresh.has(n),
     onClose(snap) {
       if (endWaiting) return endedHere(endWaiting);
@@ -720,6 +745,10 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     if (S.kit && !S.paused) setPaused(true);
     // already paused: a paused kit paints only after a change, and a WebGL canvas reads blank in a frame it did not paint
     else if (S.kit) repaintPaused();
+    // the moment and the input recording, frozen together with the clock paused, before the picture is taken: input the
+    // player gives while it is taken never reaches this note
+    const context = momentContext(vp);
+    const recording = freezeRecording();
     // the whole game view, HTML overlays included; the canvas alone when that fails
     let dom = null;
     try {
@@ -730,7 +759,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     let cap = dom && dom.url && dom.w >= 16 && dom.h >= 16 ? { ...dom, method: 'dom' } : { ...(await captureFrame()), domWhy: dom ? dom.why || `the full view came out ${dom.w}x${dom.h}` : null };
     if (cap.url && !(cap.w >= 16 && cap.h >= 16)) cap = { url: null, why: 'failed', domWhy: cap.domWhy };
     const capture = { method: cap.url ? cap.method || 'canvas' : 'none', w: cap.w, h: cap.h, ...(cap.ms ? { ms: cap.ms } : {}), ...(cap.why ? { why: cap.why } : {}), ...(cap.domWhy ? { domWhy: String(cap.domWhy).slice(0, 300) } : {}), ...(cap.notes ? { notes: cap.notes.slice(0, 5).map((n) => String(n).slice(0, 200)) } : {}) };
-    const moment = { image: cap.url, iw: cap.w, ih: cap.h, context: { ...momentContext(vp), capture }, pausedByUs: S.kit && !wasPaused, why: cap.why };
+    const moment = { image: cap.url, iw: cap.w, ih: cap.h, context: { ...context, capture }, pausedByUs: S.kit && !wasPaused, why: cap.why, recording };
     if (!about) return openSnap(moment);
     const o = about.object;
     const at = pinOnCapture(about.pin, cap);

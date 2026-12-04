@@ -25,7 +25,7 @@ import { errorMessage, field, isRecord } from '../guards.mts';
 import { PROJECT_FILE, findProjectRoot, readProject } from '../project.mts';
 import { commandFor, windowsSystemRoot } from '../proc.mts';
 import { checkAppPath, readAppPathsFile } from './apppaths.mts';
-import { COST_TIERS, SURFACES, isLoopbackUrl } from './cards.mts';
+import { COST_TIERS, SURFACES, isLoopbackUrl, isSignInRoute } from './cards.mts';
 import type { CardCapability, LoadedCard } from './cards.mts';
 import { readCredentials } from './credentials.mts';
 import { pixelriverHome } from './home.mts';
@@ -944,12 +944,13 @@ async function handleMcp(card: LoadedCard, capability: Record<string, unknown>, 
   }
   const elsewhere = hits.length ? `registered in ${[...new Set(hits.map((s) => mcpHostName(s.host)))].join(' and ')} as "${vis(hits[0].name, 64)}", not in ${mcpHostName(mine![0])} (this session's host)` : null; // hits without mine would have returned hits[0] above
   const kind = authKind(card);
-  if (kind === 'api-key') {
+  // a key card's sign-in route (its hosted server signs in with the vendor account) needs a login, never the key
+  if (kind === 'api-key' && !isSignInRoute(card, capability)) {
     const k = keyState(card, ctx);
     if (!USABLE.has(k.state)) return { ...k, how: keyRemedy(k) };
     return { ...k, state: 'not-installed', how: connectHow(card), detail: elsewhere ?? NOT_REGISTERED };
   }
-  if (kind === 'oauth-mcp') return { state: 'needs-login', how: connectHow(card), detail: elsewhere ?? 'not connected in Claude Code, Codex, Copilot CLI, Cursor or VS Code' };
+  if (kind === 'oauth-mcp' || kind === 'api-key') return { state: 'needs-login', how: connectHow(card), detail: elsewhere ?? 'not connected in Claude Code, Codex, Copilot CLI, Cursor or VS Code' };
   return { state: 'not-installed', how: connectHow(card), detail: elsewhere ?? NOT_REGISTERED };
 }
 

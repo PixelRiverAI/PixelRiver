@@ -17,8 +17,20 @@ never to the audit. The workflow does not start an auditor before then, `pixelri
 ## Before the auditor starts (you)
 
 The long runs are yours, on the audited commit, so the auditor's box goes to judging, not waiting
-(the behaviour script alone took 3.5 of a 10-minute box on a 3D game under SwiftShader):
+(the behaviour script alone took 3.5 of a 10-minute box on a 3D game under SwiftShader; in a 1-hour
+build two auditors each started their own production playtest, and the audit took 17 minutes). Run them one
+at a time, never beside another browser run (a critic packet, the scenario gate, another playtest: two
+software-rendered runs starve each other), and on a slow machine one size at a time (`--sizes desktop`,
+then the phone size): `pixelriver audit ready` counts each run started after the last game change for its sizes
+(a size that loaded and captured counts though another size of that run stalled), so finish the edits before you
+start one.
+- `pixelriver playtest . --sizes auto`, the production playtest check 8 reads (its asset warnings,
+  `gpu check` and pixel scale): Finishing 3's run stands while no game file changed since; after a
+  later fix, run the sizes `pixelriver audit ready` names again. Under a 2-hour budget milestone closes
+  run none;
 - `pixelriver playtest script pixelriver/audit/behaviour.json --prod --sizes auto --audio-coverage`;
+- for a game with touch controls, `pixelriver playtest script pixelriver/audit/touch.json --prod` (it carries
+  its own sizes: the phone sizes, the only ones that show the touch controls);
 - `pixelriver perf hitch` when the game has a hitch report or is WebGL (`--prod` times only boot, the
   title and Play of the production build; hitch scenarios run on the default preview build, and a
   `--prod` run never stands for them: the checks read the newest report that played them): lint
@@ -28,7 +40,12 @@ The long runs are yours, on the audited commit, so the auditor's box goes to jud
   hand it to the auditor as a known gap;
 - `pixelriver audio coverage --write`, after the behaviour run;
 - then `pixelriver audit ready`: the blockers PixelRiver already knows, each with the check it fails and
-  what to do (a NOT green or stale hitch report: check 8; a ticked item citing a picture of an older
+  what to do (the production playtest or the `--prod` behaviour run missing at a size, or started before the
+  last game change: checks 8 and 6; the touch run missing at a phone size, for a game with
+  `pixelriver/audit/touch.json` (a game without touch controls deletes that file): check 6; a behaviour run whose last
+  round gives no input for 15 s after Play, a round of waits: check 6 (a game whose player rightly gives no input
+  that long, such as a puzzle that waits, says why in the script's top-level `"idle": "<why>"` field: a note for the
+  auditor to judge instead); a NOT green or stale hitch report: check 8; a ticked item citing a picture of an older
   build, such as a showcase the owner asked for: check 7, unless the item is marked "(as of <sha>)" as
   history; sounds started only on older builds or by dev
   runs before the last game change: check 2; a game with the playtest kit that declares nothing to the
@@ -42,9 +59,12 @@ control the game does not show (a removed button, the stick in a `direct` or `dp
 in a `stick` one). Fix the script
 first, or the audit fails on it, not on the game.
 
-Hand the auditor their paths (the workflow's `"reports"` list): it checks each is of the audited commit
-(`hitch.json` and the audio coverage block record their commit and any uncommitted game changes), reads
-them and runs a check itself only for what they miss or for a report of another build.
+Hand the auditor their paths (the workflow's `"reports"` list; `pixelriver audit ready` names the runs that
+stand on its "runs of the current code" line, and the workflow's reader passes them on): it checks each other
+one is of the audited commit's game, by the same test as `pixelriver audit ready` (newer than the commit's last
+change to index.html, src/ or public/, so a commit of records only after your runs leaves them standing;
+`hitch.json` and the audio coverage block record their commit and any uncommitted game changes), reads them
+and runs a check itself only for what they miss or for a report of another build.
 
 ## Give the auditor
 
@@ -62,27 +82,48 @@ them and runs a check itself only for what they miss or for a report of another 
 - How it runs commands in its box: a long command (a playtest, a script run, `perf hitch`) runs in the
   foreground with a timeout inside the box (the Bash tool's timeout, up to 10 minutes), never in the
   background: a boxed subagent is not woken by its own background command, so it stops waiting and its
-  checks are never written. It never ends its turn while a command of its own still runs.
+  checks are never written. It never ends its turn while a command of its own still runs, and never stops a
+  process by its command line or a bare pid (`Get-CimInstance … | Stop-Process`, `pkill -f`): that stops other
+  sessions' runs too; a command that runs too long ends at its own timeout. It gives `pixelriver playtest`
+  and `pixelriver playtest script` `--max-seconds` about 20 s under that timeout, so the run stops itself,
+  closes its own browser and server and writes the report of what finished (exit 3, or 1 when what did
+  run failed; its last line names what it cut and how to run the rest).
 - This brief:
 
 > Audit this PixelRiver game for done. You did not build it; assume nothing. Run the behaviour and
 > security checks first, on the production build with real input, then the record checks. Run each
 > check, open every file you cite, and answer per check: pass, or fail with the file and line, what
-> is wrong and whether it is a blocker. Write each result to `.pixelriver/audit/notes.md` as soon as you
-> have it; you have <N> minutes. Run long commands in the foreground with a timeout inside your box
-> (your own background command never wakes you), and never end your turn while a command of yours runs.
+> is wrong and whether it is a blocker. Your first command is `date +%s`: write the number at the top of
+> `.pixelriver/audit/notes.md`, then the audited commit. Write each result there as soon as you
+> have it, one line per check; you have <N> minutes. Run long commands in the foreground with a timeout
+> inside your box (your own background command never wakes you), and never end your turn while a command
+> of yours runs. Under a budget below 2 hours, record checks 9-13 are the lead's, and you still check one
+> record item as your check 9 line: each change the last critic round lists under "Changes built" shows in
+> a capture of the audited commit (agents/auditor.md item 5).
 
 Run it in the background (`/pixelriver:done-audit`, args `{"commit": "<sha>"}`, plus `"game": "<the game's
 absolute folder>"` when the session's folder is not the game's, and `"reports": [<the paths above>]`, when the user opted in to workflows
 or typed it; else one subagent) and keep doing what does not change the game (records,
-lint, the final note). When the box ends, take the results from its notes. Every check it did not
+lint, the final note). When the box ends, take the results from its notes. On a host with no SubagentStop
+hook (Codex, Copilot), run `pixelriver agent done <auditor>` as soon as it hands back, before you add any line
+to its notes: that close keeps its notes as it left them (`.pixelriver/audit/at-stop.jsonl`). Every check it did not
 reach (a "not reached" or "partial" line, or no line at all; under a time budget too) goes to one
 more auditor, for those only, with the same box; its notes file is the first one's name with `-2`
 (`.pixelriver/audit/notes-2.md`). Past the budget only behaviour checks (14 while a finding may
 be open, and 15 while `pixelriver audit ready` listed it) get that auditor: you run the record checks left in their short form
-(references/budget-mode.md, Past the budget). Mechanical ones (`pixelriver wiki lint --finishing`,
+(references/budget-mode.md, Past the budget). Under a budget below 2 hours the auditor gets only the behaviour and
+security checks (and 14 and 15), from the first audit, plus one record item, its check 9 line: each change the last
+critic round lists in `polish/juice.md` `## Critic pass` (its `Changes built:` line, the changes separated by ";", or
+the list under a line that starts "Changes built") shows in a capture of the audited commit (a screenshot of a run
+`pixelriver audit ready` names as of the current code, or one it takes; a picture the record cites may be older than
+the change and show the old build); anything else wrong it sees that check 9 covers (a banner over the HUD) goes on
+that one line, which fails when any part fails. You still write 9-13 in that short form, 9 too. The two lines for a
+check merge, and a fail from either stands: what the auditor found wrong on a record check (its check 9 line, or a
+fail line it wrote under another record check) fails your line for that check, which names it, and it goes on the
+`Known gaps:` line. Once you fix it, your line may pass only by citing a capture or run report made after the
+auditor stopped (`pixelriver critic record --audit` refuses a "Result: pass" over it otherwise). Mechanical ones (`pixelriver wiki lint --finishing`,
 `pixelriver ship-check`, `pixelriver audio levels`) you may run yourself and add their lines to the
-notes. A pass needs every check run, each with its line: while one has none, or a "not reached" or
+notes, below the auditor's (Record). A pass needs every check run, each with its line: while one has none, or a "not reached" or
 "partial" one, the audit is incomplete, its record ends "Result: fail (checks not reached: …)",
 `pixelriver critic record --audit` refuses a "Result: pass", `pixelriver status` shows it, and lint
 `done-audit-incomplete` errors at Finishing.
@@ -93,7 +134,7 @@ Each check runs on the production build with real input: keys, clicks and taps, 
 injected state for the input itself. The tool is one steps file run with
 `pixelriver playtest script <steps.json> --prod --sizes auto --audio-coverage` (the production build, no
 kit, wall-time input; the recipe "Behaviour checks on the production build" in
-references/playtest-kit.md §6), plus `pixelriver playtest .`. `--sizes auto` is desktop plus the phone
+references/playtest-kit.md §6), plus the lead's `pixelriver playtest .` (check 8). `--sizes auto` is desktop plus the phone
 size `orientation` in `pixelriver/project.json` names: `phone-landscape` (landscape), `phone-portrait`
 (portrait), both (any); on a landscape game a phone-portrait run only confirms the rotate card
 shows, never input behind it. A game made from the phaser, three or canvas starter has
@@ -101,8 +142,9 @@ shows, never input behind it. A game made from the phaser, three or canvas start
 Space on the title and on pause, pause and resume, pad steps, and the controller menu checks: `blur`
 then pad A on a highlighted row, a slider after a blur, a held direction, a reconnect); run it first
 and add the game's end screens and modes. Its pad is an emulated standard pad: it proves the game's
-pad code, never a real controller. Then the touch controls: `pixelriver playtest script pixelriver/audit/touch.json --prod` (it
-carries its own sizes). Only to reach a late segment, a `--preview` run may `inject` a setup
+pad code, never a real controller. Its last run plays with held keys and the game's action; the game's own round
+goes there, played the same way. Then the touch controls: `pixelriver playtest script pixelriver/audit/touch.json --prod` (it
+carries its own sizes; `pixelriver audit ready` lists it while no run of the current code passed). Only to reach a late segment, a `--preview` run may `inject` a setup
 scenario first.
 
 1. **URL values.** Every URL-parameter read is dev-only (`if (import.meta.env.DEV) { … }` or after
@@ -147,9 +189,13 @@ scenario first.
 6. **A full run.** Play from Start to an ending with real input (`click`/`tap` the real buttons; a
    click that lands on another element fails the step), on desktop and on the phone size of the
    recorded orientation: no softlock, crash, console error, page error or failed request
-   (`failedRequests` in report.json), and every mode behind the menu starts and ends. Under a time
+   (`failedRequests` in report.json), and every mode behind the menu starts and ends. Real input plays
+   the game: held movement keys (`{"keys": {"down": ["ArrowRight"], "frames": 60}}`) and the game's
+   actions (a dash, a jump, a shot) between short waits. A round of waits after Start leaves the
+   player idle: it is no full run. A game with touch controls also passes its touch path at the phone
+   size (`pixelriver/audit/touch.json`: the stick or d-pad, the action button, pause and resume). Under a time
    budget (`--prod` input runs on wall time, so a 5-minute game is 5 minutes per size): the `--prod`
-   opening at both sizes (title, Start, about a minute of play: the behaviour script) plus one
+   opening at both sizes (title, Start, about a minute of play with held keys: the behaviour script) plus one
    `--preview` run on desktop that injects the last segment's setup scenario and plays it to the
    ending with real keys.
 7. **Asked for and the hook.** Each `design/scope.md` `## Asked for` item and the
@@ -163,7 +209,9 @@ scenario first.
    services tried. Pictures the owner asked for (a showcase, store shots) are compared with a capture
    of the audited commit: one that shows an older build fails (lint `evidence-picture-stale` names a
    committed one older than the game's last change).
-8. **Ship checks.** `pixelriver playtest . --sizes auto` passes (a non-web engine: its own production
+8. **Ship checks.** The lead's `pixelriver playtest . --sizes auto` of the audited commit passes (the
+   auditor reads its report and screenshots, which `pixelriver audit ready` names, and runs one itself
+   only when none of that commit was handed over; a non-web engine: its own production
    build runs and a capture shows the game, as the build log says): its asset and animation
    warnings (a missing frame, texture or file) fail the check, other warnings are reported, and its
    `gpu check` (when it ran) is not FAILED. The behaviour script's `credits` screenshot shows the PixelRiver badge under Tools
@@ -235,7 +283,8 @@ scenario first.
     a share of the frame). A gap still above about 30% on density or composition (the 3x3
     regions the compare flags) is an open item or a known gap the user accepted in their own words,
     never a note. Flat shapes with no counterpart in the target (hard bands or quads used as light or fog)
-    are gaps too; additive bands the target also has are not.
+    are gaps too; additive bands the target also has are not. With no target frame in `art/targets/`, the
+    section's "n/a: no target frame" passes it.
 
     **With Game Targets** (`pixelriver/targets/game-targets.json` has a lock), the target checks replace
     `## Target match`: `pixelriver targets check` is complete (every accepted target scored, no finding
@@ -244,7 +293,8 @@ scenario first.
     line below 10, and every accepted target has a task or a deferral reason (lint
     `target-untasked`). The auditor re-checks three of the lowest-scoring important targets against
     their evidence (one `pixelriver compare` re-run for a state-frame target) and records the weighted
-    score, the aim and any decision. A recorded stop leaves its remaining gaps as known gaps.
+    score, the aim and any decision. A recorded stop leaves its remaining gaps as known gaps. `## Target match`
+    then only links to /targets/game-targets.md.
 
     An aspect whose assets were made before its breakdown passes with an honest record: the method
     used and why, the methods not weighed then, Still differs, and work inside the method; its
@@ -273,7 +323,10 @@ scenario first.
     fixed (unscriptable) or not a defect count as closed, as `pixelriver review status` counts them. A
     kept or unverified finding with neither is a blocker, never a known gap (the Finishing task
     "Correctness review" and lint's review-open hold done for it). Game files changed since the last
-    covered review get a review, or go on the `Known gaps:` line.
+    covered review get a review, or go on the `Known gaps:` line. Once the budget's reviews are spent
+    (`pixelriver review status` says the review cap is reached; under 2 hours one review, so its own
+    fixes always come after it), those files are a known gap by design: check 14 passes with them
+    named on the `Known gaps:` line, while no kept or unverified finding is open.
 15. **The editor.** A game with the playtest kit is built with the PixelRiver Editor (references/pixelriver-editor.md),
     so the owner tunes and places things in the play window's Tweaks tab and Play | Edit; a game without the kit
     ("playtest kit: n/a", such as the Babylon starter) is n/a. `pixelriver editor` prints what the game declares.
@@ -328,11 +381,25 @@ Keep the gaps on their own line, never "Result: pass with …": lint reads only 
 line, and refuses a project that says done (`pixelriver/project.json` stage or `game.md` Current
 status) unless it is "Result: pass".
 
+The auditor's notes are its own: its lines end with its `Elapsed:` line. Yours (the short-form record checks,
+the mechanical ones, a check you ran again) go below that line, each marked "(lead)" (`- 9 Evidence (lead): fail —
+…`); never edit the auditor's lines or its "Result:" line: your overall result goes in `tech/verification.md`. When
+the auditor stops, PixelRiver keeps a copy of its notes (`.pixelriver/audit/at-stop.jsonl`), and with that copy any
+line not in it is yours, wherever it sits: an auditor's line rewritten in place reads as your line.
+`pixelriver wiki note final` lists who ran each audit run and quotes the auditor's own result line. With a gamepad
+in `design/controls.md`'s Input map, lint `done-audit-gamepad` errors at done until the Gamepad line says whether a
+real controller was tested.
+
 Then record how the audit ran: `pixelriver critic record --audit --mode workflow --agents <n>` (run the
 workflow result's `recordCommand` as it is), or `--mode subagents|single --agents <n> --fallback
 "<why not a workflow>"`; a re-audit adds `--round <k> --checks <its numbers>`. `pixelriver status` and the
 final report show it. It reads the auditors' notes: a check the audit owes (all 15; a re-audit's
 `--checks`) whose last line is not pass, fail or n/a, or that has no line, records the audit as
-incomplete, and a "Result: pass" with such a check is refused.
+incomplete, and a "Result: pass" with such a check is refused. So is a "Result: pass" over an auditor's fail that a
+later line of yours passes: a record check (9-15) until the `Known gaps:` line names it ("check 9: …") or your line
+cites a capture or run report made after the auditor stopped; a blocker (1-8, a 14 with a finding open, a 15 for a game
+that declares nothing to the editor) always, as its fix gets a fresh auditor's re-audit, recorded with `--round <k>`.
+Recorded with another Result line, such a fail stays in the record (`overridden`), and lint `done-audit-overridden`
+errors at Finishing while `tech/verification.md` says "Result: pass", until a later record clears it.
 
 Idea adapted from tasteskill (MIT) by Leonxlnx.

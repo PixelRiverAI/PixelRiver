@@ -3,7 +3,7 @@
 // project it ends at once), and each line it prints reaches the agent as a notification. One line, once, when:
 //   - the owner sent notes in the Play window and nothing listens for them (no `pixelriver play wait` or `turn wait`
 //     runs: listening.mts) for two checks in a row;
-//   - the budget clock crosses the quality floor, Finishing time (87.5%) or the end of the budget;
+//   - the budget clock crosses the quality floor, Finishing time (87.5%, or under 2 h 15 min before the end, not before 70%) or the end of the budget;
 //   - a helper in the agent ledger (.pixelriver/agents.jsonl) has written nothing to its notes file for agentMinutes or more;
 //   - a critic's scores file (.pixelriver/critic/r<n>/scores.md or scores-<k>.md) is complete, or is partial and has not
 //     changed for agentMinutes (a critic the ledger does not hold);
@@ -19,7 +19,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { count, usage } from '../output.mts';
 import { PROJECT_FILE, findProjectRoot, readProject } from '../project.mts';
-import { budgetOf, budgetReport, deriveCaps } from '../budget.mts';
+import { budgetOf, budgetReport, deriveCaps, fmtClock } from '../budget.mts';
 import { CRITIC_DIMENSIONS, budgetFactsAt, criticLog, readWikiPage, wikiRootFor } from '../wiki.mts';
 import { toPosix } from '../paths.mts';
 import { isFiniteNumber } from '../guards.mts';
@@ -172,7 +172,7 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
     const used = `${c.elapsed} of ${c.total} min`;
     const marks = [
       { id: 'floor', at: r.floor?.known ? r.floor.at : null, line: `PixelRiver budget: ${used} used, past the quality floor (${r.floor?.at} min): Finishing may start once every critic dimension is 8+ or no round fits; pixelriver budget says what is next` },
-      { id: 'finishing', at: c.finishingAt, line: `PixelRiver budget: ${used} used, Finishing is due (87.5%): stop adding; pixelriver project set stage=finishing, then the done audit (pixelriver budget)` },
+      { id: 'finishing', at: c.finishingAt, line: `PixelRiver budget: ${used} used, Finishing is due (${fmtClock(c.finishingAt)}): stop adding; pixelriver project set stage=finishing, then the done audit (pixelriver budget)` },
       { id: 'end', at: c.total, line: `PixelRiver budget: ${used} used, the budget is spent: finish now; known gaps go in the final note (pixelriver budget)` },
     ];
     for (const m of marks) if (isFiniteNumber(m.at) && c.elapsed >= m.at) once(state.crossed, m.id, m.line);

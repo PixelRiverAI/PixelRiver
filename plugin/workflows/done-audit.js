@@ -4,7 +4,7 @@ export const meta = {
   "whenToUse": "Once the build is feature-complete and Finishing 1-6 pass, and pixelriver audit ready says ready (the reader runs it: no auditor starts while it lists a blocker, unless \"despite\": \"<why>\"). Args: optional { \"commit\": \"<sha>\", \"minutes\": <n>, \"game\": \"<the game's absolute folder>\" (when the session runs elsewhere), \"reports\": [<the report paths you ran on the audited commit first: the behaviour run's report.json, hitch.json, the audio coverage block>], \"despite\": \"<why audit with the known blockers>\" }; a re-audit after a blocker fix: { \"recheck\": \"<the fix>\", \"checks\": [<check numbers it touches>], \"round\": <k, the re-audit number> }. When it returns, run its recordCommand (pixelriver critic record --audit ...).",
   "phases": [
     { "title": "Read", "detail": "1 low-effort agent reads the commit, pixelriver budget, pixelriver review status, pixelriver audit ready and the brief" },
-    { "title": "Audit", "detail": "1 fresh auditor: checks 1-8 (behaviour and security) first, then 9-15 (records)" },
+    { "title": "Audit", "detail": "1 fresh auditor: checks 1-8 (behaviour and security) first, then 9-15 (records; under a 2-hour budget 9-13 are the builder's, but for the last critic round's changes built, which the auditor checks in a capture as its check 9 line)" },
     { "title": "Collect", "detail": "only when an auditor died: 1 low-effort agent reads its notes file (the follow-up auditor's while a slot is free)" },
     { "title": "Follow-up", "detail": "only for checks not reached: 1 more fresh auditor, for those checks only" }
   ]
@@ -23,15 +23,15 @@ const BEHAVIOUR = [1, 2, 3, 4, 5, 6, 7, 8];
   [3, 'Settings survive a reload', 'change volume, mute and every toggle with real input, then storage, reload, storage and a screenshot: the values read back the same'],
   [4, 'Music resumes', 'after pause and resume (audio.music.resumedAfterPause: true) and after the tab is hidden and shown'],
   [5, 'One input, one action', 'blur, then one Enter (and Space, and a tap on phone) on the title, on pause and on game over: each does exactly one thing'],
-  [6, 'A full run', 'Start to an ending with real input on desktop and on the phone size of the orientation pixelriver/project.json records: no softlock, crash, console or page error or failed request, and every mode behind the menu starts and ends'],
+  [6, 'A full run', 'Start to an ending with real input on desktop and on the phone size of the orientation pixelriver/project.json records, played with held keys and the game\'s actions (a dash, a jump, a shot) between short waits (a round of waits after Play leaves the player idle and is no full run, unless the behaviour script\'s "idle" field says why this game\'s player gives no input that long: judge that reason against the game): no softlock, crash, console or page error or failed request, and every mode behind the menu starts and ends; a game with touch controls (pixelriver/audit/touch.json) also passes the lead\'s --prod run of that touch path at the phone size'],
   [7, 'Asked for and the hook', 'each design/scope.md "## Asked for" item, every player-facing item of the requests in pixelriver/sources/brief.md and the "## Signature hook" are visible in the main mode, read literally'],
-  [8, 'Ship checks', 'pixelriver playtest . --sizes auto passes (its asset and animation warnings fail the check), the credits screenshot shows the PixelRiver badge under Tools and pixelriver ship-check --finishing has no credit-missing error (or ship.credit records a license exception the owner gave in writing), a pixel-art game has a whole-number pixel scale at every size, pixelriver scan has no hit, pixelriver services licenses has no blocker and no shipped media without provenance'],
+  [8, 'Ship checks', 'the lead\'s pixelriver playtest . --sizes auto of the audited commit passes (read its report: pixelriver audit ready names it; run one yourself only when there is none; its asset and animation warnings fail the check), the credits screenshot shows the PixelRiver badge under Tools and pixelriver ship-check --finishing has no credit-missing error (or ship.credit records a license exception the owner gave in writing), a pixel-art game has a whole-number pixel scale at every size, pixelriver scan has no hit, pixelriver services licenses has no blocker and no shipped media without provenance'],
   [9, 'Evidence', 'ticked items in plan.md, polish/juice.md and the gameplay checklist cite files that exist and show the claimed effect (spot-check at least 10 visible effects); the scenario event captures (sheets/scenario-events.png) are judged against pixelriver-polish references/catalog.md §14 HUD and §18 Layout, and the words on them and on the title and end screens against its §22 Words (placeholder or starter text a player can reach fails; two names for one thing is reported); the automation-branch and kit-edited warnings of pixelriver ship-check and every ship.* waiver in the waiver list it ends with are reported (only waivers that silence an error are counted, ship.credit among them; more than five is a known gap)'],
   [10, 'Asset pages', 'every project.json aspect and shipped generated file has an assets/ page with Files, Source, Prompt or recipe, License and Integration'],
   [11, 'Critic log and difficulty', 'polish/juice.md "## Critic pass" follows references/critic-round.md, and design/progression.md "## Difficulty curve" has measured bot outcomes inside their targets (re-run one band)'],
-  [12, 'Look', 'art/direction.md "## Look breakdown" has a true Look, Methods, Decision, Winner and Still differs per art aspect; "## Target match" was re-measured after each change on the gradeable axes, scale included, and a gap above about 30% on density or composition is an open item or a known gap the user accepted; with Game Targets (a lock in pixelriver/targets/game-targets.json) pixelriver targets check is complete instead, its scores from a fresh scorer with evidence (re-check three low important ones)'],
+  [12, 'Look', 'art/direction.md "## Look breakdown" has a true Look, Methods, Decision, Winner and Still differs per art aspect; "## Target match" was re-measured after each change on the gradeable axes, scale included, and a gap above about 30% on density or composition is an open item or a known gap the user accepted; with Game Targets (a lock in pixelriver/targets/game-targets.json) pixelriver targets check is complete instead, its scores from a fresh scorer with evidence (re-check three low important ones), and the section only links to /targets/game-targets.md; with no target frame in art/targets/, "n/a: no target frame" passes it'],
   [13, 'Wiki', 'pixelriver wiki lint --finishing has 0 errors, generated.at times are real, and every code-path-missing and tuning-drift finding is listed'],
-  [14, 'Correctness review', 'pixelriver review status: a review covers the game files up to the audited commit, and every kept or unverified finding is fixed with a regression scenario'],
+  [14, 'Correctness review', 'pixelriver review status: every kept or unverified finding is closed (fixed with a regression scenario, or closed as unscriptable or not a defect, as review status counts them; one still open blocks), and a review covers the game files up to the audited commit: files changed since the last covered review are a record failure named on the Known gaps: line, and once review status says the budget\'s review cap is reached they are a known gap by design, so 14 passes with them named while no kept or unverified finding is open'],
   [15, 'The editor', 'a game with the playtest kit (one without it, "playtest kit: n/a": n/a): pixelriver editor prints what it declares to the PixelRiver Editor, and a game that declares nothing at all (no knobs, entity types, readouts or labelled actions: the owner\'s Tweaks tab is empty) fails as a blocker (an onboarded game\'s, mode "existing", as a record failure); every feel row of design/feel.md and design/controls.md is a knob read where it is used (pixelriver wiki lint --finishing has no feel-not-knob finding, or the row says "not a knob: <why>"), each kind of thing the game places is an entity type with its items (or "entity types: n/a: <why>" on tech/verification.md), the numbers worth watching are readouts and the test actions carry a label, and a committed scenario with "editor" steps passes: these partial gaps are record failures'],
 ];
 const RULES = [
@@ -41,6 +41,7 @@ const RULES = [
   '- Write each result to your notes file the moment you have it; when your time box ends, stop and return what you have.',
   '- Never sleep-poll and never run a foreground until/while ... sleep loop: run a command once, read its output, move on.',
   '- Run a long command (a playtest, a playtest script, perf hitch) in the foreground with a timeout that fits inside your time box (the Bash tool\'s timeout, up to 10 minutes), never in the background: a command you start in the background never wakes you, so you would stop waiting and your checks would never be written. Never end your turn while a command of yours still runs.',
+  '- Never stop a process by its command line or a bare pid (Get-CimInstance ... | Stop-Process, pkill -f, taskkill /im): that stops other sessions\' runs too. A command of yours that runs too long ends at its own timeout. Give pixelriver playtest and pixelriver playtest script --max-seconds about 20 s under that timeout: at the limit the run stops itself, closes its own browser and server and writes the report of what finished; it exits 3 (1 when what did run failed), and its last line names what it cut (not checked, never a pass) and how to run the rest.',
   '- Delete only paths you name in full; never rm -rf a shell variable or a glob. Start no subagents or workflows.',
 ].join('\n');
 // the reader and the collector: the same rules in one line (they read, so they delete nothing)
@@ -93,6 +94,7 @@ const READ_SCHEMA = {
     commit: { type: 'string' },
     agentMinutes: { type: 'integer' },
     pastBudget: { type: 'boolean' },
+    shortBudget: { type: 'boolean' },
     reviewStatus: { type: 'string' },
     openFindings: { type: 'integer' },
     requests: { type: 'boolean' },
@@ -100,8 +102,9 @@ const READ_SCHEMA = {
     ready: { type: 'boolean' },
     problem: { type: 'string' },
     knownBlockers: { type: 'string' },
+    leadRuns: { type: 'string' },
   },
-  required: ['root', 'commit', 'agentMinutes', 'pastBudget', 'reviewStatus', 'openFindings', 'requests', 'behaviourScript', 'ready', 'problem', 'knownBlockers'],
+  required: ['root', 'commit', 'agentMinutes', 'pastBudget', 'shortBudget', 'reviewStatus', 'openFindings', 'requests', 'behaviourScript', 'ready', 'problem', 'knownBlockers', 'leadRuns'],
 };
 const AUDIT_SCHEMA = {
   type: 'object',
@@ -191,14 +194,28 @@ let editorEmpty = false;
 const blocks = (/** @type {number} */ id, /** @type {unknown} */ auditorBlocker) => BEHAVIOUR.includes(id) || (id === REVIEW_CHECK && (auditorBlocker === true || openFindings !== 0)) || (id === EDITOR_CHECK && (auditorBlocker === true || editorEmpty));
 
 /** @typedef {{ id: number, result: string, blocker: boolean, where: string, what: string, ran: string }} Check */
-/** An auditor's checks, by id (1-15, CHECKS), one per id (the first kept), texts clipped. */
+/**
+ * An auditor's checks, by id (1-15, CHECKS), one per id, texts clipped. Entries for one id merge into one check (the
+ * changes-built item beside a fault check 9 covers): a fail among them wins (the first fail kept, every entry's text
+ * joined into its what), else a result over "not reached", else the first.
+ */
 function cleanChecks(/** @type {unknown} */ list) {
   /** @type {Check[]} */ const out = [];
   for (const c of Array.isArray(list) ? list : []) {
     const id = int(c && c.id, 1, CHECKS.length);
-    if (!id || out.some((o) => o.id === id)) continue;
+    if (!id) continue;
     const result = ['pass', 'fail', 'not reached'].includes(c.result) ? c.result : 'not reached';
-    out.push({ id, result, blocker: result === 'fail' && blocks(id, c.blocker), where: clip(c.where, 240), what: clip(c.what, 400), ran: clip(c.ran, 240) });
+    /** @type {Check} */ const got = { id, result, blocker: result === 'fail' && blocks(id, c.blocker), where: clip(c.where, 240), what: clip(c.what, 400), ran: clip(c.ran, 240) };
+    const i = out.findIndex((o) => o.id === id);
+    if (i < 0) {
+      out.push(got);
+      continue;
+    }
+    const had = out[i];
+    const keep = had.result === 'fail' ? had : got.result === 'fail' ? got : had.result === 'not reached' && got.result !== 'not reached' ? got : had;
+    const other = keep === had ? got : had;
+    const what = [keep.what, other.what].filter((w, k, all) => w && all.indexOf(w) === k).join('; ');
+    out[i] = Object.assign({}, keep, { what: clip(what, 400), blocker: keep.blocker || other.blocker });
   }
   return out;
 }
@@ -286,12 +303,13 @@ const facts = await spawn(
     'Read-only: report facts for a PixelRiver done audit. Change nothing; this job needs no wiki brief.',
     '1. ' + (knownRoot ? 'root: ' + knownRoot + ' (given).' : findRoot(gameArg) + ' Then cd to it; run every command below there.'),
     '2. commit: `git rev-parse --short HEAD`' + (str(A.commit) ? ' (asked for: ' + str(A.commit) + '; say in problem if HEAD differs)' : '') + '.',
-    '3. Run `pixelriver budget --json` once: agentMinutes is budget.caps.agentMinutes; pastBudget is budget.clock.past (false with no clock).',
+    '3. Run `pixelriver budget --json` once: agentMinutes is budget.caps.agentMinutes; pastBudget is budget.clock.past (false with no clock); shortBudget is budget.hours below 2 (false with no budget).',
     '4. reviewStatus: the output of `pixelriver review status`, cut to its first 1200 characters. openFindings: the open findings it counts on its first line ("<n> open (<k> kept, <u> unverified)"), 0 when it says there is no correctness review yet.',
     '5. requests: whether pixelriver/sources/brief.md exists; behaviourScript: whether pixelriver/audit/behaviour.json exists.',
     '6. ready: false when the audit cannot start now: no PixelRiver project there (no pixelriver/project.json), its "stage" is not finishing or done (the done audit is Finishing 7: it starts once the stage is finishing), or uncommitted changes under src/ or public/ (`git status --porcelain -- src public` prints anything). Else true.',
     '7. problem: when ready is false, which of those it is; else anything worth knowing (HEAD differs from the asked commit), or an empty string.',
-    '8. knownBlockers: run `pixelriver audit ready` once (it reads the newest hitch report, the pictures ticked items cite, the audio coverage and what the game declares to the editor; it changes nothing): its lines that start with "- check", joined with " | ", cut to 1500 characters; an empty string when its first line says "audit ready: yes" (or the command is unknown here).',
+    '8. knownBlockers: run `pixelriver audit ready` once (it reads the lead\'s production playtest and --prod behaviour run, the newest hitch report, the pictures ticked items cite, the audio coverage and what the game declares to the editor; it changes nothing): its lines that start with "- check", joined with " | ", cut to 1500 characters; an empty string when its first line says "audit ready: yes" (or the command is unknown here).',
+    '9. leadRuns: from the same output, the line that starts with "note: runs of the current code for the auditor:": each report path on it (the text before each " ("), joined with "; "; an empty string when there is no such line.',
     'Return root as an absolute path with forward slashes.',
   ].filter(Boolean).join('\n'),
   { label: 'read the audit facts', phase: 'Read', schema: READ_SCHEMA, effort: 'low' },
@@ -319,9 +337,26 @@ if (knownBlockers) note('auditing despite the known blockers (' + clip(despite, 
 if (!facts) note('the reader returned nothing: the auditor finds the commit and the budget itself (' + DEFAULT_MINUTES + ' minutes)');
 if (facts && str(facts.problem)) note('reader: ' + clip(facts.problem, 300));
 openFindings = facts ? int(facts.openFindings, 0, 9999) : null;
+// the lead's production playtest and --prod behaviour run of the current code, as pixelriver audit ready names them,
+// handed to the auditor with the args' reports: it reads them and never spends its box on a 4-6 minute run
+const leadRuns = facts ? String(str(facts.leadRuns) || '').split(/\s*;\s*/).map(str).filter(Boolean) : [];
+const handed = reports.concat(leadRuns.filter((p) => !reports.includes(p))).slice(0, 12);
 const commit = (facts && str(facts.commit)) || str(A.commit) || '(HEAD when the audit starts)';
 const minutes = askedMinutes || (facts && int(facts.agentMinutes, 1, 240)) || DEFAULT_MINUTES;
 const wanted = recheck ? (scope.length ? scope : BEHAVIOUR) : CHECKS.map((c) => c[0]);
+// under a 2-hour budget (budget-mode.md, Past the budget, step 3) the record checks 9-13 are the builder's from the first
+// audit, in their short form: the auditor's box goes to the behaviour and security checks (and 14 and 15), plus one
+// record item it writes as its check 9 line (agents/auditor.md item 5): the last critic round's changes built, each in
+// a capture of the audited commit
+const RECORD_CHECKS = [9, 10, 11, 12, 13];
+const shortBudget = !recheck && !!(facts && facts.shortBudget);
+const auditorChecks = shortBudget ? wanted.filter((id) => !RECORD_CHECKS.includes(id)) : wanted;
+const SHORT_RECORD_ITEM = [
+  'Under this budget (below 2 hours) the record checks 9-13 are the lead\'s, in their short form, with one record item for you, written and returned as your check 9 line.',
+  'The item: each change the last critic round lists in pixelriver/wiki/polish/juice.md "## Critic pass" (its "Changes built:" line, the changes separated by ";", or the list under a line that starts "Changes built") shows in a capture of the audited commit: a screenshot of a run pixelriver audit ready names on its "runs of the current code" line, or one you take. A picture the record cites may be older than the change and show the old build: never judge from it.',
+  'One line per check: that item, and anything else wrong you see that check 9 covers (a banner over the HUD, clipped text, a ticked item the game contradicts), go on your single check 9 line, which fails when any part fails: - 9 Evidence (changes built): pass|fail — <each change, and each fault> — <the capture>.',
+  'A fault that another record check covers (10-13) gets a fail line under that check\'s number, returned as that check, never only a remark under another check. Your fail stands: the lead names it as a known gap, or fixes it and cites a capture made after you stopped.',
+].join(' ');
 const notesFile = inGame(root, recheck ? '.pixelriver/audit/reaudit-' + (/^[0-9a-f]{4,40}$/i.test(commit) ? commit.slice(0, 12) : 'head') + '.md' : '.pixelriver/audit/notes.md');
 // the follow-up auditor writes a file of its own: the first auditor's notes stay as they are
 const followNotesFile = notesFile.replace(/\.md$/, '-2.md');
@@ -341,8 +376,16 @@ function auditPrompt(ids, extra, file) {
     'Audit this PixelRiver game for done. You did not build it; assume nothing. Run the behaviour and security checks first, on the production build with real input, then the record checks. Run each check, open every file you cite, and answer per check: pass, or fail with the file and line, what is wrong and whether it is a blocker.',
     'Audited commit: ' + commit + '. Build nothing and edit no game file.',
     facts && facts.requests ? "The user's requests, word for word: pixelriver/sources/brief.md (an item is changed or dropped only by the user's own words there)." : '',
-    reports.length
-      ? "The lead ran these before you started, for the audited commit: " + clip(reports.join('; '), 1200) + ". First check that each one is of that commit: its time against the commit's time (git log -1 --format=%cI <the audited commit>), hitch.json's \"commit\" and \"dirty\", the audio coverage block's \"at commit\" line. One that is older than the commit, names another commit or says uncommitted game changes is not evidence: run that check yourself. Then read the ones that hold (open the screenshots a report names) and judge the checks they cover from them, running a check yourself only for what they miss."
+    handed.length
+      ? [
+          'The lead ran these before you started, for the audited commit: ' + clip(handed.join('; '), 1200) + '.',
+          leadRuns.length ? 'pixelriver audit ready found ' + clip(leadRuns.join('; '), 600) + ' started after the last game change, with nothing under src/ or public/ uncommitted: they are of the audited commit\'s game.' : '',
+          // the same test as audit ready's: a commit of records only after the lead's runs leaves them standing
+          handed.some((p) => !leadRuns.includes(p))
+            ? (leadRuns.length ? 'Check that each other one' : 'First check that each one') + " is of that commit's game: its time against the commit's last game change (git log -1 --format=%cI <the audited commit> -- index.html src public), hitch.json's \"commit\" and \"dirty\", the audio coverage block's \"at commit\" line (another commit holds when git diff --quiet <it> <the audited commit> -- index.html src public exits 0). One older than that change, of a commit whose game files differ, or with uncommitted game changes is not evidence: run that check yourself."
+            : '',
+          'Then read the ones that hold (open the screenshots a report names) and judge the checks they cover from them, running a check yourself only for what they miss.',
+        ].filter(Boolean).join(' ')
       : facts && facts.behaviourScript ? 'No behaviour run was handed to you: run pixelriver/audit/behaviour.json first: `pixelriver playtest script pixelriver/audit/behaviour.json --prod --sizes auto --audio-coverage` (desktop plus the phone sizes of the orientation pixelriver/project.json records), adding the end screens and modes. It can take several minutes (on a software renderer, minutes per size): start it at once, in the foreground with a timeout inside your box, and write the record checks after it.' : '',
     knownBlockers ? 'Known blockers pixelriver audit ready listed before you started (the lead runs the audit anyway: ' + clip(despite, 200) + '): ' + knownBlockers + '. Confirm each on the audited commit and fail its check while it stands.' : '',
     facts && str(facts.reviewStatus) ? 'pixelriver review status (check its open findings; do not repeat the review):\n' + clip(facts.reviewStatus, 1200) : '',
@@ -351,7 +394,7 @@ function auditPrompt(ids, extra, file) {
     'The checks (full text: the pixelriver-build skill, references/done-audit.md):',
     checkLines(ids),
     'Blockers: any failed check 1-8, an open kept or unverified finding under 14, and under 15 a game that declares nothing to the PixelRiver Editor (not an onboarded one; blocker true under 15 only then); checks 9-13, the partial gaps of 15 (a feel row still a constant, a type without items, no editor scenario), and game files changed since the last covered review under 14, never block.',
-    'Your notes file is ' + (file || notesFile) + ': start it with "Audited commit: ' + commit + '" and add each check the moment it is done: - <n> <name>: pass|fail|not reached — <where> — <what> — ran: <command or report path>.',
+    'Your notes file is ' + (file || notesFile) + ': start it with "Audited commit: ' + commit + '" and add each check the moment it is done: - <n> <name>: pass|fail|not reached — <where> — <what> — ran: <command or report path>. One line per check (a second finding under a check joins its line, which fails when any part fails); a fail that blocks says "blocker" in <what>.',
     'Wiki brief: `pixelriver wiki brief design tech --for review`.',
     'Time box: ' + minutes + ' minutes, measured, never guessed: run `date +%s` first and note it, run it again before you skip a check or stop, and stop only when (now - start) / 60 reaches the box. A check you did not reach then is "not reached". End your notes with "Elapsed: <minutes> of ' + minutes + ' min".',
     'Return every check (id, result, blocker, where, what, ran) and any known gaps.',
@@ -368,8 +411,8 @@ async function runAuditor(/** @type {string} */ prompt, /** @type {WorkflowAgent
 }
 
 phase('Audit');
-log('Done audit of ' + commit + ': 1 fresh auditor, ' + minutes + ' min, checks ' + wanted.join(', '));
-const first = await runAuditor(auditPrompt(wanted), { label: recheck ? 're-audit' : 'auditor', phase: 'Audit', schema: AUDIT_SCHEMA, agentType: 'pixelriver:auditor' });
+log('Done audit of ' + commit + ': 1 fresh auditor, ' + minutes + ' min, checks ' + auditorChecks.join(', '));
+const first = await runAuditor(auditPrompt(auditorChecks, shortBudget ? SHORT_RECORD_ITEM : undefined), { label: recheck ? 're-audit' : 'auditor', phase: 'Audit', schema: AUDIT_SCHEMA, agentType: 'pixelriver:auditor' });
 if (denied['pixelriver:auditor']) {
   return { commit, recheck: recheck || null, error: 'no auditor ran: your permission settings deny the plugin agent pixelriver:auditor (' + denied['pixelriver:auditor'] + ').', auditors, orchestration: orch(), notes, next: 'Allow Agent(pixelriver:auditor), then run /pixelriver:done-audit again.' };
 }
@@ -401,12 +444,27 @@ const resultOf = (/** @type {number} */ id) => checks.find((c) => c.id === id);
 const unreached = wanted.filter((id) => !resultOf(id) || /** @type {Check} */ (resultOf(id)).result === 'not reached');
 // done-audit.md: every check not reached goes to one more auditor, for those only (a pass needs every check run, and
 // pixelriver critic record --audit refuses a pass while one is not reached), under a time budget too. Past the budget
-// (budget-mode.md, Past the budget) the record checks are the builder's, in their short form: no auditor for them
+// (budget-mode.md, Past the budget), and under a 2-hour budget, the record checks are the builder's, in their short
+// form: no auditor for them
 const pastBudget = !!(facts && facts.pastBudget);
 const mustReach = (/** @type {number} */ id) => BEHAVIOUR.includes(id) || (id === REVIEW_CHECK && openFindings !== 0) || (id === EDITOR_CHECK && editorEmpty);
-const follow = unreached.filter((id) => !pastBudget || mustReach(id));
-const builderRuns = unreached.filter((id) => !follow.includes(id));
-if (builderRuns.length) note('past the budget: record checks ' + builderRuns.join(', ') + ' not reached are yours to run in their short form (no auditor for them)');
+const follow = unreached.filter((id) => !(pastBudget || shortBudget) || mustReach(id));
+// under 2 h the lead owes its short form of every record check 9-13, whatever the auditor wrote for one (its
+// changes-built item as check 9, a fail it saw): the two lines merge, and a fail from either stands
+const builderRuns = shortBudget ? RECORD_CHECKS.filter((id) => wanted.includes(id)) : unreached.filter((id) => !follow.includes(id));
+const shortForm = pastBudget ? 'past the budget' : 'under 2 h';
+/** The record checks the auditor wrote a line for under 2 h, which the lead's short form merges with. */
+const auditorRecord = shortBudget
+  ? builderRuns.flatMap((id) => {
+      const c = resultOf(id);
+      return c && c.result !== 'not reached' ? [c] : [];
+    })
+  : [];
+const auditorRecordText = auditorRecord.map((c) => c.id + ' ' + c.result + (c.what ? ' (' + c.what + ')' : '')).join('; ');
+// the same rule as pixelriver critic record --audit, which refuses a "Result: pass" over an auditor's fail otherwise
+const MERGE_RULE = 'your short-form line for each merges with the auditor\'s, and a fail from either stands: a check the auditor failed fails your line too, which names it, and it goes on the Known gaps: line; once you fix it, your line may pass only by citing a capture or run report made after the auditor stopped';
+if (builderRuns.length && pastBudget) note('past the budget: record checks ' + builderRuns.join(', ') + ' not reached are yours to run in their short form (no auditor for them)');
+else if (builderRuns.length) note('under 2 h: record checks ' + builderRuns.join(', ') + ' are yours, in their short form (pixelriver-build references/budget-mode.md, Past the budget, step 3)' + (auditorRecord.length ? '; the auditor wrote ' + auditorRecordText + ': ' + MERGE_RULE : ': the auditor wrote no line for them, its changes-built item (check 9) included, so check that item yourself in a capture of the audited commit'));
 if (follow.length) {
   phase('Follow-up');
   note('checks not reached: ' + follow.join(', ') + ': one more fresh auditor, for those only');
@@ -429,14 +487,20 @@ if (follow.length) {
 
 checks = wanted.map((id) => resultOf(id) || { id, result: 'not reached', blocker: false, where: '', what: '', ran: '' }).sort((a, b) => a.id - b.id);
 const blockers = checks.filter((c) => c.blocker);
-const missing = checks.filter((c) => c.result === 'not reached').map((c) => c.id);
+// under 2 h a record check waits for the lead's short-form line, unless the auditor's fail already decides it (it stands)
+const missing = checks.filter((c) => c.result === 'not reached' || (shortBudget && builderRuns.includes(c.id) && c.result !== 'fail')).map((c) => c.id);
 const recordFails = checks.filter((c) => c.result === 'fail' && !c.blocker);
 const result = blockers.length ? 'fail' : missing.length ? 'incomplete' : 'pass';
 /** A blocker as the Result line names it: check 14 says it is an open finding, check 15 that nothing is declared. */
 const blockerName = (/** @type {Check} */ c) => c.id + ' ' + CHECKS[c.id - 1][1] + (c.id === REVIEW_CHECK ? ' (an open kept or unverified finding)' : c.id === EDITOR_CHECK ? ' (the game declares nothing to the PixelRiver Editor)' : '');
 const resultLine = result === 'pass' ? 'Result: pass' : 'Result: fail (' + (blockers.length ? 'blockers: ' + blockers.map(blockerName).join('; ') : 'checks not reached: ' + missing.join(', ')) + ')';
+/**
+ * Under 2 h, the auditor's line for a record check the lead still owes its short form of, said beside its result: the
+ * draft reads as the auditor's line, never as the check's result, which waits for the lead's line.
+ */
+const owedMark = (/** @type {Check} */ c) => (!auditorRecord.some((a) => a.id === c.id) ? '' : c.result === 'fail' ? ' (the auditor\'s line: it stands, and your short-form line fails with it)' : ' (the auditor\'s ' + (c.id === 9 ? 'changes-built item' : 'line') + '; your short form still owed)');
 const record = [
-  ...checks.map((c) => '- ' + c.id + ' ' + CHECKS[c.id - 1][1] + ': ' + c.result + (c.what ? ' — ' + c.what : '') + (c.where ? ' (' + c.where + ')' : '') + (c.ran ? ' — ran: ' + c.ran : '')),
+  ...checks.map((c) => '- ' + c.id + ' ' + CHECKS[c.id - 1][1] + ': ' + c.result + owedMark(c) + (c.what ? ' — ' + c.what : '') + (c.where ? ' (' + c.where + ')' : '') + (c.ran ? ' — ran: ' + c.ran : '')),
   'Audited commit: ' + commit,
   'Known gaps: ' + (knownGaps.length ? knownGaps.join('; ') : 'none'),
   resultLine,
@@ -445,7 +509,7 @@ const record = [
 let next;
 if (result === 'pass') next = 'In the game at ' + root + ': write the record under pixelriver/wiki/tech/verification.md "## Done audit" (add the date and who ran it; fix or list the record failures; under check 13 every code-path-missing and tuning-drift finding), then pixelriver wiki lint --finishing.';
 else if (result === 'fail') next = 'Fix each blocker' + (blockers.some((c) => c.id === REVIEW_CHECK) ? ' (check 14: fix each open finding with a regression scenario, or close it as pixelriver review status says)' : '') + (blockers.some((c) => c.id === EDITOR_CHECK) ? ' (check 15: declare the feel values as knobs, each placed kind as an entity type with its items, readouts and labelled test actions, as pixelriver audit ready says)' : '') + ', then re-audit only that fix: /pixelriver:done-audit with { "recheck": "<the fix>", "checks": [<the checks it touches>], "round": <k, the re-audit number>, "game": "' + root + '" } (at most auditReruns re-audits, pixelriver budget).';
-else next = 'Checks ' + missing.join(', ') + ' were not reached: the audit is incomplete, never a pass. Run them yourself (add a line per check to ' + notesFile + ': - <n> <name>: pass|fail — <where> — <what>' + (builderRuns.length ? '; past the budget, record checks ' + builderRuns.join(', ') + ' in their short form, pixelriver-build references/budget-mode.md' : '') + ') or in one more fresh auditor before writing "Result: pass"; until then the record ends "' + resultLine + '"' + (follow.length ? ' (what the follow-up auditor reached is in ' + followNotesFile + ')' : '') + '.';
+else next = 'Checks ' + missing.join(', ') + ' were not reached: the audit is incomplete, never a pass. Run them yourself (add a line per check to ' + notesFile + ', below the auditor\'s Elapsed line: - <n> <name> (lead): pass|fail — <where> — <what>' + (builderRuns.length ? '; ' + shortForm + ', record checks ' + builderRuns.join(', ') + ' in their short form, pixelriver-build references/budget-mode.md' : '') + ') or in one more fresh auditor before writing "Result: pass"; until then the record ends "' + resultLine + '"' + (follow.length ? ' (what the follow-up auditor reached is in ' + followNotesFile + ')' : '') + '.' + (auditorRecord.length ? ' The auditor wrote ' + auditorRecordText + ': ' + MERGE_RULE + '.' : '');
 const recordCmd = recordCommand();
 next += ' Then record how the audit ran: ' + recordCmd + (recheck && !reauditNo ? ' (no "round" was given, so --round 1: put this re-audit\'s number there if it is not the first)' : '') + '.';
 

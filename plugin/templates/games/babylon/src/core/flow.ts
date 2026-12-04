@@ -8,8 +8,9 @@
 // M mutes on every screen but boot and says so with ui.notice(), which no menu hides; the settings switch follows.
 // Game over and victory open with input.grace(): a press mashed as the card appears never skips it, and a pad
 // confirm, back or restart counts there only from a deliberate press (Press.rested), so a button mashed in play never
-// restarts the run or quits. With VIEW.orientation locked, a phone held the other way pauses play behind the rotate
-// card until it is turned back (core/scale.ts watchOrientation()).
+// restarts the run or quits. Between a run's end and its end card nothing pauses (GameAdapter.runOver), so the card
+// and the best score always arrive. With VIEW.orientation locked, a phone held the other way pauses play behind the
+// rotate card until it is turned back (core/scale.ts watchOrientation()).
 // Menus act on the highlighted row, never on browser focus: ui.ts keeps it per screen (ui/menu.ts), so a confirm
 // (Enter, Space, pad A) after a blur activates the row the player sees, and up/down/left/right move it or step its
 // slider (on Credits up/down scroll its rows). A held pad direction repeats here (Press.repeat, core/input.ts); a held
@@ -34,6 +35,13 @@ export interface GameAdapter {
   setPaused(paused: boolean): void;
   /** JSON-serializable run state (score, lives, player, entities...) for the dev test hook. */
   snapshot(): Record<string, unknown>;
+  /**
+   * True once the run has ended (the last hit, the last pickup, the clock at zero) and its end card is on the way: the
+   * game plays its end beat first (TUNING.feel.endDelayMs) and only then calls flow.gameOver() or flow.victory(). Pause
+   * waits for the card then, because a pause would hold the result back, and a Restart or Quit from it would drop the
+   * result and the best score with it.
+   */
+  runOver(): boolean;
 }
 
 export interface RunResult {
@@ -84,8 +92,13 @@ class Flow {
     ui.on('title', () => this.toTitle());
     ui.onSettings((s) => this.applySettings(s, true));
     input.onPress((p) => this.onPress(p));
+    // The player away pauses a run. It goes through input.away(), an input like a key: an input recording keeps it, so
+    // a replay pauses where the player's run did.
+    input.onAway(() => {
+      if (this.screen === 'play') this.pause();
+    });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.screen === 'play') this.pause();
+      if (document.hidden && this.screen === 'play') input.away();
     });
     // Focus in another window pauses too, while the tab stays visible: the run clock never counts while the player is
     // away (input.ts releases the held keys on the same blur). A click on the page around a framed game is not away:
@@ -94,7 +107,7 @@ class Flow {
     window.addEventListener('blur', (e) => {
       if (e.target !== window || this.screen !== 'play') return;
       window.setTimeout(() => {
-        if (this.screen === 'play' && !tabHasFocus()) this.pause();
+        if (this.screen === 'play' && !tabHasFocus()) input.away();
       }, 0);
     });
     this.applySettings(store.data.settings, false);
@@ -120,12 +133,15 @@ class Flow {
     if (this.screen === 'title') this.beginRun();
   }
 
+  /** A fresh run: from pause or an end card (the player), or from play (a test action, or a game's own restart key). */
   restart(): void {
-    if (this.screen === 'gameover' || this.screen === 'victory' || this.screen === 'pause') this.beginRun();
+    if (this.screen === 'play' || this.screen === 'gameover' || this.screen === 'victory' || this.screen === 'pause') this.beginRun();
   }
 
   pause(): void {
-    if (this.screen !== 'play') return;
+    // A run that has ended waits for its end card (GameAdapter.runOver): Esc, the Pause button, a blur or a hidden tab
+    // in that moment would hold the result back.
+    if (this.screen !== 'play' || this.game?.runOver()) return;
     this.game?.setPaused(true);
     music.duck(true);
     play('pause');
@@ -258,6 +274,12 @@ class Flow {
     this.ui?.notice(s.muted ? 'Sound off' : 'Sound on');
   }
 
+  /** The settings a replay of an input recording starts with (core/input.ts recordingAdapter): applied, not saved. */
+  useSettings(s: Settings): void {
+    this.applySettings(s, false);
+    this.ui?.setSettings(s);
+  }
+
   private applySettings(s: Settings, persist: boolean): void {
     store.data.settings = { ...s };
     setVolumes(s);
@@ -341,7 +363,7 @@ class Flow {
    * steps it). On Credits, whose one row is Back, up and down scroll its rows instead.
    */
   private navigate(p: Press): boolean {
-    const onSlider = p.event?.target instanceof HTMLInputElement && p.event.target.type === 'range';
+    const onSlider = p.onSlider;
     const dir = p.actions.includes('up') ? -1 : p.actions.includes('down') ? 1 : 0;
     const side = p.actions.includes('left') ? -1 : p.actions.includes('right') ? 1 : 0;
     if (dir) {

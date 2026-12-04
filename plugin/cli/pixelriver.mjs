@@ -29,11 +29,47 @@ export function nodeSupported(version) {
   return major > MIN_NODE[0] || (major === MIN_NODE[0] && minor >= MIN_NODE[1]);
 }
 
+/** MIN_NODE as people write it: "24", or "24.3" for a minor floor. */
+const MIN_TEXT = MIN_NODE[1] ? MIN_NODE.join('.') : String(MIN_NODE[0]);
+/** What only the owner can do about a Node that is too old. */
+const NODE_FIX = `install Node ${MIN_TEXT} or newer from https://nodejs.org, make it the first node on PATH and start a new session`;
+
 /**
- * What a Node that is too old is told.
+ * What a Node that is too old is told (one sentence with no full stop).
  * @param {string} version
+ * @param {string} execPath
  */
-const tooOld = (version) => `pixelriver: Node ${version} is too old: PixelRiver needs Node ${MIN_NODE.join('.')} or newer. Install a current Node from https://nodejs.org and run again.`;
+const tooOld = (version, execPath) => `Node ${version} at ${execPath} is too old: PixelRiver needs Node ${MIN_TEXT} or newer`;
+
+/**
+ * What an import on a Node that is too old throws (the stable launcher prints it on one line): the error and its fix.
+ * @param {string} version
+ * @param {string} execPath
+ */
+export const oldNodeImportError = (version, execPath) => `pixelriver: ${tooOld(version, execPath)}; owner: ${NODE_FIX}`;
+
+/**
+ * What a direct run on a Node that is too old prints, and how it exits. A hook answers only SessionStart (any host's
+ * spelling): one JSON line in the host's shape (`--host copilot`: Copilot's `additionalContext`; else Claude Code's and
+ * Codex's `hookSpecificOutput` plus `systemMessage`, which the user sees) that tells the agent to say so and stop, since
+ * the host shows a hook's stderr to nobody. It speaks in every folder (no project is looked up on this Node). Any other
+ * hook prints nothing and exits 0 (it runs on every tool call); any other command fails with the error and an `owner:` line.
+ * @param {string[]} argv the arguments after the script
+ * @param {{ version: string, execPath: string }} node
+ * @returns {{ stdout: string, stderr: string, exitCode: number }}
+ */
+export function oldNodeAnswer(argv, { version, execPath }) {
+  if (argv[0] !== 'hook') return { stdout: '', stderr: `pixelriver: error: ${tooOld(version, execPath)}\nowner: ${NODE_FIX}\n`, exitCode: 1 };
+  if (String(argv[1]).toLowerCase() !== 'sessionstart') return { stdout: '', stderr: '', exitCode: 0 };
+  const why = `PixelRiver cannot run: Node ${version} at ${execPath} is older than ${MIN_TEXT}, which its hooks and CLI need.`;
+  const context = `${why} Tell the user and stop any PixelRiver work until they ${NODE_FIX}.`;
+  const hostAt = argv.findIndex((a) => a === '--host' || a.startsWith('--host='));
+  const host = hostAt < 0 ? '' : argv[hostAt].startsWith('--host=') ? argv[hostAt].slice(7) : argv[hostAt + 1];
+  const out = host === 'copilot'
+    ? { additionalContext: context }
+    : { systemMessage: `${why} To use it, ${NODE_FIX}.`, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } };
+  return { stdout: `${JSON.stringify(out)}\n`, stderr: '', exitCode: 0 };
+}
 
 /**
  * Whether this file is the script Node was started with: compared by real path, so a start through a symbolic link or
@@ -57,7 +93,7 @@ const direct = invokedDirectly();
 
 // Imported on a Node that is too old (an older PixelRiver session handing a command to this newer one, or the stable
 // launcher): fail the import with the sentence, so the older session runs the command itself and anything else says why.
-if (!supported && !direct) throw new Error(tooOld(process.versions.node));
+if (!supported && !direct) throw new Error(oldNodeImportError(process.versions.node, process.execPath));
 
 // The CLI starts on every hook (each tool call) and every status-line refresh, and Node strips the types of each .mts
 // it loads: Node's compile cache (its own folder under the OS temp folder) keeps the result between runs, so a start
@@ -92,10 +128,12 @@ if (hookRun) {
   );
 } else if (direct) {
   if (!cli) {
-    // a hook runs on every tool call: it says why on stderr and ends cleanly, so a host shows no hook error each time;
-    // any other command fails with the sentence, which is what the agent sees the first time a skill runs the CLI
-    process.stderr.write(`${tooOld(process.versions.node)}\n`);
-    process.exitCode = process.argv[2] === 'hook' ? 0 : 1;
+    // a session's start says it to the user and the agent (the host shows a hook's stderr to nobody); every other hook
+    // ends cleanly, so a host shows no hook error on each tool call; any other command fails with the error
+    const answer = oldNodeAnswer(process.argv.slice(2), { version: process.versions.node, execPath: process.execPath });
+    process.stdout.write(answer.stdout);
+    process.stderr.write(answer.stderr);
+    process.exitCode = answer.exitCode;
   } else {
     cli.main(process.argv.slice(2)).then(
       (code) => {

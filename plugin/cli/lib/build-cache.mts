@@ -225,6 +225,9 @@ function readOwner(lock: string) {
   }
 }
 
+/** How long a build waits for another run's build lock of the same project, unless told otherwise. */
+export const BUILD_LOCK_WAIT_MS = 10 * 60_000;
+
 /** Milliseconds since the lock was last refreshed (owner.json's mtime, else the folder's); null when it is gone. */
 function lockAge(lock: string, now: number) {
   for (const p of [path.join(lock, 'owner.json'), lock]) {
@@ -241,9 +244,9 @@ function lockAge(lock: string, now: number) {
  * Hold the project's build lock (<dir>/.pixelriver/locks/build, a folder made atomically) while `fn` runs. The holder writes
  * a random token into owner.json and refreshes the file every `beatMs`; a lock not refreshed for `staleMs`, or whose
  * process is gone, is taken over (moved aside atomically, so of several waiters one takes it). On release the folder is
- * removed only while it still holds this run's token. Waits up to `timeoutMs`.
+ * removed only while it still holds this run's token. Waits up to `timeoutMs` (BUILD_LOCK_WAIT_MS).
  */
-export async function withBuildLock<T>(dir: string, fn: () => T, { timeoutMs = 10 * 60_000, what = 'build', staleMs = LOCK_STALE_MS, beatMs = LOCK_BEAT_MS } = {}): Promise<{ value: Awaited<T>; waitedMs: number; waitedFor: Record<string, unknown> | null }> {
+export async function withBuildLock<T>(dir: string, fn: () => T, { timeoutMs = BUILD_LOCK_WAIT_MS, what = 'build', staleMs = LOCK_STALE_MS, beatMs = LOCK_BEAT_MS } = {}): Promise<{ value: Awaited<T>; waitedMs: number; waitedFor: Record<string, unknown> | null }> {
   ensureLocalDir(dir);
   const lock = path.join(dir, LOCK_DIR);
   mkdirSync(path.dirname(lock), { recursive: true });
@@ -367,8 +370,10 @@ function removeQuietly(p: string) {
  * `outdated` in the answer: 'skipped' (reuse was asked, the kept build was marked and this run's build still differs
  * from it), 'found' (this run's build differs from a kept one that was not marked yet) or 'moved' (the inputs changed
  * while this build waited or ran).
+ * `lockTimeoutMs`: how long to wait for another run's build lock (withBuildLock; a run's --max-seconds time left);
+ * left out, withBuildLock's own 10 min.
  */
-export async function snapshotBuild({ dir, parent, kind, reuse = false, useBeatMs = USE_BEAT_MS, make }: { dir: string; parent: string; kind: string; reuse?: boolean; useBeatMs?: number; make: (tmp: string) => Promise<object | void> }): Promise<{ servedDir: string; key: string; reused: boolean; outdated?: 'skipped' | 'found' | 'moved'; waitedMs: number; waitedFor: Record<string, unknown> | null; inputs: { files: number; bytes: number }; made?: object | void; release: () => void }> {
+export async function snapshotBuild({ dir, parent, kind, reuse = false, useBeatMs = USE_BEAT_MS, lockTimeoutMs, make }: { dir: string; parent: string; kind: string; reuse?: boolean; useBeatMs?: number; lockTimeoutMs?: number; make: (tmp: string) => Promise<object | void> }): Promise<{ servedDir: string; key: string; reused: boolean; outdated?: 'skipped' | 'found' | 'moved'; waitedMs: number; waitedFor: Record<string, unknown> | null; inputs: { files: number; bytes: number }; made?: object | void; release: () => void }> {
   ensureLocalDir(dir);
   const absParent = path.join(dir, parent);
   mkdirSync(absParent, { recursive: true });
@@ -460,7 +465,7 @@ export async function snapshotBuild({ dir, parent, kind, reuse = false, useBeatM
       // a busy folder is left for a later prune (scratch folders older than two hours go)
       return { servedDir: own, reused: false, made, ...(outdated ? { outdated } : {}), release: () => void removeQuietly(own) };
     },
-    { what: `${kind} build` },
+    { what: `${kind} build`, ...(lockTimeoutMs === undefined ? {} : { timeoutMs: lockTimeoutMs }) },
   );
   return { ...base, ...locked.value, waitedMs: locked.waitedMs, waitedFor: locked.waitedFor };
 }

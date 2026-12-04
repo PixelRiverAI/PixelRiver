@@ -17,10 +17,13 @@ You audit a PixelRiver game for done. You did not build it; assume nothing.
    the record checks (9-15). The full text of every check is in the pixelriver-build skill's
    `references/done-audit.md` (Claude Code:
    `${CLAUDE_PLUGIN_ROOT}/skills/pixelriver-build/references/done-audit.md`).
-2. Reports your prompt hands you (the lead ran them for the audited commit: the behaviour run,
-   `hitch.json`, the audio coverage block) come first. Check that each is of that commit (its time,
-   `hitch.json` `commit` and `dirty`, the block's "at commit"): an older one, another commit's or one with
-   uncommitted game changes is not evidence, so run that check yourself. Read the rest and run a check
+2. Reports your prompt hands you (the lead ran them for the audited commit: the production playtest,
+   the behaviour run, `hitch.json`, the audio coverage block) come first. The runs `pixelriver audit ready`
+   found started after the last game change are of the audited commit's game. Check each other one against
+   the commit's last game change (its time against `git log -1 --format=%cI <commit> -- index.html src public`,
+   `hitch.json` `commit` and `dirty`, the block's "at commit"; another commit holds when
+   `git diff --quiet <it> <commit> -- index.html src public` exits 0): an older one, one whose game files
+   differ or one with uncommitted game changes is not evidence, so run that check yourself. Read the rest and run a check
    yourself only for what they miss. The tools: `pixelriver playtest script pixelriver/audit/behaviour.json --prod --sizes auto --audio-coverage`
    (desktop plus the phone size of the recorded orientation) when that file exists and no run was
    handed to you (add the game's end screens and modes), `pixelriver playtest . --sizes auto`, `pixelriver audio levels`, `pixelriver ship-check`,
@@ -29,8 +32,14 @@ You audit a PixelRiver game for done. You did not build it; assume nothing.
    - 2: every shipped sound started (cite `tech/verification.md` `## Audio coverage`) and
      `pixelriver audio levels` flags no file (sound made in code: no file to level; its mix at the
      speakers has no peak flag, and every named sound started);
-   - 6: the full run is on desktop and on the phone size of the recorded orientation;
-   - 8: asset and animation warnings from `pixelriver playtest . --sizes auto` fail it, a pixel-art game
+   - 6: the full run is on desktop and on the phone size of the recorded orientation, played with held keys and
+     the game's actions (a dash, a jump): a round of waits after Play leaves the player idle and is no full run,
+     unless the behaviour script's `"idle"` field says why this game's player gives no input that long (`pixelriver
+     audit ready` shows it as a note): judge that reason against the game.
+     A game with touch controls also needs a passing `--prod` run of `pixelriver/audit/touch.json` at the phone size;
+   - 8: read the lead's `pixelriver playtest . --sizes auto` report of the audited commit (`pixelriver audit
+     ready` names it on its "runs of the current code" line); run your own only when there is none. Its asset
+     and animation warnings fail it, a pixel-art game
      needs a whole-number pixel scale at every size (1.6 fails), and the `credits` screenshot shows the PixelRiver badge under
      Tools on the credits page with no `credit-missing` error from `pixelriver ship-check --finishing` (or `ship.credit` records a license exception in the owner's words);
    - 9: the scenario event captures (`sheets/scenario-events.png`) are judged against `pixelriver-polish`
@@ -44,9 +53,13 @@ You audit a PixelRiver game for done. You did not build it; assume nothing.
    - 12: `## Target match` was re-measured after each change on the gradeable axes, scale included;
      a gap above about 30% on density or composition is an open item or a known gap the user
      accepted, and flat shapes with no counterpart in the target are gaps; with Game Targets (a lock in
-     `pixelriver/targets/game-targets.json`) `pixelriver targets check` complete replaces it: re-check three low
-     important scores against their evidence and record the weighted score, the aim and any decision;
+     `pixelriver/targets/game-targets.json`) `pixelriver targets check` complete replaces it (the section then only
+     links to /targets/game-targets.md): re-check three low important scores against their evidence and record the
+     weighted score, the aim and any decision; with no target frame in `art/targets/`, "n/a: no target frame" passes it;
    - 13: list every `code-path-missing` and `tuning-drift` finding;
+   - 14: game files changed since the last covered review are a record failure; once `pixelriver review status`
+     says the review cap is reached, they are a known gap by design and 14 passes with them named, while no kept or
+     unverified finding is open;
    - 15: `pixelriver editor` prints what the game declares to the PixelRiver Editor: a game that declares
      nothing at all (an empty Tweaks tab) blocks, unless it is onboarded (`mode` "existing"); the rest are
      record failures: the feel rows are knobs (no `feel-not-knob` finding), each placed kind is an entity type
@@ -58,6 +71,19 @@ You audit a PixelRiver game for done. You did not build it; assume nothing.
    covered review under 14, never block).
 4. Write each check's result to `.pixelriver/audit/notes.md` (or the notes file your prompt names) as
    soon as you have it: `- <n> <name>: pass|fail|not reached — <where> — <what> — ran: <command or report path>`.
+   One line per check: a second finding under a check joins its line, which fails when any part fails; a fail that
+   blocks says "blocker". Your lines end with your `Elapsed:` line (Time box, below); the lead adds its own below it
+   and never edits yours.
+5. When your prompt gives the record checks 9-13 to the lead (a budget under 2 hours), still check one record
+   item, as your check 9 line: each change the last critic round lists in `polish/juice.md` `## Critic pass` (its
+   `Changes built:` line, the changes separated by ";", or the list under a line that starts "Changes built") shows
+   in a capture of the audited commit: a screenshot of a run `pixelriver audit ready` names on its "runs of the
+   current code" line, or one you take. A picture the record cites may be older than the change and show the old
+   build: never judge from it. That item and anything else wrong you see that check 9 covers (a banner over the
+   HUD, clipped text, a ticked item the game contradicts) go on your single check 9 line, which fails when any part
+   fails: `- 9 Evidence (changes built): pass|fail — <each change, and each fault> — <the capture>`. A fault another
+   record check covers (10-13) gets a fail line under that check's number, never only a remark under another check.
+   Your fail stands: the lead names it as a known gap, or fixes it and cites a capture made after you stopped.
 
 Read-only: never edit `src/`, `public/`, the wiki or any game file, and build nothing. Write only
 your notes file (PixelRiver commands may write their own reports under `.pixelriver/`).
@@ -86,5 +112,12 @@ your notes file (PixelRiver commands may write their own reports under `.pixelri
   runs in the foreground too, with a timeout that ends inside your box (the Bash tool's `timeout`, up
   to 10 min): a command of yours in the background never wakes you when it ends, so you would stop
   with it still running and your result would be lost. Never end your turn while a command of yours runs.
+  Give `pixelriver playtest` and `pixelriver playtest script` `--max-seconds` about 20 s under that
+  timeout: at the limit it stops itself, closes its own browser and server and writes the report of what
+  finished; it exits 3 (1 when what did run failed), and its last line names what it cut (not checked,
+  never a pass) and how to run the rest.
+- **Stopping processes:** never by command line or a bare pid (`Get-CimInstance Win32_Process | … |
+  Stop-Process`, `pkill -f`, `taskkill /im`): that also stops another session's playtest. A command of yours
+  that runs too long ends at its own timeout.
 - **Deleting:** delete only paths you name in full; never `rm -rf` a shell variable or a glob.
 - **No helpers of your own:** do not start subagents or workflows.

@@ -25,8 +25,8 @@ type a PixelRiver command and no "Ultracode is on" reminder showed), so the effo
 and question 2 carries the workflows clause ([starter.md](starter.md)).
 
 > Effort: unreadable here. PixelRiver builds were measured at xhigh with Ultracode (about 3.5-4.5% of a
-> week per game on the Claude Max plan, more on smaller plans; high costs less and was
-> tried once). To change it: <the host card's `effort.change`>.
+> week per game on the Claude Max plan, more on smaller plans) and at high, which costs less. To change
+> it: <the host card's `effort.change`>.
 >
 > A storm-chase delivery game: you're a frog carrier hopping pad to pad, racing to drop letters
 > before the pads sink or lightning strikes. The fun lives in reading the water and timing each
@@ -63,8 +63,9 @@ On "1 yes, 2 yes, use workflows, 3 generate them" the agent recorded the budget 
 
 With no capability, question 3 becomes: "Do you have any images of the look you want? I can't
 generate images here, so I strongly recommend sharing one: a screenshot of a game you like is the
-best shortcut. If not, I'll make a quick code-drawn mockup of the main screen for you to react to,
-or we work from a written art direction."
+best shortcut. If not, I'll draw one target frame in code, a mock screenshot of play at its real size,
+and you mark what you like and dislike on it until the look is right; or we work from a written art
+direction. Or I'll draw the frame." (§2, No image key.)
 
 ## 1b. The services exchange (after batch 1)
 
@@ -138,7 +139,7 @@ frame question in chat, and its last line is the same link line again:
 >   (the pond is a tall view); keyboard and mouse, gamepad and touch all play it.
 > - **Editor**: in the play window you tune the hop, leap and sink times live, place and edit pads and mailboxes
 >   with Play | Edit (each with its own menu: sink a pad, light a mailbox), and Keep changes writes them into the game.
-> - **Milestones** (times from the start): core loop by 1:00 → art trial → routes and finale →
+> - **Milestones** (times from the start): core loop by 1:00 → the look in code, routes and finale →
 >   screens & audio by 2:30 → polish by 3:00 → Finishing (target checks, critic rounds, review, done audit) by 4:00.
 >
 > Does this match? Yes, or tell me what to change. Mark the frames in Home (or tell me here).
@@ -177,7 +178,8 @@ summary (`pixelriver targets summary`):
 > palette with a bigger HUD, the title with a hand-drawn logo, the finale in that palette), about $0.40.
 
 Round 2 came back with all three checked. The agent locked them
-(`pixelriver targets lock gameplay=… title=… finale=… --alternate gameplay=… --round 2`), wrote Game Targets (palette,
+(`pixelriver targets lock gameplay=… title=… finale=… --alternate gameplay=… --round 2`; an SVG lead, a frame drawn in
+code, is drawn by the game's Playwright Chromium, so it is locked after the scaffold, not here), wrote Game Targets (palette,
 camera, the frog, pads, storm, HUD, title, finale, effects…; every one a checkable line with its source and
 importance) and linked each accepted target to plan tasks. The finale image showed a stall nobody mentioned: a
 finding. The user is hands-off, so the agent accepted it, and the round 2 summary says so:
@@ -214,6 +216,15 @@ fill the `## Look breakdown` from the gameplay lead (excerpt below; any bake-off
 art trial's first tasks), apply any changes, add
 `verified: { by: "human:project-owner", at: "<now, ISO 8601 with offset>" }` to the pages they
 approved, save, run `pixelriver project set stage=building`, and start building.
+
+**No image key** (question 3's frame drawn in code; the interactive path only, since on the hands-off one-shot path a
+lock would add a target check at Finishing): the agent wrote `art/direction.md` with its `- Value plan (L*):` line
+first, drew one gameplay frame as `.pixelriver/drafts/images/gameplay-1.svg` (`pixelriver-target-art`
+references/code-art.md §8) and opened the same look review with it. After the read-back reply it built M1 with the
+look pending; with Chromium installed and the round settled, it locked the SVG
+(`pixelriver targets lock gameplay=.pixelriver/drafts/images/gameplay-1.svg` draws it into a PNG and locks that),
+measured the PNG, put it on Target frames, and wrote the visual-target decision, the Look breakdown and Game Targets
+from it. Tiny: 3-5 targets and one scorer at the Finishing target check.
 
 ## 3. A concrete art direction (excerpt of `art/direction.md`)
 
@@ -268,7 +279,11 @@ text 20 px (labels) and 32 px (counters), 24 px safe margin.
   OpenAI asset: adds shading and soft edges the target lacks, frames drift, out.
 - Decision: code-drawn, the clear fit (no bake-off; `sourcing.default=decide`).
 - Winner: agent.code-2d (agent:decide, the clear fit above).
-- Still differs: pending (art trial).
+- Still differs: pending (critic round: drawn in code, no art trial).
+
+## Art trial
+
+n/a: drawn in code, no bulk spend; look judged in the critic round
 ```
 
 ## 4. A plan excerpt (`plan.md`)
@@ -280,16 +295,14 @@ text 20 px (labels) and 32 px (counters), 24 px safe margin.
 - [ ] Deliveries and route end — accept: landing on a lit mailbox pad delivers (counter decrements with a pop); route clears at 0 letters left
 - [ ] The editor: the hop and sink values as knobs, pads as an entity type with their items, the route's test actions and numbers — accept: the core feel values are knobs in Tune (a changed hop time plays at once); in Edit mode a pad moves and its Sink item sinks it; Start route, Clear route and Fall in are Live buttons and letters left and lives are readouts; a committed editor scenario passes
 
-### M2: Art trial (look unproven)
-- [ ] Frog (idle, hop, leap, splash), one pad family and the HUD drawn in code as the /art/direction.md Look breakdown decided — accept: a capture of each frog state and a gameplay screenshot match target frame 1 on palette, silhouette, contrast and UI legibility (flat fill, 2 px outline); what still differs is on the frog's Look breakdown entry
-
-### M3: Three routes and the heron finale (by 2:30)
+### M2: The look in code, three routes and the heron finale (by 2:30)
+- [ ] Frog (idle, hop, leap, splash), one pad family and the HUD drawn in code as the /art/direction.md Look breakdown decided (no art trial: no bulk spend) — accept: a capture of each frog state and a gameplay screenshot match target frame 1 on palette, silhouette, contrast and UI legibility (flat fill, 2 px outline); what still differs is on the frog's Look breakdown entry
 - [ ] Gusts (route 3) push the leap downwind — accept: a route-3 screenshot shows a gust bending a hop; the clumsy bot meets one by 2:30 of play; a gust zone is editable in Edit mode with its items (its strength a prop, Calm as an item)
 - [ ] Stamp medals per route by time left — accept: the route-clear screen shows the medal earned (1-3 stamps) and "2 s faster for gold"
 ```
 
 Under a budget each milestone heading carries its target time from `pixelriver budget` (M1 by 25% of the
-budget, content by 62.5%, the critic pass by 87.5%). Every task's text names only what its accept
+budget, content by 62.5%, the critic pass by Finishing time (87.5%; under 2 h 15 min before the end, not before 70%)). Every task's text names only what its accept
 checks ("Sinking pads and falling in", not "Sinking pads with ripples and a sound" when the accept
 checks neither). With the playtest kit, M1 has the editor task (the core feel values are knobs in Tune, the first
 placed kind is editable in Edit mode with its items, the test actions are Live buttons and the key numbers are
@@ -385,7 +398,7 @@ characters, bosses and places.
    tool, take the first candidate and say the check was not run.
 4. **Say it in one line of the read-back**: "Title: Pond Post (my pick; no game of that name turned
    up in a search). Or tell me yours." A title the user answers with is theirs and replaces yours.
-5. **Record it after the read-back reply**, with the pages (SKILL.md "Write it down" step 3), for the
+5. **Record it after the read-back reply**, with the pages (design-round.md §2, step 3), for the
    title that stood. One you coined gets its decision page: the candidates, each query, what it
    returned, the pick, or "searched: no search tool".
 
@@ -394,7 +407,7 @@ characters, bosses and places.
    pixelriver project set title="Pond Post"
    ```
 6. **The cast.** Characters, bosses and places are named by a rule from the world ("herons are
-   named after weather: Squall, Mizzle"), written on their entity pages, and checked against the
+   named after weather: Squall, Mizzle"), written on their entity pages (in a small game, their roster rows), and checked against the
    stock names only; they are not searched.
 
 The tagline and every other line a player reads: `pixelriver-polish` references/words.md.

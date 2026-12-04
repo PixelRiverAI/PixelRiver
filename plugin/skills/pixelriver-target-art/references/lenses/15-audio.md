@@ -126,15 +126,17 @@ crowds make no sound, every footstep is the same file, or the mix buries the one
 - **Music timing**: schedule on `audioContext.currentTime` with a lookahead (a 25 ms timer scheduling 100 ms ahead);
   quantize transitions to the next bar; start all stems with the same `start(t)` time.
 - **ElevenLabs SFX** via `pixelriver http elevenlabs POST https://api.elevenlabs.io/v1/sound-generation` with
-  `--out` (always the full URL; `pixelriver services show elevenlabs` prints each call's example): `text` naming the
+  `--out` (always the full URL; `pixelriver services show elevenlabs` prints each call's example):
+  `model_id: "eleven_text_to_sound_v3"` (the API default v2 is being removed), `text` naming the
   source, material, perspective and "dry, no reverb, no music" ("single footstep, boot on wet concrete, close, dry"),
   `duration_seconds` 0.5-30 (40 credits a second), `prompt_influence` 0.4-0.7, and `loop: true` for ambience beds and
   hums. Generate 2-3 candidates per sound, keep one, vary it at play time.
-- **ElevenLabs music** via `POST https://api.elevenlabs.io/v1/music` with `prompt` (genre, instruments, BPM, key,
-  mood; never artists or shows), `music_length_ms`, `force_instrumental`. It has no loop or stems flag: state the BPM
-  in the prompt, cut on a bar line and crossfade the seam yourself; for intensity layers, generate calm and combat
-  versions at the same BPM and key and crossfade them. Music on self-serve plans covers indie games only: tell the
-  user.
+- **ElevenLabs music** via `POST https://api.elevenlabs.io/v1/music` with `model_id: "music_v2_5"` (the API default
+  music_v1 is being removed; a composition plan for it is `chunks`, not `sections`), `prompt` (genre, instruments,
+  BPM, key, mood; never artists or shows), `music_length_ms`, `force_instrumental`. It has no loop or stems flag:
+  state the BPM in the prompt, cut on a bar line and crossfade the seam yourself; for intensity layers, generate calm
+  and combat versions at the same BPM and key and crossfade them. Music on self-serve plans covers indie games only:
+  tell the user.
 - **Post**: ffmpeg via `pixelriver run --app ffmpeg` for trims, fades and `loudnorm=I=-16:TP=-1.5:LRA=11` on music;
   then `pixelriver audio levels` until nothing is flagged. Choose between generated, CC0 (Kenney, freesound CC0) and
   synthesized sounds for a family with `pixelriver bakeoff`.

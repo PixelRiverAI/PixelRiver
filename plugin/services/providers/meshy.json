@@ -11,20 +11,26 @@
     "apiHosts": ["api.meshy.ai"],
     "downloadHosts": ["assets.meshy.ai"],
     "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
-    "check": { "method": "GET", "url": "https://api.meshy.ai/openapi/v1/balance", "valid": [200], "invalid": [401, 403] },
-    "balance": { "method": "GET", "url": "https://api.meshy.ai/openapi/v1/balance", "valid": [200], "invalid": [401, 403], "extract": { "balance": "balance" } }
+    "check": { "method": "GET", "url": "https://api.meshy.ai/openapi/v2/balance", "valid": [200], "invalid": [401, 403] },
+    "balance": { "method": "GET", "url": "https://api.meshy.ai/openapi/v2/balance", "valid": [200], "invalid": [401, 403], "extract": { "balance": "balance" } }
   },
   "plans": [
-    { "id": "free", "label": "Free (100 credits a month)", "api": false },
+    { "id": "free", "label": "Free (100 credits a month; the remote MCP server works on it, the API does not)", "api": false },
     { "id": "paid", "label": "Paid (Pro and up)" }
   ],
   "docs": {
     "llmsTxt": "https://docs.meshy.ai/llms.txt",
     "llmsFull": "https://docs.meshy.ai/llms-full.txt",
-    "openapi": "https://docs.meshy.ai/openapi.yaml",
-    "apiPricing": "https://docs.meshy.ai/en/api/pricing",
-    "agentSkills": "https://github.com/meshy-dev/meshy-3d-agent",
-    "mcpServer": "https://github.com/meshy-dev/meshy-mcp-server"
+    "llmsTxtV2": "https://docs.meshy.ai/api/v2/llms.txt",
+    "openapi": "https://docs.meshy.ai/api/v2/openapi.yaml",
+    "apiPricing": "https://docs.meshy.ai/api/pricing",
+    "models": "https://docs.meshy.ai/api/v2/models",
+    "migration": "https://docs.meshy.ai/api/migrate-to-v2",
+    "deprecations": "https://docs.meshy.ai/api/deprecations",
+    "remoteMcp": "https://docs.meshy.ai/api/remote-mcp",
+    "localMcp": "https://docs.meshy.ai/api/local-mcp",
+    "cli": "https://docs.meshy.ai/api/cli",
+    "agentSkills": "https://github.com/meshy-dev/meshy-3d-agent"
   },
   "capabilities": [
     {
@@ -33,7 +39,7 @@
       "provides": ["3d-model", "lowpoly", "rigged", "animated", "pbr"],
       "traits": ["3d", "3d-lowpoly"],
       "surface": "http",
-      "docs": "https://docs.meshy.ai/en/api/text-to-3d",
+      "docs": "https://docs.meshy.ai/api/v2/image-to-3d",
       "runtime": "build",
       "license": {
         "byPlan": {
@@ -45,8 +51,41 @@
       },
       "cost": {
         "tier": "subscription",
-        "note": "Free 100 credits a month; Pro 1,000 credits a month with API access. API prices (checked 2026-10-24): image-to-3D (and multi-image) 20 mesh only, 30 textured with 2k or 4k maps, 35 with 8k; meshy-6-lite 5 or 15; smart-topology 5, 15 or 20 at 8k; geometry_resolution 2k or 4k +5. Text-to-3D preview 20 (lite or smart-topology 5; +5 for 2k or 4k geometry), refine 10 (8k 15). Rig 5, animation 3 each, remesh or UV unwrap 5, convert or resize 1, retexture 10 (8k 15). cost.table holds these prices for the spend ledger",
+        "note": "Free 100 credits a month (no API; the remote MCP server works); Pro 1,000 credits a month with API access. API prices in credits (checked 2026-12-03, the same on v1 and v2): image-to-3D, multi-image and one-call text-to-3D cost the mesh plus the texture: mesh 20 (meshy-7.1/latest, meshy-6) or 5 (meshy-6-lite, meshy-t2.5, meshy-t2); texture +10 at 2k or 4k, +15 at 8k (any texture_model: meshy-7 to 8k, meshy-n1 and meshy-6-lite 2k only), so meshy-7.1 30 textured and 35 at 8k, Smart Topology 15 or 20; geometry_resolution 2k or 4k +5 (meshy-7.1 only). Legacy text-to-3D preview 20 (5 for meshy-6-lite and Smart Topology) and refine 10 (8k 15). Retexture 10 (8k 15), rigging 5, rigging check 1, animation 3 per action, text-to-motion 10 (prime) or 3 (swift), remesh or UV unwrap 5, convert or resize 1, relief 20. Every v2 task reports consumed_credits (after refunds; 0 for a failed task), read it with GET /openapi/v2/tasks/{id}. cost.table holds these prices for the spend ledger (v1 rows too, until the announced v1 shutdown on 2027-03-15)",
         "table": [
+          { "method": "POST", "path": "/openapi/v2/image-to-3d", "when": { "ai_model": ["meshy-6-lite", "meshy-t2.5", "meshy-t2", "meshy-smart-topology-latest"] }, "credits": 5 },
+          { "method": "POST", "path": "/openapi/v2/image-to-3d", "when": { "ai_model": [null, "latest", "meshy-7.1", "meshy-standard-latest", "meshy-6", "meshy-7"] }, "credits": 20 },
+          { "method": "POST", "path": "/openapi/v2/image-to-3d", "when": { "texture_resolution": "8k" }, "unless": { "should_texture": false }, "credits": 15, "add": true },
+          { "method": "POST", "path": "/openapi/v2/image-to-3d", "when": { "texture_resolution": [null, "2k", "4k"] }, "unless": { "should_texture": false }, "credits": 10, "add": true },
+          { "method": "POST", "path": "/openapi/v2/image-to-3d", "when": { "geometry_resolution": ["2k", "4k"] }, "credits": 5, "add": true },
+          { "method": "POST", "path": "/openapi/v2/multi-image-to-3d", "when": { "ai_model": ["meshy-6-lite"] }, "credits": 5 },
+          { "method": "POST", "path": "/openapi/v2/multi-image-to-3d", "when": { "ai_model": [null, "latest", "meshy-7.1", "meshy-standard-latest", "meshy-6", "meshy-7"] }, "credits": 20 },
+          { "method": "POST", "path": "/openapi/v2/multi-image-to-3d", "when": { "texture_resolution": "8k" }, "unless": { "should_texture": false }, "credits": 15, "add": true },
+          { "method": "POST", "path": "/openapi/v2/multi-image-to-3d", "when": { "texture_resolution": [null, "2k", "4k"] }, "unless": { "should_texture": false }, "credits": 10, "add": true },
+          { "method": "POST", "path": "/openapi/v2/multi-image-to-3d", "when": { "geometry_resolution": ["2k", "4k"] }, "credits": 5, "add": true },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "preview", "model_type": "smart-topology" }, "credits": 5 },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "preview", "ai_model": ["meshy-6-lite", "meshy-t2.5", "meshy-t2", "meshy-smart-topology-latest"] }, "credits": 5 },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "preview", "ai_model": [null, "latest", "meshy-7.1", "meshy-standard-latest", "meshy-6", "meshy-7"] }, "credits": 20 },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "preview", "geometry_resolution": ["2k", "4k"] }, "credits": 5, "add": true },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "refine", "texture_resolution": "8k" }, "credits": 15 },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "refine" }, "credits": 10 },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": null, "ai_model": ["meshy-6-lite", "meshy-t2.5", "meshy-t2", "meshy-smart-topology-latest"] }, "credits": 5 },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": null, "ai_model": [null, "latest", "meshy-7.1", "meshy-standard-latest", "meshy-6", "meshy-7"] }, "credits": 20 },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": null, "texture_resolution": "8k" }, "unless": { "should_texture": false }, "credits": 15, "add": true },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": null, "texture_resolution": [null, "2k", "4k"] }, "unless": { "should_texture": false }, "credits": 10, "add": true },
+          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": null, "geometry_resolution": ["2k", "4k"] }, "credits": 5, "add": true },
+          { "method": "POST", "path": "/openapi/v2/retexture", "when": { "texture_resolution": "8k" }, "credits": 15 },
+          { "method": "POST", "path": "/openapi/v2/retexture", "credits": 10 },
+          { "method": "POST", "path": "/openapi/v2/rigging/check", "credits": 1 },
+          { "method": "POST", "path": "/openapi/v2/rigging", "credits": 5 },
+          { "method": "POST", "path": "/openapi/v2/animations", "credits": 3, "perItem": "action_ids" },
+          { "method": "POST", "path": "/openapi/v2/text-to-motion", "when": { "mode": "swift" }, "credits": 3 },
+          { "method": "POST", "path": "/openapi/v2/text-to-motion", "when": { "mode": [null, "prime"] }, "credits": 10 },
+          { "method": "POST", "path": "/openapi/v2/remesh", "credits": 5 },
+          { "method": "POST", "path": "/openapi/v2/uv-unwrap", "credits": 5 },
+          { "method": "POST", "path": "/openapi/v2/convert", "credits": 1 },
+          { "method": "POST", "path": "/openapi/v2/resize", "credits": 1 },
+          { "method": "POST", "path": "/openapi/v2/relief", "credits": 20 },
           { "method": "POST", "path": "/openapi/v1/image-to-3d", "when": { "model_type": "smart-topology", "should_texture": false }, "credits": 5 },
           { "method": "POST", "path": "/openapi/v1/image-to-3d", "when": { "model_type": "smart-topology", "texture_resolution": "8k" }, "credits": 20 },
           { "method": "POST", "path": "/openapi/v1/image-to-3d", "when": { "model_type": "smart-topology", "texture_resolution": [null, "2k", "4k"] }, "credits": 15 },
@@ -62,12 +101,6 @@
           { "method": "POST", "path": "/openapi/v1/multi-image-to-3d", "when": { "model_type": [null, "standard"], "ai_model": [null, "latest", "meshy-7.1", "meshy-6"], "texture_resolution": [null, "2k", "4k"] }, "credits": 30 },
           { "method": "POST", "path": "/openapi/v1/multi-image-to-3d", "when": { "geometry_resolution": ["2k", "4k"] }, "credits": 5, "add": true },
           { "method": "POST", "path": "/openapi/v1/multi-image-to-3d", "when": { "ultra_mode": true, "geometry_resolution": null }, "credits": 5, "add": true },
-          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "preview", "model_type": "smart-topology" }, "credits": 5 },
-          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "preview", "model_type": [null, "standard"], "ai_model": "meshy-6-lite" }, "credits": 5 },
-          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "preview", "model_type": [null, "standard"], "ai_model": [null, "latest", "meshy-7.1", "meshy-6"] }, "credits": 20 },
-          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "preview", "geometry_resolution": ["2k", "4k"] }, "credits": 5, "add": true },
-          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "refine", "texture_resolution": "8k" }, "credits": 15 },
-          { "method": "POST", "path": "/openapi/v2/text-to-3d", "when": { "mode": "refine" }, "credits": 10 },
           { "method": "POST", "path": "/openapi/v1/rigging", "credits": 5 },
           { "method": "POST", "path": "/openapi/v1/animations", "credits": 3, "perItem": "action_ids" },
           { "method": "POST", "path": "/openapi/v1/remesh", "credits": 5 },
@@ -77,34 +110,99 @@
           { "method": "POST", "path": "/openapi/v1/retexture", "when": { "texture_resolution": "8k" }, "credits": 15 },
           { "method": "POST", "path": "/openapi/v1/retexture", "credits": 10 }
         ],
-        "source": "https://docs.meshy.ai/en/api/pricing",
-        "checked": "2026-10-24"
+        "source": "https://docs.meshy.ai/api/pricing",
+        "checked": "2026-12-03"
       },
-      "notes": "Text, image or multi-image to GLB, FBX, OBJ, USDZ, STL or 3MF. Settings that decide the look, and what never to do after download (local decimation, shrunk or JPEG normal maps, recalculated normals) or in the game (no environment map): the pixelriver-services skill's references/3d-models.md. In short: ai_model latest for standard models (the newest one), enable_pbr true, texture_resolution 4k (the same credits as 2k on Meshy 7.1), geometry_resolution 4k for hero models (+5 credits), and the game's face budget made by Meshy (should_remesh true with target_polycount, 100 to 300k, default 30k; or model_type smart-topology with ai_model meshy-t2.5, 100 to 30k), so Meshy bakes the maps onto that mesh. should_remesh false is the highest quality but large (measured 460k triangles, 34 MB). image_enhancement false keeps the input image's exact look. Text-to-3D is a preview task (mesh; geometry_resolution goes here) then a refine task (texture; enable_pbr and texture_resolution go here). Do not use model_type lowpoly (its retirement was announced for 2026-10-30): use smart-topology for a low face budget. Rigging: leave texture_image_url out or the model loses its PBR maps. Generated files are kept 3 days, so download them into the repo at once. Never call the API from browser JavaScript.",
+      "notes": "API v2 (GA 2026-12-02): POST https://api.meshy.ai/openapi/v2/image-to-3d (also multi-image-to-3d, text-to-3d, retexture, rigging, rigging/check, animations, text-to-motion, remesh, uv-unwrap, convert, resize) answers 202 with a task object (id, type, status, input, output); read every task with GET /openapi/v2/tasks/{id} until status is SUCCEEDED (FAILED and CANCELED are final), results in output.model_urls (glb, fbx, ...), output.texture_urls and output.thumbnail_url; list with GET /openapi/v2/tasks?type=<type> ({data: [...], has_more}). Errors are {type, code, message, doc_url}; a parameter the endpoint does not define (a typo, or a v1 name such as hd_texture or model_type on image-to-3d) is 400 parameter_unknown. Text, image or multi-image to GLB, FBX, OBJ, USDZ, STL or 3MF; v2 makes only the target_formats listed (image-to-3D default glb; text-to-3D default all five: send [\"glb\"]). Settings that decide the look, and what never to do after download (local decimation, shrunk or JPEG normal maps, recalculated normals) or in the game (no environment map): the pixelriver-services skill's references/3d-models.md. In short: ai_model picks the mesh model and is the only model setting (latest = meshy-7.1, also meshy-standard-latest; meshy-6, meshy-6-lite; Smart Topology meshy-t2.5 (100 to 30k faces, default 15k; auto_polycount true lets Meshy choose), meshy-t2 (100 to 15k, default 4k), meshy-smart-topology-latest), and a textured request must send texture_model (meshy-7: PBR maps and 2k, 4k or 8k; meshy-n1: 2k base colour only, from the image, no texture_prompt, enable_pbr true or 4k is 400; meshy-6-lite: 2k) or it is 400; should_texture false gives the mesh only. Our default for game models is Meshy's own advice (its Models page, 2026-12): ai_model meshy-t2.5 (Smart Topology, a clean triangle mesh at target_polycount, the game's face budget) with texture_model meshy-n1 (clean base colour, few seams; no PBR maps, 2k only, no texture_prompt), 15 credits; meshy-t2 for many quick props (4k faces by default, separate parts). For realistic or close-up models that need PBR maps, for quads, and for multi-image-to-3d (which has no Smart Topology model): latest, texture_model meshy-7, enable_pbr true, texture_resolution 4k (the same credits as 2k), geometry_resolution 4k for hero models (+5), and the face budget made by Meshy (should_remesh true with target_polycount, 100 to 300k) so Meshy bakes the maps onto that mesh, 30 credits. should_remesh false is the highest quality but large (measured 460k triangles, 34 MB). image_enhancement false keeps the input image's exact look. thumbnail_resolution 512 or 1024. Text-to-3D is one call now (prompt, should_texture, texture_model); mode preview and refine still work until their announced retirement on 2027-03-15. Rigging (biped, or animation_type quadruped for a four-legged animal; at most 380k triangles): skeleton_template sets the bone names (v2 default mixamo, v1 meshyrig; also ue5_mannequin, unity_humanoid, blender_rigify_basic_human and others), include_fingers true adds finger bones to a biped (not quadruped or quad topology), which a character that holds things needs; POST /openapi/v2/rigging/check (1 credit) says first whether a model can be rigged. Leave texture_image_url out of rigging or the model loses its PBR maps. Retired (400): model_type lowpoly and meshy-t1 since 2026-11-30, meshy-5 since 2026-10-10; meshy-7 as the ai_model of a mesh is scheduled to retire on 2026-12-31 (meshy-7.1 costs the same; meshy-7 stays as a texture model). Meshy 7.5 (launched 2026-11-27, Meshy's blog) is not in the API: the API docs name no meshy-7.5 and latest is still meshy-7.1. Generated files are kept 3 days (signed URLs stop at the task's expires_at), so download them into the repo at once. Never call the API from browser JavaScript.",
       "example": {
         "method": "POST",
-        "url": "https://api.meshy.ai/openapi/v1/image-to-3d",
-        "body": { "image_url": "data:image/png;base64,<the input image>", "ai_model": "latest", "should_texture": true, "enable_pbr": true, "texture_resolution": "4k", "should_remesh": true, "topology": "triangle", "target_polycount": 20000, "target_formats": ["glb"] },
-        "then": "pixelriver http meshy GET https://api.meshy.ai/openapi/v1/image-to-3d/<result> --until status=SUCCEEDED --fail-on status=FAILED|CANCELED, then GET model_urls.glb --out .pixelriver/models/<name>-raw.glb (set target_polycount to the game's budget)",
+        "url": "https://api.meshy.ai/openapi/v2/image-to-3d",
+        "body": {
+          "image_url": "data:image/png;base64,<the input image>",
+          "ai_model": "meshy-t2.5",
+          "texture_model": "meshy-n1",
+          "target_polycount": 15000,
+          "target_formats": ["glb"]
+        },
+        "then": "pixelriver http meshy GET https://api.meshy.ai/openapi/v2/tasks/<id> --until status=SUCCEEDED --fail-on status=FAILED|CANCELED, then GET output.model_urls.glb --out .pixelriver/models/<name>-raw.glb (set target_polycount to the game's budget; the create answer is a 202 task object whose id is the task)",
         "capability": "meshy.3d-gen"
       },
       "tasks": [
-        { "create": "POST /openapi/v2/text-to-3d", "list": "GET /openapi/v2/text-to-3d?sort_by=-created_at&page_size=50", "id": "id", "created": "created_at", "match": { "prompt": "prompt" } }
+        {
+          "create": "POST /openapi/v2/text-to-3d",
+          "list": "GET /openapi/v2/tasks?type=text-to-3d&sort_by=-created_at&page_size=50",
+          "items": "data",
+          "id": "id",
+          "created": "created_at",
+          "match": { "input.prompt": "prompt" },
+          "notRun": [{ "status": 503, "match": "service_unavailable" }]
+        },
+        { "create": "POST /openapi/v2/image-to-3d", "list": "GET /openapi/v2/tasks?type=image-to-3d&sort_by=-created_at&page_size=50", "items": "data", "id": "id", "created": "created_at", "notRun": [{ "status": 503, "match": "service_unavailable" }] },
+        { "create": "POST /openapi/v2/multi-image-to-3d", "list": "GET /openapi/v2/tasks?type=multi-image-to-3d&sort_by=-created_at&page_size=50", "items": "data", "id": "id", "created": "created_at", "notRun": [{ "status": 503, "match": "service_unavailable" }] },
+        { "create": "POST /openapi/v2/retexture", "list": "GET /openapi/v2/tasks?type=retexture&sort_by=-created_at&page_size=50", "items": "data", "id": "id", "created": "created_at", "notRun": [{ "status": 503, "match": "service_unavailable" }] },
+        { "create": "POST /openapi/v2/rigging", "list": "GET /openapi/v2/tasks?type=rigging&sort_by=-created_at&page_size=50", "items": "data", "id": "id", "created": "created_at", "notRun": [{ "status": 503, "match": "service_unavailable" }] },
+        { "create": "POST /openapi/v2/animations", "list": "GET /openapi/v2/tasks?type=animations&sort_by=-created_at&page_size=50", "items": "data", "id": "id", "created": "created_at", "notRun": [{ "status": 503, "match": "service_unavailable" }] },
+        { "create": "POST /openapi/v2/remesh", "list": "GET /openapi/v2/tasks?type=remesh&sort_by=-created_at&page_size=50", "items": "data", "id": "id", "created": "created_at", "notRun": [{ "status": 503, "match": "service_unavailable" }] }
       ],
+      "status": "active"
+    },
+    {
+      "id": "meshy.3d-gen-mcp",
+      "kind": "3d-gen",
+      "provides": ["3d-model", "rigged", "animated", "pbr"],
+      "traits": ["3d", "3d-lowpoly"],
+      "surface": "mcp-remote",
+      "docs": "https://docs.meshy.ai/api/remote-mcp",
+      "runtime": "build",
+      "license": {
+        "byPlan": {
+          "free": { "commercial": "conditional", "summary": "Free plan: CC BY 4.0, credit Meshy", "obligations": ["Model by Meshy (CC BY 4.0)"], "source": "https://www.meshy.ai/pricing" },
+          "paid": { "commercial": true, "summary": "Paid plans: you own all assets", "source": "https://www.meshy.ai/pricing" }
+        },
+        "source": "https://www.meshy.ai/pricing",
+        "checked": "2026-10-13"
+      },
+      "cost": {
+        "tier": "free-tier",
+        "note": "Free 100 credits a month, on every plan through this server: each generation spends the account's credits at the API prices (meshy.3d-gen); Ultra geometry needs a paid plan, and the plan decides how many models a month can be downloaded",
+        "source": "https://docs.meshy.ai/api/remote-mcp",
+        "checked": "2026-12-03"
+      },
+      "notes": "Meshy's remote MCP server (https://mcp.meshy.ai/mcp, Streamable HTTP, OAuth sign-in with the Meshy account; register it with pixelriver services connect meshy, then sign in: /mcp in Claude Code, codex mcp login meshy). No key, any plan including Free. Tools: get_balance, get_task, list_tasks and list_animations read; text_to_3d_preview, text_to_3d_refine, image_to_3d, multi_image_to_3d, texture_model (retexture), remesh_model, rig_model, animate_model, text_to_motion, text_to_image, image_to_image, create_upload (a local image or model) and download_model (a link; GLB, FBX, OBJ, USDZ or STL) spend credits, an upload or a download. Each generating tool takes a request_id (a UUID): the same call again with it within 30 days returns the first task, so a retry never pays twice. Models made here stay in the Meshy web app (not the API's 3 days), download links in a result expire: download soon. remesh_model and rig_model take models made through this server or the API, not in the web app. Calls through it bypass PixelRiver's broker: no spend ledger line and no provenance record, so record each downloaded model with pixelriver provenance add <file> --source meshy.3d-gen-mcp --how <the tool and prompt>. The Free plan's CC BY 4.0 license applies to what a Free account makes.",
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-10-24",
+  "checked": "2026-12-03",
   "sources": [
-    "https://docs.meshy.ai/en/api/text-to-3d",
-    "https://docs.meshy.ai/en/api/balance",
-    "https://docs.meshy.ai/en/api/authentication",
-    "https://docs.meshy.ai/en/api/ai",
-    "https://docs.meshy.ai/en/api/pricing",
-    "https://www.meshy.ai/pricing",
-    "https://docs.meshy.ai/llms-full.txt",
-    "https://github.com/meshy-dev/meshy-mcp-server"
+    "https://docs.meshy.ai/api/v2/image-to-3d",
+    "https://docs.meshy.ai/api/v2/text-to-3d",
+    "https://docs.meshy.ai/api/v2/models",
+    "https://docs.meshy.ai/api/v2/tasks",
+    "https://docs.meshy.ai/api/v2/errors",
+    "https://docs.meshy.ai/api/v2/rate-limits",
+    "https://docs.meshy.ai/api/v2/balance",
+    "https://docs.meshy.ai/api/v2/rigging",
+    "https://docs.meshy.ai/api/v2/asset-retention",
+    "https://docs.meshy.ai/api/pricing",
+    "https://docs.meshy.ai/api/deprecations",
+    "https://docs.meshy.ai/api/changelog",
+    "https://docs.meshy.ai/api/authentication",
+    "https://docs.meshy.ai/api/remote-mcp",
+    "https://docs.meshy.ai/api/local-mcp",
+    "https://docs.meshy.ai/api/cli",
+    "https://docs.meshy.ai/api/ai",
+    "https://www.meshy.ai/blog/meshy-7-5-launch",
+    "https://www.meshy.ai/pricing"
   ],
-  "notes": "Result files (model_urls, texture_urls, thumbnail_url) are signed URLs on assets.meshy.ai (downloadHosts, fetched without the key). Bearer key (the Bearer prefix is mandatory). The documented test-mode key prefix msy_dummy_ looks connected but returns canned meshes. The balance endpoint is also the key check and returns 429 with Retry-After when rate-limited. Official MCP server: npm @meshy-ai/meshy-mcp-server (24 tools); official agent skills: meshy-3d-agent. The balance recipe reads balance (credits available, monthly plus permanent); pixelriver services spend reports the credits used since the project's first paid call from it."
+  "notes": "Result files (output.model_urls, texture_urls, thumbnail_url) are signed URLs on assets.meshy.ai (downloadHosts, fetched without the key). Bearer key (the Bearer prefix is mandatory). A key can carry an expiry date (an expired key is 401), a monthly credit limit (402 credit_limit_reached, while balance still shows credits) and an IP allowlist (403 ip_not_authorized names the refused address: add it on the API Keys page). Out of credits is 402 insufficient_credits; the Free plan's 402 plan_upgrade_required is plan-limit (the key stays valid). 429 rate_limit_exceeded comes with Retry-After; 429 pending_task_limit_reached (too many tasks queued or running) has none and is busy: PixelRiver waits and sends again. A 503 service_unavailable on a create made no task: send it again. The shared test-mode key (msy_dummy_) was retired 2026-09-16 and now answers 401. The balance endpoint (GET /openapi/v2/balance, free; v1 /openapi/v1/balance answers the same until v1's scheduled end on 2027-03-15) is also the key check; the balance recipe reads balance (credits available, monthly plus permanent), and pixelriver services spend reports the credits used since the project's first paid call from it. Meshy announced that API v1 gets no new features after 2027-01-15 and that every v1 endpoint with a v2 version stops on the announced date 2027-03-15, as do text-to-3D mode preview and refine and the legacy text-to-3D read routes; v1 tasks are readable through /openapi/v2/tasks. Subscription route: Meshy's remote MCP server https://mcp.meshy.ai/mcp (OAuth sign-in with the Meshy account, every plan including Free; connect it with pixelriver services connect meshy) spends the account's credits like the web app, and its models stay in the web app as web-app models do (not the API's 3 days); the Free plan's CC BY 4.0 license applies to what it makes there. The official local MCP server is npm @meshy-ai/meshy-mcp-server (28 meshy_* tools, takes MESHY_API_KEY); the official CLI is npm meshy-cli (also published as @meshy-ai/cli: install only one; command meshy, browser sign-in); the official agent skills: npx skills add meshy-dev/meshy-3d-agent (they run on the CLI).",
+  "limits": {
+    "busy": [
+      { "status": 429, "match": "pending_task_limit_reached", "fix": "too many Meshy tasks are queued or running on the account (Pro 10, Studio 60, Ultra 100): wait for one to finish; no Retry-After is sent" },
+      { "status": 429, "match": "concurrent_task_limit_reached", "fix": "an unlimited plan with no credits left reached the tasks it may run without credits: wait for a task to finish, or top up" }
+    ],
+    "planLimit": [{ "status": [402, 403], "match": "plan_upgrade_required", "fix": "the Meshy Free plan creates no API tasks: a Pro plan or higher for the API, or the remote MCP server (pixelriver services connect meshy), which generates on every plan" }],
+    "note": "Every plan: 20 requests per second (Enterprise 100). Concurrent tasks (PENDING or IN_PROGRESS): Pro 10, Premium 30, Studio 60 (20 on some earlier Studio plans), Ultra 100, Enterprise 100 or custom. API v1 and v2 share them; a team's keys share one set."
+  },
+  "mcp": { "url": "https://mcp.meshy.ai/mcp", "transport": "http", "auth": "oauth", "match": ["@meshy-ai/meshy-mcp-server"] }
 }

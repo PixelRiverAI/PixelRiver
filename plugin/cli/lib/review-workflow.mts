@@ -25,10 +25,10 @@ export const NOT_NEEDED = 'not run: an earlier skeptic confirmed it, so it is ke
 /**
  * The review's sizes, written into both scripts as a literal and enforced there by `boundCaps`, so an edited input or
  * script cannot make a round larger: 3 finder lenses, 2 skeptic angles, at most `maxPerLens` findings per lens, and
- * `minAgents`..`maxAgents` agents per run (1 packet reader, 3 lenses, 1 recorder and one skeptic agent per angle need 7),
+ * `minAgents`..`maxAgents` agents per run (1 packet reader, 3 lenses and one skeptic agent per angle need 6),
  * `defaultAgents` (the host's "under 10 agents" size guideline) unless `pixelriver review packet --max-agents` says more.
  */
-export const CAPS = Object.freeze({ lenses: 3, skeptics: 2, maxPerLens: 10, minAgents: 7, maxAgents: 30, defaultAgents: 9 });
+export const CAPS = Object.freeze({ lenses: 3, skeptics: 2, maxPerLens: 10, minAgents: 6, maxAgents: 30, defaultAgents: 9 });
 /** The default agent cap of one review run: the host's "under 10 agents" size guideline. */
 export const DEFAULT_MAX_AGENTS = CAPS.defaultAgents;
 /** The plugin workflow's input file in a round folder (the recheck's is RECHECK_INPUT). */
@@ -91,17 +91,12 @@ const VERDICTS_SCHEMA = {
   },
   required: ['verdicts'],
 };
-const RECORD_SCHEMA = {
-  type: 'object',
-  properties: { written: { type: 'boolean' }, path: { type: 'string' }, problem: { type: 'string' } },
-  required: ['written', 'path'],
-};
 const clipReason = (s) => {
   const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   return t.length > 600 ? t.slice(0, 597) + '...' : t;
 };
 // every agent goes through start(), so the count the result records is the count that ran. Each role asks for its
-// plugin agent type (pixelriver:review-lens, pixelriver:skeptic, pixelriver:recorder). A host without that type ("agent type '<t>' not
+// plugin agent type (pixelriver:review-lens, pixelriver:skeptic). A host without that type ("agent type '<t>' not
 // found") runs the default agent in the same slot, and every later call does too; a type the user's permission rules
 // deny is never swapped for an agent with more tools: nothing runs (its lens or check gives no answer, so nothing is
 // dropped: an unanswered check leaves a finding unverified, kept) and later calls for that type start nothing. Any other
@@ -143,7 +138,7 @@ const start = async (prompt, opts) => {
     return fail(e);
   }
 };
-// every lens, skeptic and recorder is told the game's absolute folder first: workflow agents start in the session's
+// every lens and skeptic is told the game's absolute folder first: workflow agents start in the session's
 // folder (the plugin workflow's checked root, else the round's own config.root)
 const GAME_ROOT = slashPath(ORCH.root || C.root);
 const GAME_LINE = isAbsolutePath(GAME_ROOT) ? gameLine(GAME_ROOT) + '\n\n' : '';
@@ -155,7 +150,8 @@ const previous = C.recheck ? C.recheck.findings.map((f) => ({ ...f, skeptics: (f
 const lensesToRun = C.recheck ? C.lenses.filter((l) => C.recheck.lensesToRun.includes(l.id)) : C.lenses;
 const lensReport = C.recheck ? (C.recheck.lenses || []).filter((l) => !C.recheck.lensesToRun.includes(l.id)) : [];
 // a recheck keeps the earlier notes (a list: SHAPE checked it), except those about what it runs again: the lenses it
-// re-runs (their own notes and their failed "find: <title>" call) and every failed skeptic or recorder call
+// re-runs (their own notes and their failed "find: <title>" call) and every failed skeptic call; and the failed
+// "record result.json" call a round from an older PixelRiver may carry (it had a recorder agent; this one has none)
 const staleNote = (n) => {
   const s = String(n);
   if (lensesToRun.some((l) => s.includes('"' + l.title + '"') || s.indexOf('"find: ' + l.title + '" failed: ') === 0)) return true;
@@ -168,11 +164,11 @@ const note = (text) => {
 };
 CAPPED.clamped.forEach(note);
 const K = C.skeptics.length;
-// the agent cap: the finders and the recorder are fixed; the skeptics share what is left, at least one per angle
-const skepticRoom = Math.max(K, C.maxAgents - started - lensesToRun.length - 1);
+// the agent cap: the finders are fixed; the skeptics share what is left, at least one per angle
+const skepticRoom = Math.max(K, C.maxAgents - started - lensesToRun.length);
 
 phase('Find');
-if (lensesToRun.length) log('Round ' + C.round + ': ' + lensesToRun.length + ' read-only finder lens(es) over ' + C.range.from.slice(0, 7) + '..' + C.range.to.slice(0, 7) + '; at most ' + (started + lensesToRun.length + skepticRoom + 1) + ' agents in all');
+if (lensesToRun.length) log('Round ' + C.round + ': ' + lensesToRun.length + ' read-only finder lens(es) over ' + C.range.from.slice(0, 7) + '..' + C.range.to.slice(0, 7) + '; at most ' + (started + lensesToRun.length + skepticRoom) + ' agents in all');
 const answers = await parallel(lensesToRun.map((l) => () => start(promptOf(l, C.readOnly), { label: 'find: ' + l.title, phase: 'Find', schema: FINDINGS_SCHEMA, agentType: 'pixelriver:review-lens' })));
 const candidates = [];
 answers.forEach((answer, i) => {
@@ -248,26 +244,12 @@ const result = {
   counts: countFindings(all),
   lenses: lensReport.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)),
   notes,
-  // the recorder below is the last agent
-  orchestration: { mode: 'workflow', agents: before + started + 1, fallbackReason },
+  orchestration: { mode: 'workflow', agents: before + started, fallbackReason },
 };
 if (result.counts.unverified) log(result.counts.unverified + ' finding(s) unverified (a skeptic gave no answer): treat them as kept, or run pixelriver review packet --round ' + C.round + ' --recheck');
-
-phase('Record');
-// checked again before the recorder writes it: a result pixelriver review log would refuse is returned, never written
-const BAD = resultErrors(result, C.round);
-if (BAD.length) {
-  log('the review result does not have the result shape (' + BAD.slice(0, 3).join('; ') + '): result.json was not written; save the JSON this workflow returns after fixing it, then pixelriver review log --round ' + C.round);
-  return Object.assign({}, result, { problem: 'result shape: ' + BAD.join('; ') });
-}
-// effort 'low' on the call too: the default agent that stands in for a missing pixelriver:recorder type runs at low as well
-// a recorder call that fails (a spent budget, a host error) loses nothing: the result is returned for the root to save
-const recorded = await start(promptOf(C.recorder) + '\n\n<<<RESULT_JSON\n' + JSON.stringify(result, null, 2) + '\nRESULT_JSON>>>', { label: 'record result.json', phase: 'Record', schema: RECORD_SCHEMA, effort: 'low', agentType: 'pixelriver:recorder' });
-const recordError = failed['record result.json'] || null;
-// the count above includes the recorder; a denied recorder never started
-result.orchestration.agents = before + started;
-if (!recorded || !recorded.written) log('result.json was not written' + (recordError ? ' (the recorder failed: ' + recordError + ')' : recorded && recorded.problem ? ' (' + clipReason(recorded.problem).slice(0, 200) + ')' : '') + ': save the JSON this workflow returns to ' + C.resultPath + ' yourself (or pass its output file to pixelriver review log --round ' + C.round + ' --from <file>), then run pixelriver review log --round ' + C.round);
-else log(result.counts.kept + ' kept, ' + result.counts.refuted + ' refuted, ' + result.counts.unverified + ' unverified (' + result.orchestration.agents + ' agents); next: pixelriver review log --round ' + C.round);
+// a workflow writes no files: pixelriver review log --from checks the returned result with the same rules (resultErrors),
+// refuses one that does not have the shape, and writes result.json
+log(result.counts.kept + ' kept, ' + result.counts.refuted + ' refuted, ' + result.counts.unverified + ' unverified (' + result.orchestration.agents + ' agents); next: pixelriver review log --round ' + C.round + ' --from <this workflow\'s output file> (it checks the result and writes ' + C.resultPath + ')');
 return result;
 `;
 
@@ -328,7 +310,7 @@ if (!problem && !samePath(loaded.input.root, root)) {
   problem = 'the packet input was made in the game at ' + slashPath(loaded.input.root) + ', not in ' + root + ' (the game this run reviews)';
   next = 'in the game at ' + root + ', make the packet with pixelriver review packet' + (A.recheck ? ' --round <n> --recheck' : '') + ', then start this workflow with args ' + ARGS_HINT;
 }
-// a full review of a round that has its result would overwrite the verdicts: only a recheck rewrites result.json
+// a full review of a round that has its result would overwrite the verdicts: only a recheck's result replaces result.json
 if (!problem && !A.recheck && loaded.hasResult === true) {
   const R = loaded.input.round;
   problem = 'round ' + R + ' already has result.json, and a full review would overwrite its verdicts';
@@ -349,13 +331,12 @@ const CONFIG = loaded.input;
 /** The shipped plugin workflow's meta: a pure literal (the Workflow runtime reads it without running the script). */
 const PLUGIN_META = {
   name: 'review',
-  description: 'PixelRiver correctness review of a packet from pixelriver review packet (args: {"packet": "<the absolute path of .pixelriver/review/rN>", "round": N}; "game": "<the game\'s absolute folder>" when the session runs elsewhere): 1 packet reader, 3 read-only finder lenses, skeptics with several findings per agent (skeptic 2 only where skeptic 1 did not confirm; kept unless both refute it), 1 recorder: at most 9 agents unless the packet allows more (never more than 30); writes result.json',
-  whenToUse: 'After pixelriver review packet, as an alternative to starting its review-workflow.js with scriptPath; read-only except result.json and each agent\'s notes file',
+  description: 'PixelRiver correctness review of a packet from pixelriver review packet (args: {"packet": "<the absolute path of .pixelriver/review/rN>", "round": N}; "game": "<the game\'s absolute folder>" when the session runs elsewhere): 1 packet reader, 3 read-only finder lenses, skeptics with several findings per agent (skeptic 2 only where skeptic 1 did not confirm; kept unless both refute it): at most 9 agents unless the packet allows more (never more than 30); returns the result for pixelriver review log --round N --from <this workflow\'s output file>',
+  whenToUse: 'After pixelriver review packet, as an alternative to starting its review-workflow.js with scriptPath; read-only except each agent\'s notes file',
   phases: [
     { title: 'Load', detail: 'one agent reads the round\'s workflow-input.json (recheck-input.json for a recheck) in the game\'s folder and reports that folder; its copy must match the digest' },
     { title: 'Find', detail: '3 read-only finder lenses over the diff' },
     { title: 'Verify', detail: 'skeptics try to refute each finding, several findings per agent; skeptic 2 only where skeptic 1 did not confirm' },
-    { title: 'Record', detail: 'write .pixelriver/review/rN/result.json' },
   ],
 };
 
@@ -367,8 +348,8 @@ export function workflowScript({ meta, config, version = '' }: { meta: Record<st
   return [
     `export const meta = ${JSON.stringify(meta, null, 2)}`,
     `// Made by \`pixelriver review packet\`${version ? ` (PixelRiver ${version})` : ''}: a read-only correctness review. Do not edit it: make it again with`,
-    '// pixelriver review packet. Every agent it starts is read-only, except the recorder, which writes result.json only, and',
-    '// each agent\'s own notes file.',
+    '// pixelriver review packet. Every agent it starts is read-only except for its own notes file; the result it returns',
+    '// goes to result.json through pixelriver review log --from.',
     '',
     'const ORCH = { preAgents: 0 };',
     `const CONFIG = ${JSON.stringify(config, null, 2)};`,
@@ -388,9 +369,9 @@ export function pluginWorkflowScript() {
   return [
     `export const meta = ${JSON.stringify(PLUGIN_META, null, 2)}`,
     '// The PixelRiver correctness review as a plugin workflow (pixelriver:review). Made from plugin/cli/lib/review-workflow.mts by',
-    '// pluginWorkflowScript(): do not edit it by hand. Every agent is read-only, except the recorder, which writes',
-    '// result.json only, and each agent\'s own notes file. A Workflow script cannot read files, so the first agent reads',
-    '// the round\'s input (written by pixelriver review packet) and the copy must match the digest in it.',
+    '// pluginWorkflowScript(): do not edit it by hand. Every agent is read-only except for its own notes file; the result',
+    '// it returns goes to result.json through pixelriver review log --from. A Workflow script cannot read files, so the',
+    '// first agent reads the round\'s input (written by pixelriver review packet) and the copy must match the digest in it.',
     '',
     ...EMBEDDED.map((fn) => `${fn.toString()}\n`),
     CAPS_LINE,

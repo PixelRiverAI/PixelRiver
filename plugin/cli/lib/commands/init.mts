@@ -1,10 +1,12 @@
 // `pixelriver init [--mode new|existing] [--title T] [--engine E] [--force] [--nested]`
 // Inside a PixelRiver project's subfolder it refuses (a second project there would split the wiki and the hooks), unless
-// --nested says a separate project in that folder is what the user wants.
+// --nested says a separate project in that folder is what the user wants. Like detect, it names the PixelRiver copy that
+// ran it (`cli`).
 import path from 'node:path';
 import { init, nextSteps } from '../init.mts';
 import { CliError, count, usage } from '../output.mts';
 import { findProjectRoot } from '../project.mts';
+import { cliCopy, cliCopyLine } from './detect.mts';
 import type { CommandContext } from './index.mts';
 
 /** @param ctx */
@@ -24,14 +26,16 @@ export async function run({ flags, cwd, env = process.env }: CommandContext & { 
     });
   }
   const result = init(cwd, { mode, title: str('title'), engine: str('engine'), force: flags.force === true, env });
-  return { data: result, text: formatInit(result) };
+  const cli = cliCopy();
+  return { data: { ...result, cli }, text: formatInit(result, cli) };
 }
 
-function formatInit(r: ReturnType<typeof init>) {
+function formatInit(r: ReturnType<typeof init>, cli: ReturnType<typeof cliCopy>) {
   const p = r.projectJson;
   const updated = r.updated ?? [];
   const lines = [
     `PixelRiver project ${p.title == null ? '-' : `"${p.title}"`} (mode: ${p.mode ?? '-'}, engine: ${p.engine ?? '-'}, platform: ${p.platform ?? '-'})`,
+    cliCopyLine(cli),
     `created ${count(r.created.length, 'file')}${r.created.length ? ':' : ''}`,
     ...r.created.map((f) => `  + ${f}`),
     ...(updated.length ? [`updated ${count(updated.length, 'existing file')}:`, ...updated.map((f) => `  ~ ${f}`)] : []),

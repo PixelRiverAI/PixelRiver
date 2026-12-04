@@ -7,6 +7,7 @@
 import { noteStatus } from './play.mts';
 import type { editorNoteInput, PlayNote } from './play.mts';
 import { MARK_INK } from './play-review.mts';
+import { noteRecording } from './play-recording.mts';
 import { CHECKER, TOKENS } from './ui-kit.mts';
 import { noteKit } from './note-kit.page.mjs';
 import type { NoteView } from './note-kit.page.mjs';
@@ -127,6 +128,8 @@ export function noteSummary(note: PlayNote) {
     thread: (note.thread ?? []).map((m) => ({ at: m.at, status: m.status ?? null, say: m.say ?? '', item: m.item ?? null, rev: m.rev ?? 1 })),
     // changes and files: written together, only as editorNoteInput's lists (play.mts:1111, through play-page.mts:629), not
     // checked here
+    // the note's input recording status (play-recording.mts): a playtest window shows a chip for an available one
+    recording: noteRecording(note.recording)?.status ?? null,
     edit: Array.isArray(note.changes) || Array.isArray(note.files) ? { changes: ((note.changes ?? []) as ReturnType<typeof editorNoteInput>['changes']).length, files: ((note.files ?? []) as ReturnType<typeof editorNoteInput>['files']).map((f) => f.path) } : null,
   };
 }

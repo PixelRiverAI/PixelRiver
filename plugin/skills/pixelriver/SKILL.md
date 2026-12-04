@@ -13,15 +13,16 @@ maintains, "turn it to 11" polish, and evidence-based verification. This skill i
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` (`--json` when you parse the output; on Windows the Bash tool has it on PATH where
-PowerShell may not). Where `pixelriver` is not found, run the stable
+Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
+on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
 launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (before the first command,
+reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
 `node "<this skill's folder>/../../cli/pixelriver.mjs"`).
 Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load sibling skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
+Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
 Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a skill's reference (no name lists them); prompts name that command, never a path into the plugin.
+`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
+name it, never a plugin path.
 
 ## After a compaction
 
@@ -110,7 +111,8 @@ are committed, and what the shipped game may contain: [references/state-folders.
   go with X"). Use your host's question tool if listed (Claude Code: AskUserQuestion; Codex:
   `request_user_input`; Copilot: `ask_user`), else ask in plain text and end your turn to wait. Never answer your own question and
   carry on.
-- **Do the work yourself.** Never ask the user to run, test or install anything; run
+- **Do the work yourself.** Never ask the user to run, test or install anything, except what a command's `owner:`
+  line hands them; run
   `pixelriver playtest` and look at the screenshots.
 - **Never ask for the same authorization twice.** "Build it" covers the whole agreed plan.
 - **The owner's turn.** `pixelriver turn` lists what waits on them; a link line ends your message,

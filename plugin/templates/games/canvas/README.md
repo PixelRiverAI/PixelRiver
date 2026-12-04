@@ -35,8 +35,8 @@ never downgrade TypeScript.
 
 - [ ] `PALETTE` and `FONTS` in `src/core/constants.ts` from `art/direction.md` (load web fonts from
       `public/` with `@font-face`; pixel art starts on the code-drawn `PIXEL_FONT`); they theme the DOM screens and the board drawing.
-- [ ] `UI_SHAPE`: panel and button radius, borders, shadows, title glow, backdrop blur to match the
-      target frames.
+- [ ] `UI_SHAPE`: panel and button radius, borders, shadows and title glow to match the target frames. Keep
+      `backdropBlur` at '0px': a blur over the canvas starves software rendering and stalls the playtests' screenshots.
 - [ ] **Template defaults to replace** (none may ship; grep for each): in `index.html` the
       `<!-- Template defaults … -->` comment, `theme-color`, the grey-square favicon (a data URI) and the page
       background; the greys #161616, #1a1a1a, #1e1e1e, #262626, #2a2a2a, #2c2c2c, #3a3a3a, #6a6a6a, #8a8a8a,
@@ -75,10 +75,10 @@ never downgrade TypeScript.
 
 | File | What to do |
 |---|---|
-| `src/game/board.ts` | **The example core loop: a turn-based grid (step, collect pickups, chasers follow with telegraphed moves). Replace it.** Keep `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `snapshot()`, the `frozen()` hit-stop check and `input.endFrame()` at the end of `update()`. Reusable patterns: queued input during animations, hold-to-repeat, click/tap on cells, hover highlight, a layout that reserves room for the HUD and the touch controls (`touchInsets()`, kept behind pause, so the board never jumps), a self-playing attract demo. |
+| `src/game/board.ts` | **The example core loop: a turn-based grid (step, collect pickups, chasers follow with telegraphed moves). Replace it.** Keep `pushHud()` → `flow.hud()`, `flow.gameOver()` / `flow.victory()` with a `RunResult`, `over` true from the run's end (the flow adapter's `runOver()`: pause waits for the end card), `snapshot()`, the `frozen()` hit-stop check and `input.endFrame()` at the end of `update()`. Reusable patterns: queued input during animations, hold-to-repeat, click/tap on cells, hover highlight, a layout that reserves room for the HUD and the touch controls (`touchInsets()`, kept behind pause, so the board never jumps), a self-playing attract demo. |
 | `src/game/stage.ts` | The canvas: logical units, high-DPI (device pixel ratio up to 2), letterboxed past `VIEW.maxAspect`, backdrop, screenshake, `roundRect()`, `withAlpha()`. |
 | `src/core/constants.ts` | `GAME`, `PALETTE`, `FONTS`, `UI_SHAPE`, `HUD_FIELDS`, `VIEW`, `AUDIO`, `TUNING`: every look, sound and tuning value (`TUNING` is the editor's knob set; `src/core/tuning.json` holds the kept changes). |
-| `src/main.ts` | The frame loop, canvas pointer events, the flow adapter (title/start/pause/snapshot), title-screen control hints (keys, pad and touch for every row), the touch layout (`dpad`, `stick`, or `direct` for a game played by touching it: drag and drop, cards, a board) and its 1-3 action buttons. |
+| `src/main.ts` | The frame loop, canvas pointer events, the flow adapter (title/start/pause/snapshot, and runOver: no pause between a run's end and its end card), title-screen control hints (keys, pad and touch for every row), the touch layout (`dpad`, `stick`, or `direct` for a game played by touching it: drag and drop, cards, a board) and its 1-3 action buttons. |
 
 Card or menu-heavy games: render pieces as DOM elements (absolutely positioned over `#game`, CSS
 transitions for juice) instead of the canvas and keep the same flow, HUD and settings.
@@ -195,12 +195,16 @@ example's surface is the minimum; replace it with the game's as the loop is repl
   pause, then Space in play. Keep it: point its `turn` event at the game's main action and keep it
   passing.
 - **The done audit's behaviour script.** `pixelriver/audit/behaviour.json` runs the title, taps every setting (with a
-  reload), a dev URL override and pause on the production build: `pixelriver playtest script
+  reload), a dev URL override, pause and the pad menus on the production build: `pixelriver playtest script
   pixelriver/audit/behaviour.json --prod --sizes auto --audio-coverage` (desktop plus the phone size of the
-  recorded orientation); the touch path is `pixelriver playtest script pixelriver/audit/touch.json --prod`. Keep their
-  selectors in step with `ui.ts` and add the game's end screens. Keep each run in it shorter than the game's first threat (it
-  plays two short runs: the keys, then the taps after Quit to title), so no run ends mid-script and leaves a tap
-  without its screen; reach late screens with their own runs. `core/audio.ts` sets `<html data-music>`
+  recorded orientation); the touch path is `pixelriver playtest script pixelriver/audit/touch.json --prod`, which
+  `pixelriver audit ready` also asks for at the phone sizes of the recorded orientation. Keep their selectors in step
+  with `ui.ts` and add the game's end screens. Keep each run in it shorter than the game's first threat (it plays four
+  short runs: the keys, the taps after Quit to title, the pad, and a last one with held arrows, then Space, the main
+  action, held with a direction), so no run ends mid-script and leaves a tap without its screen; reach late screens
+  with their own runs. Only the last run goes on: it is where the game's own round goes (the done audit's full run).
+  Play it to the game's ending with held keys and the game's actions, never with waits alone, and screenshot the
+  ending. `core/audio.ts` sets `<html data-music>`
   (`playing`, `ducked`, `stopped`): keep it when you replace the music player, so a production run can
   see the music start and come back after a pause.
 - **End screens and cards opened during play take an input grace.** `flow.gameOver()` and `flow.victory()` call
@@ -211,6 +215,11 @@ example's surface is the minimum; replace it with the game's as the loop is repl
   `PAD_REST_MS` first), so a button mashed in play never restarts the run or quits.
   `pixelriver/scenarios/card-no-skip.json` presses Space and Enter as the victory card appears: point it at the game's
   end card and keep it passing.
+- **Pause waits for the end card.** From a run's end (the last hit, the last pickup, the clock at zero) to its end card
+  (`TUNING.feel.endDelayMs`) the flow adapter's `runOver()` is true and `flow.pause()` refuses, so Esc, P, the Pause
+  button, a blur or a hidden tab never hold the result back, and no Restart or Quit from that pause drops it and the
+  best score. `pixelriver/scenarios/end-card-through-pause.json` presses Esc in that moment: point its `"win"` step at
+  the game's own end of a run and keep it passing.
 - **Fades run on wall time**: the playtest kit pauses the game clock at ready, so a fade stepped by the game
   loop freezes on its first colour in every capture taken before a tick. Fade with CSS or the Web Animations
   API, or settle the fade when the kit is ready.
