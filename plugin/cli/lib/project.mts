@@ -78,11 +78,47 @@ function controlInStep(parsed: Assignment[], project: Record<string, any>) {
   return parsed;
 }
 
+/**
+ * The refusal of `handsOff=true` / `control=hands-off` without the owner's words. A hands-off build waives every later
+ * question (the read-back's reply, the look picks, the findings), so only the owner can ask for one, and a choice they
+ * handed over is not that.
+ */
+export const HANDS_OFF_REFUSAL =
+  `handsOff refused: a hands-off build is the owner's to ask for, in their own words that the build runs without them: pixelriver project set handsOff=true --user-approved "<their words>" (words such as "no questions, just build it" or "don't check with me, build it"). A choice they handed you ("you decide", "your call", "pick whichever you like") settles that choice alone: decide it, say it in one line and record it as your assumption. Never your own words, a default, an acknowledgement or a host's approval prompt`;
+
+/** The refusal of a `start` set by hand: it holds the owner's words, quoted through --user-approved. */
+const START_BY_HAND = `start refused: start is PixelRiver's record of the owner's words (pixelriver project set handsOff=true --user-approved "<their words>" writes start.handsOff, pixelriver project set look=waived --user-approved "<their words>" writes start.look, pixelriver project set stage=building --user-approved "<their reply to the read-back>" writes start.build), never set by hand`;
+
+/** The refusal of `look=waived` without the owner's words. */
+export const LOOK_WAIVER_REFUSAL =
+  `look refused: building with no target images is the owner's to say, in their own words: pixelriver project set look=waived --user-approved "<their words>" (words such as "no images, just build it" or "skip the look"). Never because image generation is not set up, a round is slow or they have not answered: then make the images, show them and wait. Never your own words, a default or an acknowledgement`;
+
+/**
+ * The refusal of one command that would take one sentence of the owner's for two things: the build's start, a
+ * hands-off build and the look's waiver are each said in a command of their own, with the owner's words for each.
+ */
+const apartRefusal = (what: string) =>
+  `${what} refused: the build's start (stage), a hands-off build (handsOff, control) and the look's waiver (look=waived) are each set in a command of their own, with the owner's own words for each: one sentence of theirs never stands for two of them`;
+
+/** Write `start.<key>` (the record of the owner's words for a hands-off build, the look's waiver or the build's start). Mutates both. */
+function recordStart(project: Record<string, any>, key: 'handsOff' | 'build' | 'look', entry: Record<string, unknown>, changed: string[]) {
+  if (!isRecord(project.start)) project.start = {};
+  project.start[key] = entry;
+  if (!changed.includes(`start.${key}`)) changed.push(`start.${key}`);
+}
+
 // the first segment is a word; later ones may start with a digit (services.3ds-max.why, aspects.3d-models.mode)
 const KEY_RE = /^[A-Za-z_][\w-]*(\.[A-Za-z0-9_][\w-]*)*$/;
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor']);
 /** Top-level keys that are always strings (a JSON string literal is unwrapped; `null` removes the key). */
 const STRING_KEYS = new Set(['title', 'engine', 'platform', 'mode', 'stage']);
+/** The answers to the art-approval question: all of it, the early art, none of it, or the person's own words. */
+export const APPROVAL_MODES: readonly string[] = Object.freeze(['all', 'early', 'none', 'words']);
+/** What `art.approval.aspects` may set per art aspect: the three answers that need no words. */
+export const ASPECT_APPROVAL_MODES: readonly string[] = Object.freeze(['all', 'early', 'none']);
+/** An art aspect's name as `art.approval.aspects` keys it, and the longest own words kept. */
+const ASPECT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/;
+const MAX_APPROVAL_WORDS = 2000;
 /** The values of services.onOutOfCredits, shared by ENUM_KEYS and PROVIDER_POLICY. */
 const OUT_OF_CREDITS = ['stop', 'fallback'];
 /**
@@ -110,9 +146,72 @@ const ENUM_KEYS = new Map([
   ['orchestration.mode', ['workflow', 'subagents', 'single', 'auto']],
   // the workflow size the user's consent allows (pixelriver review packet's agent cap: large 20)
   ['orchestration.size', ['medium', 'large']],
+  // how much of the art the person approves (approvalRuleProblem): a typo must not quietly hand approvals to the agent
+  ['art.approval.mode', APPROVAL_MODES],
   // where an object's menu shows in the Play window's Edit mode when the owner has not chosen (play.mts OBJECT_MENU_PLACES)
   ['play.objectMenu', ['auto', 'game', 'panel', 'both']],
 ]);
+
+/**
+ * What a command that changes the art approval rule clears with it: `art.approval.confirmed` when the words, the aspects
+ * or the mode words change and the command does not set `confirmed` itself (the person confirms the rule said back
+ * first), and `art.approval.aspects` when the words change and the command does not set the aspects again (they mapped
+ * the old words). Returns the assignments to add and a note for each.
+ */
+function approvalClears(project: Record<string, any>, parsed: Assignment[]): { assignments: Assignment[]; notes: string[] } {
+  let after: Record<string, unknown> = Object.fromEntries(Object.entries(project));
+  for (const { key, value } of parsed) after = withValue(after, key, value);
+  const before: Record<string, unknown> = isRecord(project.art) && isRecord(project.art.approval) ? project.art.approval : {};
+  const now = isRecord(after.art) && isRecord(after.art.approval) ? after.art.approval : null;
+  if (!now) return { assignments: [], notes: [] };
+  // whether the command gives a field itself: the field, or an object above it that holds it
+  const sets = (leaf: string) => parsed.some(({ key, value }) => {
+    const k = key.join('.');
+    if (k === `art.approval.${leaf}` || k.startsWith(`art.approval.${leaf}.`)) return true;
+    if (k === 'art.approval') return isRecord(value) && Object.hasOwn(value, leaf);
+    if (k === 'art') return isRecord(value) && isRecord(value.approval) && Object.hasOwn(value.approval, leaf);
+    return false;
+  });
+  const differs = (leaf: string) => JSON.stringify(before[leaf] ?? null) !== JSON.stringify(now[leaf] ?? null);
+  const wordsChanged = differs('words') || (now.mode === 'words' && before.mode !== 'words');
+  const out: { assignments: Assignment[]; notes: string[] } = { assignments: [], notes: [] };
+  if (wordsChanged && now.aspects !== undefined && !sets('aspects')) {
+    out.assignments.push({ key: ['art', 'approval', 'aspects'], value: null });
+    out.notes.push('art.approval.aspects was cleared: it mapped the earlier words (set it again with the new words where they map per aspect)');
+  }
+  if ((wordsChanged || differs('aspects')) && now.confirmed !== undefined && !sets('confirmed')) {
+    out.assignments.push({ key: ['art', 'approval', 'confirmed'], value: null });
+    out.notes.push('art.approval.confirmed was cleared: say the rule back to the person, and set art.approval.confirmed=true once they confirm it');
+  }
+  return out;
+}
+
+/**
+ * Why a value is no `art.approval` rule, or null: an object of `mode` (APPROVAL_MODES, required), `words` (the person's
+ * own words, one line; required for `words`), `confirmed` (true or false: the person confirmed the rule the agent said
+ * back) and `aspects` (art aspect to all, early or none), nothing else; a null field (an older PixelRiver's) reads as
+ * absent.
+ */
+export function approvalRuleProblem(v: unknown): string | null {
+  const got = (x: unknown) => JSON.stringify(x)?.slice(0, 80);
+  if (!isRecord(v)) return `art.approval must be an object, e.g. art.approval.mode=early (got ${got(v)})`;
+  const extra = Object.keys(v).filter((k) => !['mode', 'words', 'confirmed', 'aspects'].includes(k));
+  if (extra.length) return `art.approval holds mode, words, confirmed and aspects, not ${extra.slice(0, 3).map((k) => k.slice(0, 40)).join(', ')}`;
+  if (!APPROVAL_MODES.includes(String(v.mode)) || typeof v.mode !== 'string') return `art.approval.mode must be one of ${APPROVAL_MODES.join(', ')} (got ${got(v.mode)})`;
+  const given = (x: unknown) => x !== undefined && x !== null;
+  if (given(v.words) && !(typeof v.words === 'string' && v.words.trim() && v.words.length <= MAX_APPROVAL_WORDS && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v.words))) return `art.approval.words must be the person's own words on one line, at most ${MAX_APPROVAL_WORDS} characters (got ${got(v.words)})`;
+  if (v.mode === 'words' && !given(v.words)) return `art.approval.mode=words needs the person's words: art.approval.words="<their words>" in the same command`;
+  if (given(v.confirmed) && typeof v.confirmed !== 'boolean') return `art.approval.confirmed must be true or false: true once the person confirmed the rule you said back (got ${got(v.confirmed)})`;
+  if (given(v.aspects)) {
+    if (!isRecord(v.aspects)) return `art.approval.aspects must be an object of art aspect to ${ASPECT_APPROVAL_MODES.join(', ')}, e.g. art.approval.aspects.characters=all (got ${got(v.aspects)})`;
+    for (const [k, m] of Object.entries(v.aspects)) {
+      if (!ASPECT_NAME_RE.test(k)) return `art.approval.aspects: "${k.slice(0, 40)}" is not an art aspect's name (letters, digits, space, dot, dash, underscore)`;
+      if (typeof m !== 'string' || !ASPECT_APPROVAL_MODES.includes(m)) return `art.approval.aspects.${k} must be one of ${ASPECT_APPROVAL_MODES.join(', ')} (got ${got(m)})`;
+    }
+  }
+  return null;
+}
+
 /**
  * `services.<provider id>.onOutOfCredits`: one provider's own out-of-credits policy, which wins over
  * `services.onOutOfCredits` for that provider (an audio provider running dry need not stop the whole build).
@@ -179,6 +278,7 @@ type SetOptions = {
   sessionStartOf?: ((dir: string) => string | null) | null; pausesMayDrop?: boolean;
   doneCheckOf?: ((dir: string) => { message: string; what: string } | null) | null;
   styleName?: ((id: string) => string | null) | null;
+  startCheckOf?: ((dir: string, before: ReturnType<typeof readProject>) => { by: 'owner' | 'hands-off' | 'unattended'; refusal: string | null; goAhead: string; first: string; record: Record<string, unknown> } | null) | null;
 };
 
 /** Why `value` is no `traits` value (a list of words), or null; a removed key (null) is fine. */
@@ -258,8 +358,8 @@ const BUDGET_NUMBERS = new Set(['budget.hours', 'budget.playtimeMinutes', 'budge
 const TIME_KEYS = new Set(['budget.startedAt', 'budget.doneAt', 'orchestration.at', 'orchestration.costNoticeAt']);
 
 /**
- * The checks on the project.json fields other tracks read (handsOff, hooks.keepGoing, orchestration, paths, style), on
- * the project as it will be written: an Error message, or null. orientation and orchestration.mode are ENUM_KEYS.
+ * The checks on the project.json fields other tracks read (handsOff, hooks.keepGoing, orchestration, paths, style,
+ * art), on the project as it will be written: an Error message, or null. orientation and orchestration.mode are ENUM_KEYS.
  * @param roots the top-level keys the command sets
  * @param styleName the style atlas (an id's style name, or null when no style has it): `style` is checked against it
  *   when given, else by its shape alone (game-style.mts styleProblem)
@@ -288,6 +388,11 @@ function fieldProblem(after: Record<string, any>, roots: Set<string>, styleName:
   }
   // the game's art style: a record pixelriver styles use writes, never a bare id or a half-set one
   if (roots.has('style') && after.style !== undefined) return styleProblem(after.style, styleName ?? undefined);
+  // who approves the art (recipes/approval.mts reads it)
+  if (roots.has('art') && after.art !== undefined) {
+    if (!isRecord(after.art)) return 'art must be an object (it holds art.approval)';
+    if (after.art.approval !== undefined) return approvalRuleProblem(after.art.approval);
+  }
   return null;
 }
 
@@ -337,6 +442,11 @@ export function wikiFolderProblem(value: unknown): string | null {
  *   pausesMayDrop: `pixelriver budget pause --until` sets the paused minutes to a deadline the user or host gave, lower too.
  *   styleName: the style atlas (an id's style name, or null), which a `style` set here is checked against (commands/project.mts
  *   passes it; without it the record's shape alone is checked).
+ *   startCheckOf: where a new game's start stands (game-start.mts startCheck, from commands/project.mts), or null for
+ *   any other project: a stage past the interview is refused with what the start still owes, and takes the owner's
+ *   go-ahead in their words (kept as `start.build`) unless the build is hands-off or the run unattended. `handsOff=true`
+ *   / `control=hands-off` takes the owner's words whoever calls (kept as `start.handsOff`), as does `look=waived`
+ *   (`start.look`); `start` is never set by hand, and the three are never set in one command.
  */
 export function setProject(dir: string, ...rest: [assignments: Assignments, opts?: SetOptions]): { project: Record<string, any>; changed: string[]; notes: string[] } {
   // outside a project nothing is made, not even the lock folder
@@ -345,7 +455,7 @@ export function setProject(dir: string, ...rest: [assignments: Assignments, opts
   return withLock(projectLock(dir), () => setProjectUnlocked(dir, ...rest), { what: PROJECT_FILE });
 }
 
-function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(), force = false, reason = null, userApproved = null, criticLastOf = null, sessionStartOf = lastSessionStart, pausesMayDrop = false, doneCheckOf = null, styleName = null }: SetOptions = {}) {
+function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(), force = false, reason = null, userApproved = null, criticLastOf = null, sessionStartOf = lastSessionStart, pausesMayDrop = false, doneCheckOf = null, styleName = null, startCheckOf = null }: SetOptions = {}) {
   const project = readProject(dir);
   const original = structuredClone(project);
   const assignments = typeof given === 'function' ? given(structuredClone(project)) : given;
@@ -373,6 +483,20 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     }
   }
   parsed = controlInStep(parsed, project);
+  if (parsed.some(({ key }) => key[0] === 'start')) throw new Error(START_BY_HAND);
+  // `look=waived` is no key of project.json: it is the owner's word to build with no target images (kept as start.look,
+  // which the start of a new game reads: game-start.mts); `look=null` takes it back
+  const lookSets = parsed.filter(({ key }) => key[0] === 'look');
+  const lookSet = lookSets[0] ?? null;
+  if (lookSet && !(lookSets.length === 1 && lookSet.key.length === 1 && (lookSet.value === 'waived' || lookSet.value === null))) {
+    throw new Error(`look must be waived (pixelriver project set look=waived --user-approved "<their words>": the owner said to build without target images) or null (the waiver taken back), once (got ${lookSets.map(({ key, value }) => `${key.join('.')}=${JSON.stringify(value)}`).join(' ')})`);
+  }
+  const waivesLook = lookSet?.value === 'waived';
+  if (waivesLook) {
+    if (approval.error) throw new Error(approval.error);
+    if (!approval.words) throw new Error(LOOK_WAIVER_REFUSAL);
+  }
+  parsed = parsed.filter((a) => a !== lookSet);
   for (const { key, value } of parsed) {
     if (key.length === 1 && key[0] === 'mode' && !MODES.includes(value)) {
       throw new Error(`mode must be one of ${MODES.join(', ')} (got ${JSON.stringify(value)})`);
@@ -425,6 +549,10 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
       throw new Error(`${enumKey} must be one of ${allowed.join(', ')} (got ${JSON.stringify(v)})`);
     }
   }
+  // the person's own words take effect only once they confirm the rule said back: new words or aspects clear `confirmed`
+  const cleared = approvalClears(project, parsed);
+  parsed = [...parsed, ...cleared.assignments];
+  malformedNotes.push(...cleared.notes);
   let after = Object.fromEntries(Object.entries(project));
   for (const { key, value } of parsed) after = withValue(after, key, value);
   const roots = new Set(parsed.map(({ key }) => key[0]));
@@ -434,6 +562,17 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
   }
   const field = fieldProblem(after, roots, styleName);
   if (field) throw new Error(field);
+  // a hands-off build takes the owner's own words (kept as start.handsOff) whenever a command names control or handsOff
+  // and leaves the build hands-off: the first set, the same set again (the command this machine's record is written
+  // by, commands/project.mts) and any other form that would confirm a value project.json already carries
+  const turnsHandsOff = (roots.has('control') || roots.has('handsOff')) && controlOf(after) === 'hands-off';
+  let handsOffWords: string | null = null;
+  if (turnsHandsOff) {
+    if (approval.error) throw new Error(approval.error);
+    if (!approval.words) throw new Error(HANDS_OFF_REFUSAL);
+    handsOffWords = approval.words;
+  }
+  if (waivesLook && turnsHandsOff) throw new Error(apartRefusal('look'));
   // the time budget is checked as a whole, with the values it will have
   const approvals: Array<{ key: WindowMove['key']; value: number; default: number; userApproved: string; at: string }> = [];
   const moved: WindowMove[] = []; // the windowLowered entries the user approved, for the notes
@@ -460,6 +599,8 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     }
   }
   const changed: string[] = [];
+  let handsOffNote: string | null = null;
+  let lookNote: string | null = null;
   for (const { key, value } of parsed) {
     // `<key>=null` (or an object of nothing but nulls) removes the key and the parent objects it leaves empty, and an
     // object value has lost its null leaves: no null is written in a key's place (an array keeps its items as given)
@@ -477,6 +618,23 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     obj[last] = value;
   }
   for (const k of aliasNotes.keys) changed.push(k);
+  if (handsOffWords) {
+    recordStart(project, 'handsOff', { userApproved: handsOffWords, at: isoDateTime(now) }, changed);
+    handsOffNote = `hands-off build, from the owner's words ("${handsOffWords}"): no read-back reply, look pick or finding waits for them. If those words were about one choice and not the whole build, undo it now: pixelriver project set handsOff=false`;
+  } else if (controlOf(project) !== 'hands-off' && isRecord(project.start) && project.start.handsOff !== undefined) {
+    // the build is no longer hands-off: the words that made it one go with it
+    delete project.start.handsOff;
+    if (!Object.keys(project.start).length) delete project.start;
+    changed.push('start.handsOff');
+  }
+  if (waivesLook && approval.words) {
+    recordStart(project, 'look', { waived: true, userApproved: approval.words, at: isoDateTime(now) }, changed);
+    lookNote = `no target images, from the owner's words ("${approval.words}"): the build does not wait for a look review. If they did not say that, take it back now: pixelriver project set look=null`;
+  } else if (lookSet && isRecord(project.start) && project.start.look !== undefined) {
+    delete project.start.look;
+    if (!Object.keys(project.start).length) delete project.start;
+    changed.push('start.look');
+  }
   if (approvals.length) appendRecords(project, 'approvals', approvals, changed);
   let sessionStart: string | null = null;
   try {
@@ -485,7 +643,7 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     sessionStart = null; // no heartbeat: the clock starts as before
   }
   const kept = budgetBookkeeping(project, parsed, changed, now, { hadBudget, approved: approvals.find((a) => a.key === 'floorAt')?.userApproved ?? null, sessionStart });
-  const notes = [...malformedNotes, ...aliasNotes.notes, ...kept.notes];
+  const notes = [...malformedNotes, ...aliasNotes.notes, ...kept.notes, ...(handsOffNote ? [handsOffNote] : []), ...(lookNote ? [lookNote] : [])];
   for (const a of approvals.filter((x) => x.key === 'caps.lastRoundAt')) {
     notes.push(`the last critic round may start from ${fmtClock(a.value)} budget time (budget.caps.lastRoundAt; the default is ${fmtClock(a.default)}) with the user's approval ("${a.userApproved}"), recorded in budget.approvals`);
   }
@@ -534,6 +692,27 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     } else {
       const early = earlyFinishNote(project, stageBefore, { now, criticLast });
       if (early) notes.push(early);
+    }
+  }
+  // the start of a new game (game-start.mts): a stage past the interview (building, and finishing or done as well)
+  // waits for what the start still owes (the design written, the look locked or waived, a sent round answered), and
+  // takes the owner's go-ahead (their reply to the read-back) unless the build was hands-off before this command or
+  // the run is unattended. The start is its own command: its words are not those of a hands-off build or a waiver
+  if (startCheckOf && typeof project.stage === 'string' && ['building', 'finishing', 'done'].includes(project.stage) && parsed.some(({ key }) => key.length === 1 && key[0] === 'stage')) {
+    const start = startCheckOf(dir, original);
+    if (start) {
+      if (roots.has('control') || roots.has('handsOff') || lookSet) throw new Error(apartRefusal('stage'));
+      // the start is stage=building and no other: a later stage has nothing to finish, and its own words (a forced
+      // Finishing under a budget) are not the go-ahead
+      if (project.stage !== 'building') throw new Error(start.first);
+      if (start.refusal) throw new Error(start.refusal);
+      const at = isoDateTime(now);
+      if (start.by === 'owner') {
+        if (approval.error) throw new Error(approval.error);
+        if (!approval.words) throw new Error(start.goAhead);
+        recordStart(project, 'build', { userApproved: approval.words, at, ...start.record }, changed);
+        notes.push(`the build starts on the owner's go-ahead, kept as start.build and shown by pixelriver status: "${approval.words}"`);
+      } else recordStart(project, 'build', { by: start.by, at, ...start.record }, changed);
     }
   }
   // the done gate's playtest part: checked on the stage as it will be written, before anything is

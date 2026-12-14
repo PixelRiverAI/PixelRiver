@@ -194,7 +194,8 @@ finished: <title: message>" when a background helper ends; still read its notes 
 | Any other | One blocking wait on the agent's completion, capped at what is left of its box |
 
 Hands-off builds (`handsOff: true` or `hooks.keepGoing: true` in pixelriver/project.json, set with `pixelriver project
-set` on this machine: the same value in a cloned or copied project.json is off until the user says yes here): from
+set` on this machine, `handsOff=true` with the owner's words (`--user-approved`): the same value in a cloned or
+copied project.json is off until the user says yes here): from
 stage=building (`pixelriver project set stage=building` as the build starts; an unset stage counts once
 plan.md has a ticked task), the Stop hook continues a turn that ends while plan tasks are open,
 naming the next one. It never acts in the design round, and it lets the stop through for a question

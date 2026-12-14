@@ -10,7 +10,7 @@
 // words, and nothing names a lens, a command or a file. File paths (`game.target.file`, `game.capture.file`) are for
 // the page server, which serves the pictures by index and never sends a path to the browser.
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { durationText, ownerActivity, readActivity } from './activity.mts';
 import { fmtClock } from './budget.mts';
@@ -108,8 +108,11 @@ function picture(root: string, rel: unknown) {
   return st?.isFile() ? { file: inside.split(path.sep).join('/'), at: new Date(st.mtimeMs).toISOString() } : null;
 }
 
-/** The newest screenshot of a playtest run (`.pixelriver/playtest/<stamp>/`): the last one its report lists, else its newest PNG. */
-function newestRunShot(root: string) {
+/**
+ * The newest screenshot of a playtest run (`.pixelriver/playtest/<stamp>/`): the last one its report lists, else its newest
+ * PNG; its project path and time, or null. `sprite place` places a sprite on it too.
+ */
+export function newestRunShot(root: string) {
   const base = path.join(root, '.pixelriver', 'playtest');
   const runs = safe(() => readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort().reverse(), []);
   for (const run of runs.slice(0, 12)) {
@@ -296,13 +299,21 @@ function stageOf(stage: string | null, plan: ReturnType<typeof planOf> | null) {
   return { id: 'design', label: 'Design round' };
 }
 
-/** What "Your turn" says when nothing waits. */
-function nothingText(stage: ReturnType<typeof stageOf>, plan: ReturnType<typeof planOf> | null) {
+/**
+ * What "Your turn" says when nothing waits. What the agent does is said only as the record backs it: `at work` is true
+ * while the hooks see it at work (coding or running), false while it only waits or is quiet (then: listening, when a
+ * `turn wait` listens, else nothing), null with no record (the stage alone). The design is named only while the project
+ * says the interview runs (`stage: interviewing`): an unset stage with no plan says no build began, not that a design is
+ * being written.
+ */
+function nothingText(stage: ReturnType<typeof stageOf>, plan: ReturnType<typeof planOf> | null, { atWork = null, listening = false, interviewing = false }: { atWork?: boolean | null; listening?: boolean; interviewing?: boolean } = {}) {
   if (stage.id === 'done') return 'Nothing needs you. The game is done.';
+  if (atWork === false) return listening ? 'Nothing needs you. Your agent is listening for you.' : 'Nothing needs you.';
   if (stage.id === 'finishing') return 'Nothing needs you. Your agent is finishing the game.';
   if (stage.id === 'building' && plan?.n) return `Nothing needs you. Your agent is building milestone ${plan.n}${plan.now ? `: ${noStop(plan.now)}` : ''}.`;
   if (stage.id === 'building') return 'Nothing needs you. Your agent is building the game.';
-  return 'Nothing needs you. Your agent is working on the design.';
+  if (interviewing) return 'Nothing needs you. Your agent is working on the design.';
+  return atWork ? 'Nothing needs you. Your agent is at work.' : 'Nothing needs you.';
 }
 
 /**
@@ -328,11 +339,16 @@ export async function homeData(root: string, { home, env = process.env, now = ne
   const stage = stageOf(typeof project.stage === 'string' ? project.stage : null, plan);
   const turns = await ownerTurns(root, { home, env, now });
   const activity = stage.id === 'done' ? null : safe(() => readActivity(root, { now }));
-  // a turn that ended while a pixelriver turn wait listens (listening.mts) is no silence: the agent waits for the owner
+  // a turn that ended while a pixelriver turn wait listens (listening.mts) is no silence: the agent waits for the owner;
+  // and a turn still at work while one listens says both (its tool calls are no coding of the game by themselves)
   const heard = ownerActivity(activity);
-  const said = heard && (heard.state === 'quiet' || (heard.state === 'waiting' && !activity?.wait)) && safe(() => listensFor(root, 'all', now), false)
+  const listening = Boolean(heard) && safe(() => listensFor(root, 'all', now), false);
+  const listensQuietly = Boolean(heard && listening && (heard.state === 'quiet' || (heard.state === 'waiting' && !activity?.wait)));
+  const said = heard && listensQuietly
     ? { state: 'waiting' as const, text: 'Your agent is listening for you', quiet: false }
-    : heard;
+    : heard && listening && heard.state === 'coding' && !activity?.helpers
+      ? { ...heard, text: 'Your agent is at work and listening for you' }
+      : heard;
   // ownerActivity gives null for a null activity, so `said` proves the activity is there
   const agent = said
     ? {
@@ -346,7 +362,9 @@ export async function homeData(root: string, { home, env = process.env, now = ne
   // the art style the game is made in, by its name (project.json `style`); none, or a record that does not read: null
   const read = readGameStyle(project);
   const style = read.state === 'ok' ? { id: read.style.id, name: oneLine(read.style.name).slice(0, 80) } : null;
-  const trail = [...safe(() => lookRows(root), []), ...safe(() => pickRows(root), []), ...milestones]
+  // a recipe answer of the owner the fold ignored (recipe-home.mts): one line each, with the reason
+  const ignored = existsSync(path.join(root, '.pixelriver', 'recipes', 'runs')) ? await (async () => { try { return (await import('./recipe-home.mts')).ignoredTrail(root, env); } catch { return []; } })() : [];
+  const trail = [...safe(() => lookRows(root), []), ...safe(() => pickRows(root), []), ...ignored, ...milestones]
     .sort((x, y) => sortTime(y.at) - sortTime(x.at))
     .map((r) => ({ date: dayText(r.at), kind: r.kind, text: r.text, to: r.to ?? null }));
   const data = {
@@ -357,7 +375,8 @@ export async function homeData(root: string, { home, env = process.env, now = ne
     clock,
     style,
     agent,
-    nothing: nothingText(stage, plan),
+    // a prompt at a terminal is no work either: the owner answers it, and Your turn says nothing of the agent then
+    nothing: nothingText(stage, plan, { atWork: said ? said.state === 'coding' || said.state === 'running' : null, listening: listensQuietly, interviewing: project.stage === 'interviewing' }),
     turns,
     built,
     game: {

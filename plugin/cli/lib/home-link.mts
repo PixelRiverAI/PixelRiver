@@ -16,7 +16,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { isoDateTime } from './dates.mts';
 import { field } from './guards.mts';
-import { TAB_SEEN_MS } from './listening.mts';
+import { TAB_SEEN_MS, tabSeen } from './listening.mts';
 import { getVersion } from './paths.mts';
 import { projectPageName } from './play.mts';
 import { pixelriverHome } from './services/home.mts';
@@ -187,7 +187,8 @@ export async function ensureHome(root: string, { home, env = process.env, browse
 export async function ownerLink(root: string, { to = '/', home, env = process.env, browser = true, deps = {} }: { to?: string; home?: string; env?: Record<string, string | undefined>; browser?: boolean; deps?: Record<string, any> } = {}): Promise<{ url: string; tokened: boolean; opened: boolean }> {
   const dir = home ?? pixelriverHome(env);
   const alive = await (deps.homeAlive ?? homeAlive)(dir, root);
-  const tabOpen = alive.running && alive.version === getVersion() && alive.seenSec !== null && alive.seenSec <= TAB_SEEN_SEC;
+  // the same rule the Stop hook and turn wait judge an open tab by (listening.mts tabSeen)
+  const tabOpen = alive.running && alive.version === getVersion() && tabSeen(alive.seenSec === null ? null : alive.seenSec * 1000);
   if (tabOpen) {
     touchHome(root, { home: dir, env });
     return { url: `http://${LOOPBACK}:${alive.port}/${fragment(to)}`, tokened: false, opened: false };

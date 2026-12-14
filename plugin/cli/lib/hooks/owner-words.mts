@@ -8,14 +8,17 @@
 //     wider") is handed back to prompt-submit.mts, which records it as a request block quoting the question;
 //   - the answers of a question tool (AskUserQuestion, request_user_input) are recorded under "Answer <time>" with each
 //     question and its options. PostToolUse reaches this only when hooks.json's PostToolUse matcher names the question
-//     tools; without that entry it never runs.
+//     tools; without that entry it never runs. An asynchronous question tool's result holds no answer and records
+//     nothing, and the owner's first message after its questions (question-wait.mts: it may answer all, some or none of
+//     them) is recorded under "Reply while questions were open <time>": neither an answer nor a request, which the
+//     agent reads and files.
 // Each tells the agent the exact `pixelriver wiki decision` command that files it. Detection goes by the host's wrappers and
 // by quotation marks next to a mention of the owner (owner-words.mts), never by the relaying session's phrasing.
 // Never throws: a hook never breaks a session.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ownWordsOf, peerMessageOf, questionLines, QUESTION_TOOL_RE, relayOf, toolAnswers } from '../owner-words.mts';
-import { recordAnswer, recordRelay } from '../wiki-decision.mts';
+import { isQuestionToolName, ownWordsOf, peerMessageOf, questionLines, relayOf, stripHostNotes, toolAnswers, typedWordsOf } from '../owner-words.mts';
+import { recordAnswer, recordRelay, recordReply } from '../wiki-decision.mts';
 import { asksForChange } from '../wiki-request.mts';
 import { askedQuestion, hookStage, lastAssistant } from './stop.mts';
 import { count } from '../output.mts';
@@ -57,12 +60,14 @@ export function answeredRequestLine(time: string, asked: string[] | null | undef
  * @returns null: not the owner's words (the request path goes
  *   on); skip: another session's or agent's message that quotes no owner words (nobody's request: nothing is
  *   recorded); answer-request: an answer that also asks for a change (wiki-request.mts asksForChange), recorded by the
- *   caller as a request block that quotes the question; else what was recorded and the context lines
+ *   caller as a request block that quotes the question; else what was recorded and the context lines (`reply`: the
+ *   owner's first message since an asynchronous question tool's questions, which the dispatcher marks with
+ *   `questionReply`: recorded as a reply made while questions were open, never as an answer or a request)
  */
 export function ownerWordsOnPrompt(ctx: {
     root: string | null; project: Record<string, any> | null; payload: any; prompt: string | null; now?: Date;
-    stages?: readonly string[];
-  }): null | { skip: true } | { kind: 'relayed' | 'answer'; time: string | null; context: string } |
+    stages?: readonly string[]; questionReply?: { tool: string; count: number };
+  }): null | { skip: true } | { kind: 'relayed' | 'answer' | 'reply'; time: string | null; context: string } |
 { kind: 'answer-request'; words: string | null; question: string[] } {
   try {
     const { root, project, payload, prompt, now = new Date(), stages = OWNER_WORDS_STAGES } = ctx ?? {};
@@ -72,6 +77,21 @@ export function ownerWordsOnPrompt(ctx: {
     // another session's message, a started session's first prompt or a subagent's note with no owner words in it:
     // the relaying session's own words, never the owner's request
     if (peer && !relay) return { skip: true };
+    // the owner's first message since an asynchronous question tool's questions (the dispatcher marks it): it may
+    // answer all, some or none of them, so it is recorded as what it is, a reply made while questions were open (a
+    // question of the owner's own too), never as the answer to a question and never as a request to plan
+    const reply = relay ? null : ctx?.questionReply ?? null;
+    if (reply) {
+      const said = typedWordsOf(prompt) ?? stripHostNotes(prompt);
+      if (!said || !stages.includes(hookStage(root, project))) return null;
+      const rec = recordReply(root, { words: said, tool: reply.tool, count: reply.count, now, by: 'the PixelRiver prompt hook' });
+      const at = `--at "${rec.time ?? rec.heading}"`;
+      return {
+        kind: 'reply',
+        time: rec.time,
+        context: cap(`PixelRiver: this message is ${rec.written ? 'now recorded' : 'already recorded'} word for word in pixelriver/sources/brief.md ("${rec.heading}")${rec.redacted ? `, ${count(rec.redacted, 'value')} that looked like a key replaced` : ''}, as a reply made while your questions were open: not as an answer, and not as a request. What it decides, file: pixelriver wiki decision "<what was decided>" --why "<why>" ${at} [--source "<their words it decides>"]. A change it asks for: pixelriver wiki request "<their words>" --task "<task> — accept: <in-game observable>".`),
+      };
+    }
     const words = relay ? null : ownWordsOf(prompt);
     if (!relay && !words) return null;
     if (!relay && !askedQuestion(payload)) return null;
@@ -113,7 +133,7 @@ export function ownerWordsOnQuestionTool(ctx: { root: string | null; project?: R
   try {
     const { root, project = null, payload, stages = OWNER_WORDS_STAGES } = ctx ?? {};
     const now = ctx?.now instanceof Date ? ctx.now : typeof ctx?.now === 'number' ? new Date(ctx.now) : new Date();
-    if (!root || !QUESTION_TOOL_RE.test(String(payload?.tool_name ?? ''))) return null;
+    if (!root || !isQuestionToolName(payload?.tool_name)) return null;
     if (!stages.includes(hookStage(root, project ?? readProjectSafe(root)))) return null;
     const qs = toolAnswers(payload.tool_name, payload.tool_input, payload.tool_response ?? payload.tool_output ?? payload.toolResult);
     if (!qs) return null;
@@ -130,7 +150,7 @@ export function ownerWordsOnQuestionTool(ctx: { root: string | null; project?: R
 }
 
 /** Is this PostToolUse a question tool's (the branch post-tool.mts hands over before its file-owner work)? */
-export const isQuestionTool = (payload: unknown) => QUESTION_TOOL_RE.test(String(field(payload, 'tool_name') ?? ''));
+export const isQuestionTool = (payload: unknown) => isQuestionToolName(field(payload, 'tool_name'));
 
 function readProjectSafe(root: string) {
   try {

@@ -54,10 +54,11 @@ name it, never a plugin path.
 
 - **At most 3 questions per batch, each with a proposed default**: "…or I'll go with X." Number
   them: "1 yes, 2 your call" is a full answer.
-- **Use your host's structured question tool if you have one; otherwise ask in plain text and END
-  YOUR TURN.** Never answer your own questions, never keep building while a question is open.
+- **Use your host's question tool, else plain text and END YOUR TURN.** An acknowledgement is no
+  answer: `pixelriver guide question-handoff`. Never answer your own questions or build while
+  one is open.
 - **"You decide" means decide.** Pick, say it in one line, record it as an agent choice (an
-  assumption), never as the user's decision.
+  assumption), never as the user's decision. It hands you that choice, never the build (the interview flow, step 5).
 - **Ask about choices that change the result**; use judgment on implementation. No questionnaires,
   no mode pickers (the services exchange is the only exception), no quotas.
 - **Tone.** Warmth lives in attention, not punctuation: name what interests you, push back gently
@@ -111,7 +112,8 @@ Adapt the order to what they already told you; skip what is answered.
    consent clause (references/starter.md), never a fourth question. Record the answer at once:
    `pixelriver project set budget.hours=4 budget.playtimeMinutes=5 budget.by=user` (Tiny: `budget.hours=1
    budget.playtimeMinutes=2`; `by=brief` when the request stated it, `by=agent` when you chose), plus
-   `handsOff=true` for a hands-off build (`control=close` for one who wants to OK each part; never asked bluntly)
+   `handsOff=true --user-approved "<their words>"` only on their own words that the build runs without them (refused
+   without; `control=close` for one who wants to OK each part; never asked bluntly)
    and the Game Targets aim from their words (`pixelriver targets aim`; `pixelriver-target-art`
    references/game-targets.md §1); "no limit" sets no budget. Their "stop when done": `pixelriver project set
    budget.floorAt=<m> --user-approved "<their words>"`, `<m>` 60% of the budget (36 at 1 h): Finishing may start
@@ -159,8 +161,8 @@ never ship inside the game, not even cropped or sliced.
 ## Services and sources (after batch 1, its own short exchange)
 
 Record the traits (`pixelriver project set traits=2d,pixel-art`) and run the setup conversation
-(`pixelriver-services`, Setting up services): one message, at most 2 numbered questions, each with a default; end your
-turn. Never ask about services twice. Read [references/services-exchange.md](references/services-exchange.md) first (a
+(`pixelriver-services`, Setting up services): one message, at most 2 numbered questions, each with a default.
+Never ask about services twice. Read [references/services-exchange.md](references/services-exchange.md) first (a
 tool step). You never see, ask for or type a key.
 
 ## The interview flow
@@ -175,15 +177,11 @@ tool step). You never see, ask for or type a key.
    inline: page writing goes to a workflow or subagents only when clearly faster. Chapters and a line at its start and
    end: references/starter.md §6. Read [references/design-round.md](references/design-round.md) first (a tool step,
    every time): the order, the pages, the plan, the save and the read-back. End your turn.
-5. **On their reply to the read-back** (a round alone settles only the look, as step 4 says): once locked (its
-   Game Targets linked to `plan.md` tasks: `pixelriver-target-art`), fill the `## Look breakdown` and put the
-   bake-offs it calls for as the first tasks of the art-trial milestone in `plan.md` (add it if missing, for paid or
-   generated art); apply requested changes (ask again only if a change reopens what the game is); add
-   `verified: { by: "human:project-owner", at: "<ISO 8601 with offset>" }` to the pages they approved, never to
-   anything they did not; save again (references/design-round.md §1); `pixelriver project set stage=building`; then
-   build. A reply leaving the look open (round unsent, or rounds to go) or an SVG lead (no image key; it locks after
-   the M1 scaffold): build M1 with it pending (`targets wait` keeps running); lock it when the rounds settle. Art and
-   content milestones wait for the lock.
+5. **On their reply to the read-back:** references/design-round.md §4 (a tool step, every time). The look is
+   settled first (locked: their picks, notes and new versions; or waived in their words), then their changes,
+   `verified`, the save and `pixelriver project set stage=building --user-approved "<their reply, word for word>"`.
+   The CLI refuses that stage and the stack scaffold while any of it is owed, and says what
+   (`pixelriver status`, its `start:` line).
 
 ## Write it down (scaled to the game)
 

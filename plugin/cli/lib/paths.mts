@@ -3,6 +3,7 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { argWord } from './output.mts';
 
 export const CLI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLUGIN_ROOT = path.resolve(CLI_ROOT, '..');
@@ -35,6 +36,20 @@ export function generatedBy() {
 /** Bundle-style path: forward slashes. */
 export function toPosix(p: string) {
   return p.split(path.sep).join('/');
+}
+
+/**
+ * The `next:` line for a direct command (`pixelriver image`, `pixelriver http --out`, `sprite clean|frames|scale`,
+ * `model optimize`, `fl render`) that wrote into the game outside a
+ * recipe run: the first of `files` inside `root` and not under `.pixelriver/` or `pixelriver/`. Such a file has only a
+ * one-step receipt; an asset the game ships is made by a recipe run, or gets one drafted from it. Null when no file is
+ * in the game.
+ */
+export function outsideRunNext(root: string, files: readonly string[]): string | null {
+  const rel = files.map((f) => path.relative(root, path.resolve(root, f))).find((r) => isInsideRel(r) && !['.pixelriver', 'pixelriver'].includes(r.split(/[\\/]/)[0].toLowerCase()));
+  if (rel === undefined) return null;
+  const shown = toPosix(rel);
+  return `next: ${shown} is in the game outside a recipe run, recorded as a one-step receipt: an asset the game ships is made by a recipe run (pixelriver recipe list; none fits: pixelriver recipe run custom), or draft one from it with pixelriver recipe capture ${argWord(shown)}`;
 }
 
 /**

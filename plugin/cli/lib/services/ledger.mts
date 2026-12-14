@@ -277,7 +277,28 @@ function boundedJson(name: string, value: unknown): unknown {
 type SpendLine = { at: string; provider: string; capability?: string; method?: string; path?: string; status?: number; usage?: unknown;
   credits?: number; usd?: number; estimated?: boolean; basis?: string; purpose?: string; taskId?: string;
   estimate?: { credits?: number; usd?: number }; settled?: { credits?: number; usd?: number };
-  replaces?: { taskId?: string; at?: string; why: string }; unclear?: string; refused?: string };
+  replaces?: { taskId?: string; at?: string; why: string }; unclear?: string; refused?: string; resent?: true; call?: CallShape };
+
+/**
+ * What fixes a picture call's price beside its tool, path and model (a ledger line's `call`): the size and quality asked,
+ * the pictures asked (`asked`), the pictures sent with it (`inputs`) and an animation's frames. Never the prompt.
+ */
+export type CallShape = { size?: string; quality?: string; asked?: number; inputs?: number; frames?: number };
+
+/** A call's shape as a ledger line keeps it: only its known fields of their types (a size or a quality a short word). */
+export function callShape(v: unknown): CallShape | null {
+  if (!isRecord(v)) return null;
+  const out: CallShape = {};
+  for (const k of ['size', 'quality'] as const) {
+    const s = v[k];
+    if (typeof s === 'string' && /^[A-Za-z0-9._-]{1,32}$/.test(s)) out[k] = s;
+  }
+  for (const k of ['asked', 'inputs', 'frames'] as const) {
+    const n = v[k];
+    if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 1000) out[k] = n;
+  }
+  return Object.keys(out).length ? out : null;
+}
 
 /** A provider task (job) id on a ledger line: letters, digits and `._:-`, at most 128 characters. */
 const LEDGER_TASK_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -329,8 +350,9 @@ export function spendFigures(e: Record<string, any>): { estimate: { credits?: nu
  * `credits` / `usd` hold the settled figure, else the estimate (`estimated: true`); `replaces`
  * (`{ taskId?, at?, why }`) links a retry or a regeneration to the call it replaced (`at`: that call's ledger time);
  * `unclear` names an outcome that leaves open whether the vendor ran (and charged) the call; `refused` is the error
- * code of a 2xx answer that refused the request (the card's limits.bodyError: Rodin's 201 with error). Lines without
- * these fields stay readable (spendFigures).
+ * code of a 2xx answer that refused the request (the card's limits.bodyError: Rodin's 201 with error); `call` is a
+ * picture call's shape (CallShape: what fixes its price beside its path and model). Lines without these fields stay
+ * readable (spendFigures).
  * @param [opts] `noLinks` (gateway
  *   mode): refuse when `.pixelriver` or `spend.jsonl` is a symbolic link or junction
  */
@@ -338,7 +360,7 @@ export function appendSpend(projectRoot: string, entry: {
     at?: string; provider: string; capability?: string; method?: string; path?: string; status?: number;
     usage?: object; credits?: number | string; usd?: number | string; estimated?: boolean; basis?: string; purpose?: string;
     taskId?: string; estimate?: { credits?: number; usd?: number } | null; settled?: { credits?: number; usd?: number } | null;
-    replaces?: { taskId?: string; at?: string; why?: string } | null; unclear?: string; refused?: string;
+    replaces?: { taskId?: string; at?: string; why?: string } | null; unclear?: string; refused?: string; resent?: boolean; call?: CallShape;
   }, { redact, now, noLinks = false }: { redact?: (text: string) => string; now?: Date | number | string; noLinks?: boolean } = {}) {
   if (!isRecord(entry) || typeof entry.provider !== 'string' || !entry.provider.trim()) {
     throw cliErr('a spend entry needs a provider', 'ledger-invalid', 'pass { provider, capability, method, path, status, … }');
@@ -390,6 +412,10 @@ export function appendSpend(projectRoot: string, entry: {
   }
   if (typeof entry.unclear === 'string' && UNCLEAR_RE.test(entry.unclear)) rec.unclear = entry.unclear;
   if (typeof entry.refused === 'string' && REFUSED_RE.test(entry.refused)) rec.refused = entry.refused;
+  // a create the vendor dedupes, sent again for a job already on the ledger: no second figure (operations.mts)
+  if (entry.resent === true) rec.resent = true;
+  const shape = callShape(entry.call);
+  if (shape) rec.call = shape;
   const root = path.resolve(projectRoot);
   ensureScratch(root, { noLinks });
   if (noLinks) assertNoLinkInChain(root, ['.pixelriver', path.basename(projectPaths(root).ledgerFile)]);
@@ -472,7 +498,7 @@ export function providerPlanPrices(card: unknown) {
 /**
  * The plan a balance read records: a plan or tier text naming a listed plan, else a credit limit (a field named
  * *Limit or limit) within 2% of one plan's monthly credits (ElevenLabs characterLimit 121000 is Creator).
- * @param extract what the balance recipe extracted
+ * @param extract what the balance request extracted
  */
 export function planFromBalance(extract: Record<string, unknown> | null | undefined, plans: Array<{ plan: string; credits: number }>): string | null {
   if (!isRecord(extract) || !plans.length) return null;

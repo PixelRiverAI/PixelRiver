@@ -3,8 +3,10 @@
 import type { CaptureGamePage } from './play-capture.page.mjs';
 import type { EditorApi, EditorAppFn, GizmoModule, MenuGeo } from './play-editor.page.mjs';
 import type { NoteKitFn } from './note-kit.page.mjs';
+import type { NotesPanelFn } from './notes-panel.page.mjs';
 import type { ReviewKit } from './review-kit.page.mjs';
 import type { ModelKitFn } from './review-media.page.mjs';
+import type { ModeBarFn } from './mode-bar.page.mjs';
 import type { AutoNameTextFn } from './review-page.page.mjs';
 
 declare global {
@@ -24,5 +26,5 @@ declare global {
  * script hands it: the review kit (KIT_SCRIPT), the page snapshot, the live editor, the gizmos (GIZMO_SCRIPT), the
  * namer of unnamed notes, the note kit, the 3D viewer's parts and the object menu's geometry (MENU_GEO_SCRIPT).
  */
-export type PlayAppFn = (K: ReviewKit, captureGamePage: CaptureGamePage, editorApp: EditorAppFn, gizmo: GizmoModule, autoNameText: AutoNameTextFn, noteKit: NoteKitFn, modelKit: ModelKitFn, menuGeo: MenuGeo) => void;
+export type PlayAppFn = (K: ReviewKit, captureGamePage: CaptureGamePage, editorApp: EditorAppFn, gizmo: GizmoModule, autoNameText: AutoNameTextFn, noteKit: NoteKitFn, notesPanel: NotesPanelFn, modelKit: ModelKitFn, menuGeo: MenuGeo, modeBar: ModeBarFn) => void;
 export declare const playApp: PlayAppFn;

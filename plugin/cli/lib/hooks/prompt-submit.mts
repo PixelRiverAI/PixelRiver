@@ -17,8 +17,8 @@
 // and can commit on its own now, so the lead never answers a wake-up with "still waiting".
 // Wiki edit requests: at any stage, a prompt the owner types while requests they sent from the wiki in their Home page
 // wait for a hand-over (edit-requests.mts) also gets the line that names them (a take-back the agent is not told of
-// counted apart) and `pixelriver turn wait`; never a task notification, PixelRiver's own keep-going text or another
-// session's or agent's message.
+// counted apart) and `pixelriver turn wait`, and so do the run requests they sent from the Workshop (run-requests.mts);
+// never a task notification, PixelRiver's own keep-going text or another session's or agent's message.
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readWikiPage, wikiRootFor } from '../wiki.mts';
@@ -26,6 +26,7 @@ import { clip, planOutline } from '../progress.mts';
 import { askedItems, coveringPages, isRequestPrompt, recordRequest, requestCoverage } from '../wiki-request.mts';
 import { RESET_AFTER, areaState, readVerdicts, verdictLike } from '../verdicts.mts';
 import { CONTINUATION_LEAD, hookStage } from './stop.mts';
+import { isOwnStopReason } from '../question-wait.mts';
 import { OWNER_WORDS_STAGES, answeredRequestLine, ownerWordsOnPrompt } from './owner-words.mts';
 import { captureTranscript, markCaptured, noteTranscript } from '../wiki-capture.mts';
 import { scenePointer } from '../scene-pass.mts';
@@ -36,6 +37,7 @@ import { ensureScratch } from '../services/ledger.mts';
 import { count } from '../output.mts';
 import { peerMessageOf } from '../owner-words.mts';
 import { editsCounts, editsPromptLine, waitingEdits } from './edit-requests.mts';
+import { runRequestsCounts, runRequestsPromptLine, waitingRunRequests } from './run-requests.mts';
 
 /** What the readiness line last said on a task notification (said again only when it changes). */
 export const TRACKS_STATE = path.join('.pixelriver', 'hooks', 'tracks.json');
@@ -76,7 +78,11 @@ export function trackNotice(root: string, now: Date) {
 const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 /** What the dispatcher (hooks/index.mts) hands this hook. */
-type PromptCtx = { event: string; host?: string; payload: unknown; root: string | null; project: Record<string, unknown> | null; now?: Date };
+type PromptCtx = {
+  event: string; host?: string; payload: unknown; root: string | null; project: Record<string, unknown> | null; now?: Date;
+  /** The owner's first message since an asynchronous question tool's questions (the dispatcher marks it: question-wait.mts). */
+  questionReply?: { tool: string; count: number };
+};
 
 /** The stages at which a prompt is a request during the build (the interview writes the brief itself). */
 export const RECORD_STAGES = OWNER_WORDS_STAGES;
@@ -84,11 +90,12 @@ export const RECORD_STAGES = OWNER_WORDS_STAGES;
 export const CONTEXT_MAX = 2000;
 
 /**
- * PixelRiver's own keep-going text (stop.mts), which Copilot sends back as the next user prompt after an agentStop block:
- * never the owner's request.
+ * PixelRiver's own stop reasons (stop.mts's keep-going text first; question-wait.mts isOwnStopReason knows them all,
+ * also behind words a host puts in front), which a host may send back as the next user prompt after a held stop
+ * (Copilot after an agentStop block; Codex continues with the reason as a prompt): never the owner's request.
  */
 export function isPixelRiverContinuation(prompt: unknown) {
-  return typeof prompt === 'string' && prompt.trimStart().startsWith(CONTINUATION_LEAD);
+  return typeof prompt === 'string' && (prompt.trimStart().startsWith(CONTINUATION_LEAD) || isOwnStopReason(prompt));
 }
 
 /** The prompt text of a host's payload (Claude Code and Codex: `prompt`), or null. */
@@ -172,10 +179,12 @@ export async function ownerEditsLine(root: string, prompt: string | null) {
   try {
     if (peerMessageOf(prompt)) return null;
     const edits = await waitingEdits(root);
-    if (!edits.length) return null;
+    const runs = await waitingRunRequests(root);
+    if (!edits.length && !runs.length) return null;
     // a take-back the agent is not told of is counted apart: it asks nothing
     const { asked, back } = editsCounts(edits);
-    return editsPromptLine(asked, back);
+    const r = runRequestsCounts(runs);
+    return [edits.length ? editsPromptLine(asked, back) : '', runs.length ? runRequestsPromptLine(r.asked, r.back) : ''].filter(Boolean).join('\n');
   } catch {
     return null; // a hook never breaks a session
   }

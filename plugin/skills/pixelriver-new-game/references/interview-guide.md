@@ -125,8 +125,8 @@ frame question in chat, and its last line is the same link line again:
 > - **Loop**: a route of 6-8 deliveries; falling in 3 times ends the route; 3 routes and the finale
 >   end the storm.
 > - **Feel** (numbers to change now, before any art): a delivery every 20-40 s, back in play within 1 s of a fall, a medal every 1-2 min; `design/feel.md` from `pixelriver feel init --preset platformer`, measured on every test run.
-> - **Scope**: small complete game, ~5 min to beat, polished, built in about 4 hours; you're
->   hands-off.
+> - **Scope**: small complete game, ~5 min to beat, polished, built in about 4 hours; I check
+>   in at this read-back and at the first playable.
 > - **Content**: 3 hazards (sinking pads, lightning, gusts), 1 pickup (leaf umbrella), the heron on
 >   the finale, 1-3 stamp medals per route for replay.
 > - **Look**: top-down with a slight tilt; palette #0E2A2F water, #1F5C4A pads, #FF8A1F frog
@@ -182,12 +182,14 @@ Round 2 came back with all three checked. The agent locked them
 code, is drawn by the game's Playwright Chromium, so it is locked after the scaffold, not here), wrote Game Targets (palette,
 camera, the frog, pads, storm, HUD, title, finale, effects…; every one a checkable line with its source and
 importance) and linked each accepted target to plan tasks. The finale image showed a stall nobody mentioned: a
-finding. The user is hands-off, so the agent accepted it, and the round 2 summary says so:
+finding. Under normal control one message asks first ("Want a shop where medals buy umbrella upgrades? It would
+add about 20 minutes. Or I'll leave it out."); the user said yes, and the round 2 summary says so:
 
-> Added from the finale image, unmentioned: a stamp shop where medals buy umbrella upgrades (GT-features-01).
+> Added from the finale image, unmentioned: a stamp shop where medals buy umbrella upgrades (GT-features-01); the
+> owner said yes.
 
-Under normal control one message would have asked first ("Want a shop where medals buy umbrella upgrades? It would
-add about 20 minutes. Or I'll leave it out."); under close control, each finding gets its own yes or no.
+In a hands-off build (one the owner asked for in their own words) the agent accepts a finding and lists it; under
+close control, each finding gets its own yes or no.
 
 **Numbered fallback** (no window: it could not open): the frames message lists the frames, attached the same way,
 instead of the link line:
@@ -206,22 +208,23 @@ and the read-back, with the frame still open, ends with the two questions:
 
 A round that arrives before the read-back reply settles only the look (its summary, then a round or the lock with
 its Game Targets and Look breakdown); `verified` and the build still wait for the reply. A reply that comes first
-and leaves the look open (a plain "Yes" while the round is unsent): stamp what they approved, set the stage and start
-the build with the look still pending (the background `wait` keeps running); when the rounds settle, lock it and
-write its Game Targets and Look breakdown. Art and content milestones wait for the lock; M1's core loop does not.
+and leaves the look open (a plain "Yes" while the round is unsent): stamp what they approved and say the build starts
+once the look is locked, with the round's link line last; the build waits for the lock (the CLI refuses the stage
+before it), then its Game Targets and Look breakdown.
 
 On their reply to the read-back, with the look locked (the leads at `pixelriver/wiki/art/targets/<state>.png` and on
 `art/direction.md`): read `pixelriver-target-art` references/matching-the-look.md,
 fill the `## Look breakdown` from the gameplay lead (excerpt below; any bake-offs it calls for become the
 art trial's first tasks), apply any changes, add
 `verified: { by: "human:project-owner", at: "<now, ISO 8601 with offset>" }` to the pages they
-approved, save, run `pixelriver project set stage=building`, and start building.
+approved, save, run `pixelriver project set stage=building --user-approved "<their reply>"`, and start building.
 
 **No image key** (question 3's frame drawn in code; the interactive path only, since on the hands-off one-shot path a
 lock would add a target check at Finishing): the agent wrote `art/direction.md` with its `- Value plan (L*):` line
 first, drew one gameplay frame as `.pixelriver/drafts/images/gameplay-1.svg` (`pixelriver-target-art`
-references/code-art.md §8) and opened the same look review with it. After the read-back reply it built M1 with the
-look pending; with Chromium installed and the round settled, it locked the SVG
+references/code-art.md §8) and opened the same look review with it. The owner sent the round, the agent wrote its
+summary, and after the read-back reply it built M1 with the lock pending (an SVG lead locks only with Chromium, which
+comes with the scaffold); with Chromium installed, it locked the SVG
 (`pixelriver targets lock gameplay=.pixelriver/drafts/images/gameplay-1.svg` draws it into a PNG and locks that),
 measured the PNG, put it on Target frames, and wrote the visual-target decision, the Look breakdown and Game Targets
 from it. Tiny: 3-5 targets and one scorer at the Finishing target check.
@@ -350,7 +353,7 @@ which writes `- [x] Lightning rings show 0.6 s before the strike; the heron's sh
 
 | They say | You do |
 |---|---|
-| "idk, you decide" | Decide, state it in one line, record as an agent assumption; for how much game that is the content set at the budget's tier |
+| "idk, you decide" | Decide, state it in one line, record as an agent assumption (that choice only: never a hands-off build, and the read-back still asks); for how much game that is the content set at the budget's tier |
 | "You decide" about the time | `pixelriver budget suggest --genre <closest> --shape <shape>` (a style's genre from `pixelriver styles show`, such as Shooter, is read as its closest); set it with `budget.by=agent` and say it in one line |
 | "A polished demo" / "fully polished", no hours named | `pixelriver budget suggest --genre <closest> --shape demo --polish` (5 h, 4 critic rounds); offer it as the default. The Game Targets aim: `pixelriver targets aim --min 10 --importance 1 --why "<their words>"` |
 | "No time limit" / "take as long as it needs" | No budget (the open-ended rules); write "No time budget" under Target playtime on `design/scope.md` |
@@ -358,7 +361,7 @@ which writes `- [x] Lightning rings show 0.6 s before the strike; the heron's sh
 | "Keep it small" / "just a prototype" | A hard cap: build what they asked, and write `minimal-by-request: <their words>` on `design/progression.md`; a prototype's aim: `pixelriver targets aim --min 7 --importance 3 --why "<their words>"` |
 | "Just one battle" / "only three levels" (words that limit how much content) | Quote them under `design/scope.md` `## Capped by the brief`, one line per dimension they cap (`- completeness: "One full battle you can win or lose"`: contentVariety, progressionGoals or completeness only), word for word from `pixelriver/sources/brief.md`; "None." when their words cap nothing. Lint `brief-cap-invalid` names a line that does not hold |
 | "Show me everything first" / "I want to OK each part" | `pixelriver project set control=close`: ask before each look round after the first, and they OK each finding (`pixelriver-target-art` references/game-targets.md §1) |
-| "Just build it, don't ask me" (after the interview) | `pixelriver project set handsOff=true` (control hands-off): findings are accepted and listed, diminishing returns are your call, reported in one line |
+| "Just build it, don't ask me" (after the interview) | `pixelriver project set handsOff=true --user-approved "<their words>"` (control hands-off; refused without their words): findings are accepted and listed, diminishing returns are your call, reported in one line |
 | "No power-ups" (any explicit limit) | A hard cap: none. `## Out`: `- Power-ups — design reason: the user asked for none[^interview]` |
 | "like Celeste but cozy" | Ask what to take from it (the climb? the dash? the pixel art?) and what to leave. Each departure from the original (camera, scroll direction, where targets sit, a scoring or fail rule) is its own question with the original as the default; write `Keep: <camera, layout, rules kept>` under References and inspirations on `design/concept.md` |
 | "Like Paperboy, but houses on both sides" | Their own departure: record it with a `[^interview]` footnote. Never propose one inside a default ("houses on both sides, OK?"): ask "Keep Paperboy's one-sided street? Or I'll keep it." |
@@ -370,7 +373,7 @@ which writes `- [x] Lightning rings show 0.6 s before the strike; the heron's sh
 | "No gamepad" / "touch only" | Their own words drop it: record it with a `[^interview]` footnote on `design/controls.md` and `design/scope.md`. Never drop an input yourself, for time or budget |
 | "Use Godot / Unity" | Honor it; note that `pixelriver playtest` is web-only and verification uses the engine's own run |
 | "Use workflows" / "ultracode" / typed `/pixelriver:pixelriver …` | Their opt-in: record it with their words ([starter.md](starter.md)) |
-| Answers only some questions | Use defaults for the rest and say so in one line |
+| Answers only some questions | Use defaults for the rest and say so in one line. A question still shown on a card they have not answered is not passed over: it stays open (`pixelriver guide question-handoff`) |
 
 **Shapes of work:** *demo* (clear hook, playable, agree what to simplify), *vertical slice* (one
 representative piece at final gameplay AND presentation quality), *full game* (bounded content,

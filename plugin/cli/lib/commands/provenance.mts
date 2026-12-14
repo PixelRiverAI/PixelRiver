@@ -13,7 +13,7 @@ import { packageSourceOf } from '../services/licenses.mts';
 import { credentialForProvider, readCredentials } from '../services/credentials.mts';
 import { pixelriverHome } from '../services/home.mts';
 import { licenseFor } from '../services/http.mts';
-import { addAssetMeta, deriveAssetMeta, moveAssetMeta, retireAssets } from '../services/provenance.mts';
+import { addAssetMeta, deriveAssetMeta, moveAssetMeta, refuseShipped, retireAssets } from '../services/provenance.mts';
 import type { CommandContext, CommandResult } from './index.mts';
 
 const GLOBAL_FLAGS = Object.freeze(['json', 'cwd', 'help']);
@@ -42,14 +42,14 @@ function projectRoot(cwd: string) {
 const shown = (root: string, file: string) => toPosix(path.relative(root, file));
 
 /** The asset pages whose managed blocks a new record changed (best effort; `pixelriver wiki sync` does the rest). */
-async function refreshed(root: string) {
+async function refreshed(root: string, env: Record<string, string | undefined> = process.env) {
   const { refreshAssetBlocks } = await import('../wiki-records.mts');
-  return refreshAssetBlocks(root);
+  return refreshAssetBlocks(root, env);
 }
 const pagesLine = (pages: string[]) => (pages.length ? `\nasset page${pages.length === 1 ? '' : 's'} updated from the records: ${pages.join(', ')}` : '');
 const warningLines = (warnings: string[] | undefined) => (warnings?.length ? warnings.map((w) => `\nwarning: ${w}`).join('') : '');
 
-async function derive(ctx: CommandContext) {
+async function derive(ctx: ProvenanceContext) {
   checkFlags(ctx.flags, ['processing'], 'derive', ['retire-source']);
   const [src, dst, ...extra] = ctx.argv;
   if (!src || !dst || extra.length) usage('usage: pixelriver provenance derive <src> <dst> --processing "<what was done: converted to webp, trimmed, resized to 64x64, copied>" [--retire-source]');
@@ -58,32 +58,32 @@ async function derive(ctx: CommandContext) {
   const r = deriveAssetMeta(root, path.resolve(ctx.cwd, src), path.resolve(ctx.cwd, dst), { processing: ctx.flags.processing });
   // the replaced original leaves the game (into .pixelriver/retired/, with its record); a .pixelriver/ draft stays where it is
   const retired = ctx.flags['retire-source'] === true && r.from.split('/')[0] !== '.pixelriver' ? retireAssets(root, [path.join(root, ...r.from.split('/'))]) : null;
-  const pages = await refreshed(root);
+  const pages = await refreshed(root, ctx.env);
   return {
     data: { asset: r.asset, from: r.from, record: shown(root, r.record), pages, ...(retired ? { retired: retired.files } : {}) },
     text: `recorded ${r.asset} as made from ${r.from} (${ctx.flags.processing.trim()}): ${shown(root, r.record)}${retired ? `\nretired the original: ${retired.files[0].from} → ${retired.files[0].to}${warningLines(retired.warnings)}` : ''}${pagesLine(pages)}`,
   };
 }
 
-async function move(ctx: CommandContext) {
+async function move(ctx: ProvenanceContext) {
   checkFlags(ctx.flags, [], 'move');
   const [src, dst, ...extra] = ctx.argv;
   if (!src || !dst || extra.length) usage('usage: pixelriver provenance move <src> <dst>');
   const root = projectRoot(ctx.cwd);
   const r = moveAssetMeta(root, path.resolve(ctx.cwd, src), path.resolve(ctx.cwd, dst));
-  const pages = await refreshed(root);
+  const pages = await refreshed(root, ctx.env);
   return {
-    data: { from: r.from, to: r.to, record: r.record ? shown(root, r.record) : null, pages },
-    text: `moved ${r.from} → ${r.to}${r.record ? ` with its record (${shown(root, r.record)})` : ' (it had no provenance record)'}${pagesLine(pages)}`,
+    data: { from: r.from, to: r.to, record: r.record ? shown(root, r.record) : null, pages, warnings: r.warnings },
+    text: `moved ${r.from} → ${r.to}${r.record ? ` with its record (${shown(root, r.record)})` : ' (it had no provenance record)'}${warningLines(r.warnings)}${pagesLine(pages)}`,
   };
 }
 
-async function retire(ctx: CommandContext) {
+async function retire(ctx: ProvenanceContext) {
   checkFlags(ctx.flags, [], 'retire');
   if (!ctx.argv.length) usage('usage: pixelriver provenance retire <file…>');
   const root = projectRoot(ctx.cwd);
   const r = retireAssets(root, ctx.argv.map((f: string) => path.resolve(ctx.cwd, f)));
-  const pages = await refreshed(root);
+  const pages = await refreshed(root, ctx.env);
   return { data: { ...r, pages }, text: `retired ${count(r.files.length, 'file')} into ${r.dir}/ (git-ignored; each record is kept next to its file):\n${r.files.map((f) => `  ${f.from}${f.record ? '' : ' (no record)'}`).join('\n')}${warningLines(r.warnings)}${pagesLine(pages)}` };
 }
 
@@ -156,6 +156,8 @@ async function add(ctx: ProvenanceContext) {
     redirected.push(`${shown(root, abs)} → ${src}`);
     return path.join(root, ...src.split('/'));
   }))];
+  // a file a recipe run shipped is recorded by it: refused before any file is recorded
+  for (const abs of targets) refuseShipped(root, abs);
   for (const abs of targets) {
     try {
       records.push(shown(root, addAssetMeta(root, abs, {
@@ -164,6 +166,7 @@ async function add(ctx: ProvenanceContext) {
         plan: typeof plan === 'string' ? plan : undefined,
         license: lic ? { commercial: lic.commercial, summary: lic.summary, obligations: lic.obligations, source: lic.source, checked: lic.checked, plan: lic.plan, planKnown: lic.planKnown } : undefined,
         how: ctx.flags.how,
+        byHand: true,
       })));
     } catch (err) {
       // the files before this one are recorded: say which, so the run is not repeated blind
@@ -171,7 +174,7 @@ async function add(ctx: ProvenanceContext) {
       throw err;
     }
   }
-  const pages = await refreshed(root);
+  const pages = await refreshed(root, ctx.env);
   const moved = redirected.length ? `\nbuild files recorded at their package source (it covers every build): ${redirected.join('; ')}` : '';
   return { data: { source: found.capability.id, records, redirected, pages }, text: `recorded ${count(records.length, 'file')} as ${found.capability.id}:\n${records.map((r) => `  ${r}`).join('\n')}${moved}${pagesLine(pages)}` };
 }

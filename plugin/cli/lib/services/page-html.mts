@@ -43,10 +43,11 @@ export function visibleText(value: unknown): string {
  * `layout: 'doc'` is a page read top to bottom: `<body class="doc">` with the top bar (`where`: plain text for its
  * right side; without it the bar says the page is local), `<main>` in a 720 px column (`width`: 900 or 1120 for a
  * wider one) and the footer (`foot`: already-escaped HTML for its right side). `layout: 'app'` is a window that fills
- * the tab: a bare `<body><main>`, no bar and no footer.
+ * the tab: a bare `<body><main>`, no bar and no footer. `head` is markup for the head, after the meta tags and before
+ * the kit's CSS: what must run before anything is drawn (a script that brings it carries the page's nonce).
  */
-export function htmlPage({ title, body, layout = 'doc', where = null, width = null, foot = null }: { title: string; body: string; layout?: 'doc' | 'app'; where?: string | null; width?: number | null; foot?: string | null }): string {
-  const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><meta name="color-scheme" content="dark light"><title>${escapeHtml(visibleText(title))}</title><style>${UI_CSS}</style>`;
+export function htmlPage({ title, body, layout = 'doc', where = null, width = null, foot = null, head: early = '' }: { title: string; body: string; layout?: 'doc' | 'app'; where?: string | null; width?: number | null; foot?: string | null; head?: string }): string {
+  const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><meta name="color-scheme" content="dark light">${early}<title>${escapeHtml(visibleText(title))}</title><style>${UI_CSS}</style>`;
   const inner = layout === 'app'
     ? `<body><main>${body}</main></body>`
     : `<body class="doc${width === 900 || width === 1120 ? ` w-${width}` : ''}">${where == null ? brandHeader() : brandHeader(`<span>${visibleHtml(where)}</span>`)}<main>${body}</main>${brandFooter(foot ?? '')}</body>`;

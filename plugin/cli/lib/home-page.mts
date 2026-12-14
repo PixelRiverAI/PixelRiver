@@ -10,7 +10,8 @@
 // from its own origin by index (`f/0` the look the owner picked, `f/1` the game now), never by path.
 //
 // A review opens inside the page, at `#/review/<id>` (./review-page.mts and the kinds registered with it: a round of
-// items to mark, ./review-round.mts; a blind pick between candidates, ./review-pick.mts; the Style Browser, ./review-styles.mts). A row of Your turn with such a place has the button that opens it; a review
+// items to mark, ./review-round.mts; a blind pick between candidates, ./review-pick.mts; the Style Browser, ./review-styles.mts; a
+// pick among a recipe run's takes, ./review-take.mts; an approval of a recipe run's result, ./review-result.mts). A row of Your turn with such a place has the button that opens it; a review
 // that was sent comes back here and says so in one toast. A review's sends (a note, a mark, the round) are checked
 // POSTs of this page, and its files are served by index after the page's own two.
 //
@@ -19,6 +20,14 @@
 // the owner's edit requests), the viewer ./wiki-view.page.mjs with its media (./wiki-media.page.mjs) and asking
 // (./wiki-ask.page.mjs) modules. The header's Wiki link opens it from anywhere, the plan
 // card's link opens the plan. A request is a checked POST of this page and keeps the owner in the wiki.
+//
+// The Workshop opens inside the page too, at `#/workshop` (the Library of everything made), `#/workshop/thing/<id>` (a
+// thing's history, with `/run/<run>` its run's dock or `/compare/<stage>` one stage down its runs) and
+// `#/workshop/recipes` (the shelf): the server half is ./workshop-view.mts (its data from ./recipes/workshop-data.mts,
+// its pictures by index from WORKSHOP_FILE_BASE), the pages ./workshop.page.mjs and the modules beside it. The header's
+// Workshop link says how many things wait for the owner. A run request is a checked POST of this page: it asks the agent,
+// never runs or spends anything, and grants no consent of its own.
+// The owner's set-aside of a result the agent approved is a checked POST too: their own word, as the approval page's.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -29,16 +38,25 @@ import { HOME_IDLE_MS, HOME_KIND, HOME_MAX_MS } from './home-link.mts';
 import { LISTEN_DIR, markHomeTab } from './listening.mts';
 import { isViteProject } from './kit-driver.mts';
 import { CLI_ROOT } from './paths.mts';
-import { isReviewSession } from './play-review.mts';
-import { PLAY_DIR, readSession, sessionIds, windowVerdicts } from './play.mts';
+import { MARK_INK, SAMPLE_GROUNDS, isReviewSession } from './play-review.mts';
+import { MAX_NOTE_ITEMS, MAX_NOTE_NAME, MAX_NOTE_TEXT, PLAY_DIR, readSession, sessionIds, windowVerdicts } from './play.mts';
+import { MAX_PEN_POINTS } from './targets.mts';
 import { PROJECT_FILE, findProjectRoot, readProject } from './project.mts';
 import { grantedProject } from './machine-record.mts';
 import { KIT_CSS, KIT_SCRIPT, jsonForScript } from './review-kit.mts';
 import { REVIEW_FILES_FROM, REVIEW_MAX_BODY, reviewData, reviewFiles, reviewScriptArgs, reviewStyles, reviewSubmit } from './review-page.mts';
-import { homeApp } from './home-page.page.mjs';
+import { homeApp, homeFirstTheme } from './home-page.page.mjs';
+import { modeBar, MODE_BAR_CSS } from './mode-bar.mts';
+import { studio, STUDIO_CSS } from './studio.mts';
+import { objectWorkshop, OBJECT_WORKSHOP_CSS } from './object-workshop.mts';
+import { gameCatalog } from './game-objects.mts';
 import './review-round.mts';
 import './review-pick.mts';
 import './review-styles.mts';
+import './review-take.mts';
+import './review-result.mts';
+import { clipEnded, clipFrameAt, clipFrameRect, clipPlayer } from './review-result.page.mjs';
+import { addWorkshopFiles, runsStampFiles } from './recipe-home.mts';
 import { MARK_SVG } from './ui-kit.mts';
 import { NIGHT } from './note-kit.mts';
 import { homePaths, pixelriverHome } from './services/home.mts';
@@ -57,6 +75,19 @@ import { WIKI_MEDIA_CSS } from './wiki-media-style.mts';
 import { wikiView } from './wiki-view.page.mjs';
 import { WIKI_CSS } from './wiki-view-style.mts';
 import { field } from './guards.mts';
+import { workshopApi, workshopSubmit } from './workshop-view.mts';
+import { workshopSetAside } from './workshop-view.mts';
+import type { WorkshopHolder } from './workshop-view.mts';
+import { WORKSHOP_CSS } from './workshop-style.mts';
+import { workshopView } from './workshop.page.mjs';
+import { workshopLogic } from './workshop-logic.page.mjs';
+import { workshopDock } from './workshop-dock.page.mjs';
+import { workshopRuns, workshopRunsLogic } from './workshop-runs.page.mjs';
+import { WORKSHOP_LOOK_CSS, workshopLook } from './workshop-look.mts';
+import { BENCH_CSS, benchCreate, benchLogic, benchPanel, benchView, createLogic } from './bench-style.mts';
+import { NOTES_PANEL_CSS, notesPanel } from './notes-panel.mts';
+import { artViewer } from './art-viewer.page.mjs';
+import { colourKit } from './colour-picker.page.mjs';
 
 export const PAGE_KIND = HOME_KIND;
 /** The CLI entry point `open-play` runs. */
@@ -218,7 +249,7 @@ type DataEntry = { promise: Promise<HomeValue>; value: HomeValue | null; at: num
 /** A press that started Play. */
 type Launch = { at: number; state: 'opening' | 'opened' | 'failed' };
 /** What Home keeps for its life (ctx.state): the data every request shares, and the press that started Play. */
-type HomeState = { data?: DataEntry | null; launch?: Launch | null } & WikiHolder;
+type HomeState = { data?: DataEntry | null; launch?: Launch | null } & WikiHolder & WorkshopHolder;
 /** What the page server hands the kind (services/pages.mts servePage). */
 type HomeCtx = PageKindCtx<HomeState>;
 
@@ -240,7 +271,8 @@ const nowOf = (ctx: HomeCtx) => {
  * the waits that listen (listening.mts), the PixelRiver
  * home's pending pages (a key, an approval, the Play window), the brief, the scene and target stores, the play sessions
  * (the newest ones' folders and session.json: a build the Play window starts, a review round) and the playtest runs
- * (a new capture), which change with no hook event when the owner works while the agent waits. Equal stamps let an
+ * (a new capture) and the recipe runs (each log and its choices), which change with no hook event when the owner works
+ * while the agent waits. Equal stamps let an
  * answer serve until DATA_MAX_AGE_MS; anything else it shows (a file deeper in those folders, the clock's minutes) is at
  * most that old.
  */
@@ -272,6 +304,8 @@ function inputsStamp(ctx: HomeCtx, root: string | null) {
   stamp(runs);
   const newestRun = safe(() => readdirSync(runs).sort().at(-1), undefined);
   if (newestRun) stamp(path.join(runs, newestRun));
+  // the recipe runs: a run that comes to wait on a pick or an approval appends to its log, and an answer is a choice file
+  for (const file of runsStampFiles(root)) stamp(file);
   const pending = safe(() => homePaths(ctx.home ?? pixelriverHome(ctx.env ?? process.env)).pendingDir, null);
   // each ticket by itself (its state changes in its own file), but never Home's own: a status line that keeps Home up
   // rewrites it on every refresh, and it holds nothing Home shows
@@ -351,11 +385,14 @@ async function payload(ctx: HomeCtx, version: string | null = null, maxAgeMs: nu
  * A window that waits on a checkpoint question opens on that question again. Refused, with the reason Play gives,
  * for a hands-off or unattended project and for a game that does not run in the Play window.
  */
-function openPlay(ctx: HomeCtx): { ok: true; already?: true } | { ok: false; error: string } {
+function openPlay(ctx: HomeCtx, object: string | null): { ok: true; already?: true } | { ok: false; error: string } {
   const root = gameRoot(ctx);
   const env = ctx.env ?? process.env;
   const project = root ? safe(() => readProject(root), null) : null;
   if (!root || !project) return { ok: false, error: CANNOT_READ };
+  if (object !== null && !gameCatalog(root, { media: false }).objects.some((item) => item.id === object)) {
+    return { ok: false, error: 'This object is no longer available. Refresh Workshop.' };
+  }
   // a hands-off build only where the user gave that yes on this machine (machine-record.mts)
   if (grantedProject(root, project, { env })?.handsOff === true) return { ok: false, error: 'Play is off in a hands-off build.' };
   const nobody = unattendedReason(env);
@@ -371,7 +408,8 @@ function openPlay(ctx: HomeCtx): { ok: true; already?: true } | { ok: false; err
   try {
     // deps is the tests' seam: the page server's runPage call passes none (commands/page-server.mts:73), a test a
     // stand-in for node:child_process spawn; nothing checks it
-    child = ((ctx.deps?.spawn as typeof nodeSpawn | undefined) ?? nodeSpawn)(process.execPath, args, { cwd: root, env, detached: true, stdio: 'ignore', windowsHide: true, shell: false });
+    const playEnv = object ? { ...env, PIXELRIVER_EDITOR_OBJECT: object } : env;
+    child = ((ctx.deps?.spawn as typeof nodeSpawn | undefined) ?? nodeSpawn)(process.execPath, args, { cwd: root, env: playEnv, detached: true, stdio: 'ignore', windowsHide: true, shell: false });
   } catch {
     return { ok: false, error: 'Home could not start Play. Tell your agent: let me play.' };
   }
@@ -382,6 +420,9 @@ function openPlay(ctx: HomeCtx): { ok: true; already?: true } | { ok: false; err
   child.unref?.();
   return { ok: true };
 }
+
+/** What the bench's note kit needs: the marks' inks and a note's limits (Play's). */
+const NOTE_SHELL = Object.freeze({ ink: MARK_INK, limits: Object.freeze({ text: MAX_NOTE_TEXT, name: MAX_NOTE_NAME, items: MAX_NOTE_ITEMS, penPoints: MAX_PEN_POINTS }) });
 
 /**
  * The Home page for a game: the shell, the data and the app. `data` is `{ home | trouble, now, launch }` (what
@@ -396,23 +437,33 @@ export function renderHomePage({ title, data, token, nonce, pollMs = POLL_MS }: 
     WIKI_CSS,
     WIKI_MEDIA_CSS,
     WIKI_ASK_CSS,
+    WORKSHOP_CSS,
+    WORKSHOP_LOOK_CSS,
+    NOTES_PANEL_CSS,
+    BENCH_CSS,
+    `<style>${MODE_BAR_CSS}${STUDIO_CSS}${OBJECT_WORKSHOP_CSS}</style>`,
     '<div id="app" class="app home"></div>',
+    '<div id="objects" hidden></div>',
     // a review shows here, in place of the page
     '<div id="review"></div>',
     // and the wiki here
     '<div id="wiki"></div>',
+    // and the Workshop here
+    '<div id="workshop" hidden></div>',
     // the mark of the top bar: the app copies it in (it builds its DOM from text, never from markup)
     `<template id="pr-mark">${MARK_SVG(26)}</template>`,
     `<form method="post" id="send" hidden><input type="hidden" name="token" value="${escapeHtml(token)}"></form>`,
     `<noscript><p class="home-noscript">${NO_SCRIPT}</p></noscript>`,
     // shown when the app cannot start: never a blank tab
     '<div id="plain" class="plain"><p>Home could not start: reload the page, or tell your agent (the browser console says why).</p></div>',
-    `<script type="application/json" id="pixelriver-data">${jsonForScript({ ...data, title, pollMs, trailShown: TRAIL_SHOWN, cannotRead: CANNOT_READ })}</script>`,
+    `<script type="application/json" id="pixelriver-data">${jsonForScript({ ...data, title, pollMs, trailShown: TRAIL_SHOWN, cannotRead: CANNOT_READ, grounds: SAMPLE_GROUNDS, noteShell: NOTE_SHELL })}</script>`,
     // the app gets the review kit, the reviews and the parts they build with, and the wiki's viewer (its shell, its
     // media and its asking modules), all as source text, under the nonce
-    nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeApp.toString()})(${KIT_SCRIPT}, ${reviewScriptArgs()}, { view: ${wikiView.toString()}, media: ${wikiMedia.toString()}, ask: ${wikiAsk.toString()} });</script>` : '',
+    nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeApp.toString()})(${KIT_SCRIPT}, ${reviewScriptArgs()}, { view: ${wikiView.toString()}, media: ${wikiMedia.toString()}, ask: ${wikiAsk.toString()} }, { view: ${workshopView.toString()}, logic: ${workshopLogic.toString()}, dock: ${workshopDock.toString()}, runs: ${workshopRuns.toString()}, runsLogic: ${workshopRunsLogic.toString()}, look: ${workshopLook.toString()}, artViewer: ${artViewer.toString()}, colourKit: ${colourKit.toString()}, bench: ${benchView.toString()}, benchLogic: ${benchLogic.toString()}, benchPanel: ${benchPanel.toString()}, notesPanel: ${notesPanel.toString()}, benchCreate: ${benchCreate.toString()}, createLogic: ${createLogic.toString()}, clip: { clipPlayer: ${clipPlayer.toString()}, clipFrameAt: ${clipFrameAt.toString()}, clipFrameRect: ${clipFrameRect.toString()}, clipEnded: ${clipEnded.toString()} } }, { bar: ${modeBar.toString()}, studio: ${studio.toString()}, objects: ${objectWorkshop.toString()} });</script>` : '',
   ];
-  return htmlPage({ title: `${count ? `(${count}) ` : ''}${title}`, layout: 'app', body: body.filter(Boolean).join('\n') });
+  // the theme the address needs, set before anything is drawn: the app above comes last and is large
+  const head = nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeFirstTheme.toString()})();</script>` : '';
+  return htmlPage({ title: `${count ? `(${count}) ` : ''}${title}`, layout: 'app', head, body: body.filter(Boolean).join('\n') });
 }
 
 /** The page kind: see the comment at the top of this file. */
@@ -446,21 +497,27 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
     const list = safe(() => reviewFiles(root, ctx), []);
     const own = got.data ? [got.data.game.target, got.data.game.capture] : [];
     for (let i = 0; i < REVIEW_FILES_FROM; i++) list[i] = own[i] ? path.resolve(root, own[i]!.file) : null;
-    return addWikiFiles(list, ctx.state);
+    // the Workshop's pictures: kept takes and shipped results of this game, at the indices its data named
+    return addWorkshopFiles(addWikiFiles(list, ctx.state), root);
   },
   async api(name: string, query: URLSearchParams, ctx: HomeCtx) {
+    // a tab is open, whatever part of Home it shows (a review, the Workshop, the wiki polls its own name): the Stop hook,
+    // pixelriver turn wait and the link a command prints read it (listening.mts) and keep a wait listening for it
+    const asker = gameRoot(ctx);
+    if (asker) markHomeTab(asker);
+    if (name === 'objects') return gameCatalog(asker);
     if (name === 'review') {
       const root = gameRoot(ctx);
       // a review no kind knows answers `none`: the page goes back to Home
       return (root && (await reviewData(root, query.get('id') ?? '', { version: query.get('v'), ctx }))) || { none: true };
     }
+    // the Workshop's Library, a thing, a run's dock, compare and the shelf
+    const workshop = await workshopApi(gameRoot(ctx), name, query, ctx.state, { env: ctx.env ?? process.env, now: nowOf(ctx) });
+    if (workshop !== undefined) return workshop;
     // the wiki's index, a page and a search (undefined for any other name)
     const wiki = wikiApi(gameRoot(ctx), name, query, ctx.state, nowOf(ctx));
     if (wiki !== undefined) return wiki;
     if (name !== 'home') return undefined;
-    // a tab is open: the Stop hook and pixelriver turn wait read it (listening.mts) and keep a wait listening for it
-    const root = gameRoot(ctx);
-    if (root) markHomeTab(root);
     return payload(ctx, query.get('v'));
   },
   async render(ctx: HomeCtx) {
@@ -473,6 +530,9 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
     return renderHomePage({ title, data, token: ctx.token, nonce: ctx.nonce, pollMs: ctx.deps?.pollMs as number | undefined });
   },
   async onSubmit(form: URLSearchParams, ctx: HomeCtx) {
+    // a send comes from an open tab too
+    const asker = gameRoot(ctx);
+    if (asker) markHomeTab(asker);
     if (form.get('review-kind')) {
       const root = gameRoot(ctx);
       if (!root) return { json: { ok: false, error: CANNOT_READ } };
@@ -481,7 +541,19 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
       ctx.state.data = null;
       return out ?? { json: { ok: false, error: 'Unknown action.' } };
     }
-    if (form.get('action') === 'open-play') return { json: openPlay(ctx) };
+    if (form.get('action') === 'open-play') return { json: openPlay(ctx, form.get('object')) };
+    // a run request in the Workshop, and its take-back
+    const workshop = workshopSubmit(form, gameRoot(ctx), ctx.state, nowOf(ctx));
+    if (workshop) {
+      ctx.state.data = null;
+      return workshop;
+    }
+    // the owner's set-aside of what the agent approved, from the Workshop
+    const aside = workshopSetAside(form, gameRoot(ctx), ctx.state);
+    if (aside) {
+      ctx.state.data = null;
+      return aside;
+    }
     // an edit request on the wiki, its withdrawal, an answer to the agent's question
     const wiki = wikiSubmit(form, gameRoot(ctx), ctx.state, nowOf(ctx));
     if (wiki) {

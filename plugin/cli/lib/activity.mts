@@ -4,7 +4,12 @@
 // `coding`, at the end of a turn (Stop, not blocked) `waiting-on-owner` (with `question`, the message's last question
 // line), and when the owner writes again `coding`. A prompt only the terminal shows (Notification: a command to approve,
 // a question card; a PreToolUse of a question tool) is `waiting-on-owner` with `wait` ('approve' or 'question') until
-// the agent's next event (a result, a failure, an answered MCP form). The statusline and `pixelriver status` read it, so the owner can tell a long command from a
+// the agent's next event (a result, a failure, an answered MCP form). An asynchronous question tool's result is only an
+// acknowledgement, so its wait does not end there: while question-wait.mts holds the session's questions as owed, the
+// record stays `waiting-on-owner` with `wait: 'question'` and the first question asked, whatever other tool comes back
+// (a command that runs shows as running), until the owner writes; it is answered in chat, not at a terminal prompt
+// (chatWait), a turn that ends meanwhile leaves the ordinary record of an ended turn, and with no event for
+// RUNNING_STALE_MS it goes stale as an approval prompt does. The statusline and `pixelriver status` read it, so the owner can tell a long command from a
 // stuck session without asking. An estimate (`etaSec`) is how long the same command took last time
 // (`.pixelriver/hooks/command-times.json`). A state nothing refreshed for a while reads as `idle`. The state is the main
 // agent's (a subagent's tool calls carry an agent id): a subagent's events only keep it fresh and count the helpers at
@@ -23,7 +28,8 @@ import { GATE_STARTS_FILE, gateRunText, liveGateRun, noteGateStart } from './gat
 import type { GateRunKind } from './gate-run.mts';
 import { promptAnswered, promptWait } from './hooks/notification.mts';
 import { redactKeyShapes } from './key-shapes.mts';
-import { QUESTION_TOOL_RE } from './owner-words.mts';
+import { ASYNC_QUESTION_TOOL_RE, isQuestionToolName } from './owner-words.mts';
+import { owedAnswer } from './question-wait.mts';
 import { gateRunOf, stripInert } from './hooks/pre-tool.mts';
 import { ensureScratch, writeJsonAtomic } from './services/ledger.mts';
 import { linkBelowScratch } from './paths.mts';
@@ -282,8 +288,9 @@ export function readActivity(root: string, { now }: { now?: Date | number } = {}
   if (side && side.state === 'waiting-on-owner' && side.wait && t - Date.parse(side.at) <= RUNNING_STALE_MS) {
     out.sideWait = { wait: side.wait, ...(side.command ? { command: side.command } : {}), ...(side.tool ? { tool: side.tool } : {}), since: side.startedAt ?? side.at, session: shortId(side.session) };
   }
-  // an approval prompt no hook ended (the host closed it) goes stale like a command whose end no hook saw
-  const staleWait = out.state === 'waiting-on-owner' && out.wait === 'approve' && quiet > RUNNING_STALE_MS;
+  // an approval prompt no hook ended (the host closed it) goes stale like a command whose end no hook saw; so do the
+  // questions of an asynchronous question tool in a turn that never ended (a blocking card's call holds its turn)
+  const staleWait = out.state === 'waiting-on-owner' && (out.wait === 'approve' || chatWait(out)) && quiet > RUNNING_STALE_MS;
   if ((a.state === 'coding' && quiet > (helpers ? RUNNING_STALE_MS : IDLE_AFTER_MS)) || (a.state === 'running' && quiet > RUNNING_STALE_MS) || staleWait) {
     const { wait: _w, tool: _t, ...rest } = out;
     return { ...rest, state: 'idle', stale: a.state, elapsedSec: Math.max(0, Math.round(quiet / 1000)) };
@@ -300,9 +307,16 @@ export function durationText(sec: unknown) {
   return `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
 }
 
-/** What the owner does at a terminal prompt: "approve git push origin main", "answer the question". */
+/**
+ * Is a wait the questions an asynchronous question tool asked (question-wait.mts): the owner answers them in chat, and
+ * no terminal prompt holds the agent.
+ */
+export const chatWait = (w: { wait?: Wait; tool?: string }): boolean => w.wait === 'question' && typeof w.tool === 'string' && ASYNC_QUESTION_TOOL_RE.test(w.tool);
+
+/** What the owner does at a prompt: "approve git push origin main", "answer the question", "answer the agent's questions". */
 export function waitWhat(w: { wait?: Wait; command?: string; tool?: string }) {
-  return w.wait === 'question' ? 'answer the question' : `approve ${w.command || w.tool || 'a tool call'}`;
+  if (w.wait === 'question') return chatWait(w) ? "answer the agent's questions" : 'answer the question';
+  return `approve ${w.command || w.tool || 'a tool call'}`;
 }
 
 const upperFirst = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -315,7 +329,7 @@ const upperFirst = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 export function activityText(a: ActivityView | null) {
   if (!a) return '';
   const took = a.etaSec ? ` (took about ${durationText(a.etaSec)} last time${a.elapsedSec > a.etaSec * 2 ? ', so it runs long this time' : ''})` : '';
-  if (a.state === 'waiting-on-owner' && a.wait) return `waiting on you: ${waitWhat(a)} in the terminal (${durationText(a.elapsedSec)})`;
+  if (a.state === 'waiting-on-owner' && a.wait) return `waiting on you: ${waitWhat(a)} ${chatWait(a) ? 'in chat' : 'in the terminal'} (${durationText(a.elapsedSec)})`;
   // an ended turn while its own gate runs, or a quiet session while a gate runs: the agent waits on its gate
   if (a.gate && ((a.state === 'waiting-on-owner' && a.ownGate) || a.state === 'idle')) return a.gate;
   if (a.state === 'running') return `running ${a.command || 'a command'} for ${durationText(a.elapsedSec)}${took}`;
@@ -338,7 +352,7 @@ export const QUIET_AFTER_MS = 10 * 60_000;
  */
 export function ownerActivity(a: ActivityView | null): { state: 'coding' | 'running' | 'waiting' | 'quiet'; text: string; quiet: boolean } | null {
   if (!a) return null;
-  if (a.state === 'waiting-on-owner' && a.wait) return { state: 'waiting', text: `Waiting on you · ${waitWhat(a)} in your terminal · ${durationText(a.elapsedSec)}`, quiet: false };
+  if (a.state === 'waiting-on-owner' && a.wait) return { state: 'waiting', text: `Waiting on you · ${waitWhat(a)} ${chatWait(a) ? 'in chat' : 'in your terminal'} · ${durationText(a.elapsedSec)}`, quiet: false };
   if (a.gate && ((a.state === 'waiting-on-owner' && a.ownGate) || a.state === 'idle')) return { state: 'running', text: upperFirst(a.gate), quiet: false };
   if (a.state === 'running') {
     const last = a.etaSec ? ` (about ${durationText(a.etaSec)} last time)` : '';
@@ -416,9 +430,38 @@ export function endedCommand(payload: Record<string, unknown>, prev: ActivityRec
  * PreToolUse) waits on the owner and keeps what is pending; the agent's next event of its own ends the wait, and so
  * does an answered MCP form (a helper's prompt: that helper's next event). A subagent's events keep the main state
  * alive (a fresh `at`; `helpers` counts the subagents at work, so waiting on them never reads as idle). `question`: the
- * last question line of the message a Stop ended the turn with.
+ * last question line of the message a Stop ended the turn with. `owed`: the questions an asynchronous question tool
+ * asked and the owner has not answered (question-wait.mts owedAnswer). While they are owed and the turn goes on, a
+ * record that would read as coding, or as running a command that only sleeps, reads as waiting on the owner's answer,
+ * since when they were asked, with the first
+ * question (`question`). When the turn ends (a Stop no hook held) the record is the ordinary one of an ended turn,
+ * which the owner answers in chat: the question its last message asked, else the first one of the batch.
  */
-export function nextActivity({ event, payload = {}, result = null, prev, times, now, question = null }: {
+export function nextActivity(args: {
+    event: string; payload?: Record<string, unknown>; result?: { decision?: unknown } | null; prev: ActivityRecord | null;
+    times: Times; now: number; question?: string | null; owed?: { tool: string; since: string; question?: string } | null;
+  }): ActivityRecord | null {
+  const next = eventActivity(args);
+  const owed = args.owed;
+  if (!next || !owed) return next;
+  const asked = questionText(owed.question);
+  const withAsked = (r: ActivityRecord): ActivityRecord => (asked && !r.question ? { ...r, question: asked } : r);
+  if (args.event === 'Stop' && args.result?.decision !== 'block') return next.wait ? next : withAsked(next);
+  // the card's own PreToolUse already waits on the question: it gains what was asked
+  if (next.wait) return chatWait(next) ? withAsked(next) : next;
+  // coding, or sleeping (the wait an agent keeps the turn open with): the owner's answer is what is waited on. Any
+  // other command shows as running, and the record of an ended turn stays as it is (a helper's late event too)
+  const sleeping = next.state === 'running' && PLAIN_SLEEP_RE.test(next.command ?? '');
+  if (next.state !== 'coding' && !sleeping) return next;
+  const session = payloadSession(args.payload ?? {});
+  return withAsked({ ...next, state: 'waiting-on-owner', wait: 'question', tool: owed.tool, startedAt: owed.since, ...(session ? { session } : {}) });
+}
+
+/** A command that only sleeps (`sleep 60`, `Start-Sleep -Seconds 60`, `timeout /t 60`): no work is done while it runs. */
+const PLAIN_SLEEP_RE = /^(?:sleep|start-sleep|timeout\s+\/t)\s+[^;&|]*$/i;
+
+/** nextActivity before what is owed to an asynchronous question is read in. */
+function eventActivity({ event, payload = {}, result = null, prev, times, now, question = null }: {
     event: string; payload?: Record<string, unknown>; result?: { decision?: unknown } | null; prev: ActivityRecord | null;
     times: Times; now: number; question?: string | null;
   }): ActivityRecord | null {
@@ -493,8 +536,9 @@ export function nextActivity({ event, payload = {}, result = null, prev, times, 
   switch (event) {
     case 'PreToolUse': {
       dropOutlived();
-      // a question card (AskUserQuestion, request_user_input) waits on the owner until its PostToolUse
-      if (QUESTION_TOOL_RE.test(tool)) return waiting('question', tool);
+      // a question card (AskUserQuestion, request_user_input) waits on the owner until its PostToolUse; an asynchronous
+      // one (request_user_input_async) until the owner writes (nextActivity's `owed`)
+      if (isQuestionToolName(tool)) return waiting('question', tool);
       if (!shell || result?.decision === 'deny') return build(coding());
       const command = commandLabel(input.command);
       if (!command) return build(coding());
@@ -574,11 +618,14 @@ export function noteActivity(root: string, { event, payload = {}, result = null,
     const holderAt: unknown = lease?.lease?.at;
     const aside = Boolean(session && lease?.fresh && typeof lease.holder === 'string' && lease.holder !== session);
     const asked = questionText(question);
+    // the session's questions an asynchronous question tool asked and nobody answered yet (the dispatcher keeps them
+    // before it calls this)
+    const owed = owedAnswer(root, payload, new Date(t));
     /** The record this event makes of the file as read, with this session's part of what was read; null for no change. */
     const make = (prev: ActivityRecord | null): { record: ActivityRecord; own: ActivityRecord | null } | null => {
       const sidePrev = prev?.side && prev.side.session === session ? prev.side : null;
       const own = aside ? sidePrev : prev ? ownPart(prev) : null;
-      const next = nextActivity({ event, payload, result, prev: own, times, now: t, question: asked });
+      const next = nextActivity({ event, payload, result, prev: own, times, now: t, question: asked, owed });
       if (!next) return null;
       if (aside && session) {
         // no record of the driver yet: it was last seen at its lease's time

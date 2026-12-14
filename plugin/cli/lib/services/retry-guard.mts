@@ -192,7 +192,7 @@ function timeMs(v: unknown): number {
  * CREATED_SLACK_MS; a job without a time counts), not a job this project already knows (`known(id)`), and, when the
  * listing entry names `match` fields the request holds, equal on every one of them. `matched` says whether such a
  * comparison was made; without one a job is only "possibly" the call's.
- * @param o `at`: recipes.mts extractPath
+ * @param o `at`: card-requests.mts extractPath
  */
 export function inFlightJobs({ listing, json, body, sentAtMs, known, at }: {
     listing: NonNullable<ReturnType<typeof taskListing>>; json: any; body: any; sentAtMs: number; known: (id: string) => boolean;

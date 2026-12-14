@@ -13,7 +13,7 @@ import { isoDateTime, localDate } from './dates.mts';
 import { fillTemplate, isIndexEntry, loadTemplates } from './templates.mts';
 import { codexBlockReach, codexReachWarning, hasOwnText, upsertBlockFile } from './agents-block.mts';
 import { BRIEF_FILE, BRIEF_STUB_MARK, ONBOARDED_MARKER, TEMPLATE_VARS, appendLog, buildIndexes, listDirs, prettify, wikiRootFor } from './wiki.mts';
-import { DEFAULT_GITIGNORE, withLines } from './scaffold.mts';
+import { DEFAULT_GITIGNORE, untouchedStarter, withLines } from './scaffold.mts';
 import { MODES, PROJECT_FILE, readProject, updateProject, writeProject } from './project.mts';
 import { licenseNoteLines, licenseNoticeRecorded, licenseRecord } from './credit.mts';
 import type { DetectSignals } from './detect.mts';
@@ -72,7 +72,12 @@ export function init(dir: string, { mode, title, engine, force = false, now = ne
   const updated: string[] = [];
   const skipped: string[] = [];
   const notes: string[] = [];
-  const det = detect(root);
+  // a starter pixelriver scaffold wrote before init: its files that still hold the bytes it wrote are no project of the
+  // owner's, so the scan leaves them out (the starter's own package.json would make it an existing game)
+  const starter = untouchedStarter(root);
+  const left = new Set<string>();
+  const det = detect(root, starter ? { ignore: (rel) => starter.untouched(rel) && left.add(rel).size > 0 } : {});
+  const starterFiles = left.size;
   const projectFile = path.join(root, PROJECT_FILE);
   const existing = existsSync(projectFile) ? readProjectOrThrow(root) : null;
 
@@ -97,8 +102,9 @@ export function init(dir: string, { mode, title, engine, force = false, now = ne
         1,
       );
     }
-    const eng = engine ?? primaryEngine(det.signals) ?? null;
+    const eng = engine ?? (starter && starterFiles ? starter.engine : null) ?? primaryEngine(det.signals) ?? null;
     const resolvedMode = mode ?? implied;
+    if (starter && starterFiles) notes.push(`The folder holds PixelRiver's ${starter.stack} starter as pixelriver scaffold wrote it (${countOf(starterFiles, 'unchanged file')}), so the scan left it out.`);
     // a scan that did not read the whole folder and found no game: the mode below is a guess, so say how to change it
     if (det.signals.partial && det.kind !== 'existing-project' && !mode) {
       notes.push(
@@ -317,7 +323,7 @@ function mergeGitignore(root: string, created: string[], updated: string[], skip
     return;
   }
   if (!st.isFile()) {
-    notes.push(`.gitignore is not a regular file, so it was left as it is: make sure it ignores ${DEFAULT_GITIGNORE.trim().split('\n').join(', ')}.`);
+    notes.push(`.gitignore is not a regular file, so it was left as it is. Check these rules: ${DEFAULT_GITIGNORE.trim().split('\n').join(', ')}.`);
     return;
   }
   const current = readFileSync(abs, 'utf8');

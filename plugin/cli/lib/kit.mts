@@ -17,8 +17,8 @@ export const SCENARIOS_DIR = path.join('pixelriver', 'scenarios');
 
 const COMMON = ['playtest-core.js', 'playtest-core.d.ts', 'editor-core.js', 'editor-core.d.ts', 'editor-gizmo.js', 'editor-gizmo.d.ts', 'editor-ui.js', 'editor-ui.d.ts', 'index.js', 'index.d.ts'];
 const PHASER = ['phaser.js', 'phaser.d.ts'];
-/** three.js helpers: warm-up and a fixed light pool, holding one object in a hand, pose limits and clips by speed band. */
-const THREE = ['three-warmup.js', 'three-warmup.d.ts', 'three-hold.js', 'three-hold.d.ts', 'three-pose.js', 'three-pose.d.ts'];
+/** three.js helpers: warm-up and a fixed light pool, holding one object in a hand, pose limits and clips by speed band, animation states. */
+const THREE = ['three-warmup.js', 'three-warmup.d.ts', 'three-hold.js', 'three-hold.d.ts', 'three-pose.js', 'three-pose.d.ts', 'three-anim.js', 'three-anim.d.ts'];
 
 /** Kit files a game needs for its engine (three and canvas share the generic loop binding; three adds its helpers). */
 export function kitFilesFor(engine: string) {
@@ -239,7 +239,7 @@ export function integrationSnippet(engine: string, prefix = './playtest') {
     return [
       `import { startLoop, definePlaytest, emit, random, now, setReady } from '${prefix}/index.js';`,
       `import { warmUp, lightPool, relinkWatch } from '${prefix}/three-warmup.js';`,
-      `import { createHolds } from '${prefix}/three-hold.js';   // attachHeld, addMarkers, handFrame: held objects; three-pose.js: IK roll limits, pickClip`,
+      `import { createHolds } from '${prefix}/three-hold.js';   // attachHeld, addMarkers, handFrame: held objects; three-pose.js: IK roll limits, pickClip; three-anim.js: createAnimator (a character's clip states)`,
       'setReady(false);   // scenarios wait for the warm-up',
       'const lights = lightPool(scene, { count: 4, make: () => new THREE.PointLight(0xffaa66, 0, 6, 2) });   // every light at boot: acquire() / release(), never add, remove or hide one in play',
       'const gl = relinkWatch(renderer), holds = createHolds();',

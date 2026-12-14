@@ -1,0 +1,7 @@
+{
+  "name": "gif",
+  "title": "From a GIF",
+  "summary": "an image model animates the master as a GIF, one take with pixelriver image, its frames timed by the model",
+  "variants": { "draw": "gif" },
+  "set": {}
+}

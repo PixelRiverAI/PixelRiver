@@ -15,7 +15,7 @@
 import { field, isRecord } from '../guards.mts';
 import { CliError } from '../output.mts';
 import { visibleText } from './pages.mts';
-import { assertRecipeSafe, readCapped, renderHeaders, safeRequestUrl, staticHeaders } from './recipes.mts';
+import { assertCardRequestSafe, readCapped, renderHeaders, safeRequestUrl, staticHeaders } from './card-requests.mts';
 
 export const PROBE_TIMEOUT_MS = 10_000;
 /** Time budget per card: probes still waiting when it is spent are reported as skipped. */
@@ -257,7 +257,7 @@ function redirectText(redirect: { host: string; scheme: string; sameHost: boolea
 
 /**
  * The page URLs of a card worth fetching: every string `docs.*` (not the MCP endpoint `docsMcp`, which is not a
- * page, and not recipe objects such as `docs.models`) and every `capabilities[].docs`. Each URL once.
+ * page, and not object entries such as `docs.models`) and every `capabilities[].docs`. Each URL once.
  */
 function pageTargets(card: Record<string, unknown>): Array<{ ref: string; kind: 'llms' | 'docs'; url: string }> {
   const out: Array<{ ref: string; kind: 'llms' | 'docs'; url: string }> = [];
@@ -330,34 +330,34 @@ async function probePage(target: { ref: string; kind: 'llms' | 'docs'; url: stri
 }
 
 /**
- * The `auth.check` request with no credential at all: a vendor check that works must say 401 or 403, or one of the
- * statuses the recipe declares in `noKeyStatus` (a vendor that answers a missing key with 400 or 422).
+ * The `auth.check` card request, sent with no credential at all: a vendor check that works must say 401 or 403, or one of the
+ * statuses the card request declares in `noKeyStatus` (a vendor that answers a missing key with 400 or 422).
  */
 async function probeCheck(card: Record<string, unknown>, run: ProbeRun): Promise<Probe | null> {
-  const recipe = field(card.auth, 'check');
-  if (!isRecord(recipe) || !isText(recipe.url)) return null;
-  const base: ProbeBase = { ref: 'auth.check', kind: 'check', url: shownUrl(recipe.url) };
+  const request = field(card.auth, 'check');
+  if (!isRecord(request) || !isText(request.url)) return null;
+  const base: ProbeBase = { ref: 'auth.check', kind: 'check', url: shownUrl(request.url) };
   const skip = (problem: string): Probe => ({ ...base, ok: null, status: null, stale: false, problem });
-  const method = recipe.method ?? 'GET';
+  const method = request.method ?? 'GET';
   if (method !== 'GET' && method !== 'HEAD') return skip(`not probed: the check uses ${oneLine(method, 12)}; only GET and HEAD checks are probed`);
   const left = run.deadline - Date.now();
   if (left <= 0) return budgetSkipped(base);
   const timeoutMs = Math.min(run.timeoutMs, left);
   let headers;
   try {
-    assertRecipeSafe(recipe, card);
+    assertCardRequestSafe(request, card);
     // headers that name no credential (an API version) stay: without them some vendors answer 400 to everything
     headers = { accept: 'application/json, */*;q=0.1', 'user-agent': USER_AGENT, ...renderHeaders(staticHeaders(field(card.auth, 'headers')), {}) };
   } catch (err) {
-    return skip(`not probed: ${oneLine(err instanceof CliError ? err.message : 'the recipe is not usable', 120)}`);
+    return skip(`not probed: ${oneLine(err instanceof CliError ? err.message : 'the request is not usable', 120)}`);
   }
   let r: ProbeResponse;
   try {
-    r = await fetchProbe({ fetchImpl: run.fetchImpl, url: recipe.url, method, headers, timeoutMs, allowLoopback: run.allowLoopback });
+    r = await fetchProbe({ fetchImpl: run.fetchImpl, url: request.url, method, headers, timeoutMs, allowLoopback: run.allowLoopback });
   } catch (err) {
     return unreachable(base, err, timeoutMs);
   }
-  const noKey = Array.isArray(recipe.noKeyStatus) ? recipe.noKeyStatus : [];
+  const noKey = Array.isArray(request.noKeyStatus) ? request.noKeyStatus : [];
   if (r.status === 401 || r.status === 403 || noKey.includes(r.status)) return { ...base, ok: true, status: r.status, stale: false };
   const fail = (problem: string, stale = false): Probe => ({ ...base, ok: false, status: r.status, stale, problem });
   if (r.redirect) return fail(`the check URL ${redirectText(r.redirect)}; the check may not discriminate`);

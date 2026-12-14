@@ -7,7 +7,7 @@ license: PixelRiver License 1.1 (LICENSE at the plugin root)
 # PixelRiver
 
 PixelRiver makes you much better at building games: an interview that turns a vague idea into a
-concrete game, target images the user picks as the visual bar, a game wiki every session reads and
+game plan, target images the user picks as the visual bar, a game wiki every session reads and
 maintains, "turn it to 11" polish, and evidence-based verification. This skill is the front door:
 **detect → init → route**, all in your first turn.
 
@@ -27,8 +27,8 @@ name it, never a plugin path.
 ## After a compaction
 
 Load a skill with your host's skill tool (Codex: open its SKILL.md, listed as pixelriver:<name>), never by reading its
-SKILL.md as a plain file: that read is gone after a compaction. After a compaction, reload the skill you were following
-and run `pixelriver status`.
+SKILL.md as a plain file: that read is gone after a compaction. After one, reload the skill you were following and run
+`pixelriver status`.
 
 ## Route (first turn, before you write any reply)
 
@@ -52,8 +52,8 @@ and run `pixelriver status`.
 workflows opt-in (as is "use workflows" or "ultracode" in their words): record it, with the effort
 line and cost notice, as `pixelriver-new-game` references/starter.md says.
 
-**Ambiguous folders** (a couple of scripts, an empty engine template, a game the user wants to
-replace): say your judgement in a sentence and take the likelier path; the user can redirect.
+**Ambiguous folders** (a few scripts, an empty engine template, a game to replace): say your judgement in a
+sentence and take the likelier path; the user can redirect.
 The user's words beat detection: "start a new game" in a folder of old code means the interview
 (use `--force` only to override a mode that disagrees with `detect`).
 
@@ -88,7 +88,7 @@ a key), and record it.
 
 ## State folders (the contract)
 
-What `pixelriver/`, `pixelriver/project.json`, the wiki, provenance, `.pixelriver/` and the AGENTS.md block hold, which
+What `pixelriver/`, the wiki, provenance, `.pixelriver/` and the AGENTS.md block hold, which
 are committed, and what the shipped game may contain: [references/state-folders.md](references/state-folders.md)
 (`pixelriver guide state-folders`). Read it before you write, stage or clean anything there.
 
@@ -102,18 +102,19 @@ are committed, and what the shipped game may contain: [references/state-folders.
 | `pixelriver-wiki` | Planning, design, implementation or verification in a PixelRiver project (query before, ingest after) |
 | `pixelriver-target-art` | Target frames, reference images, generated or code-drawn game art |
 | `pixelriver-services` | Keys, providers, generated assets, local apps and models, spending, licenses, bake-offs, new services |
-| `pixelriver-polish` | One-shots, vertical slices, "make it polished/juicy", planning or running a polish milestone; the gameplay checklist when planning a new game |
+| `pixelriver-polish` | One-shots, vertical slices, "make it polished/juicy", a polish milestone; the gameplay checklist when planning a new game |
 | `pixelriver-verify` | A standalone "test, check or verify this" request; inside a build, pixelriver-build references/verify.md |
 
 ## Ground rules for every PixelRiver flow
 
 - **Ask in small batches.** At most 3 questions at a time, each with a proposed default ("…or I'll
   go with X"). Use your host's question tool if listed (Claude Code: AskUserQuestion; Codex:
-  `request_user_input`; Copilot: `ask_user`), else ask in plain text and end your turn to wait. Never answer your own question and
-  carry on.
+  `request_user_input`; Copilot: `ask_user`), else ask in plain text and end your turn to wait.
+  **An acknowledgement is not the owner's answer:** no final reply while any is owed
+  (references/question-handoff.md). Never answer your own question and carry on.
 - **Do the work yourself.** Never ask the user to run, test or install anything, except what a command's `owner:`
-  line hands them; run
-  `pixelriver playtest` and look at the screenshots.
+  line hands them; run `pixelriver playtest` and look at the screenshots.
+- **Assets:** each file the game loads is a recipe run's (`pixelriver guide asset-recipes`).
 - **Never ask for the same authorization twice.** "Build it" covers the whole agreed plan.
 - **The owner's turn.** `pixelriver turn` lists what waits on them; a link line ends your message,
   alone: references/talking-to-the-owner.md.
@@ -123,7 +124,7 @@ are committed, and what the shipped game may contain: [references/state-folders.
 - **Under Ultracode, Codex Ultra, Copilot `/fleet` or autopilot** (a reminder or the user says so):
   the caps still hold (1 auditor, at most 4 reviews, `criticsPerRound`, `agentMinutes`), workflows
   run only those jobs, bake-offs and sweeps, and the interview, design pages, wiki writing and the
-  M1 core loop stay with you. Tell the user once it uses more of their usage.
+  M1 core loop stay with you. Tell the user once it uses more usage.
 - **You never handle keys.** Never ask for an API key in chat, read key files, or put a key in a
   command, a file, game code or a build. Never print, echo or log a key or the env var that holds
   it (no `echo $OPENAI_API_KEY`, `env`, `printenv`): `pixelriver services status` or `pixelriver keys list`

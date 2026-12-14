@@ -1,4 +1,4 @@
-# PixelRiver 0.12.0: install, test and first game
+# PixelRiver 0.13.0: install, test and first game
 
 > Copyright (c) 2026 Pixel River Inc. Source-available under the [PixelRiver License](../LICENSE) 1.1.
 >
@@ -182,18 +182,18 @@ one; they can't be listed in Codex's public plugin directory.
 
 | Hook | Why |
 |---|---|
-| SessionStart (startup, resume, clear, fork) | Tells the agent the services the game can use, the time-budget clock and where the build stands, how many wiki edit requests you sent from Home wait for it (and any you took back just as it picked them up), and any whose saved file no longer reads; warns when a bare `pixelriver` in the session's shell runs another PixelRiver copy than this session's plugin, and names what to run instead (the stable launcher when it runs this plugin, else a `node` command for the agent's own commands; helpers then run the other copy until you remove it) |
+| SessionStart (startup, resume, clear, fork) | Tells the agent the services the game can use, the time-budget clock and where the build stands, how many wiki edit requests you sent from Home wait for it (and any you took back just as it picked them up), and any whose saved file no longer reads, and the run requests you sent from the Workshop that wait or that it was handed and has not answered; warns when a bare `pixelriver` in the session's shell runs another PixelRiver copy than this session's plugin, and names what to run instead (the stable launcher when it runs this plugin, else a `node` command for the agent's own commands; helpers then run the other copy until you remove it) |
 | SessionStart (compact) | The same after a compaction, first telling the agent which skill to reload for the stage (the interview's or the build's, and, on Claude Code, that the interview is over when this session ran it), the reference its next step needs, and to re-read the plan |
 | PreToolUse (shell commands) | Stops a foreground sleep loop, a delete that goes through a link, and a build command from a session the build was moved away from; warns on a commit that skips the playtest gate, a forced stage without your words and a foreground scenario run that outlasts the shell call (details below the table) |
-| PostToolUse (edits and shell commands) | Names the wiki page that owns a file the agent just changed; once a session, points image regions measured by hand with ffmpeg at `pixelriver scene regions`; a helper's own edits (and the files its shell commands write) are recorded in `.pixelriver/tracks/touched.jsonl` for its track's gate; names the wiki edit requests you sent from Home that wait for the agent, and any you took back just as it picked them up, with the command that hands them over (again only after a new request or answer), and any whose saved file no longer reads (once each time that changes) |
-| PostToolUse (the agent's questions) | Copies your answers to the agent's questions word for word into the game's `pixelriver/sources/brief.md` |
+| PostToolUse (edits and shell commands) | Names the wiki page that owns a file the agent just changed; once a session, points image regions measured by hand with ffmpeg at `pixelriver scene regions`; a helper's own edits (and the files its shell commands write) are recorded in `.pixelriver/tracks/touched.jsonl` for its track's gate; names the wiki edit requests you sent from Home that wait for the agent, and any you took back just as it picked them up, with the command that hands them over (again only after a new request or answer), and any whose saved file no longer reads (once each time that changes); the same for the run requests you sent from the Workshop |
+| PostToolUse (the agent's questions) | Copies your answers to the agent's questions word for word into the game's `pixelriver/sources/brief.md`. When a question tool only confirms that its questions were shown (Codex's asynchronous one, `request_user_input_async`), it copies nothing and tells the agent that your answers are still owed: that confirmation is not your answer. A result that does not say the questions were shown (a refusal, an error) gets a line telling the agent to ask them in plain text |
 | PostToolUse (helper launches) | Records the helper the agent launched (its name, track, time box and notes file) in the game's helper ledger, `.pixelriver/agents.jsonl` |
-| UserPromptSubmit | Records a request you make during the build, so it gets a plan task; also your answer to the agent's last question, and another session's message that quotes you (one session passing your decisions on to another), word for word; only the session that drives the build is told to go back to it after a side question, another session is told which one drives it; beside a message you type, tells the agent how many wiki edit requests you sent from Home wait for it (and any you took back just as it picked them up) |
+| UserPromptSubmit | Records a request you make during the build, so it gets a plan task; also your answer to the agent's last question, and another session's message that quotes you (one session passing your decisions on to another), word for word; your first message after questions that were only shown to you (an asynchronous question tool) comes with a line telling the agent to read it against them, since it may answer all, some or none; in a build it is kept under "Reply while questions were open", neither as an answer nor as a request to plan; only the session that drives the build is told to go back to it after a side question, another session is told which one drives it; beside a message you type, tells the agent how many wiki edit requests and run requests you sent from Home wait for it (and any you took back just as it picked them up) |
 | SubagentStart | Gives each helper agent the game, the wiki's areas, the learnings and its time box, and starts its entry in the helper ledger |
 | SubagentStop | Closes the helper's ledger entry and copies the "Learning:" and "Wiki:" lines it ends with (and its notes file's) into the game's wiki inbox once; at a done auditor's stop, keeps the audit's notes as the auditor left them (`.pixelriver/audit/at-stop.jsonl`), which `pixelriver wiki note final` quotes |
-| Stop | While your Play window or a Home tab is open and nothing listens for you, holds the end of the turn once until the agent starts `pixelriver turn wait` (never in an unattended, print or SDK run). In a hands-off build only, keeps the agent going while plan tasks are open and time is left; a session the build lease leaves out (another session drives the build) may stop. On Claude Code, when a turn of any build ends while the session's own gate, playtest or other PixelRiver command, or a helper inside its time box, still runs in the background, it shows a line that names it and says the agent carries on by itself when it finishes (none under a question or a link line) |
+| Stop | While questions an asynchronous question tool showed you wait for your answer and you have not written since, holds the end of the turn once per batch of questions, at any stage, also when the host already continued the turn (never in an unattended, print or SDK run), telling the agent your answers are owed (it cannot keep a question card on screen: that is the host's). While your Play window or a Home tab is open and nothing listens for you, holds the end of the turn once until the agent starts `pixelriver turn wait` (never in an unattended, print or SDK run). In a hands-off build only, keeps the agent going while plan tasks are open and time is left; a session the build lease leaves out (another session drives the build) may stop. On Claude Code, when a turn of any build ends while the session's own gate, playtest or other PixelRiver command, or a helper inside its time box, still runs in the background, it shows a line that names it and says the agent carries on by itself when it finishes (none under a question or a link line) |
 | TaskCompleted | Claude Code only: refuses to tick a host task the plan doesn't show as done |
-| PreToolUse (the agent's questions) | Records that a question card waits for your answer, so the status line and your turn say so; no shell check runs for it |
+| PreToolUse (the agent's questions) | Records that a question card waits for your answer, so the status line and your turn say so (for an asynchronous question card: "answer the agent's questions in chat", with the first question in your turn, until you write or the turn ends; a command that does work shows as running while it runs); no shell check runs for it |
 | PostToolUse (notebook, web and MCP tools) | Only records that the tool's result came back, so a prompt you approved for it no longer reads as waiting on you |
 | Notification | Claude Code only (Codex skips it): records that a prompt only the terminal shows waits on you (a command to approve, an MCP form), so your turn says "Approve the command in your terminal", and that an MCP form was answered; it prints nothing and never answers a prompt |
 | PostToolUseFailure | Claude Code only (Codex skips it): records that a tool call failed, so a command you approved that then fails no longer reads as waiting on you; it prints nothing |
@@ -277,10 +277,10 @@ Configure Skills.
 ## 3. Install from a release zip (offline)
 
 Use the zip when you have no GitHub access from the machine, or want exactly one release. Download
-`pixelriver-plugin-0.12.0.zip` from the GitHub release at https://github.com/PixelRiverAI/PixelRiver/releases. Then extract it into
+`pixelriver-plugin-0.13.0.zip` from the GitHub release at https://github.com/PixelRiverAI/PixelRiver/releases. Then extract it into
 a folder you keep: the plugin runs from there. The commands below call that folder `<folder>`.
 
-The zip already contains a folder named `pixelriver-plugin-0.12.0`.
+The zip already contains a folder named `pixelriver-plugin-0.13.0`.
 
 The folder holds this README, the LICENSE, `TRADEMARKS.md`, `LICENSE-FAQ.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
 `plugin/` (the plugin itself), and the marketplace files for Claude Code (`.claude-plugin/`), Codex (`.agents/`) and
@@ -289,19 +289,19 @@ Copilot (`.github/plugin/`). The third-party components PixelRiver includes, wit
 
 ### Windows
 
-Extract it into `C:\Tools`, so `<folder>` is `C:\Tools\pixelriver-plugin-0.12.0`:
+Extract it into `C:\Tools`, so `<folder>` is `C:\Tools\pixelriver-plugin-0.13.0`:
 - **Explorer:** right-click the zip, choose **Extract All**, and type `C:\Tools` as the destination.
 - **PowerShell:** go to the folder that holds the zip (for example `cd $HOME\Downloads`), then run
-  `Expand-Archive .\pixelriver-plugin-0.12.0.zip -DestinationPath C:\Tools`. Add `-Force` to replace an earlier copy.
+  `Expand-Archive .\pixelriver-plugin-0.13.0.zip -DestinationPath C:\Tools`. Add `-Force` to replace an earlier copy.
 
-Check that `C:\Tools\pixelriver-plugin-0.12.0\README.md` exists. If you see
-`C:\Tools\pixelriver-plugin-0.12.0\pixelriver-plugin-0.12.0`, delete `C:\Tools\pixelriver-plugin-0.12.0` and extract
+Check that `C:\Tools\pixelriver-plugin-0.13.0\README.md` exists. If you see
+`C:\Tools\pixelriver-plugin-0.13.0\pixelriver-plugin-0.13.0`, delete `C:\Tools\pixelriver-plugin-0.13.0` and extract
 again with `C:\Tools` as the destination.
 
 ### macOS and Linux
 
-Extract it into, for example, `~/Tools`, so `<folder>` is `~/Tools/pixelriver-plugin-0.12.0`. If your unzip tool
-drops file permissions, run `chmod +x ~/Tools/pixelriver-plugin-0.12.0/plugin/bin/pixelriver` once.
+Extract it into, for example, `~/Tools`, so `<folder>` is `~/Tools/pixelriver-plugin-0.13.0`. If your unzip tool
+drops file permissions, run `chmod +x ~/Tools/pixelriver-plugin-0.13.0/plugin/bin/pixelriver` once.
 
 ### Install from the folder
 
@@ -346,7 +346,7 @@ With a zip install, the same checks work before the agent has run anything: use
 `node "<folder>/plugin/cli/pixelriver.mjs"` in place of `node "$HOME/.pixelriver/bin/pixelriver.mjs"`. In Claude Code,
 `claude plugin validate "<folder>/plugin"` checks the plugin's manifest.
 
-- `--version` should print `0.12.0`.
+- `--version` should print `0.13.0`.
 - `capabilities` lists your image options and whether Playwright and Chromium are available.
   - On Windows, if Codex's Windows sandbox isn't turned on, the codex line says so ("found, but Codex's Windows
     sandbox is off").
@@ -394,6 +394,8 @@ With a zip install, the same checks work before the agent has run anything: use
     game (while node starts or reads the host's message) leaves no line.
   - On a task notification while helpers are out, the UserPromptSubmit hook adds the tracks readiness line once per
     state (`.pixelriver/hooks/tracks.json`).
+  - Questions an asynchronous question tool asked are kept per session until you answer
+    (`.pixelriver/hooks/question-waits/`: the tool, how many questions, the first of them and when, never your answers).
   - It keeps the launcher in `~/.pixelriver/bin` up to date.
 - **Updates reach open sessions.** A host loads a plugin once per session. When a newer PixelRiver is installed, an open
   session's `pixelriver` commands run in the newer CLI the launcher points at; its skills load at the next session start
@@ -421,7 +423,8 @@ With a zip install, the same checks work before the agent has run anything: use
     game's own `pixelriver/project.json` grants none of them; and the games `pixelriver init` made here), and
     `learnings/`: when a game `pixelriver init` made on this machine reaches done, PixelRiver copies that game's
     learnings page there, so your next games can use them as notes (`pixelriver learnings list`); another game's only
-    with your yes;
+    with your yes; and `recipes/`, your own recipes for every game, which only `pixelriver recipe copy <id> --to home`
+    writes;
   - the OS key store;
   - temporary folders named `pixelriver-codex-image-*` and `pixelriver-judge-*` in `%TEMP%` (`$TMPDIR` or `/tmp` on macOS
     and Linux), which it removes when done.
@@ -429,12 +432,24 @@ With a zip install, the same checks work before the agent has run anything: use
   Images made through Codex, and Codex judge runs, also leave Codex's own files in `~/.codex`. PixelRiver
   never changes PATH or system settings.
 - **In the game folder:**
-  - `pixelriver/` (the game wiki, committed); a request you type during the build, your answers to the agent's questions,
+  - `pixelriver/` (the game wiki, committed); a request you type during the build, your answers to the agent's questions, what you write while questions it asked were still open,
     and another session's messages that quote you (one session passing your decisions on) are copied word for word
     into `pixelriver/sources/brief.md`, and your verdicts ("combat still isn't fun", "love the music") into
     `pixelriver/wiki/verdicts.md` with the build you judged. `pixelriver wiki capture` reads a session transcript on your
     machine (one you name, or the ones the prompt hook noted) and copies only those words, including messages that arrived while the session was working. Scene review rounds go
-    into `pixelriver/targets/scenes.json` (with each scene's review cadence), with a page per scene under `pixelriver/wiki/targets/`;
+    into `pixelriver/targets/scenes.json` (with each scene's review cadence), with a page per scene under `pixelriver/wiki/targets/`.
+    The game's own recipes are in `pixelriver/recipes/<id>/`; your own, for every game, in `~/.pixelriver/recipes/<id>/`
+    (a game's recipe of the same id takes the place of yours, and yours the place of a shipped one), and a run of one
+    of yours keeps all of its files in its receipt, so a clone reads it without your home. Receipts, values only (the header and log, no files),
+    go into `pixelriver/receipts/<run id>/`, so a clone can read and verify how a file was made: every recipe run that
+    shipped a result (a fork's also those its reused steps and picks came from, once sealed), and a one-step command's only where a
+    provenance record names it. PixelRiver writes them there; your agent or you commit them with the file. They hold
+    the run's brief, inputs and prompts (the recipe's prompt files and each step's filled-in prompt) and the words
+    given with each pick, approval and set-aside (`--why`, Home's "Say why" box), and the provenance record
+    (`pixelriver/provenance/<asset>.json`) keeps the prompt: all of it is published with the game whenever its
+    repository is. Only key shapes are refused, so keep private addresses, tokens, machine paths and anything private
+    out of a brief, a prompt and a why. The default `.gitignore` keeps installed dependencies out of Git
+    while allowing records for bundled package files under `pixelriver/provenance/node_modules/`.
   - `.pixelriver/` (local scratch, git-ignored). Besides playtest reports and captures, it holds:
     - the hook heartbeat (`hooks/`, where the prompt hook also notes each session's transcript path in
       `hooks/transcripts.json`, so `pixelriver wiki capture` can backfill your words without a path);
@@ -479,6 +494,20 @@ With a zip install, the same checks work before the agent has run anything: use
     - the tracks' gate and file records (`tracks/gates.jsonl`, `tracks/touched.jsonl`) and the commit lock
       (`locks/gate-commit`), which names its holder's process and start time so a crashed run's lock is taken over;
     - the originals `pixelriver model mark` replaced in place (`retired/`);
+    - a receipt for each run of a command that makes or changes an asset (`pixelriver image`, `http --out`,
+      `sprite clean`, `sprite frames`, `sprite scale`, `sprite place`, `model optimize`, `model mark`, `model pack`,
+      `model states`, `model shot`, `fl render`): every option value, the content hash of each file it read and wrote, a copy of each file it made with its measured facts, and
+      the provider's job id, sealed when written and never changed (`recipes/runs/<run id>/`; `pixelriver library`
+      lists them by asset),
+      and a log of the files `pixelriver provenance move` and `retire` moved (`recipes/moves.jsonl`), so a moved file
+      keeps the receipts made at its old path;
+    - each recipe run, in the same folder: its log (sealed when the run ends), its takes (`steps/`), kept copies of
+      its file inputs (`inputs/`) and of the files brought to it (`brought/`), each attempt's work folder (`work/`),
+      the choices made for it, yours in Home and your agent's (`choices/`), the files your agent handed in
+      (`submitted/`), its worker's log (`stepper.log`) and, while a worker runs, the run's lock (`stepper.json`);
+      nothing clears takes yet;
+    - your run requests from the Workshop in Home (`recipes/requests/`: what you asked, its state and your agent's
+      answers);
     - what the agent is doing now (`activity.json`, for the status line);
     - feedback bundles you asked for (`feedback/`);
   - `.claude/launch.json` (how to start the game's dev server, for hosts that preview from it), written by the
@@ -672,8 +701,13 @@ onboard code you trust:
    link ends the agent's message): check the ones that are almost right, X the ones you want nothing from, mark and
    note what you like and dislike, and press Send round. The agent decides whether to show another round or lock the
    look, then writes Game Targets: the detailed list the game is built and scored against.
-3. It scaffolds a starter game and writes a milestone plan, with a feel contract: the core loop as numbers (for
-   an action game: hits to kill, time to kill, how much of the fighting is yours), agreed with you.
+3. It writes a milestone plan, with a feel contract: the core loop as numbers (for an action game: hits to kill,
+   time to kill, how much of the fighting is yours), reads the design back to you and asks whether it matches. The
+   build starts on your yes, after the look is locked: until the design is written, the look review is locked on your
+   picks (or you said in your own words that you want no target images) and the agent has quoted your reply,
+   PixelRiver refuses to start the build or copy the starter game. A choice you hand over ("you decide") settles that
+   choice only; a hands-off build is one you asked for in your own words. `pixelriver status` shows the words the
+   build started on.
 4. It builds, playtesting with screenshots as it goes. At the end of the first milestone it asks you to play a short
    fight or loop in the playtest window and say whether it is fun yet; bulk art and paid generation wait for your
    answer, the code work doesn't (a hands-off build doesn't ask, and its final note says you haven't judged it).
@@ -717,6 +751,75 @@ of the budget, 0:36 of 1 hour, recorded with your words).
 - **When something waits on you** (pictures to mark, a blind pick, a question in the Play window, a key page), the
   agent's message ends with one bold link line, or says in a sentence which page is open in your browser. You can
   always answer in chat instead. `pixelriver turn` in the game folder lists what waits and how long it has waited.
+- **Recipes, and what you are asked about them.** A recipe is a list of steps that makes one kind of asset; the
+  shipped Sprite recipe paints three takes with your image service (or your agent draws one in code), lets you pick
+  one, cleans it to its size in game pixels (a smaller subject is placed pixel for pixel on a canvas of that size,
+  never resampled), checks it and shows it at game scale on a capture of your game; asked for sizes
+  (`--input "sizes=64x64,96x96"`) it also makes exact larger copies, each approved on its own. The Animated sprite recipe
+  makes one clip from that sprite (made in the run, or one you have): its poses painted in one row, as an animated GIF
+  or drawn in code, cut into frames, cleaned and packed as a sheet with its frame data; its approval in Home plays the
+  clip. The 3D object and 3D character recipes paint three concept pictures for your pick, then Meshy, Tripo or your
+  agent in Blender makes the model (the object's `--preset views` first paints the pick's side and back for you to
+  pick, and sends all three), fitted to its height in metres on the ground, checked against its face budget and
+  pictured from four sides; a character is also rigged, given its clips by role (`--input "clips=idle,walk,run,attack"`)
+  in one file, and ships with its animation states file (`hero.glb` and `hero.anim.json`). Before a run starts it says
+  what each Meshy or Tripo step can cost, in the provider's credits, and your balance there; those steps are marked
+  untested until a live run proves them, and Home turns each model in a 3D viewer for your pick and approval. A take
+  is one result of a step.
+  Every run keeps a receipt of the values it used. A fork starts a new run at a step you want to change
+  and reuses earlier work without paying for it again. Workshop sends requests to your agent, which
+  chooses the steps and reports back. Sending a request does not spend credits.
+
+  Your bake-off reviewer setting determines who picks a take. The art approval rule determines who
+  approves the result. You can review all art, review only early art, delegate approvals to your
+  agent or set a rule in your own words.
+  Nothing goes into the game before approval. Only you can approve a picture that failed its check.
+  In Workshop, choose **Change** beside the rule to ask your agent to update it. For a custom rule,
+  confirm the agent's interpretation in chat first. **Assets → Agent approved** shows what your agent
+  or a stand-in approved. Choose **Set aside** and give a reason to request a replacement.
+
+  **Studio**, **Editor** and **Workshop** share a navigation bar. Studio is the home page
+  (`pixelriver home`). Editor opens the Play window (`pixelriver play`). Ctrl+K (⌘K on Mac) searches
+  the current mode. Star a frequent destination to pin it. The project menu remembers local addresses
+  you add in this browser.
+  - **Inspect a game object.** Open **Workshop → Objects** or choose a connected entity in Editor
+    and use **Open in Workshop**. The game stays open. Step through poses, pick a tile, mark a point
+    on an image or pause a named 3D action. Select a step to see the inputs, operation and output.
+    Proposed property changes go to the agent with your selection and note. Live edits happen in Editor.
+  - **Ask for something new.** Choose **New object**, describe it and optionally pick views, properties
+    and a reference. The agent can combine existing recipes with game-specific steps. It records the
+    result in the game's `pixelriver/objects.json`, with links to files under `public/` and to the
+    corresponding Editor entities. The build skill's game objects guide includes character, terrain
+    and level examples. Games without this file can still use the asset timeline.
+  - **Find an asset.** Workshop opens on **Assets**. Search the timeline, filter by status or type,
+    group by date or type and sort by last update or name. **Waiting for you** shows decisions you
+    can make now. Open an asset to review it on the bench. Files recorded by hand show their paths
+    and a **Use as reference** button.
+  - **Find a version.** Open **Runs** for a history grouped by asset or a list of individual runs.
+    Select a run to review that version, or a request to read the agent's reply.
+  - **Request an asset.** Choose **Ask agent** and describe what you want. **Link assets** attaches one or
+    more references from your game. You can also drop files or paste links. Choose **Send to agent**.
+    The agent chooses the steps and can ask you to select an option in Workshop. For example,
+    `pixelriver recipe requests reply 3 --status asked --say "Which palette?" --choices "Dusk | Frost | Original"`
+    offers three options on brief 3. Your answer goes back with the request. When the agent reports a run,
+    Workshop follows it.
+  - **Review the work.** Select a take or press its number, then confirm in the top bar. Select a stage to
+    see its inputs, operation and output. For a sprite, **Clean** shows the source beside the pixel art and
+    reports the grid and sampling method when recorded. **Check** shows measurements. If the agent
+    supplied a drawing script, **Inspect script** opens its text and file path. Press F2 to mark up the
+    picture. Use **Runs → Compare** to view two versions side by side. Before approving a replacement,
+    switch between **Art** and **Current** when the existing image is available.
+  - **Review motion.** In **Playback**, select a sprite pose or use the arrow keys to step through the frames.
+    **Onion skin** overlays neighbouring poses and **Anchor** shows the pivot recorded in the frame data.
+    The speed selector affects the preview. In **Animation settings** you can try a different frame time
+    on a uniformly timed clip, then request a separate run with the new settings. For an animated GLB, pick
+    an action, scrub or step by 1/30 second, and use **Side** and **Floor** to check foot contact.
+    **F2** freezes the pose for markup. A note carries the frame number or the named action and time along
+    with its picture. Choose the frame or time on the note to return to that moment in the same run.
+  - **Make a variation.** On a result, **Request a variation** links the output so the agent can look up
+    its receipt. Describe what should stay and what should change. **How it was made** opens the stage history.
+    Where available, **Adjust & repeat** lets you change a step, and **New run** starts with the run’s settings.
+    For a repeat, you can start from a file, review the cost and see any skipped checks before sending.
 - **Home, one page for the game:** ask your agent for Home (it runs `pixelriver home`). The page shows what waits on
   you, the look you picked beside the newest build with a handle to drag between them, the milestone in work and what
   done means, a button that starts Play, and a dated trail of what happened so far. Its header says what your agent
@@ -781,6 +884,9 @@ Run these inside a game folder. In your own terminal, type them in the long form
 | `pixelriver critic scores` / `critic record` | The scores of a critic round; how it ran (workflow, subagents or one agent), taking a flag left out from the game's records when they say it, and naming every flag still missing at once |
 | `pixelriver review packet` / `review log` | The built-in correctness review; after a review workflow, `review log --round N --from <the workflow's output file>` checks its result and records it |
 | `pixelriver audit ready` | Before the done audit: the blockers PixelRiver already knows, such as a production playtest or `--prod` behaviour run that is missing, started before the last game change or short of a `--sizes auto` size, and the runs of the current code the auditor reads instead of running its own |
+| `pixelriver audit receipts` | Every shipped file with a provenance record or a receipt, one line each: whether it is still the file its recipe run shipped (or was made from it by recorded steps, or was changed since), whether its run's receipt verifies and its run is finished, the run and recipe, who approved it (you, a stand-in or the agent), whether that was this file and whether you set the result aside after, and each step's provider and licence; hand work, files made before receipts and receipts not on this machine are listed as such. Then, under no record, the asset files in `public/`, `src/` and `assets/` that no run, receipt or record names, each with the `pixelriver made` line that records it, and a file moved by hand from where its record says, with the `pixelriver provenance move` that carries the record over (`pixelriver audit ready` makes both a blocker). Read-only; on a clone it reads the committed receipts |
+| `pixelriver made <file>… --tool <name> --what "<words>"` (`--from <file>`, `--by agent\|person`) | Records files made where PixelRiver could not see the work (a desktop app or its MCP, your agent's own image tool, a script, by hand): a receipt of that hand step (who, the tool, what was done, the files it was made from and the files made, each with its fingerprint) and a provenance record of each file, so `pixelriver library`, the Workshop and `pixelriver recipe capture` read it. A `--tool` that is a capability on a provider card (`blender.mcp`) records that card's licence; other words leave the licence not known. Refused for a file outside the game, one already recorded, or no `--tool` or `--what`. `pixelriver run --app` and `run --with` (`--what "<words>"`) record the media their program wrote into `public/`, `src/` and `assets/` as appeared while it ran, and a later `pixelriver made` of that file takes the record's place with what the worker says it did |
+| `pixelriver made <file or folder>… --brought` (`--what "<words>"`) | Records files that were in the game before PixelRiver tracked them (a folder: every media file under it that nothing records): who made them and their licence stay not known, so `pixelriver services licenses` asks you to check them before shipping |
 | `pixelriver styles list` / `styles show <id>` / `styles guess <picture>` / `styles use <id>` / `styles browse` | The style atlas: every art style, how PixelRiver makes it and whether you can make it now (more below the table) |
 | `pixelriver targets review` / `targets show` | Adds a round of images or any other content to the look review in the game's Home page (your agent runs it when it wants your eye on something); the latest review (rounds, items, your checks and X's) |
 | `pixelriver targets lock` / `targets list` / `targets check` | Locks the chosen images (a lead may also be a self-contained SVG drawn in code: once the game's Chromium is installed, the lock draws it into `<file>.svg.png` with Playwright's Chromium and locks that, so a game with no image key gets a locked target too); the Game Targets list; where Game Targets stand (scores, the aim, what is left) |
@@ -807,9 +913,20 @@ Run these inside a game folder. In your own terminal, type them in the long form
 | `pixelriver gates` | What bulk art waits for: your core-loop verdict, and an accepted representative model for 3D families; with no art trial recorded, it says "art trial: none needed (drawn in code)" once art/direction.md's Art trial says "n/a: drawn in code …" or every `--family` given is drawn in code |
 | `pixelriver perf probe` | A 20-second check of a slow scene on the GPU: frame times, spikes, draw calls, render sizes and the likely top cost; it waits (up to 15 minutes, then refuses with `browser-busy`) while another browser run of the game runs, so its frame times are never that run's stalls |
 | `pixelriver perf hitch` | Loading and hitches as a player meets them: a fresh browser on the GPU, the title, Play to playable and each heavy event (first time and again) against time budgets, with the cause of every freeze (a light added or removed, a shader never warmed), in the game's engine's words; a `kit frames:` line says which game step or paint took a long frame and what fired in it (the playtest kit's own record); it waits (up to 15 minutes, then refuses with `browser-busy`) while another browser run of the game runs, so its frame times are never that run's stalls |
-| `pixelriver rig check` | A three.js game's animated characters measured while it runs: limbs twisted past their joints, knees or elbows bent backwards, a pose off its animation clip, feet sliding while planted, with lit and grey close-ups of each flagged one (`.pixelriver/rig/`); it waits (up to 15 minutes, then refuses with `browser-busy`) while another browser run of the game runs |
+| `pixelriver rig check` | A three.js game's animated characters measured while it runs: limbs twisted past their joints, knees or elbows bent backwards, a pose off its animation clip, feet sliding while planted, with lit and grey close-ups of each flagged one (`.pixelriver/rig/`); `--anim <id>` also reads the character's animation states from the kit's `three-anim.js` (a state never entered fails it, a finding names its state, and the feet of a character that is down are not graded); it waits (up to 15 minutes, then refuses with `browser-busy`) while another browser run of the game runs |
 | `pixelriver hold check` | A held object (a gun, a torch) against the hand holding it while the character aims: grip to palm, palm against grip, the muzzle line, the support hand and hands sunk into the object, graded with a fix per miss and a close-up per angle (`.pixelriver/holds/`); it waits (up to 15 minutes, then refuses with `browser-busy`) while another browser run of the game runs |
-| `pixelriver model mark <file.glb> --from-estimate` | Writes the grip and muzzle markers a held model lacks into its file, where the game and `pixelriver hold check` find them (`--scale <k>` also makes it real size, once: a file it scaled is refused again unless `--force`); only the file's JSON changes, the original is kept in `.pixelriver/retired/` and the step goes into the model's provenance record |
+| `pixelriver model mark <file.glb> --from-estimate` | Writes the grip and muzzle markers a held model lacks into its file, where the game and `pixelriver hold check` find them (`--scale <k>` also makes it real size, once: a file it scaled is refused again unless `--force`); only the file's JSON changes, the original is kept in `.pixelriver/retired/` and the step goes into the model's provenance record; `--height <m> --ground` fits any model to a standing height with its lowest point on the ground, the same way |
+| `pixelriver model pack <a.glb> <b.glb> --out <c.glb> --names idle,walk,run --in-place` / `model states <c.glb> --clips <c.clips.json> --out <c.anim.json>` | Packs the clips of files that share one skeleton into one model, each clip named by what it is for (`-` leaves one out, such as a rest pose), with each clip's ground speed measured before the travel of each clip that loops is taken out (a death or a turn keeps its own; written beside it as `<c>.clips.json`, with the model's height; `--height <m> --ground` fits it first) / drafts the character's animation states from those roles and speeds, which the playtest kit's `three-anim.js` plays; `pixelriver model check <c.glb>` then checks the states file against the model's clips and speeds, and `--faces <n>` against a face budget |
+| `pixelriver model shot <file.glb> --out <picture.png>` | One picture of a model from four sides (front, right, back, left) on a ground with metre marks beside a 1.8 m bar, under even room light, drawn in a headless browser with nothing from the game and nothing from the network; a rigged model stands in its rest pose (`--clip <name> --at <seconds>` poses it), `--size 1600x640` sets the picture's size, and a receipt records it; beside it a three-quarter view from above, a close view of a small model (one under a third of that view's height) beside a stick ticked in centimetres, and each clip as a strip of six poses across its length |
+| `pixelriver pixel subject <picture.png>` | Checks a concept picture before a 3D model is paid for: one subject, on a transparent or flat ground, clear of the picture's edge |
+| `pixelriver library` (`<folder>`, `--kind image`, `--no-receipt`) / `receipt show <asset path>` / `receipt verify` | Everything the game has had made, one line per asset: in the game, a draft, retired or missing, and how often it was made, when last, by which command and provider and in which run, from its receipts (the record PixelRiver keeps each time a command makes or changes an asset); a recipe run's shipped result is listed with the recipe and the provider that made it, never its takes; a file derived with `provenance derive` has the receipt of its source; an asset recorded without a receipt, recorded by hand or made before receipts says which, and one whose receipt was made on another machine says so. `receipt show` gives one receipt in full (every option value, each file's hash and facts, the provider's job id; a recipe run step by step, with its picks and who approved); `receipt verify` checks every receipt and the receipt each provenance record names, and exits 1 when one changed or a record cannot be read |
+| `pixelriver recipe list` (`--makes <kind>`) / `recipe show <id>` (`--preset <name>`) / `recipe check <id> --dry-run` / `recipe types` / `recipe copy <id>` (`--as <new id>`, `--to home`) | The recipes there are (shipped: `sprite`, `animated-sprite`, `object-3d`, `character-3d` and `custom`, one asset your agent makes with any tool, naming each step it took with `recipe submit --how`; your own in `~/.pixelriver/recipes/`; the game's own), each with what it makes (`--makes image`: only those that make images), where it comes from and what it takes the place of, and whether a run of it was ever approved in this game; one recipe as a strip of stages you can read before anything is spent (what each step runs, which can spend, which way of doing a step would run here and what the others lack, what you can change); the most a run of it can spend, a Meshy or Tripo step in that provider's credits, with your balance there (priced once every step has a way that is ready here); every step type a recipe can name, with its inputs, options, outputs and whether this version runs it; a copy in the game's `pixelriver/recipes/` to change, or with `--to home` in your own recipes, for every game |
+| `pixelriver recipe run <id> --input <name>=<value>…` (`--name "…"`, `--preset`, `--trial` or `--production`, `--out <result>=<path>`, `--from <step> --bring <input>=<file>`) / `recipe status` / `recipe advance <run>` | Runs a recipe: it says first which way each step runs and why (`--variant <step>=<id>` asks for one; else the preset's, else the first that can run here) and the most it can spend, and a run that can spend says whether it is a trial or production (production waits for your core-loop verdict, `pixelriver gates`, and a 3D model's for its aspect's accepted art trial, `--aspect`); a run that would reach a step this version cannot run, or a step nothing can run here (a missing key: `pixelriver keys add <provider>`; the refusal names what runs now: no preset, another preset, or the `--variant`s for every step in the way), is refused before anything is made, and so is a value the provider would refuse (a clip role it lacks, a face count outside its range). `--name` says what the run makes, as rows, Home, `recipe status` and the Library show it (by default the name of its `--out` file, else the brief's first words); `--from` starts at a step, with the file it needs brought (`--bring`); a step listed before it runs only when a step that runs reads it. Its steps run in a process of their own and the command returns when the run waits on something. `recipe status` says where each open run stands, each step in words; `recipe advance` carries a run on. A paid call that may have been billed is never sent again by itself: in an attended build your agent tells you and sends it again (`--resend <step>`) only on your yes; in a hands-off or unattended build it may resend as your stand-in, and says so in its report. A provider job (Meshy, Tripo) is logged before it is polled, so a run that stopped collects it on the next `recipe advance` and never pays for it twice; one whose answer was lost is collected by its id (`--attach <step>=<job id>`), and `recipe status` says each job and until when its result is kept |
+| `pixelriver recipe pick <run> <step> <take>` / `recipe approve <run>` / `recipe set-aside <run> --why "…"` (`--by person`) | Your pick or your approval when you give it in chat: your agent records it with your words (`--by person`); in Home the page records it itself. An approved result is copied into the game with its provenance record, and the run's receipt is written to `pixelriver/receipts/`, for your agent or you to commit with the file. To set aside a result already shipped, tell your agent: it relays your words (`recipe set-aside <run> --by person`) and redoes it as a fork |
+| `pixelriver recipe requests` (`--all`) / `recipe requests wait` / `recipe requests reply <n> --status …` | Your run requests from the Workshop in Home, each with its state (sent, seen, asked, running, done, declined, withdrawn); what your agent runs to hear them alone (`pixelriver turn wait` hands them over with the rest); its answer, which you see in the Workshop. A request never runs or spends anything by itself |
+| `pixelriver recipe fork <run> --at <step>` (`--set <step>.<option>=<value>`, `--input <name>=<value>`, `--name "…"`) / `recipe cancel <run> --why "…"` | A new run from any step of an old one, open or finished, with changed options: what came before is reused and never paid again (a check that did not pass there runs again), and the old run is not touched (an input a reused painting only took into its prompt may change: the fork says the painting was made for the old value); ends a run |
+| `pixelriver sprite place <sprite.png> --out <png>` (`--frames <sheet.json>`) | A sprite at game scale on the newest playtest capture (else a plain ground, and the picture says so): a picture to review, not the running game; with `--frames`, the sheet's clip, one cell a frame, with its frame data so the review plays it at its frame times |
+| `pixelriver recipe capture <asset>` (`--as <id>`) | Drafts a recipe in `pixelriver/recipes/<id>/` from the steps that made an asset by hand, read from their receipts (`pixelriver made` work too), or from a run of the `custom` recipe (one agent step quoting the steps its agent named); it prints the draft and the edit that makes it reusable |
 | `pixelriver wiki tried "…" --result "…"` | Records a fix that was tried and didn't work, so a resumed session doesn't try it again |
 | `pixelriver guide` / `guide <name>` | Lists the guides PixelRiver ships with (the references its skills read), or prints one by name, such as `pixel-studio` or `recipes/moody-pixel` (`--section "…"`: one section); helper agents read them this way. A skill's name (such as `pixelriver-wiki`) gets how to load that skill and its references instead |
 | `pixelriver feedback export` | Writes a bundle of how the session went (requests, verdicts, gate runs, spend) for you to read and share if you want; it sends nothing |
@@ -831,8 +948,10 @@ Run these inside a game folder. In your own terminal, type them in the long form
 | `pixelriver pixel add` / `pixel stats <picture>` | Copies the pixel kit (finished pixel art drawn in code: palette ramps, the sprite finish, ordered dither, glows, fog, whole frames) into the game's `tools/pixel-kit/`, started in the game's dither style; `pixel stats` measures a picture (more below the table) |
 | `pixelriver pixel sample <picture> --at <name>=x,y` | Reads the mean colour of named points (`--at`) or areas (`--rect`) of a picture as hex codes: the palette taken from a target picture, or a drawn colour checked in a capture |
 | `pixelriver image --prompt-file <f>` / `image --batch <manifest>` | Makes an image from a prompt file, or a batch of images. The `--out` extension picks the format: PNG, WebP, JPEG, an animated GIF (`--frames`, `--frame-ms`) or SVG; `--markup <layer.png>` marks where an edit goes (OpenAI key only) |
-| `pixelriver sprite frames <in.gif> --out <sheet.png>` | Turns an animated GIF into a sprite sheet PNG and a JSON file with the frame timing |
+| `pixelriver sprite frames <in.gif, strip.png or frame.png…> --out <sheet.png>` (`--count N`, `--size WxH`) | Turns an animated GIF, one strip of poses or several frames into a sprite sheet PNG and its frame data (each frame's size and time, the loop, the ground point); with `--size` it cleans an image model's frames to the frame size on one pixel grid and stands them on one ground |
+| `pixelriver sprite check <sheet.png> --frames <sheet.json>` / `sprite scale <in.png> --out <png> --by N` | Checks a clip: its frame count and size, empty or cut frames, the body drifting, a hitch at the loop; enlarges a sprite by a whole number, every pixel a block (`--size WxH`, `--at-least N`) |
 | `pixelriver statusline` / `statusline setup --yes` | The progress line for a status line; `setup` adds it to the game's Claude Code settings (above) |
+| `pixelriver services licenses` (`--write`) | Preview the game's credits and check shipped assets for commercial clearance. With `--write`, update `CREDITS.md` and copy the available OFL and Apache licenses for recorded npm fonts into `public/licenses/`. |
 | `pixelriver services spend` | Paid calls and their cost for this game; for a credit account it also shows what was spent elsewhere ("Other (outside this project)") |
 
 **More on the long rows:**
@@ -1014,13 +1133,13 @@ Run these inside a game folder. In your own terminal, type them in the long form
    `bin`, `learnings`, `hosts`, `providers`, `pending`, `slots`, `key-use`, `logs`, `keys.json`, `approvals.json`,
    `projects.json`, `app-paths.json`, `credit-holds.json` and `stale.json` (`learnings` holds what your games taught
    PixelRiver, `hosts`
-   any host cards you added). Leave other files there alone. If you added `~/.pixelriver/bin` to your PATH, remove it.
+   any host cards you added), and `recipes` (your own recipes: keep it if you want them). Leave other files there alone. If you added `~/.pixelriver/bin` to your PATH, remove it.
 5. **Chromium.** Playtest Chromium lives in `~/.cache/ms-playwright` on Linux, `~/Library/Caches/ms-playwright` on
    macOS and `%LOCALAPPDATA%\ms-playwright` on Windows. Delete it if nothing else uses it.
 6. **Codex images.** If PixelRiver made images through Codex, delete `~/.codex/generated_images` if you don't
    need them.
 7. **The plugin folder.** A zip install: finally, delete the folder you extracted
-   (`C:\Tools\pixelriver-plugin-0.12.0` or `~/Tools/pixelriver-plugin-0.12.0`). An install from GitHub has no
+   (`C:\Tools\pixelriver-plugin-0.13.0` or `~/Tools/pixelriver-plugin-0.13.0`). An install from GitHub has no
    folder of yours to delete.
 
 Questions and bug reports: open an issue at https://github.com/PixelRiverAI/PixelRiver/issues. The repository takes issues, not pull

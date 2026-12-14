@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "id": "animated-sprite",
+  "revision": 1,
+  "title": "Animated sprite",
+  "makes": { "kind": "image", "what": "a pixel-art clip: a PNG sheet of its frames at native size, 1-bit alpha, with its frame data beside it" },
+  "summary": "A master sprite (made or brought); its poses painted in one row, as a GIF or drawn in code; your pick cut into frames, cleaned, packed with its frame data, checked and shown in the game.",
+  "from": null,
+  "inputs": [
+    { "name": "brief", "type": "text", "summary": "the character: one subject, its view, and at most four features that must read at its size (the master sprite shows it)" },
+    { "name": "action", "type": "text", "summary": "what it does in the clip, in a few words: a walk cycle, an idle breath, a jump, a swing of its sword" },
+    { "name": "frames", "type": "number", "min": 2, "max": 16, "picks": [4, 6, 8, 12], "summary": "how many frames the clip has, a whole number from 2 to 16 (a walk 6 to 8, an idle 2 to 4)" },
+    { "name": "size", "type": "size", "picks": [16, 24, 32, 48, 64], "summary": "the size of the sprite and of each frame in game pixels, WxH (for example 32x32)" },
+    { "name": "look", "type": "text", "optional": true, "tier": "main", "example": "storybook, warm dusk", "summary": "the game's look in a few words, as its style or art direction says it: the painting follows it" },
+    { "name": "palette", "type": "file", "kind": "any", "optional": true, "summary": "the only colours it may use: a palette PNG, a .gpl or .hex file, or the art direction page; without one the frames keep the master's colours" },
+    { "name": "reference", "type": "file", "kind": "image", "optional": true, "summary": "a picture to follow, such as a target frame or a sketch" }
+  ],
+  "steps": [
+    {
+      "id": "master",
+      "stage": "master",
+      "title": "The master sprite: the Sprite recipe, as a step",
+      "kind": "use",
+      "recipe": "sprite",
+      "inputs": { "brief": "$input.brief", "size": "$input.size", "look": "$input.look", "palette": "$input.palette", "reference": "$input.reference" }
+    },
+    {
+      "id": "enlarge",
+      "stage": "master",
+      "title": "Enlarge: the master exactly, to at least 512 px, what the image model is shown",
+      "kind": "tool",
+      "type": "sprite.scale",
+      "needs": { "sprite": "$step.master.sprite" },
+      "with": { "atLeast": 512 },
+      "skip": { "sprite": "$step.master.sprite" }
+    },
+    {
+      "id": "draw",
+      "stage": "takes",
+      "title": "Draw the poses: one painted row, an animated GIF, or a strip drawn in code",
+      "variants": [
+        {
+          "id": "strip",
+          "kind": "tool",
+          "type": "image",
+          "takes": 2,
+          "needs": { "ref": ["$step.enlarge.sprite", "$input.reference"] },
+          "with": { "prompt": { "text": "prompts/strip.md" }, "size": "1536x512", "transparent": true, "purpose": "asset" },
+          "rail": { "basic": [], "advanced": [{ "option": "size", "label": "Canvas" }, { "option": "quality", "label": "Quality" }, { "option": "model", "label": "Image model" }] }
+        },
+        {
+          "id": "gif",
+          "kind": "tool",
+          "type": "image",
+          "takes": 1,
+          "needs": { "ref": ["$step.enlarge.sprite", "$input.reference"] },
+          "with": { "prompt": { "text": "prompts/gif.md" }, "format": "gif", "frames": "$input.frames", "frameMs": 100, "size": "1024x1024", "transparent": true, "purpose": "asset" },
+          "rail": { "basic": [{ "option": "frameMs", "label": "Frame time" }], "advanced": [{ "option": "size", "label": "Canvas" }, { "option": "quality", "label": "Quality" }, { "option": "model", "label": "Image model" }] }
+        },
+        {
+          "id": "drawn",
+          "kind": "agent",
+          "instructions": "prompts/drawn.md",
+          "needs": { "master": "$step.enlarge.sprite", "palette": "$input.palette", "reference": "$input.reference" },
+          "outputs": [
+            { "name": "image", "kind": "image", "promises": { "format": "png", "alpha": "binary", "size": { "input": "size", "across": "frames" } } },
+            { "name": "script", "kind": "any" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pick",
+      "stage": "pick",
+      "title": "Pick: the take to finish",
+      "kind": "choose",
+      "from": "draw.image"
+    },
+    {
+      "id": "frames",
+      "stage": "frames",
+      "title": "Frames: cut, clean to the frame size, stand on one ground, pack the sheet",
+      "kind": "tool",
+      "type": "sprite.frames",
+      "needs": { "source": "$step.pick", "palette": ["$input.palette", "$step.enlarge.sprite"] },
+      "with": { "count": "$input.frames", "size": "$input.size" },
+      "rail": { "basic": [{ "option": "anchor", "label": "Anchor" }, { "option": "frameMs", "label": "Frame time" }], "advanced": [{ "option": "cut", "label": "Cut" }, { "option": "count", "label": "Poses" }, { "option": "cols", "label": "Per row" }, { "option": "cell", "label": "Pixel cell" }, { "option": "fit", "label": "Resample" }] }
+    },
+    {
+      "id": "check",
+      "stage": "check",
+      "title": "Check the clip: frame count and size, alpha, colours, empty or cut frames, drift",
+      "kind": "check",
+      "type": "sprite.check",
+      "needs": { "image": "$step.frames.sheet", "frames": "$step.frames.frames", "palette": ["$input.palette", "$step.enlarge.sprite"] },
+      "with": { "size": "$input.size" }
+    },
+    {
+      "id": "place",
+      "stage": "in the game",
+      "title": "Place: every frame at game scale on a capture of the game (else a plain ground)",
+      "kind": "tool",
+      "type": "sprite.place",
+      "needs": { "sprite": "$step.frames.sheet", "frames": "$step.frames.frames" },
+      "rail": { "basic": [{ "option": "scale", "label": "Scale" }], "advanced": [] }
+    }
+  ],
+  "results": [{ "name": "clip", "from": "$step.frames.sheet", "parts": ["$step.frames.frames"] }],
+  "stageTitles": { "in the game": "Preview" }
+}

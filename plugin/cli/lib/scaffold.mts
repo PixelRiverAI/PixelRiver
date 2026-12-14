@@ -3,7 +3,8 @@
 // stacks with a kit binding (phaser, three, canvas; babylon has none yet and keeps its own dev-only
 // test hook). The starters' Credits screen shows the PixelRiver credit badge: the scaffold copies the official badges
 // unaltered from plugin/brand/ into public/pixelriver/ (credit.mts), and writes the Game Code notice (PIXELRIVER-NOTICE.md)
-// beside the kit, or in src/ for babylon. Never touches .pixelriver/, AGENTS.md or CLAUDE.md; in pixelriver/ it only adds the template's
+// beside the kit, or in src/ for babylon. Never touches AGENTS.md or CLAUDE.md, and in .pixelriver/ writes only the
+// starter record of a scaffold before pixelriver init (STARTER_RECORD); in pixelriver/ it only adds the template's
 // example scenarios to pixelriver/scenarios/ when that folder has none, and the done audit's scripts
 // (pixelriver/audit/behaviour.json, touch.json) that are not there yet. It writes .gitignore and .gitattributes (LF line ends,
 // binary assets) and merges the missing entries into ones the project already has, never overwriting them, and
@@ -12,6 +13,9 @@
 // `pixelArt: false,`, `pixelShort: 360,`) and record orientation, pixelArt and pixelShort in pixelriver/project.json; the phone
 // sizes of pixelriver/scenarios/*.json and pixelriver/audit/*.json follow the orientation. Without a stack (setView) the same flags
 // set only the view of the game here, before or after its scaffold, and copy no template file.
+// Existing template files, src/ or package.json are a conflict that needs --force, unless they are the same stack's
+// starter as an earlier scaffold wrote it, every file unchanged (STARTER_RECORD): the scaffold after init writes over it.
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { BRAND_ROOT, CREDIT_TEXT, GAME_BRAND_DIR, LICENSE_TITLE, NOTICE_FILE, README_GAME_CODE_LINE, STARTER_BADGES } from './credit.mts';
@@ -64,11 +68,11 @@ const MERGE_LINES = new Set(['.gitignore', '.gitattributes']);
 /** Existing entries that block a scaffold unless --force. */
 const GUARDED = ['package.json', 'src'];
 /**
- * The build folder is anchored: an unanchored `dist/` also hid pixelriver/provenance/dist/ (the records of built files). Env
- * files and the host's per-user settings never belong in the game repo. Every scaffold merges these lines into the
- * .gitignore it writes, whatever the template's own holds.
+ * Ignore root build output and dependencies at every depth. Provenance mirrors asset paths, so keep both
+ * pixelriver/provenance/dist/ and the records for bundled package files. The exception comes after the
+ * node_modules rule even when the template or the project's existing .gitignore supplies it.
  */
-export const DEFAULT_GITIGNORE = 'node_modules/\n/dist/\n.env*\n.claude/settings.local.json\n';
+export const DEFAULT_GITIGNORE = 'node_modules/\n/dist/\n.env*\n.claude/settings.local.json\n!/pixelriver/provenance/node_modules/\n';
 /** Asset types git must never convert (text=auto would detect most; these never go through a line-end filter). */
 const BINARY_PATTERNS = [
   'png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'ico',
@@ -527,6 +531,84 @@ function projectFolderWrites(root: string, stack: string, templatesRoot: string)
   ];
 }
 
+/**
+ * What a scaffold before pixelriver init wrote, each file by its content hash: `{ schema, stack, files: { <posix path>:
+ * <sha256> } }`. pixelriver init leaves out of its folder scan the files that still hold those bytes, so a folder holding
+ * only the starter as the scaffold wrote it is a new game, and one whose files were changed or added to is classified as
+ * any other.
+ */
+export const STARTER_RECORD = '.pixelriver/starter.json';
+const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+function writeStarterRecord(root: string, stack: string, rels: string[]) {
+  const files: Record<string, string> = {};
+  for (const rel of [...new Set(rels)].sort()) files[rel] = sha256(readFileSync(path.join(root, ...rel.split('/'))));
+  const file = path.join(root, ...STARTER_RECORD.split('/'));
+  mkdirSync(path.dirname(file), { recursive: true });
+  // local state, as pixelriver init keeps it: never committed
+  const ignore = path.join(path.dirname(file), '.gitignore');
+  if (!existsSync(ignore)) writeFileSync(ignore, '*\n');
+  writeFileSync(file, `${JSON.stringify({ schema: 1, stack, files }, null, 2)}\n`);
+}
+
+/**
+ * The starter of this folder when every file its record (STARTER_RECORD) names still holds the bytes the scaffold wrote,
+ * else null: no record, one that does not read as one (a link, not JSON, an unknown stack, a hash that is no sha256), or
+ * a starter file changed or removed (the owner began the game: the folder is scanned whole). `untouched(rel)`: the file
+ * is one of the starter's. `engine`: the engine pixelriver/project.json gets for the stack.
+ */
+export function untouchedStarter(root: string): { stack: string; engine: string; untouched: (rel: string) => boolean } | null {
+  const file = path.join(root, ...STARTER_RECORD.split('/'));
+  let data: unknown;
+  try {
+    if (!lstatSync(file).isFile()) return null;
+    data = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null; // no record, or one that does not read: the folder is scanned whole
+  }
+  const stack = field(data, 'stack');
+  const files = field(data, 'files');
+  if (typeof stack !== 'string' || !GAME_STACKS.includes(stack) || typeof files !== 'object' || files === null || Array.isArray(files)) return null;
+  const entries = Object.entries(files);
+  if (!entries.length) return null;
+  for (const [rel, hash] of entries) {
+    if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return null;
+    // a path out of the folder is no file a scaffold wrote
+    if (path.isAbsolute(rel) || rel.split('/').includes('..')) return null;
+    const abs = path.join(root, ...rel.split('/'));
+    try {
+      if (!lstatSync(abs).isFile() || sha256(readFileSync(abs)) !== hash) return null;
+    } catch {
+      return null; // removed since the scaffold
+    }
+  }
+  const names = new Set(entries.map(([rel]) => rel));
+  return { stack, engine: STACK_ENGINES[stack], untouched: (rel) => names.has(rel) };
+}
+
+/**
+ * Whether every entry below the folder `rel` of `root` is a plain file of the starter (`untouched`): a link, or any file
+ * the starter did not write, says no.
+ */
+function onlyStarterFiles(root: string, rel: string, untouched: (rel: string) => boolean): boolean {
+  let names: string[];
+  try {
+    names = readdirSync(path.join(root, ...rel.split('/')));
+  } catch {
+    return false;
+  }
+  return names.every((name) => {
+    const r = `${rel}/${name}`;
+    let st;
+    try {
+      st = lstatSync(path.join(root, ...r.split('/')));
+    } catch {
+      return false;
+    }
+    return st.isDirectory() ? onlyStarterFiles(root, r, untouched) : st.isFile() && untouched(r);
+  });
+}
+
 /** The note for a game without a recorded orientation: how to lock one. */
 const NO_ORIENTATION_NOTE = `No orientation recorded: VIEW.orientation stays 'any' (both phone orientations). For a locked one, run pixelriver scaffold --orientation landscape (or portrait): it sets VIEW.orientation, records it in pixelriver/project.json and moves the phone sizes of pixelriver/scenarios/*.json and pixelriver/audit/*.json.`;
 
@@ -597,6 +679,7 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
     ...badges.filter((b) => b.action !== 'keep').map((b) => b.rel),
     ...(KIT_ENGINES.includes(stack) ? [...kitFilesFor(stack), KIT_MANIFEST, NOTICE_FILE].map((f) => `${DEFAULT_KIT_DIR}/${f}`) : [`src/${NOTICE_FILE}`]),
     ...projectFolderWrites(root, stack, templatesRoot),
+    ...(hasProject ? [] : [STARTER_RECORD, '.pixelriver/.gitignore']),
   ]);
   if (links.length) {
     throw new CliError(
@@ -605,6 +688,13 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
       1,
       { links },
     );
+  }
+  // the same stack's starter an earlier scaffold wrote, every file still as written (the scaffold before pixelriver init,
+  // run again after it): its files are no one's work, so writing over them is no conflict and needs no --force
+  const own = untouchedStarter(root);
+  if (own && own.stack === stack) {
+    const mine = (rel: string) => (rel === 'src/' ? onlyStarterFiles(root, 'src', own.untouched) : own.untouched(rel));
+    conflicts.splice(0, conflicts.length, ...conflicts.filter((c) => !mine(c)));
   }
   if (conflicts.length && !force) {
     throw new CliError(
@@ -719,6 +809,9 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   if (launch.action === 'created') created.push(LAUNCH_FILE);
   else if (launch.action === 'kept') kept.push(LAUNCH_FILE);
   if (launch.note) notes.push(launch.note);
+  // before pixelriver init: what this run wrote whole, so init knows the folder as this starter untouched (a new game)
+  // and not as an existing project because of the starter's own package.json
+  if (!hasProject) writeStarterRecord(root, stack, [...created, ...overwritten, ...(kit ? [`${kit.dir}/${KIT_MANIFEST}`] : [])]);
 
   // --- project.json ----------------------------------------------------------------------------
   let projectUpdate = null;
@@ -768,7 +861,7 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   // starter's package.json as "vite"), the title and the view flags
   const viewFlags = `${orientation !== undefined ? ` --orientation ${orientation}` : ''}${pixelArt ? ' --pixel-art' : ''}${pixelShort !== undefined ? ` --short ${pixelShort}` : ''}`;
   const titleFlag = flagTitle ? ` --title ${JSON.stringify(flagTitle)}` : '';
-  const initFirst = hasProject ? null : `pixelriver init --mode new --force --engine ${STACK_ENGINES[stack]}${titleFlag}, then pixelriver scaffold ${stack} --force${titleFlag} --port ${finalPort}${viewFlags}   (no ${toPosix(PROJECT_FILE)} here yet; --mode new --force because the starter's own package.json would make init treat it as an existing game)`;
+  const initFirst = hasProject ? null : `pixelriver init --mode new --engine ${STACK_ENGINES[stack]}${titleFlag}, then pixelriver scaffold ${stack}${titleFlag} --port ${finalPort}${viewFlags}   (no ${toPosix(PROJECT_FILE)} here yet; init knows this starter by ${STARTER_RECORD} while its files are unchanged; the second scaffold adds the scenarios, the audit scripts and the stack and port in ${toPosix(PROJECT_FILE)}, and writes over the starter the first one wrote while it is unchanged)`;
   if (!hasProject) {
     notes.push(`No ${toPosix(PROJECT_FILE)} here: this scaffold set up no scenarios gate, no done-audit scripts and no project.json stack, engine or port. Run pixelriver init first (the first next step).`);
   }

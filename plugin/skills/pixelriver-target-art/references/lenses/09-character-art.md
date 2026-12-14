@@ -137,7 +137,8 @@ on the helmet edge; re-texture with `pixelriver image` using the target crop as 
   ships one mesh at its budget: at distance, swap it for an impostor or update its animation less often.
 - **Cleanup in Blender** by script (`pixelriver run --app blender`), transforms and rig only: rotate, scale,
   recentre, join, rename; limit weights with `bpy.ops.object.vertex_group_limit_total(limit=4)` and normalize;
-  export GLB and record it with `pixelriver provenance derive`.
+  export the GLB under `.pixelriver/` from the step of the recipe run that ships it (a `custom` run where no recipe
+  makes it: `pixelriver guide asset-recipes`), never into the game folder.
 - **In three.js**: `MeshStandardMaterial` per material zone (skin, cloth, metal) or one atlas with a roughness
   channel in the ORM map; for a hand-built or flat-color mesh only, `THREE.LOD` holding the LOD meshes on one
   shared skeleton through `SkeletonUtils.clone`.

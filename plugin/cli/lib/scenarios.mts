@@ -2001,7 +2001,7 @@ export type ResultText = {
   skipCategory?: string; failCategory?: string; failNote?: string; hint?: string; reason?: string;
   expectations?: Array<{ expectation: string; ok: boolean; observed?: unknown }>;
   watchRanOut?: Array<{ text: string }>; glPrograms?: { errors?: string[] }; warnings?: string[];
-  rig?: { warnings?: unknown; line?: string }; kitFrames?: { worst?: { ms: number }; line?: string };
+  rig?: { warnings?: unknown; line?: string | null }; kitFrames?: { worst?: { ms: number }; line?: string };
   capture?: { warnings?: string[] } | null; consoleWarnings?: WarningList;
 };
 /** What a run's text reads of its report. */

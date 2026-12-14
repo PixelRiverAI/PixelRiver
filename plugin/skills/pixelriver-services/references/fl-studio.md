@@ -27,9 +27,13 @@ Commit the song JSON, not the generated `.flp`, to a public repository.
 3. `pixelriver fl write music/<name>.song.json` writes `<title>.flp` beside it and names any problem with its place
    in the file (`sections[2].parts.Lead[4].k: …`).
 4. `pixelriver fl check music/<name>.song.json`, then `--write`, then `fl check` again (section 4).
-5. `pixelriver fl render music/<name>.song.json --format ogg --out music/renders` (section 5), listen, then copy the
-   file the game ships with `pixelriver provenance derive music/renders/<title>.ogg public/audio/<name>.ogg --processing
-   "copied"` and measure it with `pixelriver audio levels` (music at -16 ± 2 LUFS).
+5. `pixelriver fl render music/<name>.song.json --format ogg --out music/renders` (section 5), listen, and measure it
+   with `pixelriver audio levels` (music at -16 ± 2 LUFS).
+6. The game's copy ships through a recipe run (no shipped recipe makes music yet): do steps 1-5 inside the step of
+   `pixelriver recipe run custom --input brief="<the song>" --input kind="a music loop" --input tool=fl-studio.cli
+   --name "<name>" --out asset=public/audio/<name>.ogg`, then `pixelriver recipe submit <run> make --file
+   file=music/renders/<title>.ogg --how "<each step>"` and `pixelriver recipe advance <run>` (`pixelriver guide
+   asset-recipes`, No recipe fits). Never copy a render into the game yourself.
 
 When your script makes the JSON, carry the volumes and transposes `fl check --write` set back into the script, or the
 next run of it undoes them.
@@ -129,8 +133,8 @@ made and read: its length (FL stops at the last note's tail, not the last bar's 
 for silence, clipping (on either channel), a peak above -1 dBFS (it prints the dB to come down and each channel's
 volume that many dB down FL's curve) or a render shorter than
 the song's notes (FL rendered one pattern). Inside a game project each rendered file gets a provenance record
-(`fl-studio.cli`, with the presets used and FL's license line); copies into the game take `pixelriver provenance
-derive`. Close FL Studio before rendering if a render fails or hangs; the trial edition cannot reopen saved
+(`fl-studio.cli`, with the presets used and FL's license line); the game's copy is a `custom` run's result (section
+1, step 6). Close FL Studio before rendering if a render fails or hangs; the trial edition cannot reopen saved
 projects, so it cannot render them.
 
 ## 6. What the project holds, and the limits

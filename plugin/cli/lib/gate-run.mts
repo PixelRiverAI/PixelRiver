@@ -20,10 +20,10 @@
 // The record says whose shell call started the run when a helper's did (`agentId`): the PreToolUse hook notes each
 // gate start with its agent id (GATE_STARTS_FILE, noteGateStart) and the run claims the newest of its session and kind
 // (claimGateStart), so the activity record never reads a helper's gate as the main agent's approved call.
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createExclusive, takeOverFile } from './exclusive-file.mts';
 import { isObj, writeJsonAtomic } from './services/ledger.mts';
 import { processState } from './serve.mts';
 
@@ -172,32 +172,6 @@ function unrefTimer(fn: () => void, ms: number): () => void {
   return () => clearInterval(h);
 }
 
-/**
- * Create `file` holding `text` only when there is none: a hard link of a finished temporary file (a reader never sees
- * half of it), or where the file system has no hard links (exFAT, FAT32, some network shares) an exclusive write.
- * @returns false when the file is there already
- */
-function createExclusive(file: string, text: string): boolean {
-  mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(tmp, text);
-  try {
-    linkSync(tmp, file);
-    return true;
-  } catch (err) {
-    if (isObj(err) && (err as { code?: unknown }).code === 'EEXIST') return false;
-    try {
-      writeFileSync(file, text, { flag: 'wx' });
-      return true;
-    } catch (again) {
-      if (isObj(again) && (again as { code?: unknown }).code === 'EEXIST') return false;
-      throw again;
-    }
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-}
-
 const sameRun = (a: { pid: number; began: string } | null, b: { pid: number; began: string }) => a !== null && a.pid === b.pid && a.began === b.began;
 
 const removeQuietly = (file: string) => {
@@ -208,45 +182,26 @@ const removeQuietly = (file: string) => {
   }
 };
 
-/** The record in `file` as parsed, or null (none, unreadable, or not a record). */
-function recordIn(file: string): GateRun | null {
+/** A record's text as parsed, or null (unreadable, or not a record). */
+function recordOfText(text: string | null): GateRun | null {
+  if (text === null) return null;
   try {
-    return parse(JSON.parse(readFileSync(file, 'utf8')));
+    return parse(JSON.parse(text));
   } catch {
     return null;
   }
 }
 
 /**
- * Take the record judged stale (`judged`; null: one that did not parse) out of the way: it is moved aside (atomic, so of
- * two runs taking it over one moves it), and when what was moved is not that record (another run took it over and made
- * its own meanwhile) it is put back, never over a record that is there again: by a hard link, or where the file system
- * has none by writing its content exclusively. A plain remove after the check could remove the other run's new record,
- * and both runs would then hold it (git-tree.mts takeOverLock does the same for the commit lock).
+ * Take the record judged stale (`judged`; null: one that did not parse) out of the way (exclusive-file.mts
+ * takeOverFile): moved aside, and put back when what was moved is not that record (another run took it over and made its
+ * own meanwhile), so both runs never hold it (git-tree.mts takeOverLock does the same for the commit lock).
  */
 export function takeOverGateRun(file: string, judged: GateRun | null): void {
-  const aside = `${file}.stale-${process.pid}-${randomBytes(4).toString('hex')}`;
-  try {
-    renameSync(file, aside);
-  } catch {
-    return; // gone meanwhile (released, or moved by another run): the exclusive create decides
-  }
-  const moved = recordIn(aside);
-  const same = judged ? sameRun(moved, judged) : moved === null;
-  if (!same) {
-    try {
-      linkSync(aside, file);
-    } catch (err) {
-      if (!(isObj(err) && (err as { code?: unknown }).code === 'EEXIST')) {
-        try {
-          writeFileSync(file, readFileSync(aside), { flag: 'wx' });
-        } catch {
-          // there again, or not writable: the exclusive create below then fails and the next pass judges what is there
-        }
-      }
-    }
-  }
-  removeQuietly(aside);
+  takeOverFile(file, (text) => {
+    const moved = recordOfText(text);
+    return judged ? sameRun(moved, judged) : moved === null;
+  });
 }
 
 /** End this process by `sig` again, as playtest.mts raiseSignal does: Windows cannot send itself SIGHUP or SIGBREAK. */

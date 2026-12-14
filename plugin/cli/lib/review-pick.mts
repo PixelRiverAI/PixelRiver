@@ -9,7 +9,9 @@
 // provider name, no license note (it can name the source), and no judge's id. The files are the review's blind copies,
 // served by index; a decided pick shows each candidate's own first picture or sound. An index is no name for a file
 // (it moves when another pick starts to wait, and means another file after the send), so a file's address also
-// carries what it shows, and the page draws its pictures again when that changes.
+// carries what it shows, and the page draws its pictures again when that changes. A candidate that is a recipe run
+// (`run` in bakeoff.json) is named by its recipe, revision, preset and variants, with a link to its run in the
+// Workshop, only once the bake-off is decided: a pending pick's data holds neither its source nor its run.
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { AUDIO_KINDS } from './aspect-names.mts';
@@ -26,6 +28,9 @@ import { loadCards } from './services/cards.mts';
 import { pixelriverHome } from './services/home.mts';
 import type { Candidate, Decision, Live, ReviewRecord } from './services/bakeoff.mts';
 import { pageFileType } from './services/pages.mts';
+import { RUN_ID_RE } from './recipes/run-events.mts';
+import { runPlaces } from './recipes/workshop-data.mts';
+import type { RunPlace } from './recipes/workshop-data.mts';
 import { MAX_PEN_POINTS } from './targets.mts';
 
 /** A pick's files are the page's files PICK_FILE_BASE to PICK_FILE_END: the round's notes and items sit around them. */
@@ -248,6 +253,10 @@ function pickData(v: Extract<PickView, { state: 'pick' }>) {
     target: target ? media(target) : null,
     // only the class of the license: its note can name the source
     candidates: labels.map((l) => ({ l, clear: Boolean(d.candidates.find((c) => c.label === review.blind.labels[l])?.commercialClear), media: entries.filter((e) => e.label === l).map(media) })),
+    // a candidate is a recipe run: the pick may approve the winner's result (said once, by the send), and does whatever
+    // is picked when every candidate is one (approvesAll); said for the whole bake-off, never which candidate is a run
+    approves: d.candidates.some((c) => isRecord(c.run)),
+    approvesAll: d.candidates.length > 0 && d.candidates.every((c) => isRecord(c.run)),
     agent,
     split: agent?.ok && agent.tie && top.length === 2 ? `The judges split between ${top.join(' and ')}.${closeups ? ' Close-ups come first among each candidate\'s pictures.' : ''}` : null,
   };
@@ -290,8 +299,31 @@ function licenseWarning(c: Candidate) {
   return [head, sentence(l.summary), credit.length ? sentence(`Credit required: ${credit.join('; ')}`) : null, next].filter(Boolean).join(' ');
 }
 
+/**
+ * A run candidate's recipe in a few words, as bakeoff.json records it (`run: { recipe: { id, revision }, preset,
+ * variants }`): `sprite rev 2 · pixel-small · paint gpt-image`; null for a candidate that is no run.
+ */
+export function recipeWords(run: unknown): string | null {
+  if (!isRecord(run) || !isRecord(run.recipe) || typeof run.recipe.id !== 'string') return null;
+  const rev = typeof run.recipe.revision === 'number' ? ` rev ${run.recipe.revision}` : '';
+  const preset = typeof run.preset === 'string' && run.preset ? [clean(run.preset, 40)] : [];
+  const variants = isRecord(run.variants) ? Object.entries(run.variants).filter(([, v]) => typeof v === 'string').sort(([a], [b]) => (a < b ? -1 : 1)).map(([s, v]) => `${clean(s, 32)} ${clean(v, 40)}`) : [];
+  return [`${clean(run.recipe.id, 64)}${rev}`, ...preset, ...variants].join(' · ');
+}
+
+/**
+ * A run candidate's run in the Workshop: its address in Home (`#/workshop/thing/<thing>/run/<run>`) and its number
+ * there ("Run 4"); null for a candidate that is no run, or a run this game does not have.
+ */
+function runPlace(places: (run: string) => RunPlace | null, run: unknown): { to: string; n: number } | null {
+  const id = isRecord(run) ? run.id : null;
+  if (typeof id !== 'string' || !RUN_ID_RE.test(id)) return null;
+  const p = safe(() => places(id));
+  return p ? { to: `#/workshop/thing/${encodeURIComponent(p.thing)}/run/${id}`, n: p.n } : null;
+}
+
 /** A decided bake-off as the page gets it: who made what, with the winner first in the heading. */
-function revealData(v: Extract<PickView, { state: 'revealed' }> & { b: { data: { decision: Decision } } }, maker: ReturnType<typeof makerNames>, all: PickView[]) {
+function revealData(v: Extract<PickView, { state: 'revealed' }> & { b: { data: { decision: Decision } } }, maker: ReturnType<typeof makerNames>, all: PickView[], root: string) {
   const { b, review, own, entries, aspect } = v;
   const d = b.data;
   const decision = d.decision;
@@ -300,18 +332,33 @@ function revealData(v: Extract<PickView, { state: 'revealed' }> & { b: { data: {
   const winner = d.candidates.find((c) => c.label === decision.label) ?? null;
   const winBlind = decision.blind ?? blindOf(decision.label);
   const stamp = `d${(Date.parse(decision.at ?? '') || 0).toString(36)}`;
+  // a run candidate's run, named as the Workshop names it (the game's runs read once, and only when one is a run)
+  let places: ((run: string) => RunPlace | null) | null = null;
+  const placeOf = (run: unknown) => {
+    if (run === undefined) return null;
+    places ??= safe((): (run: string) => RunPlace | null => runPlaces(root), () => null);
+    return runPlace(places, run);
+  };
   const cards = d.candidates.map((c, i) => {
+    const at = placeOf(c.run);
     const l = blindOf(c.label);
     const rank = agent && l ? agent.ranking.indexOf(l) : -1;
     const e = entries.find((x) => x.cand === c.label && x.n !== null) ?? null;
     // agent! and l!: rank is -1 without both; e.type!: pickIndex gives an index only to a file it has a type for
     return {
-      l: l ?? String(i + 1), maker: maker(c), win: c.label === decision.label, clear: c.commercialClear === true, lic: licenseWords(c),
+      // the blind letter (blind: false where the pick gave none, and `l` only keys the card), and the candidate's label
+      l: l ?? String(i + 1), blind: l !== null, label: clean(c.label, 40),
+      maker: maker(c), win: c.label === decision.label, clear: c.commercialClear === true, lic: licenseWords(c),
       judge: rank >= 0 ? `Judge: ${ordinal(rank + 1)} · ${shown10(agent!.means?.[l!])}` : null,
       src: e ? fileSrc(v, e, stamp) : null, type: e ? e.type!.media : null,
       source: clean(c.source, 120), note: capital(clean(c.licenseNote ?? '', 400)),
+      // a run candidate: its recipe, revision, preset and variants, and its run in the Workshop ("Run 4")
+      recipe: recipeWords(c.run), run: at ? { to: at.to, label: `Run ${at.n}` } : null,
     };
-  }).sort((x, y) => (x.l < y.l ? -1 : x.l > y.l ? 1 : 0));
+  }).sort((x, y) => {
+    const [a, b] = x.blind && y.blind ? [x.l, y.l] : [x.label, y.label];
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
   const by = String(decision.decidedBy ?? '');
   const decided = by === 'both:agreed' ? 'Decided by you; the agent judge agreed.'
     : by === 'both:overridden' ? `Decided by you; the agent judge picked ${agent?.pick ?? 'another'}.`
@@ -332,9 +379,10 @@ function revealData(v: Extract<PickView, { state: 'revealed' }> & { b: { data: {
     decidedAt: decision.at ?? null,
     files: `${stamp}.${v.base}`,
     eyebrow: `Bake-off · ${words(aspect)} · revealed`,
-    winner: winBlind ?? '',
-    title: winBlind ? `Candidate ${winBlind} wins` : `${winner ? maker(winner) : 'One'} wins`,
-    lead: `${winner ? `Made by ${maker(winner)}. ` : ''}${decided}`,
+    // the badge and the heading: the winner's blind letter, else its label
+    winner: winBlind ?? (winner ? clean(winner.label, 40) : ''),
+    title: winBlind ? `Candidate ${winBlind} wins` : `${winner ? clean(winner.label, 40) : 'One'} wins`,
+    lead: `${winner ? `Made by ${maker(winner).replace(/^Your /, 'your ')}. ` : ''}${decided}`,
     warn,
     cards,
     reason: reason || null,
@@ -354,7 +402,7 @@ function data(root: string, id: unknown, ctx: { env?: Record<string, string | un
   if (v.state === 'pick') return pickData(v);
   // the makers' names are read once for an index (it lasts while no bakeoff.json changes): a poll reads no card file
   // stateOf gives 'revealed' only for a bake-off with its decision (its isRecord test)
-  if (v.state === 'revealed') return revealData(v as Parameters<typeof revealData>[0], (index.maker ??= makerNames(root, ctx)), index.all);
+  if (v.state === 'revealed') return revealData(v as Parameters<typeof revealData>[0], (index.maker ??= makerNames(root, ctx)), index.all, root);
   const screen = { ...SHELL, state: v.state, where: capital(words(id)), eyebrow: `Bake-off · ${words(id)}` };
   if (v.state === 'closed') return { ...screen, review: null, title: 'This pick was closed', lead: 'Your agent changed the candidates. It will ask again.' };
   return { ...screen, review: v.review.id, title: 'Too close to call', lead: 'Your agent makes two closer candidates and asks again.' };

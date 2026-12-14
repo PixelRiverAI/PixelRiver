@@ -20,7 +20,7 @@ import { buildProject } from '../fl-writer.mts';
 import type { FlSources } from '../fl-writer.mts';
 import { FlpError } from '../flp.mts';
 import { CliError, count, usage } from '../output.mts';
-import { toPosix } from '../paths.mts';
+import { outsideRunNext, toPosix } from '../paths.mts';
 import { findCapability, loadCards } from '../services/cards.mts';
 import { detectApp, pathLookup, untrustedRoots } from '../services/detect.mts';
 import { projectRootOf } from '../services/extend.mts';
@@ -28,6 +28,9 @@ import { pixelriverHome } from '../services/home.mts';
 import { licenseFor } from '../services/http.mts';
 import { stripBom } from '../services/ledger.mts';
 import { addAssetMeta } from '../services/provenance.mts';
+import type { ReceiptLink } from '../services/provenance.mts';
+import { commandReceipt } from '../recipes/receipts.mts';
+import { askedFrom } from '../recipes/recorder.mts';
 import { appProgram } from '../services/run.mts';
 import { readWav, wavLevels } from '../wav.mts';
 import type { Wav, WavLevels } from '../wav.mts';
@@ -266,8 +269,11 @@ function parseTimeout(v: string | boolean | undefined): number {
   return Math.round(s * 1000);
 }
 
-/** The provenance records of rendered files inside the game project (outside it: none, and the line says so). */
-async function recordRenders(ctx: Ctx, files: string[], how: string): Promise<{ records: string[]; outside: string[] }> {
+/**
+ * The provenance records of rendered files inside the game project (outside it: none, and the line says so), each
+ * naming the render's receipt (`receiptFor`).
+ */
+async function recordRenders(ctx: Ctx, files: string[], how: string, receiptFor: (file: string) => ReceiptLink | null): Promise<{ records: string[]; outside: string[] }> {
   const root = projectRootOf(ctx.cwd);
   if (!root) return { records: [], outside: [] };
   const env = ctx.env ?? process.env;
@@ -286,6 +292,7 @@ async function recordRenders(ctx: Ctx, files: string[], how: string): Promise<{ 
       capability: CAPABILITY,
       license: lic ? { commercial: lic.commercial, summary: lic.summary, obligations: lic.obligations, source: lic.source, checked: lic.checked, plan: lic.plan, planKnown: lic.planKnown } : undefined,
       how,
+      receipt: receiptFor(f),
     });
     records.push(toPosix(path.relative(root, record)));
   }
@@ -310,6 +317,7 @@ function renderLines(levels: WavLevels, song: Song | null): { lines: string[]; p
 }
 
 async function render(ctx: Ctx) {
+  const startedAt = new Date();
   checkFlags(ctx.flags, { values: ['out', 'format', 'timeout'] }, 'render');
   if (ctx.argv.length !== 1) usage('usage: pixelriver fl render <song.json|project.flp> [--out <dir>] [--format wav,mp3,ogg,flac] [--timeout <seconds>]');
   const formats = parseFormats(ctx.flags.format);
@@ -321,12 +329,15 @@ async function render(ctx: Ctx) {
     let song: Song | null = null;
     let songFile: string | null = null;
     let project: string;
+    // the .flp this render wrote from a song (a receipt's `project` output), else null
+    let written: string | null = null;
     if (/\.json$/i.test(arg)) {
       const read = readSong(ctx.cwd, arg);
       song = read.song;
       songFile = read.file;
       const out = typeof ctx.flags.out === 'string' ? path.resolve(ctx.cwd, ctx.flags.out) : path.dirname(read.file);
       project = writeProject(song, flSources(ctx.deps?.flData ?? flDataDir(program)), out).file;
+      written = project;
     } else if (/\.flp$/i.test(arg)) {
       project = path.resolve(ctx.cwd, arg);
       // FL renders what it saved, newer layouts too: only the head is checked here
@@ -343,7 +354,19 @@ async function render(ctx: Ctx) {
     const checked = levels ? renderLines(levels, song) : { lines: [], problems: [] };
     const presetsUsed = song ? [...new Set(song.channels.map((c) => c.preset))] : [];
     const how = `rendered by FL Studio (${path.basename(program)} /R) from ${toPosix(path.basename(project))}${songFile ? `, written by pixelriver fl write from ${toPosix(path.basename(songFile))}` : ''}${presetsUsed.length ? `; instruments: FL Studio's bundled presets ${presetsUsed.join(', ')}` : ''}`;
-    const prov = await recordRenders(ctx, r.files.map((f) => f.file), how);
+    // the receipt first (from the files FL wrote), then the records that name it; a render with problems still made its files
+    const receipt = commandReceipt(projectRootOf(ctx.cwd), {
+      type: 'fl.render',
+      // in the grammar --format takes: wav,mp3
+      options: { formats: formats.join(',') },
+      asked: askedFrom(ctx.flags, { format: 'formats' }),
+      inputs: [{ name: 'source', file: songFile ?? project }],
+      outputs: [...r.files.map((f) => ({ name: f.format, file: f.file })), ...(written ? [{ name: 'project', file: written }] : [])],
+      provider: { id: PROVIDER, capability: CAPABILITY },
+      details: { timeout: timeoutMs, program: path.basename(program), durationMs: r.durationMs, presets: presetsUsed, levels, problems: checked.problems },
+      startedAt,
+    });
+    const prov = await recordRenders(ctx, r.files.map((f) => f.file), how, receipt.linkFor);
     const lines = [
       `rendered ${shownPath(ctx.cwd, project)} in ${Math.round(r.durationMs / 1000)} s:`,
       ...r.files.map((f) => `  ${shownPath(ctx.cwd, f.file)} (${Math.round(statSync(f.file).size / 1024)} KiB)`),
@@ -351,9 +374,14 @@ async function render(ctx: Ctx) {
       ...checked.problems.map((p) => `problem: ${p}`),
       ...(prov.records.length ? [`provenance: ${prov.records.join(', ')}`] : []),
       ...(prov.outside.length ? ['provenance: not recorded (outside the game project); pixelriver provenance add records a copy you put in the game'] : []),
+      ...(receipt.run ? [`receipt: ${receipt.run}`] : []),
+      ...(receipt.note ? [`note: ${receipt.note}`] : []),
     ];
+    const gameRoot = projectRootOf(ctx.cwd);
+    const next = gameRoot && receipt.run ? outsideRunNext(gameRoot, r.files.map((f) => f.file)) : null;
+    if (next) lines.push(next);
     return {
-      data: { project, files: r.files, seconds: levels?.seconds ?? null, levels, problems: checked.problems, provenance: prov.records, durationMs: r.durationMs },
+      data: { project, files: r.files, seconds: levels?.seconds ?? null, levels, problems: checked.problems, provenance: prov.records, receipt: receipt.run, notes: receipt.note ? [receipt.note] : [], durationMs: r.durationMs },
       text: lines.join('\n'),
       exitCode: checked.problems.length ? 1 : 0,
     };

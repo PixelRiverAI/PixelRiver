@@ -23,14 +23,18 @@ accepted.
 
 The riskiest member of the family at game scale in one assembled scene, compared with the target frame: the player
 character, the main threat, a typical tile set. One per family; a family that follows another's method (same look,
-same method class) is covered by that family's trial (its `Covers:` line).
+same method class) is covered by that family's trial (its `Covers:` line). It goes into the game, so it is a recipe run
+(`--trial`; `custom` where no recipe makes it); drafts made on the way (a concept picture, a test render) stay under
+`.pixelriver/drafts/` and need no run.
 
 ## 2. The 3D gate (imported, rigged and textured models)
 
 For a family whose method class is *imported model*, *rigged and animated model* or *textured production model*:
 
 1. **One hero first.** Make one textured, rigged hero with the method the Look breakdown decided (prompts:
-   section 6, Style-true prompts). Never batch-generate the family before step 5.
+   section 6, Style-true prompts): where its Decision names `object-3d` or `character-3d`, one run of it with that
+   preset, `--aspect <family> --trial`; where no recipe makes it, a `custom` run. Never batch-generate the family
+   before step 5.
 2. **Check the file:** `pixelriver model check <hero.glb> --height <m> --style <style>` (or the `Model height:`,
    `Proportions:` and `Clips:` lines on its asset page). armature-scale, height-off, not-grounded, proportion-off and
    clips-missing are fixed before anything else: proportion-off means regenerate with the style-true prompt, not a
@@ -41,12 +45,16 @@ For a family whose method class is *imported model*, *rigged and animated model*
 4. **Show the strip in the game camera:** idle, move, turn, attack and hurt, standing on the ground, beside the
    target frame (a scenario or `pixelriver playtest script` capture of each state at the real camera distance and FOV). It
    must read at the on-screen size `art/direction.md` names, and its feet must stay on the ground in every clip.
-5. **Accept it** (section 4), then make the rest of the family with the same request settings and prompt.
+5. **Accept it** (section 4), then make the rest of the family the same way: runs of the same recipe and preset
+   (`--production --aspect <family>`); a `custom` representative's family runs the recipe `recipe capture` drafted
+   from it.
 
 Never batch a bulk 3D family before its art trial is accepted: `pixelriver gates --json` says which families may
 go. On Claude Code the `/pixelriver:asset-fanout` planner reads it and refuses the family; elsewhere read it yourself
 before handing families to the host's agents (pixelriver-build references/orchestration.md). One 3D family per run
-goes as the representative, and an asset worker given an unaccepted 3D family makes only the representative. `pixelriver gates --family "<name>=<method>"` says GO, TRIAL or WAIT for a family, with the reason.
+goes as the representative, and an asset worker given an unaccepted 3D family makes only the representative. `pixelriver gates --family "<name>=<method>"` says GO, TRIAL or WAIT for a family, with the reason. A
+production run of a recipe that makes a 3D model is refused until the trial of its `--aspect` is accepted, so the
+family, the Look breakdown entry and the runs' `--aspect` are one name.
 
 ## 3. Record
 
@@ -78,8 +86,9 @@ seen it.
 
 ## 5. After the trial
 
-Every later asset of the family uses the representative's method, request settings and prompt, and gets the same
-`pixelriver model check`. A family first needed later (a boss) gets its own trial before its bulk. Gaps found at Finishing
+Every later asset of the family is made the representative's way: a run of its recipe with its preset and variants
+(`aspects.<family>.recipe` in `pixelriver/project.json` once recorded), or, after a `custom` representative, the
+recipe `pixelriver recipe capture` drafted from it, with its request settings and prompt. Each gets the same `pixelriver model check` (a recipe run checks its own model). A family first needed later (a boss) gets its own trial before its bulk. Gaps found at Finishing
 are closed inside the method ([matching-the-look.md](matching-the-look.md) section 4), never with a new trial.
 
 ## 6. Style-true prompts

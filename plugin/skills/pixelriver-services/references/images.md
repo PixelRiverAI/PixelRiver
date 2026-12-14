@@ -21,13 +21,16 @@ Art rules and prompts: `pixelriver-target-art`.
 - **`--size WxH`:** multiples of 16, at most 3840 px an edge and 3:1 (above 2560x1440 is experimental).
 - **Sprite strips:** 2.6 keeps one character consistent across a one-row strip in a single image: "one row of N
   equally spaced frames of <character> <action>, side view, identical design and scale in every frame,
-  transparent background, no text, no grid lines" at a 3:1 size (`--size 1536x512` for 4-6 frames). Check
-  the spacing up close (`pixelriver zoom`) before slicing.
+  transparent background, no text, no grid lines" at a 3:1 size (`--size 1536x512` for 4-6 frames), from the
+  sprite as `--ref` (enlarged exactly first: `pixelriver sprite scale <sprite.png> --out <big.png> --at-least
+  512`). `pixelriver sprite frames <strip.png> --count N --size WxH --out <sheet.png>` cuts it at the gaps,
+  cleans and packs it (the `animated-sprite` recipe does all of it).
 - **Animated GIF:** `--out walk.gif --frames N --frame-ms N` (2-16 frames, 20-2000 ms each; `--size 512x512` or
   `auto`). To animate a still, add `--ref <still.png>` (the edits endpoint). A game plays a sheet, not a GIF:
   `pixelriver sprite frames walk.gif --out walk-sheet.png [--cols N]` writes the PNG sheet and `walk-sheet.json`
-  (frame size, layout, each frame's ms, loop), with provenance made from the GIF's. Every frame is the GIF's full
-  size: trim or scale in the engine, or `pixelriver sprite clean` each frame for pixel art.
+  (frame size, layout, each frame's ms, loop, the ground point), with provenance made from the GIF's. Each frame is
+  the GIF's full size; for pixel art add `--size WxH` (the frame in art pixels): it cleans every frame on one grid and
+  registers them on one ground.
 - **SVG:** `--out icon.svg` (prompt only: one per call, no `--ref`). The image model draws a reference image and a
   text model writes the SVG from it (`svg.model`: the newest general GPT text model, or `--svg-model` /
   `PIXELRIVER_SVG_MODEL`). Its tokens are billed at that model's text rates, outside the usd estimate (a note
@@ -46,13 +49,17 @@ capabilities` shows `host … yes`: you can make images on the user's Codex sign
 1. Use your built-in image tool (`image_gen` through the `imagegen` skill, or `$imagegen` in a prompt) with the
    whole prompt (the style block from `art/direction.md`), `transparent_background` for sprites, and reference
    image paths to edit or match an image.
-2. It saves a PNG under `~/.codex/generated_images/<thread>/` (about 1254x1254). Copy it into the game
-   (`.pixelriver/drafts/images/` for drafts and target frames, the asset folder for shipped art) and resize or
-   trim it in code. A transparent one has its opaque pixels at alpha 252-254 (faintly see-through): set alpha 250
-   and over to 255 in that step.
+2. It saves a PNG under `~/.codex/generated_images/<thread>/` (about 1254x1254). Copy it into
+   `.pixelriver/drafts/images/` (drafts and target frames) and resize or trim it in code. A transparent one has its
+   opaque pixels at alpha 252-254 (faintly see-through): set alpha 250 and over to 255 in that step.
 3. Record it: `pixelriver provenance add <file> --source codex-native-image.host --how "<the prompt>"`; after
-   a resize or trim, `pixelriver provenance derive <file> <shipped> --processing "<what>"`.
-4. It makes PNGs only, with no size, GIF, SVG or model choice. For those, or for many images, ask the user for
+   a resize or trim, `pixelriver provenance derive <file> <copy> --processing "<what>"`.
+4. **Art the game ships** goes in through a recipe run, never copied into the asset folder: the picture as the
+   step after a painting (`pixelriver recipe run sprite --from clean --bring image=<file> …`), or made inside a
+   `custom` run's step and handed in with `recipe submit` (`pixelriver guide asset-recipes`, No recipe fits and
+   Under Codex). A picture already in the game with no record: `pixelriver made <file> --tool
+   codex-native-image.host --what "<the prompt>"`.
+5. It makes PNGs only, with no size, GIF, SVG or model choice. For those, or for many images, ask the user for
    an OpenAI key (`pixelriver keys add openai`) and use `pixelriver image`.
 
 Image turns use the Codex usage limits 3-5 times faster than other turns.

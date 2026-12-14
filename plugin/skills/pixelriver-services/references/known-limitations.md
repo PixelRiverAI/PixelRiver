@@ -125,7 +125,7 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   figure or a usage counter with the limit of the same name (several such pairs: the character or
   credit one, else it cannot tell; it then exits 1). A user-layer ElevenLabs card copied from an
   older seed (say, to raise `limits.concurrent`) does not have the current seed's approval hash (the
-  seed's balance recipe also reads the reset time): it is unreviewed until the user approves it again
+  seed's balance request also reads the reset time): it is unreviewed until the user approves it again
   (`pixelriver services approve elevenlabs`) or copies the new seed.
 - **Estimated image cost.** `pixelriver image`'s `usd` is an estimate, priced like `pixelriver http`: output
   tokens at the output rate in the card's cost note (text output tokens at the image rate: the higher
@@ -170,7 +170,7 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   the vendor's limit (a `busy` answer is waited out and sent again, up to 3 times).
 - **Result files on unlisted hosts.** `rodin` and `leonardo` list no `downloadHosts` (their docs
   name none), `tripo` lists only `tripo-data.rg1.data.tripo3d.com` and `openapi-dl.data.tripo3d.com` (seen in live
-  answers), `pixellab` lists none for its sound effects and music (the `audio_url` host is not documented), and
+  answers) and `cdn.tripo3d.ai` (in the v3 docs' examples), `pixellab` lists none for its sound effects and music (the `audio_url` host is not documented), and
   `replicate` lists `replicate.delivery` but not its subdomains (no wildcards): such a result URL is
   `host-not-allowed`. Refresh the card with the exact host from a live answer and have the user
   approve it; never `curl` it.

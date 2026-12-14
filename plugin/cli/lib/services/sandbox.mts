@@ -10,10 +10,11 @@ const BLOCKED_CODES = new Set(['EACCES', 'ENETUNREACH', 'EPERM']);
 const MAX_DEPTH = 5;
 
 const NETWORK_BLOCKED_FIX =
-  'Shell commands in this Codex sandbox have no network. Call the PixelRiver gateway MCP tool `service_http` instead ' +
-  '(same arguments as `pixelriver http`; it runs outside the shell sandbox). Or give shell commands network: set ' +
-  '`sandbox_workspace_write.network_access = true` in the Codex config (workspace-write mode), or approve the ' +
-  'escalation when Codex asks to run the command outside the sandbox.';
+  'Shell commands in this Codex sandbox have no network. A single `pixelriver http` call: use the PixelRiver gateway ' +
+  'MCP tool `service_http` instead (same arguments; it runs outside the shell sandbox). Any other command (a recipe ' +
+  'step, `pixelriver image`, a judge): give shell commands network, by setting ' +
+  '`sandbox_workspace_write.network_access = true` in the Codex config (workspace-write mode) or by approving the ' +
+  'escalation when Codex asks to run the command outside the sandbox, then run it again.';
 
 /**
  * Every string `code` on an error, its `cause` chain and any AggregateError `errors` (undici wraps the

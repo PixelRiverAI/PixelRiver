@@ -70,6 +70,13 @@ export function escapeLine(text: unknown): string {
     .trim();
 }
 
+/**
+ * A value as a printed command line takes it (a path, an input's words): as it is when plain, else on one line
+ * (escapeLine) in double quotes, with what a shell reads inside them (`"`, `\`, `$`, a backquote) escaped, so a pasted
+ * line passes it as one word.
+ */
+export const argWord = (v: string) => (/^[A-Za-z0-9_.,:/=+@-]+$/.test(v) ? v : `"${escapeLine(v).replace(/["\\$`]/g, '\\$&')}"`);
+
 /** Nouns whose plural is not the singular plus "s". */
 const PLURALS: Readonly<Record<string, string>> = Object.freeze({ entry: 'entries', query: 'queries', match: 'matches' });
 

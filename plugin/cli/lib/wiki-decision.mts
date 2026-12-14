@@ -9,7 +9,7 @@ import { normalizeText } from './frontmatter.mts';
 import { styled, textStyle } from './eol.mts';
 import { CliError, count } from './output.mts';
 import { BRIEF_FILE, appendLog, buildIndexes, fenceBlanked, newPage, normalizePagePath } from './wiki.mts';
-import { addBlockLine, appendBriefBlock, cardsForRedaction as cardsFor, fencedWords, readBrief, redactedNote, redactRequest, significantWords } from './wiki-request.mts';
+import { addBlockLine, appendBriefBlock, cardsForRedaction as cardsFor, fencedWords, readBrief, redactedNote, redactRequest, requestStamp, significantWords } from './wiki-request.mts';
 import { bearsDecision, blocksAt, briefBlocks, firstRequestBlock, headingSections } from './brief-blocks.mts';
 import { chosenOptions } from './owner-words.mts';
 import { DECISIONS_DIR, decisionPages } from './wiki-unfiled.mts';
@@ -70,6 +70,38 @@ export function recordAnswer(root: string, { questions = null, words = null, que
     },
   });
   return { ...r, redacted, questions: qs.length };
+}
+
+/**
+ * Record what the owner wrote while the questions of an asynchronous question tool were open, word for word under
+ * "Reply while questions were open <time>" in brief.md, unless the same words are there under that kind at the same
+ * minute (the same event again; the same words on another day are another reply). It is neither
+ * an answer (a hook cannot tell which question the words answer, if any) nor a request: the agent reads it and files
+ * what it decides.
+ * @param root project root
+ * @param o `words`: the owner's message; `tool` and `count`: the question tool and how many questions it asked
+ */
+export function recordReply(root: string, { words, tool, count: asked = 0, by = 'the PixelRiver prompt hook', now = new Date(), env = process.env }: {
+  words: string; tool: string; count?: number; by?: string; now?: Date; env?: Record<string, string | undefined>;
+}): { written: boolean; time: string | null; heading: string; redacted: number } {
+  const text = redactRequest(String(words ?? '').replace(/\r\n?/g, '\n').trim(), { env, cards: cardsFor(root) });
+  if (!text.text) throw new CliError('a reply needs the owner\'s words', 2);
+  const want = normText(text.text);
+  const r = appendBriefBlock(root, {
+    now,
+    same: (brief) => {
+      const hit = briefBlocks(brief).find((b) => b.kind === 'reply' && normText(b.texts.join('\n')) === want && b.time?.startsWith(requestStamp(now)) === true);
+      return hit ? { time: hit.time, heading: hit.heading } : null;
+    },
+    heading: (time) => `Reply while questions were open ${time}`,
+    lines: (time) => [
+      '',
+      `${time}, the owner, while ${asked > 0 ? count(asked, 'question') : 'questions'} asked through ${oneLine(tool, 60)} had no answer on record (recorded by ${by}; which of them these words answer, if any, is the agent's to read):`,
+      '',
+      ...fencedWords(text.text, { redacted: text.count }),
+    ],
+  });
+  return { ...r, redacted: text.count };
 }
 
 /**

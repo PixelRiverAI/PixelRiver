@@ -89,7 +89,9 @@ Before the first workflow of each later session, restate the recorded answer in 
 
 ## 3. Hands-off builds
 
-- `pixelriver project set handsOff=true`: the keep-going Stop hook reads it from stage=building
+- `pixelriver project set handsOff=true --user-approved "<their words>"`, only on the owner's own words that the build
+  runs without them ("no questions, just build it"); it is refused without them, and a choice they handed you ("you
+  decide", "pick whichever you like") is that choice alone. The keep-going Stop hook reads it from stage=building
   (`pixelriver project set stage=building` as the build starts; an unset stage counts once plan.md has a
   ticked task), never in the design round. A message ending with a local page's link line lets the stop
   through; while a round to mark or a pick waits on the owner in Home, the stop is held until the

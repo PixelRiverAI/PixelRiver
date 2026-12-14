@@ -1,0 +1,7 @@
+{
+  "name": "default",
+  "title": "Painted strip",
+  "summary": "an image model paints the poses in one row from the master, two takes with pixelriver image; you pick one to finish",
+  "variants": { "draw": "strip" },
+  "set": {}
+}

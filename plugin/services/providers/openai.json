@@ -209,12 +209,13 @@
       "endpoints": ["POST /v1/images/generations"],
       "docs": "https://developers.openai.com/api/docs/guides/image-generation",
       "runtime": "build",
+      "limits": { "size": { "edge": 3840, "ratio": 3, "multiple": 16, "pixels": [655360, 8294400] }, "note": "size constraints from the image generation guide; an animated GIF's frames are held to them as a sheet" },
       "license": {
         "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
         "source": "https://openai.com/policies/terms-of-use/",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "token-billed: gpt-image-2.6 and gpt-image-2.5: text input $5 per 1M tokens; image input $8 per 1M tokens; image output $30 per 1M tokens; Batch at half price (gpt-image-2.5 only); an SVG adds the tokens of the text model that writes it, at that model's rates", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-12-03" },
+      "cost": { "tier": "paid", "ceiling": "OpenAI publishes no most a picture can cost: its image generation guide says the same quality setting can take a different number of output tokens from call to call, and its cost calculator gives estimates only", "note": "token-billed: gpt-image-2.6 and gpt-image-2.5: text input $5 per 1M tokens; image input $8 per 1M tokens; image output $30 per 1M tokens; Batch at half price (gpt-image-2.5 only); an SVG adds the tokens of the text model that writes it, at that model's rates", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-12-03" },
       "notes": "gpt-image-2.6-sunburst (detail and consistency across edits) and gpt-image-2.6-flare (fast) are the newest (2026-11-04). Transparent backgrounds (background: transparent, png or webp; the models cap opaque pixels at alpha 250-254, which pixelriver image raises to 255), sizes up to 3840 px per edge at most 3:1 (a 6-frame sprite row fits 1536x512), quality low|medium|high|xhigh|max, several reference images. New in 2.6: output_format gif (animated, on generations and edits: frame_count 2-16, frame_duration_ms 20-2000; pixelriver image --out x.gif --frames N --frame-ms N, then pixelriver sprite frames for a PNG sheet), output_format svg (generations only, n=1; svg.model names the text model that writes it; pixelriver image --out x.svg) and complexity low|medium|high (planning effort, default high, no extra fee; --complexity). Not on Batch or the Responses API image tool. Pick the newest gpt-image-* model from GET /v1/models and check the deprecations page: gpt-image-1-mini, gpt-image-1.5 and chatgpt-image-latest shut down as scheduled on 2026-12-01, and gpt-image-2 (with gpt-image-2-2026-04-21) is deprecated and scheduled to shut down on 2027-02-10 (use gpt-image-2.6-sunburst or gpt-image-2.6-flare). Org verification may be required. Weak at pixel-exact tiles: clean pixel art with pixelriver sprite clean.",
       "status": "active"
     },
@@ -227,12 +228,13 @@
       "endpoints": ["POST /v1/images/edits"],
       "docs": "https://developers.openai.com/api/docs/guides/image-generation",
       "runtime": "build",
+      "limits": { "size": { "edge": 3840, "ratio": 3, "multiple": 16, "pixels": [655360, 8294400] }, "note": "size constraints from the image generation guide; an animated GIF's frames are held to them as a sheet" },
       "license": {
         "byPlan": { "*": { "commercial": true, "summary": "You own Output; OpenAI assigns you its rights in Output, if any", "source": "https://openai.com/policies/terms-of-use/" } },
         "source": "https://openai.com/policies/terms-of-use/",
         "checked": "2026-10-13"
       },
-      "cost": { "tier": "paid", "note": "token-billed like image generation: gpt-image-2.5: text input $5 per 1M tokens; image input $8 per 1M tokens (the reference images); image output $30 per 1M tokens", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
+      "cost": { "tier": "paid", "ceiling": "OpenAI publishes no most a picture can cost: its image generation guide says the same quality setting can take a different number of output tokens from call to call, and its cost calculator gives estimates only", "note": "token-billed like image generation: gpt-image-2.5: text input $5 per 1M tokens; image input $8 per 1M tokens (the reference images); image output $30 per 1M tokens", "source": "https://developers.openai.com/api/docs/pricing", "checked": "2026-10-18" },
       "notes": "POST /v1/images/edits (multipart: model, prompt, image[] once per reference image, size, n, background, output_format, quality, complexity, and markup or mask): edit and inpaint with one or more reference images (same guide and models as image generation); the answer is JSON with data[].b64_json and usage. Markup (gpt-image-2.5 and 2.6): a transparent PNG annotation layer the size of the first image, with marks (a circle, an arrow) where the change goes; the prompt says what to change; never with mask. output_format gif animates a still (the reference). pixelriver image --ref <file> [--markup <layer.png>] [--out x.gif] calls it; pixelriver http with --out <file>.png decodes data[].b64_json into the PNG.",
       "status": "active"
     },

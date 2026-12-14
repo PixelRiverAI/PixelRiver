@@ -1552,18 +1552,17 @@ export function keepListText(concept: unknown) {
 }
 
 /**
- * The brief's Sizes line from the sizes captured: a touch size that fights the recorded orientation shows only
- * the rotate card, so it is named as such and kept out of the gameplay scores.
+ * Flag phone sizes outside the recorded orientation. Only the capture tells the critic what is visible.
  */
 export function sizesLine(p: { sizes: Array<{ id: string; width: number; height: number; hasTouch?: boolean }>; orientation?: string }) {
   const ids = p.sizes.map((z) => z.id).join(', ');
   const o = p.orientation;
   if (!o || o === 'any') return `Sizes: ${ids}.`;
   const against = p.sizes.filter((z) => z.hasTouch && (z.width >= z.height ? 'landscape' : 'portrait') !== o).map((z) => z.id);
-  if (!against.length) return `Sizes: ${ids} (pixelriver/project.json orientation: ${o}; the other orientation shows only the rotate card, so it is not captured as gameplay).`;
+  if (!against.length) return `Sizes: ${ids} (pixelriver/project.json orientation: ${o}).`;
   const other = o === 'landscape' ? 'portrait' : 'landscape';
   const one = against.length === 1;
-  return `Sizes: ${ids} (pixelriver/project.json orientation: ${o}). ${against.join(', ')} ${one ? `is a ${other} phone size` : `are ${other} phone sizes`}: the game's rotate card covers the page there, so ${one ? 'its captures are' : 'their captures are'} not gameplay. Do not score them; they only check that the rotate card shows.`;
+  return `Sizes: ${ids} (pixelriver/project.json orientation: ${o}). ${against.join(', ')} ${one ? `is a ${other} phone size` : `are ${other} phone sizes`}. If a rotate card covers the game, check the card and exclude that capture from gameplay scoring.`;
 }
 
 /** The learnings that name the art area (wiki-owners.mts learningsFor), as brief lines, or null when none does. */
@@ -2225,7 +2224,7 @@ export function briefMarkdown(p: PacketBody, root: string, { git = gitRunner(roo
       : `- Capture path: the title and opening shots run the ${p.target.kind === 'static' ? 'game folder as served' : 'production build'} from real input (no kit).`,
     ...driveLine(drive, p.openings),
     ...(p.pixelArt ? [`- Pixel scale (pixel-art: CSS size x DPR / canvas backing size, a whole number at every size): ${scaled.length ? scaled.map((o) => `${o.size} ${o.pixelScale!.x === o.pixelScale!.y ? o.pixelScale!.x : `${o.pixelScale!.x} x ${o.pixelScale!.y}`}${o.pixelScale!.crisp ? '' : ' (NOT whole: art pixels render at uneven sizes)'}`).join('; ') : 'no canvas measured'}`] : []),
-    a ? `- Audio (${first.size}, title, Start and ${Math.max(...p.opening)} s of play): ${count(a.soundStarts, 'sound start')}; music ${a.music.starts ? `${count(a.music.starts, 'start')}${a.music.startedAfterFirstInput === false ? ', none after the first input' : ''}` : 'never started'}; ${a.files.filter((f) => f.starts > 0).length} of ${count(a.files.length, 'audio file')} fetched were started.${a.warnings.length ? ` Warnings: ${a.warnings.join('; ')}` : ''} A critic cannot hear: score audio from these numbers (no sound start at all is 0).` : '- Audio: not measured',
+    a ? `- Audio (${first.size}, title, Start and ${Math.max(...p.opening)} s of play): ${count(a.soundStarts, 'sound start')}; music ${!a.music ? 'not measured' : a.music.starts ? `${count(a.music.starts, 'start')}${a.music.startedAfterFirstInput === false ? ', none after the first input' : ''}` : 'never started'}; ${a.files.filter((f) => f.starts > 0).length} of ${count(a.files.length, 'audio file')} fetched were started.${a.warnings.length ? ` Warnings: ${a.warnings.join('; ')}` : ''} A critic cannot hear: score audio from these numbers (no sound start at all is 0).` : '- Audio: not measured',
     ...soundLines(p, first),
     audioLevelsText(packetLevels(p), { codeMade: 'codeMadeAudio' in p && p.codeMadeAudio === true, filesShip: 'audioFilesShip' in p && p.audioFilesShip === true, mix: a?.mix ?? null }),
     packetHitchLine(p.hitch ?? null),

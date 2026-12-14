@@ -709,7 +709,7 @@ async function runVerdict({ cwd, argv, flags }: Ctx) {
   return { data: { wiki: w.rel, ...r }, text: lines.join('\n') };
 }
 
-async function runSync({ cwd, flags }: Ctx) {
+async function runSync({ cwd, flags, env }: Ctx) {
   const { SYNC_PARTS, syncWiki } = await import('../wiki-records.mts');
   let only = null;
   if (flags.only !== undefined) {
@@ -719,7 +719,7 @@ async function runSync({ cwd, flags }: Ctx) {
     if (bad.length || !only.length) usage(`--only takes ${SYNC_PARTS.join(', ')} (comma-separated)`);
   }
   const w = resolveWiki(cwd);
-  const r = await syncWiki(w.root, { only });
+  const r = await syncWiki(w.root, { only, ...(env ? { env } : {}) });
   const lines = r.changes.length ? [`${w.rel}: ${count(r.changes.length, 'page')} written from the records (indexes updated):`, ...r.changes.map((c) => `  ${c.page}: ${c.what}`)] : [`${w.rel}: nothing to change: the records already match`];
   for (const n of r.notes) lines.push(`note: ${n}`);
   if (r.changes.length) lines.push('review the changed pages (git diff)');
@@ -1417,7 +1417,7 @@ async function runEditsWait(ctx: Ctx): Promise<CommandResult> {
       if (Date.now() >= deadline) {
         const damaged = await damagedEdits(w.root);
         const broken = damaged.length ? ` Wiki ${damagedNumbers(damaged)} no longer ${damaged.length === 1 ? 'reads' : 'read'}: pixelriver wiki edits says what is wrong.` : '';
-        return { data: { wiki: w.rel, state: 'pending', requests: [], ...(damaged.length ? { damaged } : {}) }, text: `Wiki edit requests: none from the owner yet. Run pixelriver turn wait (in the background): it hands them over too, with everything else the owner does in Home.${broken}`, exitCode: 1 };
+        return { data: { wiki: w.rel, state: 'pending', requests: [], ...(damaged.length ? { damaged } : {}) }, text: `Wiki edit requests: none from the owner yet. This wait hears wiki edit requests alone, so keep pixelriver turn wait running instead (in the background): it hands them over too, with everything else the owner does in Home, and it is the wait the Stop hook asks for while Home is open.${broken}`, exitCode: 1 };
       }
       await sleep(Math.min(EDITS_POLL_MS, Math.max(1, deadline - Date.now())));
     }

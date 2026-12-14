@@ -60,9 +60,11 @@ pixelriver scan                         # leak scan of dist/ (also: pixelriver s
   @fontsource/<font>"` (a provider id with one capability is accepted; a `dist/` build copy you name is recorded
   at its package file). The report names the package file of each unrecorded build copy. For an OFL or Apache
   font, `--write` copies the package's license to `public/licenses/<font>-<license>.txt` and adds its credit line.
-- **Assets fetched outside the broker** (a Kenney pack unzipped by hand, a font file) have no
-  provenance record: write their license on the asset's wiki page (`assets/<slug>.md`, section
-  License) and add any credit line to `CREDITS.md` outside the managed block.
+- **Assets fetched outside the broker** (a Kenney pack unzipped by hand, a font file) are recorded before they ship:
+  `pixelriver made <file…> --tool <the source's capability, such as kenney.assets> --what "<the pack, where it came
+  from>"` records that card's licence; a source with no card is named in words (its licence is then not known):
+  write its license on the asset's wiki page (`assets/<slug>.md`, section License) and add any credit line to
+  `CREDITS.md` outside the managed block.
 - `pixelriver scan` searches the build for the exact key values PixelRiver can read, in raw and encoded forms
   (base64, base64url, URL-encoded, JSON-escaped, gzip and brotli files decompressed once); it
   reports `file:offset → credential name`, never the value, and exits 1 on any hit. `INCOMPLETE`

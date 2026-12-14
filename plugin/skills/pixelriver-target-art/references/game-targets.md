@@ -23,11 +23,12 @@ scored against it (**target checks**). The list lives in `pixelriver/targets/gam
 ## 1. Control level and the aim
 
 `pixelriver/project.json` `control` says how much the user wants to steer. Set it at the interview from their words, never
-by asking about it bluntly: `pixelriver project set control=<level>`.
+by asking about it bluntly: `pixelriver project set control=<level>` (`hands-off` takes `--user-approved "<their
+words>"`, words about the whole build; a choice they handed you is not that).
 
 | control | From words like | Findings (§6) | Rounds after the first (§2) | Diminishing returns (§8) |
 |---|---|---|---|---|
-| `hands-off` | "just build it", "you decide everything", YOLO | accepted and listed in the round summary | never asks; says the spend | you decide and record it |
+| `hands-off` | "no questions, just build it", "don't check with me, build it", YOLO | accepted and listed in the round summary | never asks; says the spend | you decide and record it |
 | `normal` (default) | nothing said | one message asks which they want | asks before going past the third | asks |
 | `close` | "show me everything", "I want to approve each part" | the user OKs each one | asks before every one | asks |
 
@@ -53,8 +54,10 @@ the user marks them, `pixelriver targets wait` hands the whole round over ([look
   plus the marks and notes), and new images only for what is still open.
 - **Costs.** Before each round say what it will spend on images, inside the service allowances
   (`pixelriver-services`). When to ask first follows `control` (§1).
-- **The core loop does not wait.** Round 1 happens at the interview. M1 (the playable core loop, graybox) may start
-  while later rounds are pending; art and content milestones wait for the lock.
+- **A new game's look is locked before its build starts.** The rounds happen at the interview, and the CLI refuses the
+  build's start before the lock (or the owner's own words that they want no target images):
+  `pixelriver-new-game` references/design-round.md §4. A round opened later in the build (a subject, a new screen)
+  does not stop it; the art it covers waits for its lock.
 
 ## 3. The round summary
 

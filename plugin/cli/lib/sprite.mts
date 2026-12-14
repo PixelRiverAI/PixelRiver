@@ -21,6 +21,10 @@ const EXACT_MIN_SCORE = 0.3;
 /** An approximate grid's harmonics must stand this far above the median of the edge spectrum: pure noise reached 3.34
  * (40 seeds), sample gpt-image frames 4.07 and 5.44, blurred and noisy upscales 7 and more. */
 const APPROX_MIN_SCORE = 3.5;
+/** The smallest art pixel an approximate grid is searched at, in source pixels: under 3 px a picture's fine noise makes a
+ * false peak (2.0 to 2.2 px in three of eleven painted takes, which read a 26x40 bottle as 260x401), and no model draws
+ * pixel art that fine at its picture sizes. */
+const APPROX_CELL_MIN = 3;
 /** Only a noisy image is searched for an approximate grid: model output jitters into thousands of colours, most of
  * them on a pixel or two (about 65% in sample gpt-image frames), while native pixel art, even rich art with
  * hundreds of colours, uses most of its colours on several pixels (at most 27% rare, 390 colours, in sample art). */
@@ -468,7 +472,7 @@ function approximateCells(G: Record<string, Float64Array>) {
     scorer[a] = harmonicScorer(G[a], G[a].length);
     best[a] = { p: 1, score: 0 };
     if (!scorer[a]) continue;
-    for (let i = 100; i / 50 <= scorer[a].pMax; i++) {
+    for (let i = APPROX_CELL_MIN * 50; i / 50 <= scorer[a].pMax; i++) {
       const p = i / 50;
       const score = scorer[a].score(p);
       if (score > best[a].score) best[a] = { p, score };
@@ -537,6 +541,215 @@ function cellsFrom(lines: number[], n: number, p: number) {
   if (cells.length > 1 && cells[0][1] - cells[0][0] < p / 2) cells.shift();
   if (cells.length > 1 && cells.at(-1)![1] - cells.at(-1)![0] < p / 2) cells.pop();
   return cells;
+}
+
+/** The sizes poseCell tries, in source pixels: from POSE_CELL_MIN up in steps of POSE_CELL_STEP. */
+const POSE_CELL_STEP = 0.02;
+/** Under 3 px antialiasing and noise make a false peak (near 2.2 px in three of seven model strips tried), and no
+ * model draws pixel art that fine at its picture sizes. */
+const POSE_CELL_MIN = 3;
+/** Each pose may drift this share of the size from the others (separately drawn poses: 7.9 to 8.0 px in one strip). */
+const POSE_CELL_DRIFT = 0.02;
+/** The averaged score a shared size must reach: sets of soft blobs or pure noise reached 2.14 (20 sets), the model
+ * strips tried 2.27 to 4.13. */
+const POSE_CELL_MIN_SCORE = 2.2;
+
+/**
+ * The art pixel's size shared by several poses a model drew apart (the poses of one strip, the frames of one GIF): each
+ * pose's harmonic scores on both axes (pixels are square), each taken at its best within POSE_CELL_DRIFT of the size,
+ * averaged over every pose and axis that can hold the size; the best size is taken. The poses share the size, so a pose
+ * too small or too flat to show it alone is carried by the others. Null when no size reaches POSE_CELL_MIN_SCORE (a
+ * source with no pixel grid). `score` is that average; `poses` how many poses had a profile to read.
+ */
+export function poseCell(poses: readonly RgbaFrame[]): { cell: number; score: number; poses: number; peaks: Array<{ cell: number; score: number }> } | null {
+  const scorers: Array<NonNullable<ReturnType<typeof harmonicScorer>>> = [];
+  let read = 0;
+  for (const pose of poses) {
+    let any = false;
+    for (const a of ['x', 'y'] as const) {
+      const s = harmonicScorer(axisEdges(pose, a).G, a === 'x' ? pose.width : pose.height);
+      if (s) {
+        scorers.push(s);
+        any = true;
+      }
+    }
+    if (any) read += 1;
+  }
+  if (!scorers.length) return null;
+  const top = Math.max(...scorers.map((s) => s.pMax));
+  const sizes: number[] = [];
+  for (let i = 0; POSE_CELL_MIN + i * POSE_CELL_STEP <= top + 1e-9; i++) sizes.push(round3(POSE_CELL_MIN + i * POSE_CELL_STEP));
+  // every scorer's curve once (NaN where the size is more than its profile can hold)
+  const curves = scorers.map((s) => sizes.map((p) => (p <= s.pMax ? s.score(p) : NaN)));
+  let best = { p: 0, score: 0 };
+  const curve: number[] = [];
+  for (let i = 0; i < sizes.length; i++) {
+    const reach = Math.round((sizes[i] * POSE_CELL_DRIFT) / POSE_CELL_STEP);
+    let sum = 0;
+    let able = 0;
+    for (const c of curves) {
+      if (Number.isNaN(c[i])) continue;
+      let m = 0;
+      for (let j = Math.max(0, i - reach); j <= Math.min(sizes.length - 1, i + reach); j++) if (c[j] > m) m = c[j];
+      sum += m;
+      able += 1;
+    }
+    // a size only a few small profiles can hold is not the set's: at least half of them must be able to
+    if (able * 2 < curves.length) break;
+    curve.push(sum / able);
+    if (sum / able > best.score) best = { p: sizes[i], score: sum / able };
+  }
+  if (best.score < POSE_CELL_MIN_SCORE) return null;
+  // every size the set favours (a peak of the curve over the floor score), largest first: a read too coarse or too fine
+  // is settled among them by what their cells hold (sprite-frames.mts settleCell)
+  const peaks: Array<{ cell: number; score: number }> = [];
+  for (let i = 0; i < curve.length; i++) {
+    const w = Math.max(1, Math.round((sizes[i] * 0.1) / POSE_CELL_STEP));
+    let top = true;
+    for (let j = Math.max(0, i - w); j <= Math.min(curve.length - 1, i + w) && top; j++) if (curve[j] > curve[i] || (curve[j] === curve[i] && j < i)) top = false;
+    if (top && curve[i] >= POSE_CELL_MIN_SCORE) peaks.push({ cell: sizes[i], score: round3(curve[i]) });
+  }
+  return { cell: best.p, score: round3(best.score), poses: read, peaks: peaks.sort((a, b) => b.cell - a.cell) };
+}
+
+/**
+ * The grid of one pose at a cell size found for the set (poseCell) or given: the offset fitted to this pose's own edges
+ * on each axis (a model keeps no lattice between separate poses), each line then moved to the strongest edge within a
+ * quarter cell, as an approximate grid's are. With `drift` the size may move POSE_CELL_DRIFT of itself for this pose
+ * (a found size: separately drawn poses differ that much); without, it is kept (a size given). `offset` fixes the
+ * offset instead (one lattice for frames drawn on one canvas).
+ */
+export function poseGrid(pose: RgbaFrame, cell: number, { offset, drift = false }: { offset?: [number, number]; drift?: boolean } = {}): ReturnType<typeof detectGrid> {
+  const axes: Record<'x' | 'y', AxisGrid> = { x: { method: null, cell: 1, offset: 0, score: null, lines: null }, y: { method: null, cell: 1, offset: 0, score: null, lines: null } };
+  for (const [i, a] of [[0, 'x'], [1, 'y']] as const) {
+    const n = a === 'x' ? pose.width : pose.height;
+    const { G } = axisEdges(pose, a);
+    const fit = offset ? { cell, offset: offset[i], lines: placeLines(n, cell, offset[i], G) } : fitLines(G, cell, drift ? round3(cell * POSE_CELL_DRIFT) : 0);
+    axes[a] = { method: 'approximate', score: null, ...fit };
+  }
+  const cols = axes.x.lines ? cellsFrom(axes.x.lines, pose.width, cell) : null;
+  const rows = axes.y.lines ? cellsFrom(axes.y.lines, pose.height, cell) : null;
+  return {
+    x: axes.x,
+    y: axes.y,
+    cols: cols ?? [[0, pose.width]],
+    rows: rows ?? [[0, pose.height]],
+  };
+}
+
+/** Steps of the outline under this many source pixels are a drawn edge's wiggle, not an art pixel's step. */
+const OUTLINE_WIGGLE = 2;
+/** The fewest outline steps a size is read from: fewer is a smooth or tiny shape. */
+const OUTLINE_MIN_STEPS = 24;
+/** The averaged closeness a size must reach: twelve painted takes scored 0.37 to 0.66, smooth blobs and wobbly shapes
+ * 0.07 to 0.10 (above OUTLINE_CELL_MIN). */
+const OUTLINE_MIN_SCORE = 0.3;
+/** The smallest size outlineCell tries, in source pixels: a smooth outline steps by about one wiggle over the next, so
+ * every smooth shape scores 0.58 to 0.63 near 3 px and 0.2 near 4; the painted takes' art pixels were 12 to 31. */
+const OUTLINE_CELL_MIN = 6;
+/** The sizes outlineCell tries, from OUTLINE_CELL_MIN up in steps of this. */
+const OUTLINE_STEP = 0.05;
+
+/** One outline profile's step runs and jumps, wiggles merged; the runs at either end meet the subject's edge, not a step. */
+function outlineSteps(p: readonly number[]): number[] {
+  const out: number[] = [];
+  const runs: number[] = [];
+  let start = 0;
+  let val = p[0];
+  for (let i = 1; i <= p.length; i++) {
+    if (i < p.length && (p[i] < 0 || Math.abs(p[i] - val) <= OUTLINE_WIGGLE)) continue;
+    if (val >= 0) runs.push(i - start);
+    if (i < p.length) {
+      out.push(Math.abs(p[i] - val));
+      start = i;
+      val = p[i];
+    }
+  }
+  out.push(...runs.slice(1, -1));
+  return out.filter((v) => v > OUTLINE_WIGGLE);
+}
+
+/**
+ * The art pixel's size read from a subject's silhouette alone: a painted sprite's outline steps by whole art pixels, so
+ * its four outline profiles (each row's first and last opaque x, each column's first and last opaque y) step in runs
+ * and jumps that are whole multiples of the size, whatever the colours inside do. Each size from OUTLINE_CELL_MIN is scored
+ * by how close each step is to a whole multiple of it (within a quarter size, a multiple of k counting 1/k), averaged;
+ * the best is taken. This reads the art pixel where the colour edges are too soft or too noisy for detectGrid (a painted
+ * fox read no grid, another a three-pixel harmonic). Null when the outline has under OUTLINE_MIN_STEPS steps or no size
+ * reaches OUTLINE_MIN_SCORE (a smooth shape: soft blobs and smooth wobbly shapes score under it). Reads alpha only.
+ */
+export function outlineCell(frame: RgbaFrame, { alphaThreshold = ALPHA_THRESHOLD }: { alphaThreshold?: number } = {}): { cell: number; score: number; steps: number } | null {
+  const { width, height, data } = frame;
+  const on = (x: number, y: number) => data[(y * width + x) * 4 + 3] >= alphaThreshold;
+  const left: number[] = [];
+  const right: number[] = [];
+  const top: number[] = [];
+  const bottom: number[] = [];
+  for (let y = 0; y < height; y++) {
+    let a = -1;
+    let b = -1;
+    for (let x = 0; x < width; x++) if (on(x, y)) {
+      if (a < 0) a = x;
+      b = x;
+    }
+    left.push(a);
+    right.push(b);
+  }
+  for (let x = 0; x < width; x++) {
+    let a = -1;
+    let b = -1;
+    for (let y = 0; y < height; y++) if (on(x, y)) {
+      if (a < 0) a = y;
+      b = y;
+    }
+    top.push(a);
+    bottom.push(b);
+  }
+  const steps = [left, right, top, bottom].flatMap(outlineSteps);
+  if (steps.length < OUTLINE_MIN_STEPS) return null;
+  let best = { cell: 0, score: 0 };
+  const most = Math.min(width, height) / 4;
+  for (let i = 0; OUTLINE_CELL_MIN + i * OUTLINE_STEP <= most; i++) {
+    const c = OUTLINE_CELL_MIN + i * OUTLINE_STEP;
+    let s = 0;
+    for (const r of steps) {
+      const k = Math.max(1, Math.round(r / c));
+      s += Math.max(0, 1 - Math.abs(r - k * c) / (0.25 * c)) / k;
+    }
+    if (s / steps.length > best.score) best = { cell: round3(c), score: s / steps.length };
+  }
+  return best.score >= OUTLINE_MIN_SCORE ? { cell: best.cell, score: round3(best.score), steps: steps.length } : null;
+}
+
+/**
+ * Colours of several cleaned frames merged across the whole set, as cleanSprite merges one image's: the most used
+ * colour of the set first, every colour within `distance` (OKLab) of one already kept moved to it. Alpha is untouched.
+ * Returns the frames and how many colours the set has after.
+ */
+export function mergeAcross<T extends RgbaFrame & { data: Uint8Array }>(frames: readonly T[], distance: number): { frames: T[]; colours: number } {
+  const counts = new Map<number, number>();
+  for (const f of frames) for (let o = 0; o < f.data.length; o += 4) if (f.data[o + 3] >= ALPHA_THRESHOLD) counts.set(rgbKey(f.data, o), (counts.get(rgbKey(f.data, o)) ?? 0) + 1);
+  const mapping = new Map<number, number>();
+  const centres: Array<[number, Lab]> = [];
+  for (const k of [...counts.keys()].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a - b)) {
+    const lab = oklab(k);
+    const [to, d] = nearest(centres, lab);
+    if (distance > 0 && d <= distance) mapping.set(k, to);
+    else centres.push([k, lab]);
+  }
+  const out = frames.map((f) => {
+    const data = f.data.slice();
+    for (let o = 0; o < data.length; o += 4) {
+      if (data[o + 3] < ALPHA_THRESHOLD) continue;
+      const to = mapping.get(rgbKey(data, o));
+      if (to === undefined) continue;
+      data[o] = (to >> 16) & 255;
+      data[o + 1] = (to >> 8) & 255;
+      data[o + 2] = to & 255;
+    }
+    return { ...f, data };
+  });
+  return { frames: out, colours: centres.length };
 }
 
 /** True when the image has the many jittered colours of model output (thousands, or hundreds that are mostly rare). */
@@ -691,6 +904,26 @@ export function subjectBox(frame: { width: number; height: number; data: Uint8Ar
 }
 
 /**
+ * True when nothing is painted: no pixel at or over the alpha threshold, or (an opaque picture) every pixel near the flat
+ * colour that fills its border. A model sometimes returns such a take.
+ */
+export function emptyPicture(frame: { width: number; height: number; data: Uint8Array }, { alphaThreshold = ALPHA_THRESHOLD }: { alphaThreshold?: number } = {}): boolean {
+  const { data } = frame;
+  let opaque = false;
+  let transparent = false;
+  for (let o = 3; o < data.length && !(opaque && transparent); o += 4) {
+    if (data[o] >= alphaThreshold) opaque = true;
+    else transparent = true;
+  }
+  if (!opaque) return true;
+  if (transparent) return false;
+  const bg = flatBorder(frame);
+  if (!bg) return false;
+  for (let o = 0; o < data.length; o += 4) if (Math.abs(data[o] - bg[0]) + Math.abs(data[o + 1] - bg[1]) + Math.abs(data[o + 2] - bg[2]) > BACKGROUND_TOLERANCE) return false;
+  return true;
+}
+
+/**
  * The frame with its flat background made transparent: every pixel within BACKGROUND_TOLERANCE of the colour
  * that fills the border ring and joined to the edge through such pixels (4-neighbours). Background-coloured pixels the
  * subject encloses (the white of an eye) stay. `background` is that colour as a hex, null (nothing cleared) without a
@@ -752,6 +985,62 @@ export function padFrame(frame: Frame, width: number, height: number, left: numb
  */
 export function fitCell([w, h]: [number, number], [W, H]: [number, number]) {
   return Math.max(1, Math.ceil(Math.max(w / W, h / H) - 1e-9));
+}
+
+// --- a near miss fitted ---------------------------------------------------------------------------------------------
+
+/**
+ * How far past the size asked an image model's art may land and still be fitted to it by default: an eighth of each
+ * side (at least one art pixel). Asked for 32x32, gpt-image painted 24x34 and 22x34 (two rows over, 6%): the eighth
+ * covers twice that drift, and leaving out one row or column in eight keeps a shape whole.
+ */
+export const NEAR_SHARE = 1 / 8;
+
+/** True when a native size is larger than `size` on a side, and no side passes it by more than NEAR_SHARE of itself. */
+export function nearSize(native: readonly number[], size: readonly number[]): boolean {
+  const over = native.some((v, i) => v > size[i]);
+  return over && native.every((v, i) => v <= size[i] + Math.max(1, Math.floor(size[i] * NEAR_SHARE)));
+}
+
+/** The size a native size is fitted down to inside `size`, its proportions kept (each side at least 1). */
+export function fittedSize(native: readonly number[], size: readonly number[]): [number, number] {
+  const s = Math.min(1, size[0] / native[0], size[1] / native[1]);
+  return [Math.max(1, Math.min(size[0], Math.round(native[0] * s))), Math.max(1, Math.min(size[1], Math.round(native[1] * s)))];
+}
+
+/**
+ * Native art made smaller by whole art pixels: rows, then columns, left out one at a time until it is `to`, each time the
+ * one that loses least (the fewest pixels that differ from the neighbour it is most like: a row inside a flat fill loses
+ * nothing, an outline row loses its whole line). On a tie the one nearest the middle goes, so the ends (the outline, the
+ * feet) stay. Nothing is blended: every pixel kept is one of the art's. Returns the art and the rows and columns left out
+ * (in the art's own numbering).
+ */
+export function shrinkArt(frame: Frame, to: readonly [number, number]): { frame: Frame; rows: number[]; cols: number[] } {
+  const same = (a: number, b: number) => frame.data[a] === frame.data[b] && frame.data[a + 1] === frame.data[b + 1] && frame.data[a + 2] === frame.data[b + 2] && frame.data[a + 3] === frame.data[b + 3];
+  const pick = (keep: number[], other: number[], at: (i: number, j: number) => number): number => {
+    let best = -1;
+    let cost = Infinity;
+    const mid = (keep.length - 1) / 2;
+    for (let k = 0; k < keep.length; k++) {
+      // the pixels this line holds that its nearer-alike neighbour does not
+      const differ = (n: number) => other.reduce((t, j) => t + (same(at(keep[k], j), at(keep[n], j)) ? 0 : 1), 0);
+      const c = Math.min(k > 0 ? differ(k - 1) : Infinity, k + 1 < keep.length ? differ(k + 1) : Infinity);
+      if (c < cost || (c === cost && Math.abs(k - mid) < Math.abs(best - mid))) {
+        cost = c;
+        best = k;
+      }
+    }
+    return best;
+  };
+  const rows = Array.from({ length: frame.height }, (_, i) => i);
+  const cols = Array.from({ length: frame.width }, (_, i) => i);
+  const gone: { rows: number[]; cols: number[] } = { rows: [], cols: [] };
+  const px = (y: number, x: number) => (y * frame.width + x) * 4;
+  while (rows.length > Math.max(1, to[1])) gone.rows.push(...rows.splice(pick(rows, cols, (y, x) => px(y, x)), 1));
+  while (cols.length > Math.max(1, to[0])) gone.cols.push(...cols.splice(pick(cols, rows, (x, y) => px(y, x)), 1));
+  const out = new Uint8Array(cols.length * rows.length * 4);
+  rows.forEach((y, j) => cols.forEach((x, i) => out.set(frame.data.subarray(px(y, x), px(y, x) + 4), (j * cols.length + i) * 4)));
+  return { frame: { width: cols.length, height: rows.length, data: out }, rows: gone.rows.sort((a, b) => a - b), cols: gone.cols.sort((a, b) => a - b) };
 }
 
 // --- clean --------------------------------------------------------------------------------------------------------

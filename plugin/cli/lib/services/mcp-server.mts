@@ -41,7 +41,7 @@ import { ID_RE, loadCards } from './cards.mts';
 import { readCredentials } from './credentials.mts';
 import { renderBrief, servicesStatus, untrustedRoots } from './detect.mts';
 import { pixelriverHome } from './home.mts';
-import { brokerHttp } from './http.mts';
+import { GATEWAY_DENY_OUT_SEGMENTS, brokerHttp } from './http.mts';
 import { commandBackend, envBackend, osBackend } from './keystore.mts';
 import { findTicket, openBrowser, parseDuration, reopenedNote, startDetachedPage, ticketMayHoldUrl, updateTicket } from './pages.mts';
 import { makeRedactor } from './redact.mts';
@@ -93,7 +93,7 @@ const GATEWAY_MAX_TIMEOUT_MS = 14 * 60_000;
 /** How long keys_wait waits when the call gives no `timeout` (capped like service_http's). */
 const KEYS_WAIT_DEFAULT_MS = 5 * 60_000;
 /** Path segments the gateway refuses to write into (VCS and host/tool config dirs the sandbox protects). */
-const DENY_OUT_SEGMENTS = Object.freeze(['.git', '.codex', '.agents', '.claude', '.vscode', '.husky']);
+const DENY_OUT_SEGMENTS = GATEWAY_DENY_OUT_SEGMENTS;
 /** The most one gateway service_http call may upload, and the budget across in-flight upload calls. */
 const GATEWAY_MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 const GATEWAY_UPLOAD_BUDGET = 256 * 1024 * 1024;

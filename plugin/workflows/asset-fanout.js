@@ -1,7 +1,7 @@
 export const meta = {
   "name": "asset-fanout",
   "description": "PixelRiver asset batch: 1 reader plans the families from the wiki, then one medium-effort asset worker per family (at most 8 per run, disjoint files), each writing its notes file as it goes. At most 9 agents; the families left over are named for the next run.",
-  "whenToUse": "When a milestone needs several asset families made in parallel. Args: { \"families\": [\"<name>\" or { \"name\", \"goal\", \"files\", \"method\" }], optional \"minutes\", \"game\" (the game's absolute folder, when the session runs elsewhere) and \"gates\" (the output of pixelriver gates --json) }; with no families, the ones the current milestone still needs. Families named in args are the whole batch; with no readable gates only families that spend nothing start.",
+  "whenToUse": "When a milestone needs several asset families made in parallel. Args: { \"families\": [\"<name>\" or { \"name\", \"goal\", \"files\", \"method\", optional \"recipe\": { \"id\", \"preset\", \"variants\" } }], optional \"minutes\", \"game\" (the game's absolute folder, when the session runs elsewhere) and \"gates\" (the output of pixelriver gates --json) }; with no families, the ones the current milestone still needs. Families named in args are the whole batch; with no readable gates only families that spend nothing start.",
   "phases": [
     { "title": "Plan", "detail": "1 low-effort agent reads the wiki and returns each family's goal, method, files and pages" },
     { "title": "Make", "detail": "one asset worker per family (up to 8), medium effort, only its own files" }
@@ -54,12 +54,24 @@ const quoted = (/** @type {string} */ s) => (/[$`"\\]/.test(s) && !s.includes("'
 /** The reader's step for the game's folder when no absolute one was given: the PixelRiver project at `from`, never a search. */
 const findRoot = (/** @type {string | null} */ from) => 'root: the game\'s folder, the one that holds pixelriver/project.json: run `pixelriver project show --json' + (from ? ' --cwd ' + quoted(from) : '') + '` once and report its "root" (an absolute path, forward slashes). Never search other folders for a PixelRiver project or another .pixelriver folder: with no project there, root is "" and problem says "no PixelRiver project in ' + (from || 'the current folder') + '".';
 
+// a family's recipe: the asset recipe its aspect runs (pixelriver/project.json aspects.<aspect>.recipe, or the one the
+// Look breakdown's Decision names), with the preset and the variant of each step it names; none when the aspect has none
+const RECIPE_ITEM = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    preset: { type: 'string' },
+    variants: { type: 'object', additionalProperties: { type: 'string' } },
+  },
+  required: ['id'],
+};
 const FAMILY_ITEM = {
   type: 'object',
   properties: {
     name: { type: 'string' },
     goal: { type: 'string' },
     method: { type: 'string' },
+    recipe: RECIPE_ITEM,
     files: { type: 'array', items: { type: 'string' } },
     pages: { type: 'array', items: { type: 'string' } },
     targets: { type: 'array', items: { type: 'string' } },
@@ -81,8 +93,17 @@ const WORKER_SCHEMA = {
     problems: { type: 'array', items: { type: 'string' } },
     learning: { type: 'string' },
     wiki: { type: 'string' },
+    // the recipe runs left waiting on the owner (a pick, an approval, a paid call to resend): never started again
+    runs: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { run: { type: 'string' }, thing: { type: 'string' }, waits: { type: 'string' }, link: { type: 'string' } },
+        required: ['run', 'thing', 'waits', 'link'],
+      },
+    },
   },
-  required: ['family', 'status', 'files', 'assetPage', 'problems', 'learning', 'wiki'],
+  required: ['family', 'status', 'files', 'assetPage', 'problems', 'learning', 'wiki', 'runs'],
 };
 
 /** @type {string[]} */ const notes = [];
@@ -99,9 +120,57 @@ const int = (/** @type {unknown} */ v, /** @type {number} */ min, /** @type {num
   const n = typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v) : v;
   return typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max ? n : null;
 };
-const slug = (/** @type {unknown} */ s) => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+// a family's name is its art aspect's, the same string as a bake-off's slug and a recipe run's --aspect (at most 63)
+const slug = (/** @type {unknown} */ s) => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
 const relPath = (/** @type {unknown} */ p) => String(p == null ? '' : p).trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 const list = (/** @type {unknown} */ v) => (Array.isArray(v) ? v : []).map((x) => clip(x, 200)).filter(Boolean);
+const isObject = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// a recipe, preset, step or variant id as the CLI writes them (lower-case letters, digits and dashes): each goes into
+// the worker's command line, so nothing else is passed on
+const RECIPE_WORD = /^[a-z][a-z0-9-]{0,62}$/;
+/** @typedef {{ id: string, preset: string | null, variants: [string, string][] }} FamilyRecipe */
+/**
+ * A family's recipe ({ id, preset, variants }, or its id alone) as a command line can carry it: null when it names
+ * none (no id), { problem } when it names one that is not that shape. Variants are [step, variant] pairs, steps sorted.
+ * @returns {FamilyRecipe | { problem: string } | null}
+ */
+function readRecipe(/** @type {unknown} */ raw) {
+  const r = typeof raw === 'string' ? { id: raw } : raw;
+  if (r == null) return null;
+  if (!isObject(r)) return { problem: 'its recipe is not { "id", "preset", "variants" }' };
+  const o = /** @type {Record<string, unknown>} */ (r);
+  const id = str(o.id);
+  if (!id) return null;
+  if (!RECIPE_WORD.test(id)) return { problem: 'its recipe "' + clip(id, 60) + '" is not a recipe id' };
+  const preset = str(o.preset);
+  if (preset && !RECIPE_WORD.test(preset)) return { problem: 'its preset "' + clip(preset, 60) + '" is not a preset name' };
+  if (o.variants != null && !isObject(o.variants) && !(Array.isArray(o.variants) && !o.variants.length)) return { problem: 'its variants are not a map of step to variant' };
+  /** @type {[string, string][]} */ const variants = [];
+  for (const [step, v] of Object.entries(isObject(o.variants) ? /** @type {Record<string, unknown>} */ (o.variants) : {})) {
+    const variant = str(v);
+    if (!RECIPE_WORD.test(step) || !variant || !RECIPE_WORD.test(variant)) return { problem: 'its variant ' + clip(step, 40) + '=' + clip(v, 40) + ' is not a step and a variant id' };
+    variants.push([step, variant]);
+  }
+  variants.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return { id, preset, variants };
+}
+/** The run command a family's recipe starts each file with: the recipe, its aspect (the family's name), preset and variants. */
+const runCommand = (/** @type {string} */ name, /** @type {FamilyRecipe} */ r) => 'pixelriver recipe run ' + r.id + ' --aspect ' + name + (r.preset ? ' --preset ' + r.preset : '') + r.variants.map(([s, v]) => ' --variant ' + s + '=' + v).join('');
+/**
+ * The runs a worker left waiting on the owner, as it returned them: each with its run id (the rest clipped). At most 20.
+ * @returns {{ run: string, thing: string, waits: string, link: string }[]}
+ */
+function waitingRuns(/** @type {unknown} */ raw) {
+  /** @type {{ run: string, thing: string, waits: string, link: string }[]} */ const out = [];
+  for (const x of Array.isArray(raw) ? raw : []) {
+    if (!isObject(x)) continue;
+    const o = /** @type {Record<string, unknown>} */ (x);
+    const run = str(o.run);
+    if (run && out.length < 20) out.push({ run: clip(run, 60), thing: clip(o.thing, 120), waits: clip(o.waits, 120), link: clip(o.link, 300) });
+  }
+  return out;
+}
 
 /**
  * The Workflow args as an object. An object is used as is. A string that holds JSON (typed after the slash command,
@@ -295,8 +364,9 @@ const plan = await spawn(
     knownRoot ? 'root: ' + knownRoot + ' (given).' : findRoot(gameArg) + ' Then cd to it; read and run everything below there.',
     asked.length ? 'The families asked for (keep their names and anything they already say):\n' + JSON.stringify(asked, null, 2) : 'No families were named: take the asset families the current milestone still needs (`pixelriver status` names it; pixelriver/wiki/plan.md lists its tasks), at most 12.',
     'For each family read pixelriver/wiki/art/direction.md (or audio/direction.md for sound): its "## Look breakdown" entry gives the method (the Decision and Winner) and the target frames (pixelriver/wiki/art/targets/). Return:',
-    '- name: short kebab-case; goal: what the family must look or sound like and where the game uses it;',
+    '- name: the art aspect\'s name, the same string as its Look breakdown entry (### <aspect>) and its key under "aspects" in pixelriver/project.json (lower-case letters, digits and dashes); goal: what the family must look or sound like and where the game uses it;',
     '- method: the method the wiki decided (never a new one; "undecided" when the breakdown has none);',
+    '- recipe, only when the aspect has one: { id, preset, variants } from "aspects".<name>."recipe" in pixelriver/project.json, else the asset recipe its Decision names (`pixelriver recipe list`; a 3D model whose Decision names object-3d or character-3d has that one; one that says made by hand has none); preset left out when none is named, variants a map of step to variant ({} when none);',
     '- files: the project-relative paths to make (or one folder, e.g. public/assets/<family>/), never under src/;',
     '- pages: the wiki pages the worker needs (its asset page under pixelriver/wiki/assets/, the direction page); targets: target-frame paths.',
     'Run `pixelriver gates --json` once and return its whole output, unchanged, as the string gates.',
@@ -314,13 +384,13 @@ if (!root) {
   return { root: null, families: [], relaunch: names, dropped: [], undecided: [], conflicts: [], waiting: [], minutes: askedMinutes || DEFAULT_MINUTES, error: 'no asset worker ran: ' + (plan ? 'the planner found no game folder' + (str(plan.problem) ? ' (' + clip(plan.problem, 200) + ')' : '') : 'the planner returned nothing') + ' and no absolute game folder was given.', orchestration: orch(), notes, next: 'Run /pixelriver:asset-fanout with { "game": "<the game\'s absolute folder>", "families": ' + JSON.stringify(names) + ' }.' };
 }
 
-/** @typedef {{ name: string, unplanned?: boolean, goal: string, method: string, files: string[], pages: string[], targets: string[] }} Family */
+/** @typedef {{ name: string, unplanned?: boolean, goal: string, method: string, recipe: FamilyRecipe | { problem: string } | null, files: string[], pages: string[], targets: string[] }} Family */
 /** A family as asked, with no plan: its method is the one args gave, so with none it is undecided and does not start. */
-const asAsked = (/** @type {(typeof asked)[number]} */ f) => ({ name: slug(f.name), unplanned: true, goal: clip(f.goal, 600), method: clip(f.method, 200), files: list(f.files), pages: list(f.pages), targets: list(f.targets) });
+const asAsked = (/** @type {(typeof asked)[number]} */ f) => ({ name: slug(f.name), unplanned: true, goal: clip(f.goal, 600), method: clip(f.method, 200), recipe: readRecipe(f.recipe), files: list(f.files), pages: list(f.pages), targets: list(f.targets) });
 /** @type {Family[]} */ let families = [];
 const planFamilies = plan && plan.families;
 if (plan && Array.isArray(planFamilies)) {
-  families = planFamilies.map((f) => ({ name: slug(f.name), goal: clip(f.goal, 600), method: clip(f.method, 200), files: list(f.files), pages: list(f.pages), targets: list(f.targets) }));
+  families = planFamilies.map((f) => ({ name: slug(f.name), goal: clip(f.goal, 600), method: clip(f.method, 200), recipe: readRecipe(f.recipe), files: list(f.files), pages: list(f.pages), targets: list(f.targets) }));
   // families named in args are the batch: the planner fills them in, it adds none
   if (asked.length) {
     const want = asked.map((f) => slug(f.name));
@@ -354,6 +424,12 @@ for (const f of families) {
     else note('family "' + f.name + '": no method in the Look breakdown yet' + (str(f.method) ? ' ("' + f.method + '")' : '') + ': not started (settle it with pixelriver-target-art first)');
     continue;
   }
+  if (f.recipe && 'problem' in f.recipe) {
+    // a recipe named wrong is never dropped for improvised work: the family waits until it names one a run can take
+    undecided.push(f.name);
+    note('family "' + f.name + '": ' + f.recipe.problem + ': not started (name it as `pixelriver recipe list` and `pixelriver recipe show <id>` do)');
+    continue;
+  }
   const planned = f.files.length ? f.files : ['public/assets/' + f.name];
   const outside = planned.filter((p) => !projectPath(p));
   if (outside.length) note('family "' + f.name + '": ' + outside.join(', ') + ' left out (not a project-relative path inside the project)');
@@ -378,7 +454,8 @@ if (conflicts.length) note(conflicts.length + ' path(s) claimed by two families 
 // spend nothing go: a gate that cannot be read holds the spend back
 if (A.gates != null && !readGates(A.gates)) note('args "gates" is not the output of `pixelriver gates --json`: left out');
 const gates = readGates(A.gates) || readGates(plan && plan.gates);
-/** @type {{ family: string, why: string }[]} */ const waiting = [];
+// the families that wait: at a gate (no worker started), or on the owner's answer to the recipe runs a worker left (runs)
+/** @type {{ family: string, why: string, runs?: ReturnType<typeof waitingRuns> }[]} */ const waiting = [];
 let going = ready;
 if (!gates) {
   const why = 'the gates are unknown (the planner returned no readable `pixelriver gates --json`): run it in the game and pass its output as "gates"';
@@ -409,13 +486,30 @@ const dropped = going.slice(batch.length).map((f) => f.name);
 if (dropped.length) note(dropped.length + ' family(ies) over the ' + MAX_FAMILIES + '-per-run cap, for the next run: ' + dropped.join(', '));
 if (!batch.length) return { root, families: [], relaunch: [], dropped, undecided, conflicts, waiting, minutes, orchestration: orch(), notes, next: waiting.length ? 'Nothing to make yet: ' + waiting[0].why + '. Then run /pixelriver:asset-fanout with ' + runArgs(JSON.stringify(waiting.map((w) => w.family))) + '.' : 'No family to make: name the families (/pixelriver:asset-fanout with ' + runArgs('[...]') + ') or settle the Look breakdown first.' };
 const notesOf = (/** @type {Family} */ f) => inGame(root, '.pixelriver/notes/asset-' + f.name + '.md');
-/** A 3D model family: a 3D method (MODEL_METHOD, the gate's own test), or a method or files naming Meshy, Tripo, a 3d-gen source or .glb files. */
-const is3d = (/** @type {Family} */ f) => MODEL_METHOD.test(f.method) || /meshy|tripo|3d-gen|\.glb\b/i.test([f.method].concat(f.files).join(' '));
+/** The recipe a family runs, or null for none (a family whose recipe is named wrong never starts). */
+const recipeOf = (/** @type {Family} */ f) => (f.recipe && !('problem' in f.recipe) ? f.recipe : null);
+/** A 3D model family: a 3D method or recipe (MODEL_METHOD, the gate's own test), or a method or files naming Meshy, Tripo, a 3d-gen source or .glb files. */
+const is3d = (/** @type {Family} */ f) => MODEL_METHOD.test(f.method + ' ' + (recipeOf(f)?.id ?? '')) || /meshy|tripo|3d-gen|\.glb\b/i.test([f.method].concat(f.files).join(' '));
 // the generated-model rules (pixelriver-services references/3d-models.md): workers load no skills, so the prompt says them
-const MODEL_RULES = '3D models: first read pixelriver-services references/3d-models.md (your agent definition gives its path) and copy the card\'s example request (pixelriver services show meshy, or tripo) with the game\'s face budget set at generation; no local decimation, normal resets or lossy normal maps. Keep each raw download in .pixelriver/models/<name>-raw.glb, ship it with pixelriver model optimize <raw.glb> --out <shipped.glb>, and run pixelriver model check on the shipped .glb files before you report (its errors go in problems).';
+const MODEL_RULES = '3D models no recipe makes (the make step of a custom run): first read pixelriver-services references/3d-models.md (your agent definition gives its path) and copy the card\'s example request (pixelriver services show meshy, or tripo) with the game\'s face budget set at generation; no local decimation, normal resets or lossy normal maps. Keep each raw download in .pixelriver/models/<name>-raw.glb, ship it with pixelriver model optimize <raw.glb> --out <shipped.glb> (that --out under .pixelriver/ too: the custom run\'s step hands it in and the run ships it, never a copy you place in the game), and run pixelriver model check on the shipped .glb files before you report (its errors go in problems).';
+// a 3D family with a recipe (object-3d, character-3d): the run fits, optimizes, checks and shoots the model itself
+const RECIPE_MODEL_RULES = '3D by recipe: the run fits, optimizes and checks the model and shoots it for approval: never pixelriver http or pixelriver model optimize by hand beside it. Its Meshy, Tripo and Blender ways are candidates, not proven by a live run yet: what a run of one did that its step did not expect goes in problems. A production run waits for the aspect\'s art trial (pixelriver gates): until it is accepted, make only the representative, one --trial run.';
 
 /** One worker's prompt: its family, the files it owns, its notes file and its box. */
 function workerPrompt(/** @type {Family} */ f) {
+  const recipe = recipeOf(f);
+  // every file the family ships is made by a recipe run: the aspect's recipe, else one that fits, else custom (one agent
+  // step, any tool), whose run recipe capture turns into the game's own recipe for the rest
+  const first = recipe
+    ? 'Recipe (the aspect\'s; never improvise its files with pixelriver image or pixelriver http instead): make each file with a run of it, `' + runCommand(f.name, recipe) + ' --input <name>=<value>… --trial|--production --out <result>=<path>` (`pixelriver recipe show ' + recipe.id + (recipe.preset ? ' --preset ' + recipe.preset : '') + '` lists its inputs and results; pixelriver guide asset-recipes says the rest; --trial for an art-trial representative or a first piece, --production once the gates are open).'
+    : 'Every file you ship is made by a recipe run. No recipe is named for this family: first look for one that makes it by its method (`pixelriver recipe list --makes <kind>`, then `pixelriver recipe show <id>`) and run it with --aspect ' + f.name + '. None fits: each file is a run of custom, `pixelriver recipe run custom --aspect ' + f.name + ' --input brief="<what>" --input kind="<kind of thing>" --input tool=<the capability that makes it> --name "<what>" --out asset=<path>` (tool: a card\'s capability such as blender.mcp, meshy.3d-gen-mcp, fl-studio.cli or agent.code-2d, else words, which leave the licence not known): make the file in its make step with the tool the method names (pixelriver image or pixelriver http --out into .pixelriver/, pixelriver sprite, pixelriver fl render for music, a connected app such as Blender, your own code), then `pixelriver recipe submit <run> make --file file=<path> --how "<tool and what you did>"` (one --how per step, in order) and `pixelriver recipe advance <run>`. Sound and music have no shipped recipe: each file is such a custom run. Once one shipped, `pixelriver recipe capture <path>` drafts the game\'s own recipe: run it for the rest and name it in learning. A file made outside a run before you started: `pixelriver made <file> --tool <capability or words> --what "<words>"`.';
+  const make = [
+    first,
+    'Before starting a run, check this aspect\'s open runs with `pixelriver recipe status` (an earlier worker may have left some): continue one that is open with `pixelriver recipe advance <run>`, and start a run only for a thing no open run makes.',
+    'Start the runs in batches of at most 4 runs: follow each with `pixelriver recipe status <run>` and `pixelriver recipe advance <run>` (agent work: make it, then pixelriver recipe submit; a pick or an approval the game\'s rules give you: --by agent --why), and check what the batch made against the target before the next (pixelriver sheet for a contact sheet, pixelriver zoom for pixels and edges up close, pixelriver compare).',
+    'Never pick or approve for the owner and never wait on a page: a run that waits on the owner (a pick, an approval, a paid call to resend) stays as it is, and no second run starts for its thing. Go on with the rest, then return status partial with each such run in runs: its id, the thing, what it waits for, and the link `pixelriver recipe status <run> --json` gives as home.url ("" when it gives none).',
+    'A file a run shipped already has its provenance record and committed receipt: no pixelriver provenance add or derive for it.',
+  ];
   return [
     RULES,
     '',
@@ -424,14 +518,14 @@ function workerPrompt(/** @type {Family} */ f) {
     'Goal: ' + (f.goal || '(read the wiki pages below)'),
     'Method (from the Look breakdown; do not pick a new one): ' + (f.method || '(read the wiki)'),
     f.targets.length ? 'Target frames: ' + f.targets.join(', ') : '',
-    'Make the files in batches of at most 4 with PixelRiver tools (pixelriver image, pixelriver http --out, pixelriver sprite, pixelriver sheet for a contact sheet of a batch, pixelriver zoom to check pixels and edges up close, pixelriver compare) and check each batch against the target before the next.',
-    is3d(f) ? MODEL_RULES : '',
-    'Record provenance for every shipped file (pixelriver image and pixelriver http --out write it; pixelriver provenance derive for a converted or copied file; pixelriver provenance add for one made in code), then write the asset page under pixelriver/wiki/assets/: a new page starts from pixelriver wiki new assets/<family>.md --type Asset --title "<Family>" --description "<one line>" (a page written from nothing has no frontmatter), then fill Files, Source, Prompt or recipe, License, Integration ("pending: the root integrates"), and run pixelriver wiki lint --rule type-missing before you report.',
+    ...make,
+    is3d(f) ? (recipe ? RECIPE_MODEL_RULES : MODEL_RULES) : '',
+    'Then write the asset page under pixelriver/wiki/assets/: a new page starts from pixelriver wiki new assets/<family>.md --type Asset --title "<Family>" --description "<one line>" (a page written from nothing has no frontmatter), then fill Files, Source, Prompt or recipe, License, Integration ("pending: the root integrates"), and run pixelriver wiki lint --rule type-missing before you report.',
     'Never edit src/, another family\'s files or a design page; a needed code change goes in problems.',
     'Notes file: ' + notesOf(f) + ' (after each batch: done, left, problems).',
     'Wiki brief: `pixelriver wiki brief ' + (f.pages.length ? f.pages.join(' ') : 'art') + ' --for assets`.',
     'Time box: ' + minutes + ' minutes.',
-    'Return the family, its status, the files made, the asset page, problems, and one Learning line and one Wiki line (pages you changed); record a real learning with `pixelriver wiki learn`.',
+    'Return the family, its status, the files made, the asset page, problems, runs (each recipe run left waiting on the owner; [] when none), and one Learning line and one Wiki line (pages you changed); record a real learning with `pixelriver wiki learn`.',
   ].filter(Boolean).join('\n');
 }
 
@@ -444,11 +538,20 @@ if (denied['pixelriver:asset-worker']) {
 }
 const results = batch.map((f, i) => {
   const r = made[i];
-  if (!r) return { name: f.name, status: 'died', files: [], assetPage: '', problems: ['the worker returned nothing (died or halted): read ' + notesOf(f)], learning: '', wiki: '' };
-  return { name: f.name, status: ['done', 'partial', 'failed'].includes(r.status) ? r.status : 'partial', files: list(r.files).map(relPath), assetPage: clip(r.assetPage, 200), problems: list(r.problems), learning: clip(r.learning, 300), wiki: clip(r.wiki, 300) };
+  if (!r) return { name: f.name, status: 'died', files: [], assetPage: '', problems: ['the worker returned nothing (died or halted): read ' + notesOf(f) + '; it may have left recipe runs open: check the aspect\'s open runs with pixelriver recipe status before starting a run, and continue one that is open (pixelriver recipe advance <run>)'], learning: '', wiki: '', runs: waitingRuns(null) };
+  const runs = waitingRuns(r.runs);
+  const status = ['done', 'partial', 'failed'].includes(r.status) ? r.status : 'partial';
+  // a family with runs waiting on the owner is not done, whatever its worker said
+  return { name: f.name, status: runs.length && status === 'done' ? 'partial' : status, files: list(r.files).map(relPath), assetPage: clip(r.assetPage, 200), problems: list(r.problems), learning: clip(r.learning, 300), wiki: clip(r.wiki, 300), runs };
 });
-const relaunch = results.filter((r) => r.status !== 'done').map((r) => r.name);
+// a family whose recipe runs wait on the owner waits for their answer: started again, it would start (and pay for) new
+// runs of the same things, so it is never relaunched; its runs go on with pixelriver recipe advance once the owner answers
+const onOwner = results.filter((r) => r.runs.length);
+for (const r of onOwner) waiting.push({ family: r.name, why: 'waits on the owner: ' + r.runs.map((x) => 'run ' + x.run + (x.thing ? ' (' + x.thing + ')' : '') + (x.waits ? ', ' + x.waits : '') + (x.link ? ', ' + x.link : '')).join('; '), runs: r.runs });
+if (onOwner.length) note('waiting on the owner: ' + onOwner.map((r) => r.name).join(', ') + ': not relaunched (a new worker would start and pay for its runs again)');
+const relaunch = results.filter((r) => r.status !== 'done' && !r.runs.length).map((r) => r.name);
 if (relaunch.length) note('not done: ' + relaunch.join(', ') + ': relaunch only these (their notes files say what is left)');
+const gateWaits = waiting.filter((w) => !w.runs);
 
 return {
   root,
@@ -461,5 +564,5 @@ return {
   minutes,
   orchestration: orch(),
   notes,
-  next: 'In the game at ' + root + ': integrate the finished families in the game code (the root owns src/), then pixelriver services licenses and a capture.' + (relaunch.concat(dropped).length ? ' Next run: /pixelriver:asset-fanout with ' + runArgs(JSON.stringify(relaunch.concat(dropped))) + '.' : '') + (waiting.length ? ' Waiting at a gate: ' + waiting.map((w) => w.family).join(', ') + ' (' + waiting[0].why + ').' : ''),
+  next: 'In the game at ' + root + ': integrate the finished families in the game code (the root owns src/), then pixelriver services licenses and a capture.' + (onOwner.length ? ' WAITING on the owner: ' + onOwner.map((r) => r.name + ' (' + r.runs.map((x) => 'run ' + x.run + (x.waits ? ': ' + x.waits : '')).join(', ') + ')').join('; ') + ': the owner answers each (a pick or an approval in Home, at the run\'s link or the one pixelriver turn prints; a paid call to resend, in chat); hear it with pixelriver turn wait, then pixelriver recipe advance <run> for each; never start these families again for those things.' : '') + (relaunch.concat(dropped).length ? ' Next run: /pixelriver:asset-fanout with ' + runArgs(JSON.stringify(relaunch.concat(dropped))) + '.' : '') + (gateWaits.length ? ' Waiting at a gate: ' + gateWaits.map((w) => w.family).join(', ') + ' (' + gateWaits[0].why + ').' : ''),
 };

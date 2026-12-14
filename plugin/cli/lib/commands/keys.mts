@@ -43,8 +43,8 @@ import {
   startedByAgent,
 } from '../services/pages.mts';
 import type { PageKindCtx, PagePrepareCtx } from '../services/pages.mts';
-import { runCheck } from '../services/recipes.mts';
-import type { CheckResult } from '../services/recipes.mts';
+import { runCheck } from '../services/card-requests.mts';
+import type { CheckResult } from '../services/card-requests.mts';
 import { RELAY_WHERE, assertRelayablePaths, keysAddRelay, relayOr } from '../services/relay.mts';
 import { makeRedactor } from '../services/redact.mts';
 import { readStale, staleMarkFor } from '../services/stale.mts';
@@ -232,10 +232,10 @@ function scrub(text: unknown, values: Record<string, string> | null | undefined)
 
 const errorText = (err: unknown) => (err instanceof CliError ? err.message : 'an unexpected error happened');
 
-/** Run the card's check recipe; never throws for a recipe problem (that is `unverified` with a reason). */
+/** Run the card's check request; never throws for a card request problem (that is `unverified` with a reason). */
 async function safeCheck(card: LoadedCard, values: Record<string, string>, fetchImpl?: typeof fetch, timeoutMs?: number) {
   const none = (error: string): CheckResult => ({ state: 'unverified', status: null, negativeStatus: null, extract: {}, error });
-  if (!isRecord(card?.auth?.check)) return none('the provider card has no check recipe');
+  if (!isRecord(card?.auth?.check)) return none('the provider card has no check request');
   try {
     return await runCheck({ provider: card, values, fetch: fetchImpl ?? globalThis.fetch, timeoutMs });
   } catch (err) {
@@ -390,7 +390,7 @@ export function checkSummary(card: any, r: { state: string; status: number | nul
   if (r.status === 429) return { summary: `${name} is limiting requests right now. Try again in a minute.`, detail: http };
   if (r.status !== null && r.status >= 500 && r.status <= 599) return { summary: `${name} could not answer right now.`, detail: http };
   const error = plain(r.error ?? 'no answer from the provider');
-  // no answer at all: a timeout or a network error (recipes.mts words both)
+  // no answer at all: a timeout or a network error (card-requests.mts words both)
   if (r.status == null && /^(request timed out|network error)/.test(error)) return { summary: `PixelRiver could not reach ${plain(host ?? name)}.`, detail: capital(error) };
   return { summary: `PixelRiver could not check this key: ${error}.`, detail: http };
 }

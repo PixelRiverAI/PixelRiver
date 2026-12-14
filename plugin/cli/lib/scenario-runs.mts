@@ -29,6 +29,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { eolNormalized } from './eol.mts';
 import { FN_SCAN_VERSION, scanJson, scanSource } from './fn-scan.mts';
 import type { SourceShape } from './fn-scan.mts';
 import { toPosix } from './paths.mts';
@@ -48,17 +49,8 @@ const NOT_SOURCE = /^\/(?:@vite|@id|@react-refresh|node_modules)\/|\/node_module
 const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 /** A runs record's `gpu` ({ at, status, from?, was? }) when it has one. */
 const gpuOf = (rec: unknown): Record<string, unknown> | null => (isFields(rec) && isFields(rec.gpu) ? rec.gpu : null);
-/** Files never read as text by the hashes, whatever their bytes (images, audio, fonts, models, archives). */
-const BINARY_EXT = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|tiff?|psd|ase(?:prite)?|ktx2?|basis|dds|hdr|exr|glb|bin|wasm|mp3|ogg|oga|wav|flac|m4a|aac|opus|webm|mp4|mov|ttf|otf|woff2?|eot|zip|gz|br|pdf)$/i;
-
-/**
- * A text file's bytes with CRLF line ends as LF; binary files (by extension, or a NUL byte in the first 8000 bytes,
- * git's own test) unchanged. A git checkout, restore or stash under core.autocrlf rewrites line ends only.
- */
-export function eolNormalized(buf: Buffer, file: string = '') {
-  if (buf.indexOf(0x0d) === -1 || BINARY_EXT.test(file) || buf.subarray(0, 8000).includes(0)) return buf;
-  return Buffer.from(buf.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
-}
+// eolNormalized lives in the import-free eol.mts (the receipts' content hash uses it too); re-exported for its importers
+export { eolNormalized };
 
 /** A file's content hash (12 hex), text with LF line ends; null when it cannot be read. */
 export function fileHash(file: string) {

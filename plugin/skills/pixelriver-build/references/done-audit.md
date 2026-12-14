@@ -45,8 +45,18 @@ start one.
   `pixelriver/audit/touch.json` (a game without touch controls deletes that file): check 6; a behaviour run whose last
   round gives no input for 15 s after Play, a round of waits: check 6 (a game whose player rightly gives no input
   that long, such as a puzzle that waits, says why in the script's top-level `"idle": "<why>"` field: a note for the
-  auditor to judge instead); a NOT green or stale hitch report: check 8; a ticked item citing a picture of an older
-  build, such as a showcase the owner asked for: check 7, unless the item is marked "(as of <sha>)" as
+  auditor to judge instead); a NOT green or stale hitch report: check 8; a shipped file of a recipe run, one line
+  per run and kind, check 8: its run's receipt does not verify (`receipt damaged`: `pixelriver receipt verify <run>`,
+  then restore `pixelriver/receipts/<run>/` as git has it), the run is not sealed (`run open`: `pixelriver recipe
+  status <run>` says what it waits on, then `pixelriver recipe advance <run>` seals it; one that should not ship:
+  `pixelriver recipe cancel <run> --why "<reason>"`, then `pixelriver provenance retire` its files), it is sealed and
+  owes its record (`record owed`: `pixelriver recipe advance <run>`), the file changed since with no recorded step
+  between, a hand record in its place included (`changed`: to keep the edit, bring it into a run, `pixelriver recipe
+  run <recipe> --from <step> --bring <input>=<path> --out <result>=<path>`, and have its result approved over the
+  file with `--replace`; else `pixelriver recipe fork <run> --at <step>`), or the person set its result aside after
+  approving it (`set aside`: make it again and approve that over the file, or `pixelriver provenance retire` it);
+  hand work, files made before receipts and receipts not on this machine never block; a ticked item
+  citing a picture of an older build, such as a showcase the owner asked for: check 7, unless the item is marked "(as of <sha>)" as
   history; sounds started only on older builds or by dev
   runs before the last game change: check 2; a game with the playtest kit that declares nothing to the
   PixelRiver Editor: check 15). Fix each and run it again until it says ready. The
@@ -221,12 +231,28 @@ scenario first.
    pixel-art game (`traits` has `pixel-art`) needs a whole-number pixel scale at every size (CSS
    width x DPR / canvas backing width; the report's crispness check): a scale such as 1.6 fails
    the audit. `pixelriver scan` has no hit; `pixelriver services licenses` has no blocker and no shipped media
-   without provenance. A WebGL game, or any game with a hitch report: read loading and hitches from the
-   critic packet's hitch block (its brief's `Hitches` line, from `pixelriver perf hitch`) or the newest
+   without provenance; no row of `pixelriver audit receipts` is `receipt damaged`, `run open`, `record owed` or
+   `changed`, or has `setAsideAfter`. A WebGL
+   game, or any game with a hitch report: read loading and hitches from the critic packet's hitch block (its brief's `Hitches` line, from `pixelriver perf hitch`) or the newest
    hitch report, never from code: red or stale fails; for a WebGL game none fails unless the log has a
    `--skip-hitch` reason (no GPU).
 
 ## Record checks (second)
+
+Checks 8, 10 and 12 read the record, never a page about it: `pixelriver audit receipts --json` on the audited commit
+(read-only; it reads the committed receipts in `pixelriver/receipts/`, so it answers on a clone). One row per shipped
+file with a provenance record or a receipt: `path`, `generated`, `match`, `run`, `recipe` (`id`, `revision`,
+`preset`, `aspect`), `approval` (`by`: `person`, `stand-in` or `agent`, its `rule`; `approves`: `this file` or `an
+earlier link`) and `steps` (each step's provider, capability and licence). By `match`:
+- `result` (the file its recipe run shipped) and `derived` (made from that result by recorded steps, its `chain`):
+  pass;
+- `receipt damaged` (its run's log or header does not verify: no approval is shown), `run open`, `record owed` and
+  `changed`: fail check 8 (`pixelriver audit ready` lists each with its fix), and so does a row with
+  `setAsideAfter` (the person set its result aside after approving it);
+- `by hand` (a one-step command, or a record from `provenance add` or `provenance derive`), `no receipt` (made before
+  receipts) and `not on this machine` (its receipt is neither here nor committed): listed as such, never a fail by
+  itself (check 12 still holds an aspect's files to the recipe its Decision names);
+- an approval `by` `stand-in`: listed in the record as not judged by the owner (Record), never a fail.
 
 9. **Evidence.** For every ticked item in `pixelriver/wiki/plan.md`, `polish/juice.md` and the
    `design/progression.md` gameplay checklist: the cited files exist (`pixelriver wiki lint --finishing`
@@ -252,7 +278,12 @@ scenario first.
    never a blocker (`pixelriver-verify` references/playtest.md §9).
 10. **Asset pages.** Every `pixelriver/project.json` aspect and every shipped generated file has an
     `assets/` page with real Files, Source, Prompt or recipe, License and Integration (the
-    integration names the file and function that uses it, and a capture shows it).
+    integration names the file and function that uses it, and a capture shows it). The line under each file of the
+    page's files block (recipe, revision, run, who approved, the match) is written by `pixelriver wiki sync` from that
+    file's row of `pixelriver audit receipts --json`: compare each with the row, never take the page on trust. A line
+    that differs from its row fails, with the fix `pixelriver wiki sync`; so does a recipe-made file's Source or Prompt
+    or recipe that names another recipe or retypes another prompt, with the fix "See the files block: written from the
+    receipts." in their place.
 11. **Critic log and difficulty.** `polish/juice.md` `## Critic pass` follows the rules of
     references/critic-round.md: all 13 dimensions scored 0-10 in the last round, mandatory-first
     items, addressed or not per flaw, and every dimension whose latest score is below the bar raised
@@ -273,6 +304,10 @@ scenario first.
     - a clear-fit or `decide` Decision: an in-game capture beside the target frame
       (`pixelriver compare <capture> <target>`) reaches the deciding features, or Still differs says
       honestly that it does not;
+    - a Decision that names a recipe, or `pixelriver/project.json` `aspects.<aspect>.recipe` (a bake-off pick writes
+      it): each shipped file of the aspect (its rows of `pixelriver audit receipts --json` with that `recipe.aspect`,
+      and the game paths its asset page lists, not the run's takes under `.pixelriver/`) has that recipe's id as its row's `recipe.id`. A file made another way
+      (another recipe, by hand, before receipts) fails, with the fix in the honest-record paragraph below;
     - `git log -- pixelriver/wiki/art/direction.md` against the aspect's first shipped file: the same
       commit counts as first; it fails only when the breakdown's first commit is later than the
       aspect's first shipped file and the Decision does not say so.
@@ -374,6 +409,9 @@ Under `pixelriver/wiki/tech/verification.md` `## Done audit`, write:
 - a gamepad line, worded as tested: `Gamepad: emulated standard pad (behaviour script, pad-menu-*
   scenarios); real controller: not tested`, or `real controller: tested (device:<what was pressed>)`
   only when that `device:` evidence exists; the final report repeats it;
+- `Approved by a stand-in, not judged by the owner: <files>`, when a row of `pixelriver audit receipts` has an
+  approval `by` `stand-in` (the workflow's record has the line; `pixelriver wiki note final` repeats it beside the
+  core loop), as the core-loop stand-in is reported;
 - `Known gaps: …` for what was recorded instead of fixed;
 - the last line, "Result: pass" (or "Result: fail" and what blocks).
 

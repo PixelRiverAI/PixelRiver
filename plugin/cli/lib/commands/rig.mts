@@ -1,23 +1,27 @@
 // `pixelriver rig check [--url U | --cmd "<dev cmd>" --port N | --preview [--reuse-build]] [--dir <game dir>]
-//    [--state <inject>] [--script <steps.json>] [--frames 90] [--seed N] [--gpu] [--closeups all] [--out dir]`
+//    [--state <inject>] [--script <steps.json>] [--frames 90] [--seed N] [--anim <id>] [--gpu] [--closeups all] [--out dir]`
 // The runtime rig check on the three probe (rig-probe.mts). It reads bones, not pixels, so it runs on
 // SwiftShader too; --gpu (or PIXELRIVER_PLAYTEST_GPU=1) only makes the close-ups faster. A page that loads again under
 // the check (a dev-server restart, the game's own reload), no rig read (the probe missing, nothing skinned drawn) or a
-// stop on an error fails the check (exit 1); warnings never do.
+// stop on an error fails the check (exit 1); warnings never do. With --anim <id> the character the game drives with the
+// kit's animation runtime is judged too (rig-probe.mts judgeAnim): no game.anim[id], a state never entered or an anim-*
+// error the runtime threw fails the check.
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { errorMessage } from '../guards.mts';
 import { count, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
 import { openProbeRun, reloadLine, tickFrames, tickUntil } from '../probe-page.mts';
-import { formatRigLine, readRig, RIG_FRAMES, RIG_LIMITS, rigName, takeRigCloseups } from '../rig-probe.mts';
+import { animEndProbe, animWatchScript, formatRigLine, judgeAnim, readRig, RIG_FRAMES, RIG_LIMITS, RIG_READ_MS, rigName, takeRigCloseups } from '../rig-probe.mts';
+import type { AnimJudgement } from '../rig-probe.mts';
+import { capped } from '../three-probe.mts';
 import { targetRecord } from '../scenarios.mts';
 import { targetFlags } from './playtest.mts';
 import type { CommandContext } from './index.mts';
 
 /** `pixelriver rig` flags that never take a value (kept in step with the rig entry in ./index.mts). */
 export const RIG_BOOLEANS = Object.freeze(['reuse-build', 'preview', 'gpu']);
-const ALLOWED = ['url', 'cmd', 'port', 'preview', 'reuse-build', 'dir', 'out', 'state', 'script', 'frames', 'seed', 'gpu', 'closeups', 'load-ms', 'json', 'cwd', 'help'];
+const ALLOWED = ['url', 'cmd', 'port', 'preview', 'reuse-build', 'dir', 'out', 'state', 'script', 'frames', 'seed', 'gpu', 'closeups', 'load-ms', 'anim', 'json', 'cwd', 'help'];
 
 /** Remove close-ups written while the page was loading again (a fresh game's pose, not the setup's). */
 const removeFiles = (files: string[]) => {
@@ -34,8 +38,10 @@ function intFlag(flags: Record<string, string | boolean>, k: string, min: number
 }
 
 /** What rigCheck takes: openProbeRun's options but its `kind`, the frames to sample, the load wait and the close-ups. */
-type RigCheckOptions = Omit<Parameters<typeof openProbeRun>[0], 'kind'> & {
+type RigCheckOptions = Omit<Parameters<typeof openProbeRun>[0], 'kind' | 'initScripts'> & {
   frames?: number; loadMs?: number; closeups?: boolean | 'all'; openRun?: typeof openProbeRun;
+  /** The character the game drives with the kit's animation runtime (game.anim[id]), judged too. */
+  anim?: string | null;
 };
 
 /**
@@ -50,10 +56,12 @@ export async function rigCheck(opts: RigCheckOptions) {
   // every run openProbeRun returns has its page, reloaded and stop set (probe-page.mts: it sets run.stop before its
   // try, and run.page and run.reloaded in it before any `return run`; a failed setup throws): the `!`s below rest on
   // that
-  const run = await (opts.openRun ?? openProbeRun)({ ...opts, kind: 'rig' });
+  const animId = opts.anim ?? null;
+  const run = await (opts.openRun ?? openProbeRun)({ ...opts, kind: 'rig', ...(animId !== null ? { initScripts: [animWatchScript(animId)] } : {}) });
   let report = null;
   let reloaded = null;
   let stopped = false;
+  let anim: AnimJudgement | null = null;
   const notes = [];
   try {
     const page = run.page!;
@@ -73,6 +81,13 @@ export async function rigCheck(opts: RigCheckOptions) {
     if (!reloaded) {
       report = await readRig(page, { closeups: false });
       reloaded = await run.reloaded!();
+      if (!reloaded && animId !== null) {
+        // the character's end report and the watch's record, read before the close-ups (judgeAnim names each finding's
+        // state and leaves a down character's feet ungraded, which picks the close-ups)
+        const end = await capped(page.evaluate(animEndProbe, animId).catch(() => null), RIG_READ_MS, null);
+        reloaded = await run.reloaded!();
+        if (!reloaded) anim = judgeAnim(animId, end?.anim ?? null, end?.watch ?? null, [...(run.watch?.pageErrors ?? []), ...(end?.errors ?? []), ...notes], report);
+      }
       if (!reloaded && report && !report.error && (opts.closeups ?? true)) {
         const shots = await takeRigCloseups(page, report, { outDir: run.outDir, all: opts.closeups === 'all' });
         reloaded = await run.reloaded!();
@@ -92,6 +107,8 @@ export async function rigCheck(opts: RigCheckOptions) {
   // the check passes only when it read at least one rig (its warnings never fail it): a reload, a stop on an error, a
   // probe that is not on the page or no skinned rig drawn measured nothing
   const measured = !reloaded && !stopped && Boolean(report && !report.error && report.rigs?.length);
+  const animFailed = measured && anim !== null && anim.failed.length > 0;
+  const rigLine = (measured && formatRigLine(report)) || 'rig: FAIL not measured (no skinned rig was read; the notes say why)';
   const result = {
     at: new Date().toISOString(),
     target: targetRecord(run.target),
@@ -105,9 +122,16 @@ export async function rigCheck(opts: RigCheckOptions) {
     rigs: (report?.rigs ?? []).map((r) => ({ ...r.rig, findings: r.findings, closeup: r.closeup })),
     warnings: report?.warnings ?? 0,
     measured,
-    ok: measured,
+    ok: measured && !animFailed,
+    ...(anim ? { anim } : {}),
     ...(reloaded ? { reloaded: { by: reloaded.by, why: reloaded.why, ...(reloaded.step ? { step: reloaded.step } : {}) } } : {}),
-    line: reloaded ? reloadLine('rig', reloaded) : stopped ? 'rig: FAIL the check stopped on an error (the notes say why)' : (measured && formatRigLine(report)) || 'rig: FAIL not measured (no skinned rig was read; the notes say why)',
+    line: reloaded
+      ? reloadLine('rig', reloaded)
+      : stopped
+        ? 'rig: FAIL the check stopped on an error (the notes say why)'
+        : animFailed
+          ? `rig: FAIL "${anim!.id}": ${[...new Set(anim!.failed.map((f) => f.code))].map((c) => `${c}${c === 'anim-state-unseen' ? ` (${anim!.unseen.join(', ')})` : ''}`).join(', ')}; ${rigLine.replace(/^rig: /, '')}`
+          : rigLine,
     errors: report?.summary?.errors ?? [],
     pageErrors: run.watch?.pageErrors ?? [],
     notes,
@@ -136,6 +160,12 @@ export function formatRigCheck(r: Awaited<ReturnType<typeof rigCheck>>, cwd: str
     if (rig.closeup?.files?.length) lines.push(`    close-ups (body ${Math.round((rig.closeup.share ?? 0) * 100)}% of the frame height${rig.closeup.at?.frame != null ? `, worst at frame ${rig.closeup.at.frame}` : ''}): ${rig.closeup.files.map(rel).join(', ')}`);
     else if (rig.closeup?.error) lines.push(`    close-ups not taken: ${rig.closeup.error}`);
   }
+  if (r.anim) {
+    const a = r.anim;
+    const entered = a.end ? Object.entries(a.end.entered).map(([s, n]) => `${s} ${n}`).join(', ') : '-';
+    lines.push(`  character "${a.id}": ${a.end ? `state ${a.end.state} (clip ${a.end.clip})${a.end.ended ? ', ended' : ''}; entered ${entered}` : 'not reported by the game'}`);
+    for (const f of a.failed) lines.push(`    FAIL ${f.code}: ${f.message}`);
+  }
   for (const n of r.notes) lines.push(`note: ${n}`);
   for (const e of r.errors.slice(0, 3)) lines.push(`probe error: ${e}`);
   lines.push(`report: ${rel(path.join(r.outDir, 'report.json'))}`);
@@ -147,7 +177,7 @@ export async function run({ argv, flags, cwd, stderr, env, deps }: CommandContex
   const [sub, ...extra] = argv;
   if (sub !== 'check') usage(`pixelriver rig needs a subcommand: check${sub ? ` (got "${String(sub).slice(0, 40)}")` : ''}`);
   if (extra.length) usage(`pixelriver rig check takes no positional arguments (got "${String(extra[0]).slice(0, 40)}"): the game folder goes in --dir`);
-  for (const k of Object.keys(flags)) if (!ALLOWED.includes(k)) usage(`pixelriver rig check takes --url, --cmd/--port, --preview, --reuse-build, --dir, --state, --script, --frames, --seed, --gpu, --closeups all, --load-ms and --out (got --${k})`);
+  for (const k of Object.keys(flags)) if (!ALLOWED.includes(k)) usage(`pixelriver rig check takes --url, --cmd/--port, --preview, --reuse-build, --dir, --state, --script, --frames, --seed, --anim, --gpu, --closeups all, --load-ms and --out (got --${k})`);
   for (const k of RIG_BOOLEANS) if (flags[k] !== undefined && typeof flags[k] !== 'boolean') usage(`--${k} takes no value`);
   const closeups = str(flags, 'closeups');
   if (closeups !== undefined && closeups !== 'all') usage('--closeups takes "all" (close-ups of every rig); by default the followed rig and one rig per distinct finding get them');
@@ -164,6 +194,7 @@ export async function run({ argv, flags, cwd, stderr, env, deps }: CommandContex
     loadMs: intFlag(flags, 'load-ms', 0, 300_000, undefined),
     gpu: flags.gpu === true ? true : undefined,
     closeups: closeups === 'all' ? 'all' : true,
+    anim: str(flags, 'anim') ?? null,
     // its wait for the game's other browser runs (probe-page.mts openProbeRun) says so on stderr
     say: (line) => stderr?.write(`${line}\n`),
     ...(deps?.resolvePlaywright ? { resolvePlaywright: deps.resolvePlaywright } : {}),

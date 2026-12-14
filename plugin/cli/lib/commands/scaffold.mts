@@ -2,11 +2,15 @@
 //   [--pixel-art [--short N]] [--force]`, or `pixelriver scaffold --orientation <o> [--pixel-art [--short N]]` (no stack: set
 //   the view of the game here, before or after its scaffold, without copying the template)
 import { formatScaffold, formatView, GAME_STACKS, ORIENTATIONS, scaffold, setView } from '../scaffold.mts';
-import { usage } from '../output.mts';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { beforeBuild, SCAFFOLD_HOLD, scaffoldFix } from '../game-start.mts';
+import { CliError, usage } from '../output.mts';
+import { PROJECT_FILE, findProjectRoot, readProject } from '../project.mts';
 import type { CommandContext } from './index.mts';
 
 /** @param ctx */
-export async function run({ argv, flags, cwd }: CommandContext) {
+export async function run({ argv, flags, cwd, env = process.env }: CommandContext & { env?: Record<string, string | undefined> }) {
   const [stack, ...extra] = argv;
   if (extra.length) usage(`Unexpected argument${extra.length === 1 ? '' : 's'}: ${extra.join(' ')} (quote a multi-word --title)`);
   for (const name of ['title', 'port', 'orientation', 'short']) if (flags[name] === true) usage(`--${name} needs a value`);
@@ -32,6 +36,20 @@ export async function run({ argv, flags, cwd }: CommandContext) {
     if (given.length) usage(`${given.map((n) => `--${n}`).join(', ')} need${given.length === 1 ? 's' : ''} a stack: pixelriver scaffold <${GAME_STACKS.join('|')}> …`);
     const result = setView(cwd, { orientation, pixelArt, pixelShort });
     return { data: result, text: formatView(result) };
+  }
+  // the stack scaffold is the build's first step: in a new game it waits for the build's start (game-start.mts), which
+  // pixelriver project set stage=building holds to the owner's go-ahead. A game with the starter already in place
+  // (scaffolded before pixelriver init, or by an older CLI) is past that step (beforeBuild). A project.json that does
+  // not read is the scaffold's own refusal, below
+  const root = findProjectRoot(cwd);
+  if (GAME_STACKS.includes(String(stack).toLowerCase()) && existsSync(path.join(root, PROJECT_FILE))) {
+    let project: ReturnType<typeof readProject> | null = null;
+    try {
+      project = readProject(root);
+    } catch {
+      project = null;
+    }
+    if (project && beforeBuild(root, project)) throw new CliError(SCAFFOLD_HOLD, 1, { error: { code: 'build-not-started', fix: scaffoldFix(env) } });
   }
   const title = typeof flags.title === 'string' ? flags.title : undefined;
   const result = scaffold(cwd, {

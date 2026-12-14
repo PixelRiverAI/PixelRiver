@@ -32,10 +32,32 @@ export const pickView = function pickView(X) {
   pillWatch.observe(X.el.pills, { childList: true });
   // the shell leaves the page when the owner goes to Home: the view on show ends there, with its sound and whatever
   // it listens to
+  // a picture drawn larger than its own pixels (pixel art) is drawn with hard edges; one drawn at or below its size is
+  // left as the browser draws it
+  const pxOf = (img) => {
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    const w = img.clientWidth;
+    const ht = img.clientHeight;
+    if (!nw || !nh || !w || !ht) return;
+    const s = getComputedStyle(img).objectFit === 'cover' ? Math.max(w / nw, ht / nh) : Math.min(w / nw, ht / nh);
+    img.classList.toggle('px', s > 1);
+  };
+  const sized = new ResizeObserver((entries) => entries.forEach((e) => {
+    if (!e.target.isConnected) sized.unobserve(e.target);
+    else if (e.target instanceof HTMLImageElement) pxOf(e.target);
+  }));
+  /** A picture of the page, watched so it is drawn with hard edges whenever it is shown larger than its own pixels. */
+  const crisp = (img) => {
+    img.addEventListener('load', () => pxOf(img));
+    sized.observe(img);
+    return img;
+  };
   const leave = new MutationObserver(() => {
     if (shell.isConnected) return;
     leave.disconnect();
     pillWatch.disconnect();
+    sized.disconnect();
     if (V) V.stop();
     V = null;
   });
@@ -380,7 +402,15 @@ export const pickView = function pickView(X) {
       if (!changed) return;
       save();
       renderTop();
+      // the send sheet open meanwhile says what the count above it says
+      const line = cf.open ? cf.querySelector('[data-fk="cf-unseen"]') : null;
+      if (line) {
+        const unseen = C.filter((x) => !S.seen[x.key]).map((x) => x.l);
+        if (!unseen.length) line.remove();
+        else if (line.lastElementChild) line.lastElementChild.textContent = unseenWords(unseen);
+      }
     }
+    const unseenWords = (unseen) => (AUDIO ? `You have not listened to ${listWords(unseen)} yet.` : `You have not looked closely at ${listWords(unseen)} yet.`);
     function scheduleSeen(keys) {
       clearTimeout(seenTimer);
       seenTimer = setTimeout(() => markSeen(keys), SEEN_MS);
@@ -589,7 +619,7 @@ export const pickView = function pickView(X) {
       let media = null;
       const alone = Boolean(md && !it.target && md.set === 'files');
       if (md && md.m.type === 'image') {
-        media = h('img', { src: md.m.src, alt: it.target ? 'The target' : `${it.name}${alone ? ', the asset alone' : ', in the game'}`, draggable: 'false', decoding: 'async' });
+        media = crisp(h('img', { src: md.m.src, alt: it.target ? 'The target' : `${it.name}${alone ? ', the asset alone' : ', in the game'}`, draggable: 'false', decoding: 'async' }));
         media.addEventListener('load', () => {
           if (!md.m.w || !md.m.h) {
             md.m.w = media.naturalWidth;
@@ -1076,7 +1106,7 @@ export const pickView = function pickView(X) {
         const md = mediaOf(it);
         const on = cur === it.key;
         const win = S.pick === it.key;
-        const thumb = md && md.m.type === 'image' ? h('img', { src: md.m.src, alt: '', draggable: 'false', decoding: 'async' }) : ic(it.target ? 'target' : md ? 'film' : 'file', 20);
+        const thumb = md && md.m.type === 'image' ? crisp(h('img', { src: md.m.src, alt: '', draggable: 'false', decoding: 'async' })) : ic(it.target ? 'target' : md ? 'film' : 'file', 20);
         const hh = isNarrow() ? 52 : 60;
         return h('div', { class: 'fi' + (on ? ' focus' : '') + (win ? ' is-win' : '') + (it.target ? ' is-target' : '') },
           h('button', { class: 'fi-btn', type: 'button', 'aria-current': on ? 'true' : null, 'data-fk': 'fi-' + it.key, 'aria-label': it.target ? 'The target' : it.name + (win ? ', your pick' : ''), on: { click: () => setFocus(it.key) } },
@@ -1157,7 +1187,7 @@ export const pickView = function pickView(X) {
       const look = m.type === 'audio'
         ? h('div', { class: 'cf-sound' }, ic('wave', 22), h('span', { class: 'mono', text: m.name }))
         : h('div', { class: 'cf-hero pn-pic' + (m.role === 'file' ? ' alone' : ''), style: `aspect-ratio:${ratio};width:min(100%,${Math.round(260 * ratio)}px)` },
-          m.type === 'image' ? h('img', { src: m.src, alt: `${c.name}, ${words.toLowerCase()}`, draggable: 'false' }) : h('video', { src: m.src, autoplay: true, loop: true, playsinline: true, muted: true }));
+          m.type === 'image' ? crisp(h('img', { src: m.src, alt: `${c.name}, ${words.toLowerCase()}`, draggable: 'false' })) : h('video', { src: m.src, autoplay: true, loop: true, playsinline: true, muted: true }));
       fill(noteSheet,
         K.sheetHead({ id: 'pn-title', title: `Note on ${c.l} · ${words}`, sub: m.name, close: () => noteSheet.close(), fk: 'pnote-x' }),
         h('div', { class: 'sheet-body' }, look,
@@ -1197,7 +1227,7 @@ export const pickView = function pickView(X) {
       else setFocus(next.key);
     }
     function thumbBtn(m, opts) {
-      const img = m.type === 'image' ? h('img', { src: m.src, alt: '', draggable: 'false', decoding: 'async' }) : ic(m.type === 'video' ? 'film' : 'file', 20);
+      const img = m.type === 'image' ? crisp(h('img', { src: m.src, alt: '', draggable: 'false', decoding: 'async' })) : ic(m.type === 'video' ? 'film' : 'file', 20);
       const label = opts.label + (opts.noted ? ', with your note' : '');
       return h('button', { class: 'mthumb' + (opts.alone ? ' alone' : '') + (opts.wide ? ' wide' : ''), type: 'button', 'aria-current': opts.current ? 'true' : null, 'aria-label': label, title: label, 'data-fk': opts.fk, on: { click: opts.run } },
         img, opts.noted ? h('span', { class: 'mt-note', 'aria-hidden': 'true' }, ic('pen', 11)) : null);
@@ -1329,7 +1359,7 @@ export const pickView = function pickView(X) {
       const alone = md.set === 'files';
       const ratio = Math.round(clamp(aspectOf(md), 1, 2.4) * 1000) / 1000;
       return h('div', { class: 'cf-hero' + (alone ? ' alone' : ''), style: `aspect-ratio:${ratio};width:min(100%,${Math.round(240 * ratio)}px)` },
-        md.m.type === 'image' ? h('img', { src: md.m.src, alt: `${c.name}${alone ? ', the asset alone' : ', in the game'}`, draggable: 'false' }) : h('video', { src: md.m.src, autoplay: true, loop: true, playsinline: true, muted: true }));
+        md.m.type === 'image' ? crisp(h('img', { src: md.m.src, alt: `${c.name}${alone ? ', the asset alone' : ', in the game'}`, draggable: 'false' })) : h('video', { src: md.m.src, autoplay: true, loop: true, playsinline: true, muted: true }));
     }
     /** The send sheet: the pick with its picture, why (optional), what was not looked at yet, and what sending does. */
     function renderConfirm() {
@@ -1350,9 +1380,11 @@ export const pickView = function pickView(X) {
           p ? reasonFields() : null,
           c && !c.clear ? h('p', { class: 'cf-line warn' }, ic('alert', 16), h('span', { text: 'Not cleared for commercial games on your plan. The details are shown after you send.' })) : null,
           rank >= 0 ? h('p', { class: 'cf-line' }, ic('star', 16), h('span', { text: rank === 0 ? `The agent judge ranked ${c.l} 1st too.` : `The agent judge ranked ${c.l} ${ord(rank + 1)}. Your pick decides.` })) : null,
-          c && unseen.length ? h('p', { class: 'cf-line' }, ic('eye', 16), h('span', { text: AUDIO ? `You have not listened to ${listWords(unseen)} yet.` : `You have not looked closely at ${listWords(unseen)} yet.` })) : null,
+          c && unseen.length ? h('p', { class: 'cf-line', 'data-fk': 'cf-unseen' }, ic('eye', 16), h('span', { text: unseenWords(unseen) })) : null,
           p && nNotes ? h('p', { class: 'cf-line', 'data-fk': 'cf-notes' }, ic('pen', 16), h('span', { text: `${nNotes === 1 ? `1 note on a ${thing} goes` : `${nNotes} notes on ${thing}s go`} to your agent with ${p === 'tie' ? 'it' : 'your pick'}.` })) : null,
-          c ? h('p', { class: 'cf-line' }, ic('send', 16), h('span', { text: `Sending records ${c.l} as your pick and shows who made what.` })) : null),
+          c ? h('p', { class: 'cf-line' }, ic('send', 16), h('span', { text: `Sending records ${c.l} as your pick and shows who made what.` })) : null,
+          // candidates that are recipe runs: the pick is the winner's approval (where only some are, it may be)
+          c && D.approves ? h('p', { class: 'cf-line', 'data-fk': 'cf-approves', title: D.approvesAll ? `Your pick approves ${c.l} for the game` : `If ${c.l} was made by a recipe, your pick approves it for the game` }, ic('check', 16), h('b', { text: D.approvesAll ? 'Picking approves it' : 'Picking may approve it' })) : null),
         h('div', { class: 'sheet-foot' },
           sendFail ? h('p', { class: 'foot-note grow', role: 'alert', 'data-fk': 'send-note', title: sendFail }, h('b', { text: 'Not sent. Your pick is still here.' })) : h('span', { class: 'grow' }),
           h('button', { class: 'btn', type: 'button', 'data-fk': 'cf-back', on: { click: () => cf.close() } }, 'Keep comparing'),
@@ -1378,7 +1410,7 @@ export const pickView = function pickView(X) {
     function openPeek(m, label, alone) {
       fill(peek,
         K.sheetHead({ title: label, close: () => peek.close(), fk: 'peek-x' }),
-        h('div', { class: 'sheet-body', style: 'padding:16px' }, h('div', { class: 'cf-hero peek' + (alone ? ' alone' : '') }, h('img', { src: m.src, alt: label, draggable: 'false' }))));
+        h('div', { class: 'sheet-body', style: 'padding:16px' }, h('div', { class: 'cf-hero peek' + (alone ? ' alone' : '') }, crisp(h('img', { src: m.src, alt: label, draggable: 'false' })))));
       if (!peek.open) peek.showModal();
     }
     /** This view's keys, for the shortcuts sheet. */
@@ -1627,7 +1659,7 @@ export const pickView = function pickView(X) {
     let sound = null;
     /** A candidate that is a sound: a button that plays it (one at a time). */
     function soundThumb(c) {
-      const btn = h('button', { class: 'play', type: 'button', 'aria-label': `Play candidate ${c.l}` }, ic('play', 22));
+      const btn = h('button', { class: 'play', type: 'button', 'aria-label': `Play ${c.label}` }, ic('play', 22));
       btn.addEventListener('click', () => {
         const mine = sound && sound.btn === btn;
         if (sound) {
@@ -1653,10 +1685,14 @@ export const pickView = function pickView(X) {
       return h('div', { class: 'pk-thumb pk-snd' }, btn, h('span', { text: 'Sound' }));
     }
     const card = (c, i) => h('li', { class: 'pk-card' + (c.win ? ' is-win' : ''), style: `--i:${i}`, 'data-l': c.l },
-      !c.src ? null : c.type === 'audio' ? soundThumb(c) : h('img', { class: 'pk-thumb', alt: `Candidate ${c.l}`, src: c.src, decoding: 'async', draggable: 'false' }),
-      h('div', { class: 'pk-card-top' }, h('span', { class: 'pk-letter', text: c.l }), h('b', { class: 'pk-who', text: c.maker }), c.win ? h('span', { class: 'pill k-acc' }, ic('crown', 13), 'Winner') : null),
+      !c.src ? null : c.type === 'audio' ? soundThumb(c) : crisp(h('img', { class: 'pk-thumb', alt: c.label, src: c.src, decoding: 'async', draggable: 'false' })),
+      h('div', { class: 'pk-card-top' }, c.blind ? h('span', { class: 'pk-letter', text: c.l }) : null, h('b', { class: 'pk-who', text: c.label }), c.win ? h('span', { class: 'pill k-acc' }, ic('crown', 13), 'Winner') : null),
+      h('p', { class: 'pk-judge', text: c.maker }),
       h('p', { class: 'pk-lic' + (c.clear ? '' : ' is-warn'), text: c.lic }),
       c.judge ? h('p', { class: 'pk-judge', text: c.judge }) : null,
+      // a recipe run: its recipe in a few words, and its run in the Workshop
+      c.recipe || c.run ? h('p', { class: 'pk-judge' }, c.recipe ? h('span', { title: 'Recipe', text: c.recipe }) : null, c.recipe && c.run ? ' · ' : null,
+        c.run ? h('a', { class: 'pk-run', href: c.run.to, 'data-fk': 'pk-run-' + c.l, title: 'Open the run in the Workshop' }, c.run.label, ic('right', 12)) : null) : null,
       h('details', { class: 'pk-more' }, h('summary', { text: 'Details' }), h('p', null, h('code', { class: 'code', text: c.source })), c.note ? h('p', { text: c.note }) : null));
     const body = tie || closed
       ? h('section', { class: 'closing ' + (tie ? 'k-tie' : 'k-closed') },
@@ -1666,7 +1702,7 @@ export const pickView = function pickView(X) {
         h('p', { class: 'closing-lead', text: D.lead }),
         h('div', { class: 'closing-actions' }, back))
       : h('section', { class: 'closing k-win' },
-        h('div', { class: 'closing-icon' }, h('span', { class: 'closing-crown' }, ic('crown', 24)), D.winner),
+        h('div', { class: 'closing-icon' + (D.winner.length > 2 ? ' is-word' : '') }, h('span', { class: 'closing-crown' }, ic('crown', 24)), D.winner),
         h('p', { class: 'eyebrow', text: D.eyebrow }),
         h('h1', { text: D.title }),
         h('p', { class: 'closing-lead', text: D.lead }),
@@ -1689,7 +1725,7 @@ export const pickView = function pickView(X) {
         if (sound) sound.a.pause();
         wrap.remove();
       },
-      hooks: () => ({ state: () => D.state, cards: () => (tie || closed ? [] : D.cards.map((c) => ({ l: c.l, maker: c.maker, win: Boolean(c.win) }))) }),
+      hooks: () => ({ state: () => D.state, cards: () => (tie || closed ? [] : D.cards.map((c) => ({ l: c.l, label: c.label, maker: c.maker, win: Boolean(c.win) }))) }),
     };
   }
 

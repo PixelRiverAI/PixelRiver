@@ -6,7 +6,12 @@
 // With no --height, a pixel style's whole-number upscale (a 2x capture) is measured on its art grid all the same.
 // `pixelriver pixel sample <picture> (--at [<name>=]x,y | --rect [<name>=]x,y,w,h)… [--radius n]`: the mean hex of each
 // named point (a square of 2n+1 pixels) or rect, read from the picture as it is: the palette taken from a target.
+// `pixelriver pixel subject <picture.png>`: one subject on a transparent or flat ground, clear of the edge (a concept
+// picture checked before anything is spent on it; sprite-frames.mts pictureSubject), and the subject's pose as a fact.
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { decodePng } from '../png.mts';
+import { pictureSubject } from '../sprite-frames.mts';
 import { SAMPLE_RADIUS_MAX, chooseStyle, formatPixelAdd, formatPixelStats, formatSamples, kitStyleDrift, pixelAdd, pixelStats, samplePicture, sampleWindows } from '../pixel-tools.mts';
 import { CliError } from '../output.mts';
 import { toPosix } from '../paths.mts';
@@ -119,5 +124,29 @@ export async function run({ argv, flags, cwd, rawArgv, env, deps }: Ctx): Promis
       text: [formatSamples(shown, picture, samples), ...lossy].join('\n'),
     };
   }
-  return usage(`pixelriver pixel needs a subcommand: add, stats or sample${sub ? ` (got "${sub}")` : ''}`);
+  if (sub === 'subject') {
+    const [image, ...extra] = rest;
+    if (!image || extra.length) usage('usage: pixelriver pixel subject <picture.png> [--json]');
+    for (const name of Object.keys(flags)) if (!['json', 'cwd', 'help'].includes(name)) usage(`pixelriver pixel subject takes no --${name}`);
+    const file = path.resolve(cwd, image);
+    const shown = toPosix(path.relative(cwd, file) || file);
+    if (!existsSync(file)) usage(`${image} does not exist`);
+    let img;
+    try {
+      img = decodePng(readFileSync(file));
+    } catch (err) {
+      throw new CliError(`${shown} could not be read as a PNG (${err instanceof Error ? err.message : String(err)})`, 1, { error: { code: 'picture-unreadable', fix: 'save the picture as a PNG' } });
+    }
+    const read = pictureSubject(img);
+    const where = read.box ? ` at ${read.box.x},${read.box.y} ${read.box.width}x${read.box.height}` : '';
+    const lines = [
+      `${shown}: ${read.subjects === 1 ? 'one subject' : `${read.subjects} subjects`}${where}, on ${read.ground === 'transparent' ? 'a transparent ground' : read.ground === 'not flat' ? 'a ground that is not flat' : `a flat ground ${read.ground}`}`,
+      // the pose is a fact here, never a finding: the 3D character recipe's check fails on closed
+      ...(read.pose ? [`pose: ${read.pose.arms === 'spread' ? 'arms held away from the body' : read.pose.arms === 'closed' ? 'arms against the body or across it' : 'cannot tell'} (${read.pose.why})`] : []),
+      ...read.findings.map((f) => `FAIL ${f.code}: ${f.message}`),
+      ...(read.findings.length ? ['fix: paint it again: one subject, whole, on a transparent or one flat colour ground with a margin (pixelriver image --transparent), or pick another take'] : []),
+    ];
+    return { data: { image: shown, size: { width: img.width, height: img.height }, ...read }, text: lines.join('\n'), exitCode: read.findings.length ? 1 : 0 };
+  }
+  return usage(`pixelriver pixel needs a subcommand: add, stats, sample or subject${sub ? ` (got "${sub}")` : ''}`);
 }

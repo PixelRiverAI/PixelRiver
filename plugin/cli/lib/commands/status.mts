@@ -4,6 +4,7 @@ import { budgetLines, fmtClock } from '../budget.mts';
 import { count, fail } from '../output.mts';
 import { findProjectRoot, readProject } from '../project.mts';
 import { unconfirmedLine } from '../machine-record.mts';
+import { startStatus } from '../game-start.mts';
 import { HOOKS_STALE_MIN, hooksLine } from '../hooks/index.mts';
 import { activityText, durationText, readActivity } from '../activity.mts';
 import { FINISHING_ID, clip, computeProgress, dimLabel, forcedText, orchestrationText, unverifiedText } from '../progress.mts';
@@ -473,11 +474,20 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
   const sounds = namedSoundsGap(s.root);
   // what the game declares to the PixelRiver Editor (a game with the playtest kit)
   const editor = await editorOf(s.root);
+  // a new game before its build: what its start still owes the owner (game-start.mts), which stage=building checks
+  let start: ReturnType<typeof startStatus> = null;
+  try {
+    start = startStatus(s.root, readProject(s.root), { env });
+  } catch {
+    start = null; // a project.json that does not read is said by the lines below
+  }
   // orientation first: where the game stands, whose move it is and what the agent does now; then one blank line;
   // then the diagnostics
   const lines = [
     headLine(s, p),
     ...(p?.next ? [`next: ${clip(p.next, 100)}`] : []),
+    // what the start owes, or the words it started on: where the game stands
+    ...(start && start.state !== 'unrecorded' ? [start.line] : []),
     ...(turns.length ? [`${turnsLine(turns)} · pixelriver turn`] : []),
     ...(activity ? [`activity: ${activityText(activity)}`] : []),
     ...(owed ? [owedLine(owed, new Date())] : []),
@@ -490,6 +500,8 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
     // the time budget (none set: no lines): elapsed against it, the phase now and the caps
     ...budgetLines(s.budget),
     ...[leaseStatusLine(s.root), tiesLine(waitingTies(s.root))].filter(Boolean),
+    // a new game with no start on record (it was being built before starts were recorded): said among the diagnostics
+    ...(start?.state === 'unrecorded' ? [start.line] : []),
     `wiki: ${count(s.pages, 'page')} · ${count(s.drafts, 'draft')} · ${count(s.todos, 'unfilled marker')} · ${count(s.openQuestions, 'open question')}`,
     ...(p?.wiki ? [wikiHealthLine(p.wiki)] : []),
     ...(p ? hostLines(p) : []),
@@ -500,5 +512,5 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
     'recent log:',
     ...(s.recentLog.length ? s.recentLog.map((e) => `  ${e}`) : ['  (empty)']),
   ];
-  return { data: { ...statusJson(s, p), style, ownerTurns: turns, homePage, activity, owed, namedSounds: sounds, editor: editorJson(editor), historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
+  return { data: { ...statusJson(s, p), start, style, ownerTurns: turns, homePage, activity, owed, namedSounds: sounds, editor: editorJson(editor), historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
 }

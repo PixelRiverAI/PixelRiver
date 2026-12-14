@@ -35,7 +35,7 @@ import { PLATFORM_KEYS, envGet, globRegex, isAbsoluteFor, isUncLike } from './pa
 import { licenseFor } from './http.mts';
 import { defaultRun } from './keystore.mts';
 import { visibleText } from './pages.mts';
-import { extractPath } from './recipes.mts';
+import { extractPath } from './card-requests.mts';
 import { readStale, refreshAdvice, staleMarkFor } from './stale.mts';
 
 /** Per-probe and per-registry-query budget. */
@@ -924,7 +924,7 @@ const NOT_REGISTERED = 'not registered with Claude Code, Codex, Copilot CLI, Cur
 /** The MCP config hosts (hostconfig.mts) a session of each host family can use; a family not listed has no config read. */
 const SESSION_MCP_HOSTS: Readonly<Record<string, string[]>> = Object.freeze({ claude: ['claude'], codex: ['codex'], copilot: ['copilot', 'vscode'], cursor: ['cursor'] });
 const MCP_HOST_NAMES: Readonly<Record<string, string>> = Object.freeze({ claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot CLI', cursor: 'Cursor', vscode: 'VS Code' });
-const mcpHostName = (host: string) => MCP_HOST_NAMES[host] ?? vis(host, 16);
+export const mcpHostName = (host: string) => MCP_HOST_NAMES[host] ?? vis(host, 16);
 
 async function handleMcp(card: LoadedCard, capability: Record<string, unknown>, shared: Shared, ctx: StatusCtx) {
   // An unreviewed card's match strings are never run against the user's MCP configs.
@@ -1438,7 +1438,7 @@ export function hostImageLine(rows: any[]) {
   const list = Array.isArray(rows) ? rows : [];
   const own = list.find((r) => r?.state === 'ready' && r.surface === 'host-native' && r.kind === 'image-gen');
   if (!own || list.some((r) => r?.state === 'ready' && r.kind === 'image-gen' && r.surface === 'http')) return null;
-  return `images: no API key needed: make them with your built-in image tool now (${own.capability}; how, and recording them: pixelriver services show ${own.provider})`;
+  return `images: no API key needed: make them with your built-in image tool now, game art inside a recipe run (${own.capability}; how, and recording them: pixelriver services show ${own.provider})`;
 }
 
 // ------------------------------------------------------------------------------------------- rendering

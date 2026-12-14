@@ -41,3 +41,8 @@ PixelRiver's own test suite can keep keys in a plain JSON file instead of the OS
 `PIXELRIVER_TEST=1` and `PIXELRIVER_TEST_KEYSTORE=memory:<absolute path to a JSON file>` are both set, and it is
 refused for the default home (`~/.pixelriver`): `PIXELRIVER_HOME` must name another folder. While it is active,
 `pixelriver keys doctor` says so. Never set these variables outside a test run.
+
+The same rule holds for `PIXELRIVER_TEST_EXECUTORS`, which makes a recipe run's worker load a module of stand-in step
+code in place of PixelRiver's own: only with `PIXELRIVER_TEST=1` and a `PIXELRIVER_HOME` other than the default. That
+module is the whole table of step code (a step it does not list does not run), it may not list PixelRiver's own code
+of a step that can spend money (refused), and every step a stand-in ran is marked as a test's in the run's receipt.

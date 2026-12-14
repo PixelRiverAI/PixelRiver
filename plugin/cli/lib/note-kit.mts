@@ -98,6 +98,10 @@ export const NOTE_CSS = `<style>
 .reply-time{color:var(--muted);font-variant-numeric:tabular-nums}
 .sfoot{flex:none;display:flex;align-items:center;gap:8px;padding:14px 18px;border-top:1px solid var(--line-soft);background:var(--chrome)}
 .serr{margin:12px 18px 0}
+/* the composer the same on every page: its field labels as small capitals; its hint one line beside the tools, cut
+   with an ellipsis (its whole in the tooltip), never under the side column */
+.snap .field-label{font:600 var(--fs-micro)/1.2 var(--font-ui);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.snap .sstage>.tools>.hint{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 @media (max-width:900px){
 .snap{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"shead" "sstage" "sside"}
 .sside{max-height:46vh;border-left:0;border-top:1px solid var(--line)}
@@ -120,6 +124,8 @@ export function noteSummary(note: PlayNote) {
     sentAt: note.sentAt,
     editedAt: note.editedAt ?? null,
     status: noteStatus(note),
+    // a hand-over gave the agent some version of it: a deletion is told to the agent (its status reads sent again after an edit)
+    handed: Boolean(note.delivered),
     items: (note.items ?? []).map((it) => ({ tags: it.tags ?? [], text: it.text ?? '', ...(it.mark ? { mark: { kind: it.mark.kind, shape: it.mark.shape, box: it.mark.box, ...(it.mark.points ? { points: it.mark.points } : {}), ...(it.mark.shape === 'pin' ? { at: [it.mark.box[0], it.mark.box[1]] } : {}) } } : {}) })),
     image: Boolean(note.marked || note.frame),
     frame: Boolean(note.frame),

@@ -6,6 +6,10 @@ license: PixelRiver License 1.1 (LICENSE at the plugin root)
 
 # Target frames and game art
 
+**Game art goes through recipe runs.** Before making a file the game will load: `pixelriver recipe list`; one fits:
+run it; none: `pixelriver recipe run custom …`; made outside a run: `pixelriver made` (`pixelriver guide
+asset-recipes`).
+
 ## Calling the PixelRiver CLI
 
 Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
@@ -28,7 +32,7 @@ Every helper or workflow prompt that makes assets names its
 ## Capabilities first
 
 `pixelriver capabilities --json` lists this machine's image options (OpenAI, Gemini, Codex, ComfyUI, the
-preferred one) and Playwright/Chromium; your host may also have a native image tool. Never print or
+preferred one) and Playwright/Chromium; a host's own image tool serves a recipe step. Never print or
 ask for keys. **`pixelriver image` itself uses only OpenAI** (the vault key or `OPENAI_API_KEY`) **or
 Codex** (a sandboxed `codex exec` on the user's Codex plan; on Windows only with Codex's Windows
 sandbox on). Every other image source (providers such as PixelLab, Recraft, fal or Gemini, local
@@ -121,22 +125,22 @@ pixelriver image --prompt-file .pixelriver/drafts/prompts/<state>.txt --purpose 
   the plan and the target checks use: [references/game-targets.md](references/game-targets.md).
 - Images are candidates until locked (Target frames: "Pending lock (round <r>): <draft paths>").
 - **No capability:** say so once; offer a picture they have, a target frame drawn in code
-  (references/code-art.md §8) or a written spec; record the outcome on `art/direction.md`. A decline is fine too.
+  (references/code-art.md §8) or a written spec; record the outcome on `art/direction.md`. A decline, in their words: `pixelriver project set look=waived --user-approved "<words>"`.
 
 ## Matching the look (right after the pick)
 
 Sourcing exists to get the chosen target's look (and the user's reference or cover) into the
-running game, not to try a number of methods. Right after the pick, do the **Scale read** on the
+running game, not to try many methods. Right after the pick, do the **Scale read** on the
 core-gameplay frame (its drift from the prompt was checked before the look review): the player's
 and key objects' heights and the layout the camera shows, as shares of the frame, converted to
 logical px under `art/direction.md` Resolution and on-screen sizes; tell the user wherever
 readability forces a different size. Then, per art aspect, break down what makes the
-target look that way and name its deciding features; weigh every usable method; use the one that
-clearly fits, or bake off only the 2-3 credible ones in the game, judged blind.
+target look that way and name its deciding features; weigh every usable method, asset recipes
+first; use the one that clearly fits, or bake off only the 2-3 credible ones in the game, judged blind.
 Tell the user each family's method class (reference only, drawn in code, imported model, rigged
 and animated model, textured production model, or other words): a target image does not decide the
 method. Write it on `art/direction.md` `## Look breakdown` (3D: a `- Class:` line), settled by the
-art trial's end; then gaps close inside the method. Method, scale read, record format and a worked example:
+art trial's end; then gaps close inside the method. Method, scale read, record format, worked example:
 [references/matching-the-look.md](references/matching-the-look.md).
 
 ## Grading the game against the target
@@ -163,7 +167,7 @@ complete, write only a link to /targets/game-targets.md there; no target frame: 
 **Target, reference and draft images never go into the game**: not as backgrounds, not cropped,
 not sliced, not traced by a tool. They are the bar.
 
-**Generated assets (when allowed).** Use `--purpose asset`. If it is refused because
+**Generated assets (when allowed)** are a run's painting step (`--purpose asset`). If it is refused because
 `PIXELRIVER_IMAGE_SCOPE=targets`, or no capability exists, draw the art in code (next point) and do not
 route around the refusal with direct API calls, other tools or another image service. An aspect
 whose source is recorded (`pixelriver/project.json` `aspects`, from the user or a bake-off) keeps that
@@ -172,17 +176,13 @@ source for every later asset of it.
 - Every prompt carries the shared style block from `art/direction.md`: palette hexes, rendering
   style, outline, light direction, camera angle (templates in references/prompts.md).
 - Sprites: `--transparent --size 1024x1024`, one object or pose per image, centered, full body.
-  Frames: the current image model keeps a character consistent in a 3:1 one-row strip or animated
-  `.gif` (models and options: services skill, images.md); else make one key pose and animate
-  in code (tween, squash and stretch, bob, tilt, flash), or generate each further pose with
-  `--ref <key pose.png>` (repeatable: also the chosen target frame or a style sheet), then check
-  them side by side. Pixel art ships through
-  `pixelriver sprite clean <in.png> --out <sprite.png> --size WxH --palette <ramps>` (on
-  native-size-mismatch: regenerate, or `--fit WxH`; pixel-art.md section 9), checked up close with
-  `pixelriver zoom` and side by side with `pixelriver sheet`. Many prompts: `pixelriver image --batch <manifest.json>`, or one file each with
-  `--prompt-file <file>`.
-- After converting, trimming or copying a generated file to its shipped path (a clean records its
-  own), record it: `pixelriver provenance derive <draft> <shipped> --processing "<what>"`.
+  Frames: one character holds in a 3:1 one-row strip or animated `.gif` (services skill,
+  images.md), made by the `animated-sprite` recipe (pixel-art.md, Animation); else animate one
+  key pose in code (tween, squash and stretch, bob, tilt, flash), or make each further pose with
+  `--ref <key pose.png>` (repeatable), then check the clip. Pixel art ships cleaned to its grid by the Sprite
+  recipe's clean step (`pixelriver sprite clean`, its `palette` input; on native-size-mismatch: paint again, or a
+  fork with `clean.fit`; pixel-art.md section 9), checked up close with `pixelriver zoom` and side by side with
+  `pixelriver sheet`.
 - Backgrounds, UI, where an asset goes, its screenshot check and its `assets/<slug>.md` page:
   references/prompts.md §8.
 

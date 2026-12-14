@@ -14,12 +14,24 @@
   candidates. No bulk art from a paid or generated method before one representative asset per family is
   accepted (`## Art trial`, pixelriver-target-art art-trial.md; 3D: rigged hero); art drawn in code (outside the
   pixel studio, whose accepted frame closes the art trial) needs no trial and writes "n/a: drawn in code, no bulk spend; look judged in the critic round" there.
+- **A recipe first:** an asset recipe makes an asset step by step with a receipt of every value (the shipped
+  `sprite`: painted or drawn in code, a pick, clean, check, a picture at game scale, the owner's approval). Make each
+  asset of an aspect with a run of its recipe, `--aspect <aspect>` ([asset-recipes.md](asset-recipes.md)): the one
+  recorded in `pixelriver/project.json` `aspects.<aspect>.recipe` (its preset and variants too), else the one its Look
+  breakdown Decision names. With neither, search `pixelriver recipe list --makes <kind>` and `recipe show <id>` for
+  one that makes it by the aspect's method, and copy one to change it (`recipe copy <id>`).
+- **Every asset file the game ships comes from a recipe run.** None fits: run `custom` (any tool: your host's image
+  tool, Blender through its MCP, your own code; asset-recipes.md, No recipe fits), and once it worked,
+  `pixelriver recipe capture <asset>` drafts the game's own recipe for the next one. A file made outside a run (an MCP
+  tool, an app): `pixelriver made <file>… --tool <capability or words> --what "<words>"` before you go on (a file the
+  game had before, maker unknown: `--brought`). Not covered: drafts and target images (`.pixelriver/drafts/`) and
+  bake-off candidates before the pick.
 - **Where each asset comes from** (`pixelriver-services`): an aspect with a recorded source
-  (`pixelriver/project.json` `aspects`) keeps using it, for consistency. Otherwise, for art, take the
+  (`pixelriver/project.json` `aspects`) keeps using it and its recipe, for consistency. Otherwise, for art, take the
   method its Look breakdown found most likely to reach the deciding features; the ladder only
   breaks a tie (and orders every other asset): the project's own assets → free sources (asset
   libraries, ZzFX, Tone.js) → a connected generator that `pixelriver services status` shows as usable
-  (`pixelriver image`, `pixelriver http`, `pixelriver run --app blender …`) → drawn in code.
+  (a recipe's step, or `custom`'s) → drawn in code.
   `pixelriver services suggest --need <kind>` lists the candidates; the aspect's mode (`ask`, `decide`,
   `bakeoff`; else `sourcing.default`) says who picks. A user who chose the bake-off is asked first:
   `pixelriver bakeoff pick --by agent` is refused (`bakeoff-user-picks`) unless the run is hands-off or
@@ -34,14 +46,18 @@
   build instead (`pixelriver-services` rule 6): no retry, no next rung, no more workflows; commit only
   through the gate, else stash only your own change (`git stash push -u -- <paths you changed>`);
   `pixelriver wiki log` the stop; a push notification where a push tool is listed; end your turn.
-- **Generated assets** (when allowed): `pixelriver image "<prompt>" --purpose asset --transparent --out public/assets/<name>.png`
-  (`--ref <image>` to match a style) or the aspect's service through `pixelriver http … --out`, committed
-  with their provenance record (`pixelriver/provenance/`), never hand-written, moved or deleted:
-  `pixelriver provenance derive|add|move|retire`, and `pixelriver bakeoff retire <aspect>` for a pick's losers
-  (candidates stay under `.pixelriver/` until the pick: anything in `public/` ships). Register each
+- **Generated assets** (when allowed) come from a recipe run, which writes each shipped file's provenance record
+  and receipt; `pixelriver image … --purpose asset` and `pixelriver http … --out` are what its steps run (and your
+  tools for drafts under `.pixelriver/`). Records are committed (`pixelriver/provenance/`), never hand-written, moved or deleted:
+  `pixelriver provenance move|retire` moves or retires a file with its record (`provenance add|derive` only for drafts,
+  bake-off candidates and downloads the owner brought), and `pixelriver bakeoff retire <aspect>` for a pick's losers
+  (candidates stay under `.pixelriver/` until the pick: anything in `public/` ships). A file a recipe run shipped
+  already has its record and committed receipt: no `provenance add` or `derive` (one finished from a brought file
+  with no record is recorded with provider `brought`, and `pixelriver provenance add <file> --source <capability>
+  --how "..."` says where it came from, keeping the receipt named). Register each
   family on an `assets/<family>.md` page as you add it. Prompts: `pixelriver-target-art`.
-- **Generated 3D models** (Meshy, Tripo): `pixelriver-services` references/3d-models.md (no local
-  decimation; `pixelriver model optimize|check`).
+- **Generated 3D models** (Meshy, Tripo): by the `object-3d` or `character-3d` recipe where it makes the model, else
+  by `custom`: `pixelriver-services` references/3d-models.md (no local decimation; `pixelriver model optimize|check`).
 - **When `--purpose asset` is refused** (`PIXELRIVER_IMAGE_SCOPE=targets`) **or there is no image
   capability, draw the art in code** to the palette, silhouettes and sizes: that is finished art
   (`pixelriver-target-art` references/code-art.md). Never route around a refusal (no direct API calls,
@@ -62,6 +78,10 @@ quality as references/verify.md says. `pixelriver audio coverage` lists every
 shipped audio file no run started; `audio.music` says whether music started after the first input
 and came back after a pause.
 
+A sound or song **file** the game ships is a recipe run's, as any asset: no shipped recipe makes audio yet, so each is
+a `custom` run whose step makes it (the audio service, `pixelriver fl render`, your code) and hands it in
+(asset-recipes.md, No recipe fits); one made outside a run: `pixelriver made`. Sound synthesized at play time is code.
+
 When `pixelriver services status` shows FL Studio ready and the music is a file the game plays, it can
 be a real FL project the user can open and edit: a song file, `pixelriver fl write`, `fl check
---write`, `fl render` (`pixelriver guide fl-studio`).
+--write`, `fl render`, in a `custom` run's step (`pixelriver guide fl-studio`).

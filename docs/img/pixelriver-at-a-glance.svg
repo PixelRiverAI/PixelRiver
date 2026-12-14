@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="904" viewBox="0 0 1200 904" role="img" aria-labelledby="glance-title glance-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1018" viewBox="0 0 1200 1018" role="img" aria-labelledby="glance-title glance-desc">
   <title id="glance-title">PixelRiver at a glance</title>
-  <desc id="glance-desc">Three columns joined by one line: you, your AI agent and your game. You get three local pages: Home (what needs you, and every art style), Play and Connect. The agent gets skills, a command-line tool, and checks sized to each change, with fresh agents that review the game. The game gets a basic game framework to build on, a playtest kit and a wiki that is its memory. Under all three sit the style atlas, named art styles each with how it is made, of which the game keeps its own, with the pixel kit for pixel art, and services, used without the agent seeing a key.</desc>
+  <desc id="glance-desc">Three columns joined by one line: you, your AI agent and your game. You use Studio to review the build and make decisions, Editor to play and leave notes, and Workshop to inspect assets and ask for changes. The agent gets skills, a command-line tool, checks sized to each change, with fresh agents that review the game, and recipes that make an asset step by step. The game gets a basic game framework to build on, a playtest kit, a wiki that is its memory and the receipts of how each asset was made. Under all three sit the style atlas, named art styles each with how it is made, of which the game keeps its own, with the pixel kit for pixel art, and services, used without the agent seeing a key.</desc>
   <style>
     .h { font: 700 34px 'Courier Prime','Cascadia Code',Consolas,'Courier New',monospace; letter-spacing: -.03em; word-spacing: -.22em; fill: #ece8f5; }
     .t { font: 700 21px 'Courier Prime','Cascadia Code',Consolas,'Courier New',monospace; letter-spacing: -.02em; word-spacing: -.2em; fill: #ece8f5; }
@@ -16,17 +16,17 @@
   </style>
   <defs>
     <linearGradient id="strip" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d28d9"/><stop offset=".5" stop-color="#4f46e5"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
-    <linearGradient id="river" gradientUnits="userSpaceOnUse" x1="0" y1="150" x2="0" y2="864"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".5" stop-color="#6366f1"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
+    <linearGradient id="river" gradientUnits="userSpaceOnUse" x1="0" y1="150" x2="0" y2="978"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".5" stop-color="#6366f1"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
     <linearGradient id="flow" gradientUnits="userSpaceOnUse" x1="216" y1="0" x2="984" y2="0"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".5" stop-color="#6366f1"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
     <radialGradient id="washA" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(120 0) scale(760 520)"><stop offset="0" stop-color="#6d28d9" stop-opacity=".22"/><stop offset="1" stop-color="#6d28d9" stop-opacity="0"/></radialGradient>
-    <radialGradient id="washB" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1140 904) scale(700 460)"><stop offset="0" stop-color="#38bdf8" stop-opacity=".10"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0"/></radialGradient>
+    <radialGradient id="washB" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1140 1018) scale(700 460)"><stop offset="0" stop-color="#38bdf8" stop-opacity=".10"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0"/></radialGradient>
   </defs>
 
   <!-- the night ground: the picture brings its own, so it reads the same on a light and on a dark page -->
-  <rect width="1200" height="904" rx="20" fill="#0d0a18"/>
-  <rect width="1200" height="904" rx="20" fill="url(#washA)"/>
-  <rect width="1200" height="904" rx="20" fill="url(#washB)"/>
-  <rect x=".5" y=".5" width="1199" height="903" rx="19.5" fill="none" stroke="#2d2548"/>
+  <rect width="1200" height="1018" rx="20" fill="#0d0a18"/>
+  <rect width="1200" height="1018" rx="20" fill="url(#washA)"/>
+  <rect width="1200" height="1018" rx="20" fill="url(#washB)"/>
+  <rect x=".5" y=".5" width="1199" height="1017" rx="19.5" fill="none" stroke="#2d2548"/>
   <!-- header: the mark, the title, the brand strip -->
   <svg x="40" y="34" width="52" height="52" viewBox="12 8 232 232"><defs><linearGradient id="prg" gradientUnits="userSpaceOnUse" x1="44" y1="206" x2="212" y2="62"><stop offset="0" stop-color="#5b21b6"/><stop offset=".3" stop-color="#6d28d9"/><stop offset=".62" stop-color="#4f46e5"/><stop offset="1" stop-color="#38bdf8"/></linearGradient><linearGradient id="prh" gradientUnits="userSpaceOnUse" x1="190" y1="112" x2="190" y2="172"><stop offset="0" stop-color="#2f80ed" stop-opacity="0"/><stop offset="1" stop-color="#6d28d9" stop-opacity=".85"/></linearGradient><clipPath id="prc"><path d="M128 14l66 68a92 92 0 1 1-132 0z"/></clipPath></defs><g clip-path="url(#prc)"><path fill="url(#prg)" d="M0 0h256v256H0z"/><path fill="#60a5fa" fill-opacity=".4" d="M128 14l34 35-34 29z"/><path fill="#fff" fill-opacity=".13" d="M111 62l17 16-17 18-17-17z"/><path fill="#1e1b4b" fill-opacity=".28" d="M145 62l17 17-17 17-17-18z"/><path fill="#1e1b4b" fill-opacity=".3" d="M94 49l17 13-17 17-17-13z"/><path fill="#22d3ee" fill-opacity=".55" d="M162 49l32 33 6 30-55-50z"/><path fill="#c026d3" fill-opacity=".38" d="M62 86l52 16-14 40-48-18z"/><path fill="#1e1b4b" fill-opacity=".3" d="M36 150l40-32 14 54-30 44z"/><path fill="url(#prh)" d="M168 126l53 20-2 14c-24 10-57 12-67 0-4-10 6-18 11-26z"/><path fill="none" stroke="#4f46e5" stroke-width="20" stroke-linecap="round" d="M66 102c22-2 40 6 36 20-14 14-22 30-18 52 6 30 52 52 98 48 24-2 42-16 52-30"/><path fill="none" stroke="#38bdf8" stroke-width="15" stroke-linecap="round" d="M84 94c22 0 42 8 46 18-12 12-30 28-28 52 2 24 38 46 78 42 20-2 34-10 46-24"/><path fill="#0a0a0c" d="M62 82c30-2 66 2 88 16 16 10 24 26 13 39-6 8-17 14-13 25 8 10 40 10 69-2l7 16c-14 16-40 24-66 20-26-4-40-18-44-34-4-16 6-28 18-38 8-8 2-18-12-25-18-8-40-12-60-14z"/></g></svg>
   <text class="h" x="108" y="68">PixelRiver at a glance</text>
@@ -56,28 +56,40 @@
     <text class="b" x="984" y="268" text-anchor="middle">a folder with a memory</text>
   </g>
 
-  <!-- You: your pages -->
-  <text class="l" x="40" y="320">YOUR PAGES</text>
+  <!-- You: your modes -->
+  <text class="l" x="40" y="320">YOUR MODES</text>
   <g>
-    <rect class="card" x="40.5" y="336.5" width="351" height="99" rx="8"/>
+    <rect class="card" x="40.5" y="336.5" width="351" height="213" rx="8"/>
     <rect class="tile" x="56.5" y="352.5" width="35" height="35" rx="5"/>
     <g transform="translate(64 360)" class="ic"><path d="M3 9.5 10 3l7 6.5"/><path d="M5 8v9h10V8"/><path d="M8.5 17v-5h3v5"/></g>
-    <text class="t" x="104" y="377">Home</text>
-    <text class="b" x="56" y="414">What needs you, and every art style.</text>
-  </g>
-  <g>
-    <rect class="card" x="40.5" y="450.5" width="351" height="99" rx="8"/>
-    <rect class="tile" x="56.5" y="466.5" width="35" height="35" rx="5"/>
-    <g transform="translate(64 474)" fill="#a78bfa"><path d="M6.6 4.3v11.4c0 .7.8 1.1 1.3.7l8.4-5.7c.5-.3.5-1.1 0-1.4L7.9 3.6c-.5-.4-1.3 0-1.3.7z"/></g>
-    <text class="t" x="104" y="491">Play</text>
-    <text class="b" x="56" y="528">Play the build. Leave notes.</text>
+    <text class="t" x="104" y="377">Studio</text>
+    <!-- what Studio holds: your turn, the Style Browser, the wiki, the build -->
+    <rect class="chip" x="56.5" y="407.5" width="153" height="55" rx="5"/>
+    <g transform="translate(70 425)" class="ic" style="stroke:#fbbf24"><path d="M5 14.5h10l-1.4-2V9a3.6 3.6 0 0 0-7.2 0v3.5z"/><path d="M8.6 16.7a1.5 1.5 0 0 0 2.8 0"/></g>
+    <text class="s" x="102" y="441">Your turn</text>
+    <rect class="chip" x="222.5" y="407.5" width="153" height="55" rx="5"/>
+    <g transform="translate(236 425)" class="ic"><path d="M10 2.5a7.5 7.5 0 0 0 0 15c1 0 1.6-.7 1.6-1.5 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.5 1.6-1.5h1.9c2 0 3.7-1.6 3.7-3.6 0-3.6-3.6-6.2-8-6.2z"/><path d="M6.3 10h.01"/><path d="M7.8 6.4h.01"/><path d="M11.8 6h.01"/><path d="M14.4 8.6h.01"/></g>
+    <text class="s" x="268" y="441">Styles</text>
+    <rect class="chip" x="56.5" y="475.5" width="153" height="55" rx="5"/>
+    <g transform="translate(70 493)" class="ic"><path d="M3.6 10a6.4 6.4 0 1 0 1.9-4.5"/><path d="M3.5 3.5v3.3h3.3"/><path d="M10 7v3.3l2.3 1.4"/></g>
+    <text class="s" x="102" y="509">Wiki</text>
+    <rect class="chip" x="222.5" y="475.5" width="153" height="55" rx="5"/>
+    <g transform="translate(236 493)" class="ic"><path d="M2 3h16v11H2zM10 14v3M6 17h8"/></g>
+    <text class="s" x="268" y="509">Build</text>
   </g>
   <g>
     <rect class="card" x="40.5" y="564.5" width="351" height="99" rx="8"/>
     <rect class="tile" x="56.5" y="580.5" width="35" height="35" rx="5"/>
-    <g transform="translate(64 588)" class="ic"><path d="M12.5 11.5a4 4 0 1 0-3.8-2.7L3 14.5V17h2.5v-2H8v-2l1.2-1.2a4 4 0 0 0 3.3-.3z"/><path d="M13.5 6.5v.1"/></g>
-    <text class="t" x="104" y="605">Connect</text>
-    <text class="b" x="56" y="642">Add a key the agent never sees.</text>
+    <g transform="translate(64 588)" fill="#a78bfa"><path d="M6.6 4.3v11.4c0 .7.8 1.1 1.3.7l8.4-5.7c.5-.3.5-1.1 0-1.4L7.9 3.6c-.5-.4-1.3 0-1.3.7z"/></g>
+    <text class="t" x="104" y="605">Editor</text>
+    <text class="b" x="56" y="642">Play the build. Leave notes.</text>
+  </g>
+  <g>
+    <rect class="card" x="40.5" y="678.5" width="351" height="99" rx="8"/>
+    <rect class="tile" x="56.5" y="694.5" width="35" height="35" rx="5"/>
+    <g transform="translate(64 702)" class="ic"><path d="M10 2 18 6v8l-8 4-8-4V6Zm0 16v-8L2 6m8 4 8-4"/></g>
+    <text class="t" x="104" y="719">Workshop</text>
+    <text class="b" x="56" y="756">Inspect assets. Ask for changes.</text>
   </g>
 
   <!-- Your AI agent: what the agent gets -->
@@ -103,6 +115,13 @@
     <text class="t" x="488" y="605">Checks</text>
     <text class="b" x="440" y="642">Sized to each change. Fresh reviewers.</text>
   </g>
+  <g>
+    <rect class="card" x="424.5" y="678.5" width="351" height="99" rx="8"/>
+    <rect class="tile" x="440.5" y="694.5" width="35" height="35" rx="5"/>
+    <g transform="translate(448 702)" class="ic"><circle cx="3.6" cy="10" r="2.1"/><circle cx="10" cy="10" r="2.1"/><circle cx="16.4" cy="10" r="2.1"/><path d="M5.7 10h2.2"/><path d="M12.1 10h2.2"/></g>
+    <text class="t" x="488" y="719">Recipes</text>
+    <text class="b" x="440" y="756">Assets made step by step.</text>
+  </g>
 
   <!-- Your game: what lands in the game -->
   <text class="l" x="808" y="320">WHAT LANDS IN THE GAME</text>
@@ -127,21 +146,28 @@
     <text class="t" x="872" y="605">Wiki</text>
     <text class="b" x="824" y="642">The game's memory.</text>
   </g>
+  <g>
+    <rect class="card" x="808.5" y="678.5" width="351" height="99" rx="8"/>
+    <rect class="tile" x="824.5" y="694.5" width="35" height="35" rx="5"/>
+    <g transform="translate(832 702)" class="ic"><path d="M5 3h10v14l-1.7-1.3-1.6 1.3-1.7-1.3L8.3 17l-1.6-1.3L5 17z"/><path d="M8 7.5h4"/><path d="M8 10.5h4"/></g>
+    <text class="t" x="872" y="719">Receipts</text>
+    <text class="b" x="824" y="756">How each asset was made.</text>
+  </g>
 
   <!-- the style atlas and services: under all three -->
   <g>
-    <rect class="card" x="40.5" y="682.5" width="1119" height="83" rx="8"/>
-    <rect class="tile" x="56.5" y="706.5" width="35" height="35" rx="5"/>
-    <g transform="translate(64 714)" class="ic"><path d="M10 2.5a7.5 7.5 0 0 0 0 15c1 0 1.6-.7 1.6-1.5 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.5 1.6-1.5h1.9c2 0 3.7-1.6 3.7-3.6 0-3.6-3.6-6.2-8-6.2z"/><path d="M6.3 10h.01"/><path d="M7.8 6.4h.01"/><path d="M11.8 6h.01"/><path d="M14.4 8.6h.01"/></g>
-    <text class="t" x="104" y="731">Style atlas</text>
-    <text class="b" x="264" y="730">Named art styles, each with how it's made. Your game keeps its own; pixel art gets the pixel kit.</text>
+    <rect class="card" x="40.5" y="796.5" width="1119" height="83" rx="8"/>
+    <rect class="tile" x="56.5" y="820.5" width="35" height="35" rx="5"/>
+    <g transform="translate(64 828)" class="ic"><path d="M10 2.5a7.5 7.5 0 0 0 0 15c1 0 1.6-.7 1.6-1.5 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.5 1.6-1.5h1.9c2 0 3.7-1.6 3.7-3.6 0-3.6-3.6-6.2-8-6.2z"/><path d="M6.3 10h.01"/><path d="M7.8 6.4h.01"/><path d="M11.8 6h.01"/><path d="M14.4 8.6h.01"/></g>
+    <text class="t" x="104" y="845">Style atlas</text>
+    <text class="b" x="264" y="844">Named art styles, each with how it's made. Your game keeps its own; pixel art gets the pixel kit.</text>
   </g>
   <g>
-    <rect class="card" x="40.5" y="780.5" width="1119" height="83" rx="8"/>
-    <rect class="tile" x="56.5" y="804.5" width="35" height="35" rx="5"/>
-    <g transform="translate(64 812)" class="ic"><path d="M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15z"/><path d="M2.5 10h15"/><path d="M10 2.5c2.2 2 3.2 4.6 3.2 7.5s-1 5.5-3.2 7.5c-2.2-2-3.2-4.6-3.2-7.5s1-5.5 3.2-7.5z"/></g>
-    <text class="t" x="104" y="829">Services</text>
-    <text class="b" x="264" y="828">Image, 3D and audio makers. Keys stay hidden.</text>
+    <rect class="card" x="40.5" y="894.5" width="1119" height="83" rx="8"/>
+    <rect class="tile" x="56.5" y="918.5" width="35" height="35" rx="5"/>
+    <g transform="translate(64 926)" class="ic"><path d="M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15z"/><path d="M2.5 10h15"/><path d="M10 2.5c2.2 2 3.2 4.6 3.2 7.5s-1 5.5-3.2 7.5c-2.2-2-3.2-4.6-3.2-7.5s1-5.5 3.2-7.5z"/></g>
+    <text class="t" x="104" y="943">Services</text>
+    <text class="b" x="264" y="942">Image, 3D and audio makers. Keys stay hidden.</text>
   </g>
 
   <!-- The title face, Courier Prime 700 (SIL OFL 1.1), embedded so the picture loads nothing. Where a viewer blocks it, the next face in the stack draws the titles. -->

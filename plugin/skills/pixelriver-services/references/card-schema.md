@@ -93,8 +93,125 @@ Unknown top-level keys are refused; a capability may carry extra keys (section 2
 | `capabilities[].limits` | object |  |  |
 | `capabilities[].limits.concurrent` | integer |  | At most this many calls to this capability in flight at once (on top of the card limit). |
 | `capabilities[].limits.ranges` | object |  | Body field path ([] for each array item) to [min, max]: a value outside is refused before anything is sent (out-of-range, exit 2). |
+| `capabilities[].limits.size` | object |  | The picture sizes the vendor accepts, from its docs: the longest edge in pixels, the widest ratio of the long edge to the short, the multiple each edge is, the [min, max] pixel count. pixelriver image sizes an animated GIF's frames so their sheet fits. |
+| `capabilities[].limits.size.edge` | integer |  |  |
+| `capabilities[].limits.size.ratio` | number |  |  |
+| `capabilities[].limits.size.multiple` | integer |  |  |
+| `capabilities[].limits.size.pixels` | array |  |  |
 | `capabilities[].limits.note` | string |  |  |
 | `capabilities[].example` | object |  | A request that works (method, url, query, body, out, capability): shown by pixelriver services show, never sent by PixelRiver. |
+| `capabilities[].operations` | object |  | What PixelRiver itself runs for this capability, by name (pattern `^[a-z][a-z0-9-]{0,40}$`, 1 to 16): a recipe step names one (`<capability id>:<operation name>`). Strict: an unknown key is refused. Its requests are part of the approval (section 2). |
+| `capabilities[].operations.<operation>.title` | string | yes | A short label, up to 80 characters. |
+| `capabilities[].operations.<operation>.summary` | string |  |  |
+| `capabilities[].operations.<operation>.status` | `candidate` |  | Until one live run proves the operation; absent once proven. |
+| `capabilities[].operations.<operation>.paid` | boolean | yes | true when a run can spend money. |
+| `capabilities[].operations.<operation>.seconds` | object | yes |  |
+| `capabilities[].operations.<operation>.seconds.usual` | number | yes | How long a run usually takes. |
+| `capabilities[].operations.<operation>.seconds.longest` | number | yes | How long a job may take before its poll stops (`job-running`); at most 86400. |
+| `capabilities[].operations.<operation>.keptDays` | number |  | How long the provider keeps a job's result and lets it be chained. |
+| `capabilities[].operations.<operation>.count` | string |  | The whole-number option that says how many takes one call makes. |
+| `capabilities[].operations.<operation>.inputs` | array of objects |  | At most 16. |
+| `capabilities[].operations.<operation>.inputs[].name` | string | yes | Its template word; a file input also gives `<name>.type`, its media type. Pattern `^[A-Za-z][A-Za-z0-9_]{0,39}$`, never `idempotency`, `tag`, `job`, `item`, `index` or a name such as `constructor`. |
+| `capabilities[].operations.<operation>.inputs[].kind` | `image` \| `mesh` \| `data` \| `file` \| `job` | yes | `job`: the id of a job an earlier run made (a rig), not a file. |
+| `capabilities[].operations.<operation>.inputs[].list` | boolean |  |  |
+| `capabilities[].operations.<operation>.inputs[].optional` | boolean |  |  |
+| `capabilities[].operations.<operation>.inputs[].needs` | object |  | Facts the file must have (`format`, `width`...). |
+| `capabilities[].operations.<operation>.inputs[].send` | `data-uri` \| `base64` \| `upload` \| `form` |  | How a file goes (required for a file): inside the JSON body as a data URI or bare base64, as the token its upload returned, or as a multipart field. |
+| `capabilities[].operations.<operation>.inputs[].formats` | array of strings |  | The file extensions the provider takes, some of its kind's (`["png", "jpg", "jpeg"]`); another is refused before anything is sent. |
+| `capabilities[].operations.<operation>.inputs[].max` | integer |  | A list's most files (1 to 64); more are refused before anything is sent. |
+| `capabilities[].operations.<operation>.options` | array of objects |  | At most 48. |
+| `capabilities[].operations.<operation>.options[].name` | string | yes | Its template word; a size also gives `<name>.width` and `<name>.height`. |
+| `capabilities[].operations.<operation>.options[].type` | `text` \| `number` \| `boolean` \| `choice` \| `size` \| `list` | yes | A size is `WxH`; a list goes in a template as a JSON array. |
+| `capabilities[].operations.<operation>.options[].values` | array of strings |  | The words a choice takes, or the items a list may hold. |
+| `capabilities[].operations.<operation>.options[].integer` | `true` |  | Whole numbers only (a number). |
+| `capabilities[].operations.<operation>.options[].min` | number |  | A number's lowest value, or a list's fewest items. |
+| `capabilities[].operations.<operation>.options[].max` | number |  | A number's highest value, a list's most items, or a text's longest length in characters (1 to 20000; 20000 when unset), refused before anything is sent. |
+| `capabilities[].operations.<operation>.options[].rangeBy` | object |  | A number's range for each value of a choice option (a face budget by model): the run's value of that option (or its default) picks the range; a bound that range leaves out, and a value it does not list, keep the option's own `min` and `max`. A value outside is refused before anything is sent, naming the range. |
+| `capabilities[].operations.<operation>.options[].rangeBy.option` | string | yes | The choice option, another of the operation's. |
+| `capabilities[].operations.<operation>.options[].rangeBy.ranges` | object | yes | Some of that choice's values, each to its range. |
+| `capabilities[].operations.<operation>.options[].rangeBy.ranges.<value>.min` | number |  |  |
+| `capabilities[].operations.<operation>.options[].rangeBy.ranges.<value>.max` | number |  |  |
+| `capabilities[].operations.<operation>.options[].side` | object |  | A size's side range in pixels. |
+| `capabilities[].operations.<operation>.options[].side.min` | integer | yes |  |
+| `capabilities[].operations.<operation>.options[].side.max` | integer | yes |  |
+| `capabilities[].operations.<operation>.options[].rail` | `basic` \| `advanced` | yes | basic: what the person came to decide; advanced: what they turn when they dislike the result. |
+| `capabilities[].operations.<operation>.options[].label` | string | yes | A short name, up to 24 characters. |
+| `capabilities[].operations.<operation>.options[].unit` | string |  | Its unit, as a page shows it beside the value (px, s, %). |
+| `capabilities[].operations.<operation>.options[].hint` | string |  | What it does, said on hover. |
+| `capabilities[].operations.<operation>.options[].default` | any |  | The value used when a run gives none; it must fit. |
+| `capabilities[].operations.<operation>.options[].optional` | boolean |  | May be left unset: a body field that holds only it is then left out. |
+| `capabilities[].operations.<operation>.options[].map` | object |  | A choice's or list's words, each to the text or whole number sent for it (a clip's role to the provider's clip id), instead of `values`: a word it lacks is refused before anything is sent, naming the words it has. |
+| `capabilities[].operations.<operation>.options[].own` | object |  | The provider's own ids a mapped option also takes, sent as given. |
+| `capabilities[].operations.<operation>.options[].own.integer` | `true` |  | Whole numbers from `min` (0 when unset) to `max`, which it needs, sent as JSON numbers. |
+| `capabilities[].operations.<operation>.options[].own.prefix` | string |  | The text an id starts with (`preset:`); letters, digits and `_.:-` follow it. |
+| `capabilities[].operations.<operation>.options[].own.min` | integer |  | 0 to 999999999. |
+| `capabilities[].operations.<operation>.options[].own.max` | integer |  | 0 to 999999999. |
+| `capabilities[].operations.<operation>.outputs` | array of objects | yes | 1 to 16. |
+| `capabilities[].operations.<operation>.outputs[].name` | string | yes |  |
+| `capabilities[].operations.<operation>.outputs[].kind` | `image` \| `mesh` \| `audio` \| `data` \| `file` | yes |  |
+| `capabilities[].operations.<operation>.outputs[].list` | boolean |  |  |
+| `capabilities[].operations.<operation>.outputs[].optional` | boolean |  |  |
+| `capabilities[].operations.<operation>.outputs[].promises` | object |  | Facts the file will have. |
+| `capabilities[].operations.<operation>.uploads` | object |  | Input name to its upload, sent before the first stage. |
+| `capabilities[].operations.<operation>.uploads.<input>.url` | string | yes | A path, or a URL on an API host. |
+| `capabilities[].operations.<operation>.uploads.<input>.field` | string | yes | The multipart field the file goes in. |
+| `capabilities[].operations.<operation>.uploads.<input>.form` | object of strings |  | Other form fields (option templates). |
+| `capabilities[].operations.<operation>.uploads.<input>.token` | string | yes | Where the answer names the uploaded file (a dot path). |
+| `capabilities[].operations.<operation>.uploads.<input>.headers` | object of strings |  | Plain extra headers (no template). |
+| `capabilities[].operations.<operation>.stages` | array of objects | yes | 1 to 4, run in order. |
+| `capabilities[].operations.<operation>.stages[].name` | string | yes | A later stage reads its job id as `{{<name>.job}}`. |
+| `capabilities[].operations.<operation>.stages[].create` | object | yes | The request that starts the stage. |
+| `capabilities[].operations.<operation>.stages[].create.method` | `POST` \| `PUT` \| `PATCH` | yes |  |
+| `capabilities[].operations.<operation>.stages[].create.url` | string | yes | A path, or a URL on an API host; templates fill path and query parts only (percent-encoded). |
+| `capabilities[].operations.<operation>.stages[].create.body` | any |  | The JSON body template. |
+| `capabilities[].operations.<operation>.stages[].create.form` | object |  | A multipart form template: field name to value. |
+| `capabilities[].operations.<operation>.stages[].create.headers` | object of strings |  | Plain extra headers (no template). |
+| `capabilities[].operations.<operation>.stages[].job` | string |  | Where the create's answer names the job (a dot path); a stage with a job has a poll. |
+| `capabilities[].operations.<operation>.stages[].poll` | object |  |  |
+| `capabilities[].operations.<operation>.stages[].poll.url` | string | yes | A path with `{{job}}`. |
+| `capabilities[].operations.<operation>.stages[].poll.every` | number | yes | Seconds between looks, 1 to 600. |
+| `capabilities[].operations.<operation>.stages[].poll.retryAfter` | boolean |  | Wait as `Retry-After` says when an answer sends it. |
+| `capabilities[].operations.<operation>.stages[].poll.state` | string | yes | Where an answer says the job's state; any state not listed is still open. |
+| `capabilities[].operations.<operation>.stages[].poll.done` | array of strings | yes |  |
+| `capabilities[].operations.<operation>.stages[].poll.failed` | array of strings | yes |  |
+| `capabilities[].operations.<operation>.stages[].poll.expired` | array of strings |  | States that mean the job's result is no longer kept. |
+| `capabilities[].operations.<operation>.stages[].poll.gone` | string |  | Where a finished job's answer says its files are gone (`files_expired`): read as expired. |
+| `capabilities[].operations.<operation>.stages[].poll.error` | string |  | Where a failed job's answer says why. |
+| `capabilities[].operations.<operation>.stages[].poll.headers` | object of strings |  | Plain extra headers (no template). |
+| `capabilities[].operations.<operation>.stages[].stop` | object |  | Where the stage's last answer says the attempt ends there: the next stage is not created; the attempt failed, billed what that stage cost. Either `path` and `values` (it ends on one of the values) or `needs` (it goes on only when every field holds exactly its value). |
+| `capabilities[].operations.<operation>.stages[].stop.path` | string |  | With `values`. |
+| `capabilities[].operations.<operation>.stages[].stop.values` | array of strings |  | The values (as text) that end it. |
+| `capabilities[].operations.<operation>.stages[].stop.needs` | object |  | A field of the answer (a dot path) to the value it must hold exactly (`{"data.output.riggable": true}`): a missing field or any other value ends it. |
+| `capabilities[].operations.<operation>.stages[].stop.words` | string | yes | What to say. |
+| `capabilities[].operations.<operation>.download` | array of objects | yes | 1 to 16: what the last answer holds. |
+| `capabilities[].operations.<operation>.download[].output` | string | yes | One of the outputs. |
+| `capabilities[].operations.<operation>.download[].from` | string | yes | Where the last answer holds it (`[]` for each item). |
+| `capabilities[].operations.<operation>.download[].as` | `url` \| `base64` \| `data-uri` | yes | A link on a download host, or inline base64 without or with a `data:` prefix. |
+| `capabilities[].operations.<operation>.download[].ext` | string | yes | The extension written, one of its output kind's (image: png, jpg, jpeg, webp, gif; mesh: glb, gltf, fbx, obj; audio: wav, mp3, ogg, flac, m4a, aac; data: json; file: zip, json, txt, csv, bin). |
+| `capabilities[].operations.<operation>.notRun` | object |  | Every 4xx answer to a create means nothing ran, and a 2xx whose `body` field holds an error; these are the exceptions. |
+| `capabilities[].operations.<operation>.notRun.body` | string |  | A 2xx answer's error field: a value there means nothing ran (unless `except` names the answer). The card's `limits.bodyError` never decides it. |
+| `capabilities[].operations.<operation>.notRun.also` | array of objects |  | Other answers that mean nothing ran. |
+| `capabilities[].operations.<operation>.notRun.also[].status` | integer or array of integers | yes | 200-599. |
+| `capabilities[].operations.<operation>.notRun.also[].match` | string |  | The vendor's error code, a whole word in the answer's error field. |
+| `capabilities[].operations.<operation>.notRun.also[].path` | string |  | The error field the word is read in (else `notRun.body`); a word is never matched anywhere else. |
+| `capabilities[].operations.<operation>.notRun.except` | array of objects |  | Answers of those that may have run. |
+| `capabilities[].operations.<operation>.notRun.except[].status` | integer or array of integers | yes | 200-599. |
+| `capabilities[].operations.<operation>.notRun.except[].match` | string |  | The vendor's error code, a whole word in the answer's error field. |
+| `capabilities[].operations.<operation>.notRun.except[].path` | string |  | The error field the word is read in (else `notRun.body`); a word is never matched anywhere else. |
+| `capabilities[].operations.<operation>.notRun.busy` | object |  | Busy answers: nothing ran; wait and send again. |
+| `capabilities[].operations.<operation>.notRun.busy.answers` | array of objects | yes |  |
+| `capabilities[].operations.<operation>.notRun.busy.answers[].status` | integer or array of integers | yes | 400-599. |
+| `capabilities[].operations.<operation>.notRun.busy.answers[].match` | string |  | The vendor's error code, a whole word in the answer's error field. |
+| `capabilities[].operations.<operation>.notRun.busy.answers[].path` | string |  | The error field the word is read in (else `notRun.body`). |
+| `capabilities[].operations.<operation>.notRun.busy.tries` | integer | yes | 1 to 5. |
+| `capabilities[].operations.<operation>.notRun.busy.wait` | number | yes | Seconds, when the answer has no `Retry-After`. |
+| `capabilities[].operations.<operation>.answer` | object |  |  |
+| `capabilities[].operations.<operation>.answer.cost` | object |  | Where an answer says what the job cost. |
+| `capabilities[].operations.<operation>.answer.cost.path` | string | yes |  |
+| `capabilities[].operations.<operation>.answer.cost.unit` | `credits` \| `usd` | yes |  |
+| `capabilities[].operations.<operation>.answer.model` | string |  | Where an answer names the model. |
+| `capabilities[].operations.<operation>.answer.keptUntil` | string |  | Where an answer says until when the job's result is kept. |
+| `capabilities[].operations.<operation>.idempotency` | string |  | The header the vendor dedupes a resent create by (`Idempotency-Key`): each stage sends the attempt's value with its name. |
 | `capabilities[].docs` | URL |  | https, or http for 127.0.0.1 / localhost / [::1] only |
 | `capabilities[].runtime` | `build` \| `server` \| `build-or-server` \| `browser` |  |  |
 | `capabilities[].license` | object |  |  |
@@ -109,6 +226,8 @@ Unknown top-level keys are refused; a capability may carry extra keys (section 2
 | `capabilities[].cost.note` | string |  | Prices as the vendor states them, in dollars or credits ("$30 per 1M image output tokens", "$15 per 1M characters", "$0.04 per image", "$0.006 per minute", "40 credits per second", "200 credits per generation"; model ids at the start of a ";" clause scope its rates). pixelriver http and pixelriver image estimate each successful call from it (marked estimated in the spend ledger): tokens from the answer's usage, characters from the text sent, seconds from the answer's usage or cost.measure, a per-call rate only when nothing else priced it. A note with no such rate leaves the call unpriced; tier free with no rate prices it at $0. |
 | `capabilities[].cost.measure` | object |  | Where the request body says how long the output is: { "seconds": "duration_seconds" } or { "milliseconds": ["music_length_ms", "composition_plan.chunks[].duration_ms"] } (the first path that holds a number; [] sums over an array). Used with per-second and per-minute rates. |
 | `capabilities[].cost.table` | array |  | Prices that depend on the endpoint and the request options (Meshy, Tripo): rows { "method": "POST", "path": "/openapi/v1/image-to-3d", "when": { "<body dot path>": value or [values] }, "unless": { ... }, "credits" or "usd": N, "add": true, "perItem": "<body array path>" }. A row matches the method, the URL path and every when field of the JSON body (null matches a field left out: write a vendor default as null beside its value; a string ending in * is a prefix, "P1-*"), unless the body also matches every field of its unless (same shape as when). The first matching row without add is the price; every matching add row adds a surcharge; perItem multiplies a row by that array's length. A table row wins over the note; a call no base row matches is priced by the note. Keep note for people. |
+| `capabilities[].cost.ceiling` | string |  | Where the card cannot price a call in advance: what the provider publishes of the most one call can cost, or that it publishes none, in words (at most 400 characters). Said after "not known in advance" before a run; never a guessed figure. Left out where there is nothing to say. |
+| `capabilities[].cost.creditMoney` | string |  | Where the capability is priced in credits and no one price of a credit holds for every plan: why its credits are said without dollars, in words (at most 400 characters). Said once a provider before a run. Left out where the cost note states one credit's price. |
 | `capabilities[].cost.source` | URL |  | https, or http for 127.0.0.1 / localhost / [::1] only |
 | `capabilities[].cost.checked` | string |  |  |
 | `capabilities[].status` | `active` \| `beta` \| `deprecated` \| `dead` |  |  |
@@ -173,7 +292,7 @@ routes only); `denyParams` refuses parameters that would make the vendor send da
 (webhooks, callbacks); `thirdPartyCode: true` marks a marketplace that runs community models on
 what you send.
 
-**`check` and `balance`.** Recipes run with the stored key: GET or HEAD (anything else only with
+**`check` and `balance`.** Requests run with the stored key: GET or HEAD (anything else only with
 `"safe": true`) on a URL whose host is in `apiHosts`, no placeholders in the URL. `check` decides
 `valid` / `invalid`; it must refuse a request without a key (401 or 403, or a status listed in
 `noKeyStatus`), which `pixelriver services add` and the key page test (the negative control).
@@ -249,7 +368,7 @@ styles it fits (`2d`, `3d`, `pixel-art`, `2d-painted`, `vector`, `3d-lowpoly`, `
 `build-or-server`, `browser` (safe inside a shipped game: no secret involved).
 
 Extra capability keys: `notes` (how to call it right: request shapes, polling, how long result
-files live; the place for desktop app recipes), `example` (one request that works, as
+files live; the place for desktop app instructions), `example` (one request that works, as
 `{ method, url, query, body, out, capability }`, so a builder copies it instead of guessing),
 `cost` (`note`, `measure`, `table`, `source`, `checked`), `limits`, `bodyMarks`, `tasks` (how to find a
 job after a paid call ended without a clear answer, so a retry never pays twice: `[{ "create": "POST
@@ -269,6 +388,74 @@ match by the `newest` number, else by the version in the id, fills `{{model}}`, 
 no model), `accepts` (the MIME types it takes, such as `["audio/wav", "audio/mpeg"]`) and
 `maxRequestBytes` (the vendor's request cap). Audio templates get each candidate's `clips`
 (`{{data}}` base64, `{{mimeType}}`, `{{format}}` such as `wav`) and a target clip in `targets`.
+
+**`operations`.** What PixelRiver runs itself, where `example` is only shown: a recipe's service step names one
+and gives its values; the card stays the trust boundary, so a recipe never carries a vendor address. An operation
+has a contract (`inputs`, `options`, `outputs`, `paid`, `seconds`, `count`, `status: "candidate"` until a live run
+proves it, `keptDays`) and requests: `uploads` (multipart, before the first create that needs it; the answer's
+`token` fills the input), `stages` (each a `create` and, for a job, `job` and `poll`: looked at every `every` seconds,
+or as `Retry-After` says, until a `done`, `failed` or `expired` state; any other word is still open, a missing state
+is an error; `gone` names where a done job says its files are gone; a `stop` ends the attempt on a value of the
+stage's answer) and `download` (each output from the last answer: a link on a download host, or inline base64 of
+the output's kind; never more files than `count`, one for an output that is not a list). Templates are the judges'
+(`{{word}}`, `$each`) with each option and input by name, `{{size.width}}` and `{{size.height}}` for a size option
+named `size`, `{{image.type}}` for a file input named `image`, a list as a JSON array, a file as its input's `send`
+says, `{{tag}}` and `{{idempotency}}` (the attempt's value with the stage's name; a tag is at most 64 characters of
+letters, digits and `_.:-`, a longer one or one with another character cleaned, cut and ended with a hash of it; a
+create sent with no clear answer (a lost answer, a 5xx) is remembered by its tag, and the same attempt again is held,
+nothing sent, its error naming the tag; only the `idempotency` header makes a resend safe) and `{{<stage>.job}}` (an earlier stage's job; `{{job}}` in a poll, which never names an upload). An unset
+optional option leaves out the body field that holds only it. A choice or list with a `map` takes its map's words
+(clips by role: `idle`, `walk`) and sends each word's value; `own` lets it take the provider's own ids too; a list's
+`max` is the most one call takes. Every address is a path or a URL on `apiHosts`
+(downloads: `downloadHosts`), checked when the card is added, with no header the broker refuses. Every 4xx answer to
+a create means nothing ran, and a 2xx whose `notRun.body` field holds an error, unless `notRun.except` names it;
+`notRun.also` adds answers, `notRun.busy` waits and sends again; a rule's word is read only in the answer's error
+field. A 2xx the card's `limits.bodyError` refuses may have been billed. `answer` says where an answer holds the cost,
+the model and the end of keeping. A new create goes only while the run's copy of the operation is the one the
+approved card holds; an immediate create whose result is a link is not collected again after a failed download.
+`pixelriver services show <id>` lists each operation's inputs, options with their ranges, outputs, and whether it is
+paid, a candidate or unreviewed; status and show say when your copy of a shipped card hides it.
+
+Refused before anything is sent, so nothing is spent: a file whose extension an input's `formats` does not list, more
+files than a list input's `max`, a text longer than its option's `max`, a number outside its range, and a word a
+`map` lacks. `rangeBy` gives a number its range per value of a choice (the face budget per model: the run's value of
+that choice, or its default, picks the range). A stage's `stop` ends the attempt after that stage, billed what the
+stage cost: on one of `values` at `path`, or unless every field of `needs` holds exactly its value. `status:
+"candidate"` marks an operation no live run has proven: `recipe show` says so, the Workshop marks its step
+"untested", and a recipe runs a ready proven variant before a candidate; take it out once a live run proves it. A
+recipe's `job` input reads the job a step of the same card made (a rig for its clips). Trimmed
+from the shipped Tripo card (`pixelriver services show tripo` has it whole):
+
+```json
+"operations": {
+  "rig": {
+    "title": "Rig a model", "status": "candidate", "paid": true, "seconds": { "usual": 120, "longest": 1800 }, "keptDays": 7,
+    "inputs": [{ "name": "model", "kind": "mesh", "send": "upload", "needs": { "format": "glb" }, "formats": ["glb"] }],
+    "uploads": { "model": { "url": "/v3/files", "field": "file", "token": "data.file_token" } },
+    "options": [{ "name": "skeleton", "type": "choice", "values": ["tripo", "mixamo"], "rail": "advanced", "label": "bone names", "optional": true }],
+    "outputs": [{ "name": "model", "kind": "mesh", "promises": { "format": "glb", "rigged": true } }],
+    "stages": [
+      { "name": "check",
+        "create": { "method": "POST", "url": "/v3/animations/rig-check", "body": { "input": "{{model}}", "external_task_id": "{{tag}}" } },
+        "job": "data.task_id",
+        "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "error": "data.error_message" },
+        "stop": { "needs": { "data.output.riggable": true, "data.output.rig_type": "biped" }, "words": "Tripo's rig check does not say it can rig this model as a biped" } },
+      { "name": "rig",
+        "create": { "method": "POST", "url": "/v3/animations/rig", "body": { "input": "{{model}}", "rig_type": "biped", "spec": "{{skeleton}}", "out_format": "glb", "external_task_id": "{{tag}}" } },
+        "job": "data.task_id",
+        "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "gone": "data.files_expired", "error": "data.error_message" } }
+    ],
+    "download": [{ "output": "model", "from": "data.output.model_url", "as": "url", "ext": "glb" }],
+    "answer": { "cost": { "path": "data.credits_consumed", "unit": "credits" }, "keptUntil": "data.files_expire_at" }
+  }
+}
+```
+
+Options of the same card's other operations: clips by role, `{ "name": "clips", "type": "list", "map": { "idle":
+"preset:idle", "attack": "preset:slash" }, "own": { "prefix": "preset:" }, "min": 1, "max": 5, "rail": "basic",
+"label": "clips" }`, and a face budget per model, `{ "name": "faces", "type": "number", "integer": true, "min": 500,
+"max": 1500000, "rangeBy": { "option": "model", "ranges": { "v3.0-20250812": { "max": 1000000 } } }, "rail": "basic",
+"label": "faces", "default": 20000 }`.
 
 **`license`.** `byPlan.<plan>` = `{ commercial: true | false | "conditional", summary, obligations? }`
 where `obligations` is a list of credit lines (`"Model by Meshy (CC BY 4.0)"`); give the terms page
@@ -299,6 +486,7 @@ The approval covers the fields that decide where a key can go or what may run: `
 `auth.check`, `auth.balance`, `auth.denyParams`, `auth.pathAllow`, `auth.thirdPartyCode`, `mcp.url`,
 `mcp.command`, `mcp.args`, `mcp.name`, `mcp.transport`, `mcp.auth`, `mcp.env`, `detect.probe`, `detect.bins`,
 `detect.paths`, `detect.registry`, `detect.versionArgs`, `detect.versionRegex` and
-`detect.loggedIn`. Changing any of them makes the card unreviewed until the user approves it
-again; changing anything else (names, notes, capabilities, docs, licenses, costs, `limits`,
-`mcp.match`, `detect.env`) does not.
+`detect.loggedIn`, and each capability's `operations` (only when a capability has them) but their `title`,
+`summary`, `seconds`, `status`, `keptDays` and the `rail` and `label` of their options. Changing any of them makes
+the card unreviewed until the user approves it again; changing anything else (names, notes, the rest of
+capabilities, docs, licenses, costs, `limits`, `mcp.match`, `detect.env`) does not.

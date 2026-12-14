@@ -29,7 +29,7 @@ export interface ModelStats {
  * The parts of three.js the vendored viewer publishes as window.__pixelriverThree once m/three-viewer.mjs has loaded
  * (vendor/three-viewer/entry.mjs names them), typed by three.js's own declarations.
  */
-export type ThreeViewerParts = Readonly<Pick<typeof Three, 'ACESFilmicToneMapping' | 'AnimationMixer' | 'Box3' | 'Clock' | 'Color' | 'LoadingManager' | 'MathUtils' | 'PerspectiveCamera' | 'PMREMGenerator' | 'Scene' | 'Sphere' | 'SRGBColorSpace' | 'Vector3' | 'WebGLRenderer' | 'REVISION'> & {
+export type ThreeViewerParts = Readonly<Pick<typeof Three, 'ACESFilmicToneMapping' | 'AnimationMixer' | 'Box3' | 'Clock' | 'Color' | 'GridHelper' | 'LoadingManager' | 'MathUtils' | 'PerspectiveCamera' | 'PMREMGenerator' | 'Scene' | 'Sphere' | 'SRGBColorSpace' | 'Vector3' | 'WebGLRenderer' | 'REVISION'> & {
   GLTFLoader: typeof GLTFLoader;
   OrbitControls: typeof OrbitControls;
   RoomEnvironment: typeof RoomEnvironment;
@@ -81,6 +81,11 @@ export interface ReviewView {
   ctl: HTMLElement | null;
   stop(): void;
   layout?(): void;
+  /** Request the Workshop playback controls before the model opens. */
+  enableClipReview?(tools: HTMLElement, note: (() => void) | null, actions: HTMLElement): void;
+  showPose?(clip: string, ms: number): void;
+  /** Pause a model at its current pose and capture its canvas, or null if unavailable. */
+  freezePose?(): { url: string; w: number; h: number; modelClip?: string; modelTimeMs?: number; modelJoint?: string } | null;
   swipe?: boolean;
   key?(k: string): boolean;
   goTo?(at: unknown): void;
@@ -104,6 +109,14 @@ export interface ReviewMediaParts {
   hasWave(n: number): boolean;
   /** How the times of a sound of this length (in seconds) are said, wherever they are named. */
   soundTimes(d: number): SoundTimes;
+  /** How many of a model's clips any page offers: the viewer's list and a page's own clip buttons alike. */
+  clipMost: number;
+  /**
+   * A lean model view of the .glb at `src`, for a page that is no review: marks without words, no light presets or facts
+   * line, turned by the arrow keys too, and stopped by itself once its page drops it. Its state() adds `playing`; when it
+   * cannot open the model its element gets `data-failed` and a "viewfail" event.
+   */
+  modelAt(src: string): ReviewView;
 }
 /**
  * The times of one sound, said one way: `at` a moment's number ("12"), `text` it with its unit ("12 ms"), `span` a

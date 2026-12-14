@@ -28,6 +28,8 @@ export const TOKENS = Object.freeze({
     't-press': '90ms', 't-fast': '120ms', 't-base': '180ms', ease: 'cubic-bezier(.22,1,.36,1)', 'ease-pop': 'cubic-bezier(.2,1.4,.4,1)',
     // the app shell and the widest page column
     'top-h': '60px', 'tools-h': '52px', 'act-h': '56px', 'panel-w': '340px', 'strip-w': '184px', 'page-w': '1120px',
+    // a take's thumbnail in the Workshop's river at its largest (the river shrinks it until its columns fit)
+    thumb: '46px',
     // the brand: the mark and the strip only
     violet: '#6d28d9', indigo: '#4f46e5', cyan: '#38bdf8',
     strip: 'linear-gradient(90deg,#6d28d9 0%,#4f46e5 50%,#38bdf8 100%)',
@@ -59,6 +61,8 @@ export const TOKENS = Object.freeze({
     'shadow-sm': '0 2px 6px rgba(10,5,25,.4)', 'shadow-md': '0 8px 24px rgba(10,5,25,.5)', 'shadow-lg': '0 16px 48px rgba(10,5,25,.65)',
     'glow-cyan': '0 0 12px rgba(56,189,248,.35)', 'glow-violet': '0 0 18px rgba(109,40,217,.3)',
     overlay: 'rgba(6,4,14,.66)', 'pane-line': 'rgba(255,255,255,.07)', glass: 'rgba(20,16,31,.9)', 'check-a': '#1c1730', 'check-b': '#2a2245',
+    // the stream: the brand's run from violet to cyan in the theme's readable steps (the Workshop's lines)
+    'stream-a': '#a78bfa', 'stream-b': '#6f6af0', 'stream-c': '#38bdf8',
   }),
   light: Object.freeze({
     bg: '#f6f3fc', 'surface-1': '#ffffff', 'surface-2': '#f1edfa', 'surface-3': '#e5def5',
@@ -79,6 +83,7 @@ export const TOKENS = Object.freeze({
     'shadow-sm': '0 2px 6px rgba(42,20,102,.08)', 'shadow-md': '0 8px 24px rgba(42,20,102,.12)', 'shadow-lg': '0 16px 48px rgba(42,20,102,.18)',
     'glow-cyan': '0 0 12px rgba(2,132,199,.3)', 'glow-violet': '0 0 18px rgba(109,40,217,.22)',
     overlay: 'rgba(26,19,51,.42)', 'pane-line': 'rgba(26,19,51,.1)', glass: 'rgba(255,255,255,.88)', 'check-a': '#f6f3fc', 'check-b': '#e5def5',
+    'stream-a': '#6d28d9', 'stream-b': '#4f46e5', 'stream-c': '#0284c7',
   }),
 });
 
@@ -390,6 +395,8 @@ export const ICON = Object.freeze({
   resize: ['M3.5 16.5l13-13', 'M10.5 3.5h6v6', 'M9.5 16.5h-6v-6'],
   pointer: ['M5 3l10.5 6.2-4.6 1.2-2.2 4.6z'],
   grid: ['M3.5 3.5h13v13h-13z', 'M3.5 8h13', 'M3.5 12h13', 'M8 3.5v13', 'M12 3.5v13'],
+  ruler: ['M7 2.5h6v15H7z', 'M7 5.5h3', 'M7 8.5h2', 'M7 11.5h3', 'M7 14.5h2'],
+  tiles: ['M3.5 3.5h5.5v5.5h-5.5z', 'M11 3.5h5.5v5.5H11z', 'M3.5 11h5.5v5.5h-5.5z', 'M11 11h5.5v5.5H11z'],
   magnet: ['M5 4v6a5 5 0 0 0 10 0V4', 'M5 7.5h3', 'M12 7.5h3', 'M8 4v6a2 2 0 0 0 4 0V4'],
   globe: ['M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15z', 'M2.5 10h15', 'M10 2.5c2.2 2 3.2 4.6 3.2 7.5s-1 5.5-3.2 7.5c-2.2-2-3.2-4.6-3.2-7.5s1-5.5 3.2-7.5z'],
   step: { fill: ['M5.5 4.8v10.4c0 .6.7 1 1.2.6l7-5.2c.4-.3.4-.9 0-1.2l-7-5.2c-.5-.4-1.2 0-1.2.6z', 'M14.6 4.5h1.2c.4 0 .7.3.7.7v9.6c0 .4-.3.7-.7.7h-1.2c-.4 0-.7-.3-.7-.7V5.2c0-.4.3-.7.7-.7z'] },
@@ -434,6 +441,10 @@ export const ICON = Object.freeze({
   next: ['M15 4.5v11', 'M4.5 4.5L12 10l-7.5 5.5z'],
   'image-off': ['M3 3l14 14', 'M7.5 4.5h8a1 1 0 0 1 1 1v8', 'M15.5 15.5h-11a1 1 0 0 1-1-1v-10', 'M3.5 13.5l3.5-3.5 3 3'],
   swatch: ['M3.5 4.5h5v11h-5z', 'M8.5 6.3l4.4-2 3 6.6-7.4 3.4', 'M8.5 15.5h8', 'M6 12.5h.01'],
+  // who did it: a person, the agent; and a run that branches off another (the Workshop)
+  person: ['M10 10a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z', 'M3.8 17c.8-3 3.1-4.5 6.2-4.5s5.4 1.5 6.2 4.5'],
+  agent: ['M10 3.2v2.6', 'M5 6.3h10a1.3 1.3 0 0 1 1.3 1.3v6.2a1.3 1.3 0 0 1-1.3 1.3H5a1.3 1.3 0 0 1-1.3-1.3V7.6A1.3 1.3 0 0 1 5 6.3z', 'M7.6 10.1v1.4', 'M12.4 10.1v1.4'],
+  fork: ['M5.6 3v14', 'M5.6 7.5c0 3.8 2.5 5 6.2 5h2.6', 'M12 10l2.5 2.5-2.5 2.5'],
 });
 
 /**

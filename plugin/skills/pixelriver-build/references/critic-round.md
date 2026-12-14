@@ -316,7 +316,8 @@ Changes deepen what the brief and `## Asked for` describe: no new systems or mod
 
 **Look gaps go back to the art.** A look flaw a critic or a target check names on an art asset (a
 sprite, a background layer, a prop, a tile) is fixed in the art script or file that draws it: redraw
-it there, re-export it (art drawn in code at load: redraw it in its draw function), and check it with
+it there, re-export it through a run (a fork of the run that shipped it, `pixelriver recipe fork <run> --at <step>`,
+or a `custom` run to its path, approved with `--replace`; art drawn in code at load: redraw it in its draw function), and check it with
 the art reference's own self-check (code-art.md section 6, pixel-art.md section 8). Never fix it with
 a runtime tint, an overlay, a second copy of the layer or shapes drawn over it in the game code: that
 hides the drawing the critic named and leaves the asset as it was. Log the row as "addressed: redrew

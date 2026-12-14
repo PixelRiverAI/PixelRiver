@@ -20,6 +20,10 @@ import { moveWithFallback } from './fsutil.mts';
 import { projectPaths } from './home.mts';
 import { assertNoLinkInChain, cliErr, ensureScratch, redactDeep, stripBom, writeJsonAtomic } from './ledger.mts';
 import { makeRedactor } from './redact.mts';
+import { commitRun, committedMatches, committedRunDir, listCommitted, namedByCommitted, originRuns, removeCommitted } from '../recipes/committed.mts';
+import { hashFile } from '../recipes/hash.mts';
+import { appendMoves } from '../recipes/moves.mts';
+import { HASH_RE, RUN_ID_RE } from '../recipes/run-events.mts';
 
 /**
  * The asset's path relative to the project root, with forward slashes. Relative inputs resolve against the
@@ -104,8 +108,20 @@ function linkOnPath(root: string, rel: string) {
  */
 function recordFolderLink(root: string, rel: string, { noLinks = false }: { noLinks?: boolean } = {}) {
   const dirs = rel.split('/').slice(0, -1);
-  return isScratchAsset(rel) ? scratchLink(root, ['assets-meta', ...dirs], { noLinks }) : symlinkInChain(root, ['pixelriver', 'provenance', ...dirs]);
+  return isScratchAsset(rel) ? scratchLink(root, ['assets-meta', ...dirs.slice(1)], { noLinks }) : symlinkInChain(root, ['pixelriver', 'provenance', ...dirs]);
 }
+
+/**
+ * The record file of a `.pixelriver/` scratch file: its path below `.pixelriver/`, under `.pixelriver/assets-meta/`
+ * (`.pixelriver/drafts/x.png`: `.pixelriver/assets-meta/drafts/x.png.json`).
+ */
+const scratchRecordFile = (dir: string, rel: string) => `${path.join(dir, ...rel.split('/').slice(1))}.json`;
+/**
+ * Where an older PixelRiver wrote that record: the whole path again below `.pixelriver/assets-meta/`
+ * (`.pixelriver/assets-meta/.pixelriver/drafts/x.png.json`). Such a record is still read (readAllAssetMeta,
+ * recordFileOf), and a record written again for the same file takes its place.
+ */
+const doubledRecordFile = (dir: string, rel: string) => `${path.join(dir, ...rel.split('/'))}.json`;
 
 /** The refusal for a record that would be written through `link`. */
 function recordLinkError(link: string) {
@@ -116,12 +132,61 @@ function recordLinkError(link: string) {
 const orNull = <T,>(v: T | undefined): T | null => (v === undefined ? null : v);
 
 /**
+ * The receipt a record names: the run, the step, the output's name, its `index` when it is one of a list port's
+ * alternatives (absent otherwise), and the run's digest, which pins the receipt from outside it.
+ */
+export type ReceiptLink = { run: string; step: string; output: string; index?: number; digest: string };
+
+/** A receipt link as a record keeps it: its strings and, when it has one, a whole index from 1; null when one is missing. */
+function receiptRecord(v: unknown): ReceiptLink | null {
+  if (!isRecord(v)) return null;
+  const { run, step, output, index, digest } = v;
+  if (typeof run !== 'string' || typeof step !== 'string' || typeof output !== 'string' || typeof digest !== 'string') return null;
+  if (index !== undefined && !(typeof index === 'number' && Number.isInteger(index) && index >= 1)) return null;
+  return { run, step, output, ...(index !== undefined ? { index } : {}), digest };
+}
+
+/**
+ * What a hand record took the place of at a path a recipe run shipped to: `receipt`, the run's id (its receipt), and
+ * `hash`, the content hash of the result that run shipped there. Such a record never names a recipe run's `receipt` (a
+ * one-step command's, at most), so nothing takes it for the run's result, and the run's committed receipt stays while
+ * it is named so.
+ */
+export type ReplacedLink = { receipt: string; hash: string };
+
+/** A `replaced` link as a record keeps it: a run id and a content hash; null when either is missing or malformed. */
+function replacedRecord(v: unknown): ReplacedLink | null {
+  if (!isRecord(v) || typeof v.receipt !== 'string' || !RUN_ID_RE.test(v.receipt) || typeof v.hash !== 'string' || !HASH_RE.test(v.hash)) return null;
+  return { receipt: v.receipt, hash: v.hash };
+}
+
+/** The runs whose receipts a record names: the receipt that made its file, and the run whose result it took the place of. */
+function namedRuns(rec: Record<string, unknown> | null): string[] {
+  const runs = [receiptRecord(rec?.receipt)?.run, replacedRecord(rec?.replaced)?.receipt];
+  return [...new Set(runs.filter((r) => r !== undefined))];
+}
+
+/**
+ * The content hash (recipes/hash.mts: CRLF read as LF in a text file) of a regular file inside the project, never
+ * through a link; null when it is not one or cannot be read.
+ */
+function contentHash(root: string, rel: string): string | null {
+  const file = path.join(root, ...rel.split('/'));
+  try {
+    if (linkOnPath(root, rel) || !lstatSync(file).isFile()) return null;
+    return hashFile(file).hash;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A request URL without credentials, query string or fragment: committed files must not carry them. `URL`
  * objects and other non-strings are turned into text first; protocol-relative (`//user:pw@host/…`) URLs
  * lose their credentials too. Known limitation: a password holding an unencoded `/` or `?` is cut at that
  * character, so part of it can stay (the call's redactor still masks its own credential's values in the record).
  */
-function scrubUrl(url: unknown): string | null {
+export function scrubUrl(url: unknown): string | null {
   if (url === undefined || url === null) return null;
   let text;
   try {
@@ -441,16 +506,21 @@ function parentTask(root: string, provider: string, summary: unknown) {
     for (const [k, v] of Object.entries(c)) {
       if (!/task_?id$/i.test(k) || typeof v !== 'string') continue;
       const found = recallTask(root, provider, [v]);
-      if (found) return trimChain(found, 2);
+      if (found) return trimChain(found, 2, { memory: true });
     }
   }
   return null;
 }
 
-/** A task entry with its `parent` chain cut so the whole chain is at most MAX_TASK_CHAIN tasks deep. */
-function trimChain(task: Record<string, unknown>, depth: number): Record<string, unknown> {
-  const { parent, provider: _provider, ...rest } = task;
-  return depth < MAX_TASK_CHAIN && isRecord(parent) ? { ...rest, parent: trimChain(parent, depth + 1) } : rest;
+/**
+ * A task entry with its `parent` chain cut so the whole chain is at most MAX_TASK_CHAIN tasks deep. What a task
+ * remembers for receipts (the files it uploaded, `inputs`, and what its call cost, `cost`) stays in the git-ignored
+ * task memory (`memory`: a parent kept there keeps them) and never reaches a record, which names its request only.
+ */
+function trimChain(task: Record<string, unknown>, depth: number, { memory = false }: { memory?: boolean } = {}): Record<string, unknown> {
+  const { parent, provider: _provider, inputs, cost, ...rest } = task;
+  const kept = memory ? { ...(inputs !== undefined ? { inputs } : {}), ...(cost !== undefined ? { cost } : {}) } : {};
+  return depth < MAX_TASK_CHAIN && isRecord(parent) ? { ...rest, ...kept, parent: trimChain(parent, depth + 1, { memory }) } : { ...rest, ...kept };
 }
 
 /**
@@ -460,13 +530,63 @@ function trimChain(task: Record<string, unknown>, depth: number): Record<string,
 export const taskForRecord = (task: Record<string, any>) => trimChain(task, 1);
 
 /**
+ * A file a task-creating call uploaded, as the task memory keeps it: the receipt's input name (`dataFile`, `upload`),
+ * its project path (or null with `outside` and its base name), its content hash and raw size.
+ */
+export type TaskUpload = { name: string; path: string; hash: string; bytes: number } | { name: string; path: null; outside: true; file: string; hash: string; bytes: number };
+const TASK_HASH_RE = /^sha256:[0-9a-f]{64}$/;
+
+/** Most uploads a download's receipt lists from its remembered chain. */
+export const MAX_TASK_UPLOADS = 16;
+
+/**
+ * The uploads a remembered task and its `parent` chain (read from disk: untrusted; at most MAX_TASK_CHAIN tasks) list,
+ * the task's own first, each checked (an entry of another shape is left out) and each once, at most MAX_TASK_UPLOADS.
+ */
+export function taskUploads(task: unknown): TaskUpload[] {
+  const out: TaskUpload[] = [];
+  const seen = new Set<string>();
+  const add = (u: TaskUpload) => {
+    const key = `${u.path ?? `outside:${u.file}`}|${u.hash}`;
+    if (seen.has(key) || out.length >= MAX_TASK_UPLOADS) return;
+    seen.add(key);
+    out.push(u);
+  };
+  for (let t: unknown = task, depth = 0; isRecord(t) && depth < MAX_TASK_CHAIN; t = t.parent, depth++) {
+    for (const e of Array.isArray(t.inputs) ? t.inputs : []) {
+      if (!isRecord(e) || typeof e.name !== 'string' || typeof e.hash !== 'string' || !TASK_HASH_RE.test(e.hash) || typeof e.bytes !== 'number' || !Number.isInteger(e.bytes) || e.bytes < 0) continue;
+      if (typeof e.path === 'string' && e.path && !e.path.split('/').includes('..') && !path.isAbsolute(e.path)) add({ name: e.name, path: e.path, hash: e.hash, bytes: e.bytes });
+      else if (e.path === null && e.outside === true && typeof e.file === 'string' && e.file && !/[\/]/.test(e.file)) add({ name: e.name, path: null, outside: true, file: e.file, hash: e.hash, bytes: e.bytes });
+    }
+  }
+  return out;
+}
+
+/** What a task-creating call cost, as its spend line had it: its figures, whether they were estimated, its usage. */
+export type TaskCost = { usd?: number; credits?: number; estimated?: boolean; usage?: unknown };
+
+/** The cost a remembered task (read from disk: untrusted) keeps, or null when it has no figure (never an invented one). */
+export function taskCost(task: unknown): TaskCost | null {
+  const c = field(task, 'cost');
+  if (!isRecord(c)) return null;
+  const figures = {
+    ...(typeof c.usd === 'number' && Number.isFinite(c.usd) ? { usd: c.usd } : {}),
+    ...(typeof c.credits === 'number' && Number.isFinite(c.credits) ? { credits: c.credits } : {}),
+  };
+  if (!Object.keys(figures).length) return null;
+  return { ...figures, ...(c.estimated === true ? { estimated: true } : {}), ...(c.usage !== undefined && c.usage !== null ? { usage: c.usage } : {}) };
+}
+
+/**
  * Remember a task-creating call in the git-ignored `.pixelriver/tasks/<provider>/<task id>.json`: its capability, model,
  * method, URL (no query) and request summary (recordSummary, redacted), plus the remembered task its body names in a
  * `…task_id` field (`parent`, at most 3 deep). A later download whose URL names the task id (`…/tasks/<id>/output/
- * model.glb`) is recorded with that task's id, model and prompt. Nothing is written through a link. At most
+ * model.glb`) is recorded with that task's id, model and prompt, and its receipt lists the files the call uploaded
+ * (`inputs`, TaskUpload: kept here only, never in a record) and what the call cost (`cost`, the spend line's figures; a
+ * download of the job names it). Nothing is written through a link. At most
  * MAX_REMEMBERED_TASKS files per provider are kept. Returns the file, or null for an id that cannot name one.
  */
-export function rememberTask(projectRoot: string, provider: string, task: { id: string; capability?: string; model?: string; method?: string; url?: string; summary?: unknown }, { redact, now, noLinks = false }: { redact?: (t: string) => string; now?: Date | number | string; noLinks?: boolean } = {}): string | null {
+export function rememberTask(projectRoot: string, provider: string, task: { id: string; capability?: string; model?: string; method?: string; url?: string; summary?: unknown; inputs?: TaskUpload[]; cost?: TaskCost | null }, { redact, now, noLinks = false }: { redact?: (t: string) => string; now?: Date | number | string; noLinks?: boolean } = {}): string | null {
   if (typeof provider !== 'string' || !ID_RE.test(provider) || !isRecord(task) || typeof task.id !== 'string' || !TASK_FILE_RE.test(task.id)) return null;
   const root = path.resolve(projectRoot);
   ensureScratch(root, { noLinks });
@@ -483,6 +603,8 @@ export function rememberTask(projectRoot: string, provider: string, task: { id: 
     summary: recordSummary(task.summary, { redact }),
     at: isoDateTime(now === undefined ? new Date() : new Date(now)),
     ...(parent && parent.id !== task.id ? { parent } : {}),
+    ...(Array.isArray(task.inputs) && task.inputs.length ? { inputs: taskUploads({ inputs: task.inputs }) } : {}),
+    ...(taskCost(task) ? { cost: taskCost(task) } : {}),
   };
   const dir = tasksDir(root, provider);
   const file = path.join(dir, `${task.id}.json`);
@@ -532,6 +654,16 @@ function pruneTasks(dir: string) {
  * never leaves a temp file in the committed directory; only if that rename crosses volumes (EXDEV) is it
  * staged next to the target under a dot-prefixed name, and removed on failure. The symlink check and the write are separate steps; this guards against a cloned
  * repo shipping a link, not against a hostile process racing us on the same machine.
+ * The record also says `hash`, the asset's content hash (recipes/hash.mts) when it is a regular file inside the project
+ * (null otherwise, or when it is reached through a link), and `receipt`, the receipt its command wrote (`meta.receipt`:
+ * `{ run, step, output, digest }`, else null), and `recipe` (`{ id, revision }`) when a recipe shipped it. A hand record at
+ * a path a recipe run shipped to says instead what it took the place of (`meta.replaced`: ReplacedLink; refused beside a
+ * recipe run's receipt, or malformed): the run's committed receipt stays, and is committed again from this machine's run
+ * when it is sealed here (a retire took it away). A one-step command's record written over a record that names such a
+ * link (a recipe run's own record, or one in its place), whose receipt read none of that result, keeps the link beside
+ * its receipt: the file took the result's place as a hand record's does. A record that replaces one naming another
+ * receipt (either way) takes that receipt's committed copy away when no record names it any more. `pinned` (a moved
+ * record) is the hash the record keeps in place of the file's hash now.
  * @param assetFile absolute, or relative to `projectRoot`
  * @param meta `palette` (a cleaned sprite's snap, null for none) is
  *   recorded only when the key is given; so is `deliveredBackground` (what the delivered file showed: DeliveredBackground,
@@ -544,10 +676,21 @@ export function writeAssetMeta(projectRoot: string, assetFile: string, meta: {
     license?: unknown;
     model?: string; taskId?: string; request?: { method?: string | null; url?: string | null; summary?: unknown }; createdAt?: string; derivedFrom?: unknown;
     palette?: { source: string; colours: number } | null; deliveredBackground?: DeliveredBackground;
-  }, { redact, now, rename, noLinks = false }: { redact?: (text: string) => string; now?: Date | number | string; rename?: typeof import('node:fs').renameSync; noLinks?: boolean } = {}): string {
+    receipt?: ReceiptLink | null; recipe?: { id: string; revision: number } | null; replaced?: ReplacedLink | null;
+  }, { redact, now, rename, noLinks = false, pinned }: { redact?: (text: string) => string; now?: Date | number | string; rename?: typeof import('node:fs').renameSync; noLinks?: boolean; pinned?: string } = {}): string {
   if (!isRecord(meta) || typeof meta.provider !== 'string' || !meta.provider.trim()) {
     throw cliErr('a provenance record needs a provider', 'provenance-invalid', 'pass { provider, capability, … } as the third argument');
   }
+  const given = meta.replaced === undefined || meta.replaced === null ? null : replacedRecord(meta.replaced);
+  if (meta.replaced !== undefined && meta.replaced !== null && !given) {
+    throw cliErr('a provenance record\'s replaced link names the recipe run whose result it took the place of and that result\'s hash', 'provenance-invalid', 'pass replaced: { receipt: "<run id>", hash: "sha256:<64 hex>" }');
+  }
+  // a recipe run's record names its receipt; one that took the place of a run's result is a hand record, or a one-step
+  // command's (below): never both a recipe run's receipt and a replaced link
+  if (given && meta.receipt && isRecord(meta.recipe)) {
+    throw cliErr('a provenance record names the receipt of the recipe run that shipped its file or the recipe run whose result it took the place of, never both', 'provenance-invalid', 'pass receipt and recipe for a file a recipe run shipped, replaced for a record in place of a shipped result');
+  }
+  if (pinned !== undefined && !HASH_RE.test(pinned)) throw cliErr('a pinned hash is "sha256:<64 hex>"', 'provenance-invalid', 'pass the hash the record pinned');
   const root = path.resolve(projectRoot);
   const rel = assetRelPath(root, assetFile);
   const { provenanceDir: committedDir, scratchAssetsMetaDir, scratch } = projectPaths(root);
@@ -556,13 +699,24 @@ export function writeAssetMeta(projectRoot: string, assetFile: string, meta: {
   // and never lands in the committed pixelriver/provenance/.
   const scratchAsset = isScratchAsset(rel);
   const provenanceDir = scratchAsset ? scratchAssetsMetaDir : committedDir;
-  const sidecar = path.join(provenanceDir, ...rel.split('/')) + '.json';
+  const sidecar = scratchAsset ? scratchRecordFile(scratchAssetsMetaDir, rel) : path.join(provenanceDir, ...rel.split('/')) + '.json';
   if (!isInsideRel(path.relative(provenanceDir, sidecar))) {
     throw cliErr(`"${assetFile}" would put its provenance record outside pixelriver/provenance`, 'asset-outside-project', 'write generated assets inside the project root');
   }
   const link = recordFolderLink(root, rel, { noLinks });
   if (link) throw recordLinkError(link);
-  const request = isRecord(meta.request) ? { method: orNull(meta.request.method), url: scrubUrl(meta.request.url), summary: recordSummary(meta.request.summary, { redact }) } : null;
+  // the record it replaces, if any
+  const old = scratchAsset ? null : readObject(sidecar);
+  // a one-step command's record written over a recipe run's shipped result (or a record in its place), from inputs none
+  // of which is that result: it took the result's place as a hand record does, so the link stays beside its receipt
+  let replaced = given;
+  const oneStep = receiptRecord(meta.receipt);
+  if (!replaced && oneStep && !isRecord(meta.recipe) && pinned === undefined && old) {
+    const carried = linkInRecord(old);
+    const read = (ev: Record<string, unknown>) => ev.type === 'step-started' && Array.isArray(ev.inputs) && ev.inputs.some((i: unknown) => isRecord(i) && carried && i.hash === carried.hash);
+    if (carried && carried.receipt !== oneStep.run && !runLines(root, oneStep.run, '"step-started"').some(read)) replaced = carried;
+  }
+  const request =isRecord(meta.request) ? { method: orNull(meta.request.method), url: scrubUrl(meta.request.url), summary: recordSummary(meta.request.summary, { redact }) } : null;
   const record = {
     asset: rel,
     provider: meta.provider,
@@ -575,6 +729,14 @@ export function writeAssetMeta(projectRoot: string, assetFile: string, meta: {
     request,
     createdAt: typeof meta.createdAt === 'string' && meta.createdAt ? meta.createdAt : isoDateTime(now === undefined ? new Date() : new Date(now)),
     by: generatedBy(),
+    // the asset's own content hash, read here (null while it is not a regular file), or the one a moved record pinned,
+    // and the receipt its command wrote
+    hash: pinned ?? contentHash(root, rel),
+    receipt: receiptRecord(meta.receipt),
+    // a hand record in place of a recipe run's shipped result: that run and the result's hash (never a receipt)
+    ...(replaced ? { replaced } : {}),
+    // the recipe a shipped result was made by (recipes/shipping.mts)
+    ...(isRecord(meta.recipe) && typeof meta.recipe.id === 'string' && typeof meta.recipe.revision === 'number' ? { recipe: { id: meta.recipe.id, revision: meta.recipe.revision } } : {}),
     ...(isRecord(meta.derivedFrom) ? { derivedFrom: meta.derivedFrom } : {}),
     ...(meta.palette !== undefined ? { palette: paletteRecord(meta.palette) } : {}),
     // a moved record passes on what it read from disk: only the three values are kept
@@ -582,8 +744,174 @@ export function writeAssetMeta(projectRoot: string, assetFile: string, meta: {
   };
   ensureScratch(root, { noLinks }); // .pixelriver/ (with its own .gitignore) holds the temp file; pixelriver/provenance gets none
   if (noLinks) assertNoLinkInChain(root, ['.pixelriver']);
+  // the receipts a record it replaces named (either way), whose committed copies go when no record names them any more
+  const before = namedRuns(old);
   writeJsonAtomic(sidecar, redactDeep(record, redact), { tmpDir: scratch, rename });
+  // the record an older PixelRiver wrote for this scratch file, at the doubled path, is replaced by this one (never
+  // removed through a link)
+  if (scratchAsset && !scratchLink(root, ['assets-meta', ...rel.split('/').slice(0, -1)], { noLinks })) rmSync(doubledRecordFile(scratchAssetsMetaDir, rel), { force: true });
+  for (const run of before) if (run !== record.receipt?.run && run !== replaced?.receipt) pruneCommittedReceipt(root, run);
+  // a committed record commits the receipt it names: no record, no committed copy (a run still open never)
+  if (!scratchAsset && record.receipt) commitNamedReceipt(root, record.receipt.run);
+  if (!scratchAsset && replaced && sealedHere(root, replaced.receipt)) commitNamedReceipt(root, replaced.receipt);
   return sidecar;
+}
+
+/**
+ * Commit the values of a receipt this machine holds (`.pixelriver/recipes/runs/<run>/`) to `pixelriver/receipts/<run>/`
+ * (recipes/committed.mts), called when a committed record names it. Best effort: a receipt that is not here, or a link
+ * on the way, commits nothing, and the record stands.
+ */
+function commitNamedReceipt(root: string, run: string): void {
+  const dir = path.join(root, '.pixelriver', 'recipes', 'runs', run);
+  try {
+    if (!lstatSync(dir).isDirectory() || committedMatches(root, run, dir)) return;
+    commitRun(root, run, dir);
+  } catch {
+    // not here, or not committable: the record still names the receipt, and receipt verify says what is missing
+  }
+}
+
+/** Where a recipe run's folder is on this machine, below the project root (recipes/receipts.mts RUNS_DIR). */
+const LOCAL_RUNS = ['.pixelriver', 'recipes', 'runs'];
+/** A folder `retireAssets` and `retireRecord` make in `.pixelriver/retired/`: isoDateTime with its colons as dashes, then `-<n>` for a second one. */
+const RETIRE_STAMP_RE = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z(?:-\d+)?$/;
+/** Whether two project paths name one file, as the file system compares names (case ignored on Windows and macOS). */
+const samePath = (a: string, b: string) => a === b || ((process.platform === 'win32' || process.platform === 'darwin') && a.toLowerCase() === b.toLowerCase());
+
+/**
+ * The lines of a run's log on this machine (or, with `committed`, of its committed copy) that hold `word`, each that
+ * parses to an object. Empty when it is not there or cannot be read: these are read to keep a link, never to check a run.
+ */
+function runLines(root: string, run: string, word: string, committed = false): Array<Record<string, unknown>> {
+  if (!RUN_ID_RE.test(run)) return [];
+  const dir = committed ? committedRunDir(root, run) : path.join(root, ...LOCAL_RUNS, run);
+  let text: string;
+  try {
+    if (dir === null || !lstatSync(dir).isDirectory()) return [];
+    text = readFileSync(path.join(dir, 'events.jsonl'), 'utf8');
+  } catch {
+    return [];
+  }
+  return text.split('\n').flatMap((line) => {
+    if (!line.includes(word)) return [];
+    try {
+      const ev: unknown = JSON.parse(line);
+      return isRecord(ev) ? [ev] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Whether a run on this machine is sealed: only then is its receipt committed (an open run's log still grows). */
+const sealedHere = (root: string, run: string) => runLines(root, run, '"sealed"').some((ev) => ev.type === 'sealed');
+
+/**
+ * The newest `shipped` line a recipe run on this machine, or committed, wrote for the path `rel`: the run, the hash it
+ * shipped and when (ms). Null when no run shipped there.
+ */
+function newestShipped(root: string, rel: string): (ReplacedLink & { at: number }) | null {
+  let here: string[] = [];
+  try {
+    here = readdirSync(path.join(root, ...LOCAL_RUNS), { withFileTypes: true }).flatMap((e) => (e.isDirectory() && RUN_ID_RE.test(e.name) ? [e.name] : []));
+  } catch {
+    // no run on this machine
+  }
+  const runs: Array<[string, boolean]> = [...here.map((r): [string, boolean] => [r, false]), ...listCommitted(root).filter((r) => !here.includes(r)).map((r): [string, boolean] => [r, true])];
+  let best: (ReplacedLink & { at: number }) | null = null;
+  for (const [run, committed] of runs) {
+    for (const ev of runLines(root, run, '"shipped"', committed)) {
+      if (ev.type !== 'shipped' || typeof ev.path !== 'string' || !samePath(ev.path, rel) || typeof ev.hash !== 'string' || !HASH_RE.test(ev.hash) || typeof ev.at !== 'string') continue;
+      const at = Date.parse(ev.at);
+      if (Number.isFinite(at) && (best === null || at > best.at)) best = { receipt: run, hash: ev.hash, at };
+    }
+  }
+  return best;
+}
+
+/**
+ * The record retired last from the path `rel` (`.pixelriver/retired/<time>/<rel>.provenance.json`, as `provenance
+ * retire` keeps it beside the file) and when it was retired (ms, to the second), or null.
+ */
+function retiredRecord(root: string, rel: string): { rec: Record<string, unknown>; at: number } | null {
+  if (scratchLink(root, ['retired'])) return null;
+  let names: string[];
+  try {
+    names = readdirSync(path.join(root, '.pixelriver', 'retired'), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? [e.name] : []));
+  } catch {
+    return null;
+  }
+  let last: { rec: Record<string, unknown>; at: number } | null = null;
+  // the stamps sort as their times do, a second folder of one second (`-2`) after the first
+  for (const name of names.sort()) {
+    const m = RETIRE_STAMP_RE.exec(name);
+    const file = path.join(root, '.pixelriver', 'retired', name, ...`${rel}.provenance.json`.split('/'));
+    try {
+      if (!m || !lstatSync(file).isFile()) continue;
+    } catch {
+      continue;
+    }
+    const rec = readObject(file);
+    if (rec) last = { rec, at: Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`) };
+  }
+  return last;
+}
+
+/**
+ * What a record says a hand record written over it takes the place of: its own `replaced` link (the first shipped
+ * result, kept, so a second hand record cannot launder the edit); for a record a recipe run wrote (a receipt with the
+ * recipe beside it), that run and the hash the record pins (the result as it shipped). Null for a record a one-step
+ * command wrote (its receipt is a recorded step of its own, the newest thing at the path); undefined when it says
+ * nothing of the kind (a hand record, a record from before receipts).
+ */
+function linkInRecord(rec: Record<string, unknown>): ReplacedLink | null | undefined {
+  const kept = replacedRecord(rec.replaced);
+  if (kept) return kept;
+  const link = receiptRecord(rec.receipt);
+  if (!link) return undefined;
+  if (!isRecord(rec.recipe)) return null;
+  return typeof rec.hash === 'string' && HASH_RE.test(rec.hash) ? { receipt: link.run, hash: rec.hash } : undefined;
+}
+
+/**
+ * The `replaced` link a hand record at the path `rel` carries when a recipe run shipped there: what the record there now
+ * says (`current`: linkInRecord), else what the newest of the record retired from the path and the run that shipped
+ * there last says (a retire then an add at the same path keeps the link, a record moved there before its retire too).
+ * Null when no recipe run shipped there, or a one-step command's record is the newest thing there.
+ */
+function shippedLink(root: string, rel: string, current: Record<string, unknown> | null): ReplacedLink | null {
+  const own = current ? linkInRecord(current) : undefined;
+  if (own !== undefined) return own;
+  const retired = retiredRecord(root, rel);
+  const shipped = newestShipped(root, rel);
+  const before = retired && (shipped === null || retired.at > shipped.at) ? linkInRecord(retired.rec) : undefined;
+  if (before !== undefined) return before;
+  return shipped ? { receipt: shipped.receipt, hash: shipped.hash } : null;
+}
+
+/**
+ * Remove the committed copy of a receipt (`pixelriver/receipts/<run>/`, recipes/committed.mts) when no committed
+ * provenance record names it any more (as its `receipt`, or as the run whose result it took the place of: `replaced`),
+ * nor any committed fork's receipt as where its reused steps came from: one committed receipt per record, and git keeps the history. Called when a record
+ * is replaced, moved out of the game or retired. Best effort: a copy that cannot be removed stays.
+ */
+export function pruneCommittedReceipt(projectRoot: string, run: string): boolean {
+  const root = path.resolve(projectRoot);
+  try {
+    // a hand record that took the place of the run's shipped result names it too (replaced), and a committed fork's
+    // receipt that names it as where its reused steps came from keeps it as well
+    const named = readAllAssetMeta(root).some((r) => !isScratchAsset(r.asset) && ((isRecord(r.receipt) && r.receipt.run === run) || replacedRecord(r.replaced)?.receipt === run)) || namedByCommitted(root, run);
+    if (named) return false;
+    // the runs only its log named go with it
+    const dir = path.join(root, 'pixelriver', 'receipts', run);
+    const origins = originRuns(path.join(dir, 'events.jsonl'));
+    const gone = removeCommitted(root, run);
+    if (gone) for (const o of origins) pruneCommittedReceipt(root, o);
+    return gone;
+  } catch {
+    return false;
+  }
 }
 
 // ------------------------------------------------------------------------------------- derived files
@@ -593,13 +921,18 @@ const MAX_PROCESSING = 300;
 export const MAX_DERIVED_CHAIN = 5;
 const oneLine = (v: unknown, max: number) => String(v ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
-type DerivedChain = { asset: string; processing: string; derivedFrom?: DerivedChain };
+/** One link of a derived record's chain; `hash` is the source's content hash when the link was written (older links have none). */
+type DerivedChain = { asset: string; processing: string; hash?: string | null; derivedFrom?: DerivedChain };
 
-/** A `derivedFrom` chain cut to MAX_DERIVED_CHAIN links (oldest dropped), so a record never grows without bound. */
+/**
+ * A `derivedFrom` chain cut to MAX_DERIVED_CHAIN links (oldest dropped), so a record never grows without bound. A link's
+ * `hash` is kept (a string, or null for a source that was no file), so a chain can be followed where a link has no receipt.
+ */
 function chainOf(derived: unknown, depth = 0): DerivedChain | undefined {
   if (!isRecord(derived) || depth >= MAX_DERIVED_CHAIN) return undefined;
   const next = chainOf(derived.derivedFrom, depth + 1);
-  return { asset: String(derived.asset ?? ''), processing: String(derived.processing ?? ''), ...(next ? { derivedFrom: next } : {}) };
+  const hash = typeof derived.hash === 'string' || derived.hash === null ? { hash: derived.hash } : {};
+  return { asset: String(derived.asset ?? ''), processing: String(derived.processing ?? ''), ...hash, ...(next ? { derivedFrom: next } : {}) };
 }
 
 /**
@@ -627,11 +960,17 @@ function paletteCarried(root: string, from: string, to: string, palette: unknown
  * The source needs a record (committed, or the git-ignored one a `.pixelriver/` draft has); the destination must exist
  * inside the project. A destination under `.pixelriver/` keeps its record there too. `palette` records the snap of a cleaned
  * sprite (`pixelriver sprite clean`; null: cleaned without one); without it the palette carries over (paletteCarried).
- * What the source file itself showed (`deliveredBackground`) is not carried: the new file is another file.
+ * What the source file itself showed (`deliveredBackground`) is not carried: the new file is another file. The top link
+ * of `derivedFrom` records the source file's content hash as its bytes are now (null when it is no regular file), and
+ * `receipt` (the receipt of the command that made the destination) goes on the new record, and `recipe` (the recipe a
+ * shipped result was made by) when given. A call that names no `receipt` at all is a record by hand (`provenance
+ * derive`): over a path a recipe run shipped to it is refused while the file is the one the run shipped, and otherwise
+ * writes `replaced` (shippedLink) in place of a receipt, as `provenance add` does; at another path, from a source a
+ * recipe run shipped that is no longer the result it shipped (edited before the copy), it writes the source's link.
  * @param src absolute, or relative to the project root
  * @param dst absolute, or relative to the project root
  */
-export function deriveAssetMeta(projectRoot: string, src: string, dst: string, { processing, palette, redact, now }: { processing?: string; palette?: { source: string; colours: number } | null; redact?: (t: string) => string; now?: Date } = {}): { record: string; asset: string; from: string } {
+export function deriveAssetMeta(projectRoot: string, src: string, dst: string, { processing, palette, receipt, recipe, redact, now }: { processing?: string; palette?: { source: string; colours: number } | null; receipt?: ReceiptLink | null; recipe?: { id: string; revision: number } | null; redact?: (t: string) => string; now?: Date } = {}): { record: string; asset: string; from: string } {
   const root = path.resolve(projectRoot);
   const typed = assetRelPath(root, src);
   const to = assetRelPath(root, dst);
@@ -654,6 +993,17 @@ export function deriveAssetMeta(projectRoot: string, src: string, dst: string, {
   if (!source) {
     throw cliErr(`${from} has no provenance record, so there is nothing to carry over`, 'provenance-missing', 'record the source first: it gets one when pixelriver image or pixelriver http --out writes it; a file made in code or by hand gets one with pixelriver provenance add <file> --source <capability> --how "<recipe>"');
   }
+  // by hand (a call that names no receipt at all: provenance derive), over a path a recipe run shipped to: refused while
+  // the file is the one it shipped, as provenance add is (one it finished from a brought file keeps that receipt); else the
+  // new record says what it took the place of, never the run's receipt
+  const recorded = receipt === undefined ? recordedByRun(root, to) : null;
+  const made = recorded && isRecord(recorded.record.recipe) ? refuseShipped(root, to, 'provenance derive') : null;
+  const here = receipt === undefined && !made ? shippedLink(root, to, records.find((r) => r.asset === to) ?? null) : null;
+  // a copy of a file a recipe run shipped that is no longer the result it shipped (edited first): the edit goes with the
+  // copy, so the copy too stands in the place of that result
+  const fromHash = contentHash(root, from);
+  const edited = receipt === undefined && !made && !here ? shippedLink(root, from, source) : null;
+  const replaced = here ?? (edited && edited.hash !== fromHash ? edited : null);
   const meta = {
     provider: typeof source.provider === 'string' && source.provider ? source.provider : 'unknown',
     capability: source.capability,
@@ -663,19 +1013,64 @@ export function deriveAssetMeta(projectRoot: string, src: string, dst: string, {
     model: source.model,
     taskId: source.taskId,
     request: isRecord(source.request) ? source.request : undefined,
-    derivedFrom: chainOf({ asset: from, processing: what, derivedFrom: source.derivedFrom }),
+    derivedFrom: chainOf({ asset: from, processing: what, hash: fromHash, derivedFrom: source.derivedFrom }),
     ...paletteCarried(root, from, to, palette, source),
+    ...(made ? keptLink(made.record) : { receipt: receipt ?? null, ...(recipe ? { recipe } : {}) }),
+    ...(replaced ? { replaced } : {}),
   };
   const record = writeAssetMeta(root, to, meta, { redact, now });
   return { record, asset: to, from };
 }
 
 /**
+ * The recipe run a file's record names as the receipt that made it, while the file still has the hash the record pins:
+ * such a file is recorded already (its record, its committed receipt), and `provenance add` does not replace it. A
+ * record whose provider is `brought` (a recipe run finished a file whose origin no record says) is not refused: `add`
+ * then says where it came from and keeps the receipt named. Null for any other file.
+ */
+export function recordedByRun(projectRoot: string, file: string): { run: string; record: Record<string, any> } | null {
+  const root = path.resolve(projectRoot);
+  let rel: string;
+  try {
+    rel = assetRelPath(root, file);
+  } catch {
+    return null;
+  }
+  const rec = readAllAssetMeta(root).find((r) => r.asset === rel) ?? null;
+  const link = rec ? receiptRecord(rec.receipt) : null;
+  if (!rec || !link || typeof rec.hash !== 'string' || rec.hash !== contentHash(root, rel)) return null;
+  return { run: link.run, record: rec };
+}
+
+/**
+ * `provenance add` on a file a recipe run shipped (`recordedByRun`, provider other than `brought`) is refused with
+ * `provenance-recorded`: a new record would wipe the run's. Returns the brought record, whose receipt `add` keeps, or
+ * null.
+ */
+export function refuseShipped(projectRoot: string, file: string, command = 'provenance add'): { run: string; record: Record<string, any> } | null {
+  const root = path.resolve(projectRoot);
+  const made = recordedByRun(root, file);
+  if (!made) return null;
+  const rel = assetRelPath(root, file);
+  if (made.record.provider !== 'brought') throw cliErr(`${rel} is recorded already by recipe run ${made.run}: its record names that run's receipt, and the file is the one it shipped, so ${command} does not replace it`, 'provenance-recorded', `nothing to do: pixelriver receipt show ${rel} shows how it was made`);
+  return made;
+}
+
+/** The receipt (and recipe) of a brought file's record, which a hand record of where the file came from keeps. */
+function keptLink(record: Record<string, unknown>): { receipt: ReceiptLink | null; recipe?: { id: string; revision: number } } {
+  const r = record.recipe;
+  return { receipt: receiptRecord(record.receipt), ...(isRecord(r) && typeof r.id === 'string' && typeof r.revision === 'number' ? { recipe: { id: r.id, revision: r.revision } } : {}) };
+}
+
+/**
  * `pixelriver provenance add <file…> --source <capability> --how "<recipe>"`: a record for a file PixelRiver did not fetch: made in
  * code (agent.*), drawn by hand, or a third-party download from a source on a card. The license is the capability's
- * entry for `plan` (the caller resolves it from the card); `how` goes in the request summary.
+ * entry for `plan` (the caller resolves it from the card); `how` goes in the request summary; `receipt` is the receipt of
+ * the PixelRiver command that made the file, when one did (`fl render`). `byHand` is passed by the `provenance add`
+ * command alone (a person or an agent records a file): it refuses a file a recipe run shipped (`refuseShipped`) and
+ * keeps the receipt of a brought one. A PixelRiver command recording what it just made replaces its own record.
  */
-export function addAssetMeta(projectRoot: string, file: string, { provider, capability, plan, license, how, redact, now }: { provider?: string; capability?: string; plan?: string; license?: unknown; how?: string; redact?: (t: string) => string; now?: Date } = {}) {
+export function addAssetMeta(projectRoot: string, file: string, { provider, capability, plan, license, how, receipt, byHand, redact, now }: { provider?: string; capability?: string; plan?: string; license?: unknown; how?: string; receipt?: ReceiptLink | null; byHand?: boolean; redact?: (t: string) => string; now?: Date } = {}) {
   const root = path.resolve(projectRoot);
   const rel = assetRelPath(root, file);
   const what = oneLine(how, 2000);
@@ -687,7 +1082,12 @@ export function addAssetMeta(projectRoot: string, file: string, { provider, capa
     st = null;
   }
   if (!st || !st.isFile()) throw cliErr(`${rel} is not a file in the project`, 'provenance-invalid', 'pass the path of an existing file');
-  return writeAssetMeta(root, rel, { provider, capability, plan, license, request: { method: null, url: null, summary: { how: what } } }, { redact, now });
+  // by hand: a file a recipe run shipped is refused; one it finished from a file of unknown origin keeps its receipt; a
+  // file at a path a recipe run shipped to that is no longer its result (edited since, or retired and put there again)
+  // gets a record that says what it took the place of, never that run's receipt
+  const made = byHand ? refuseShipped(root, rel) : null;
+  const replaced = byHand && !made && !receipt ? shippedLink(root, rel, readAssetMeta(root, rel)) : null;
+  return writeAssetMeta(root, rel, { provider, capability, plan, license, request: { method: null, url: null, summary: { how: what } }, ...(made ? keptLink(made.record) : { receipt: receipt ?? null }), ...(replaced ? { replaced } : {}) }, { redact, now });
 }
 
 // --------------------------------------------------------------------------------------------- reading
@@ -772,10 +1172,17 @@ export function readAllAssetMeta(projectRoot: string): Array<Record<string, any>
   if (!provenanceRootUnsafe(root)) dirs.push(provenanceDir);
   dirs.push(scratchAssetsMetaDir);
   for (const dir of dirs) {
-    for (const file of jsonFiles(dir)) {
+    const files = jsonFiles(dir).map((file) => ({ file, rel: path.relative(dir, file).split(path.sep).join('/').replace(/\.json$/, '') }));
+    // below assets-meta, a record at the doubled path an older PixelRiver wrote (.pixelriver/…) comes after one at the
+    // path written now, so the newer of the two wins
+    const doubled = (f: { rel: string }) => Number(dir === scratchAssetsMetaDir && isScratchAsset(f.rel));
+    for (const { file, rel } of files.sort((a, b) => doubled(a) - doubled(b))) {
       const rec = readObject(file);
       if (!rec) continue;
-      const asset = path.relative(dir, file).split(path.sep).join('/').replace(/\.json$/, '');
+      // a scratch file's record (`assets-meta/drafts/x.png.json` names `.pixelriver/drafts/x.png`, as the record itself
+      // says), else a legacy record of a game file (`assets-meta/public/a.png.json`) or one at the doubled path: the path
+      // of its record file
+      const asset = dir === scratchAssetsMetaDir && !isScratchAsset(rel) && rec.asset === `.pixelriver/${rel}` ? rec.asset : rel;
       if (seen.has(asset)) continue;
       seen.add(asset);
       out.push({ ...rec, asset });
@@ -800,15 +1207,23 @@ export function readAllAssetMeta(projectRoot: string): Array<Record<string, any>
 function recordFileOf(root: string, rel: string) {
   const { provenanceDir, scratchAssetsMetaDir } = projectPaths(root);
   const dirs = rel.split('/').slice(0, -1);
-  const places: Array<[string, () => string | null]> = [
-    [provenanceDir, () => symlinkInChain(root, ['pixelriver', 'provenance', ...dirs])],
-    [scratchAssetsMetaDir, () => scratchLink(root, ['assets-meta', ...dirs])],
-  ];
-  for (const [dir, linkIn] of places) {
-    const file = path.join(dir, ...rel.split('/')) + '.json';
+  // a scratch file's record where it is written now, then where an older PixelRiver wrote it (doubledRecordFile); a game
+  // file's committed record, then a legacy one below assets-meta
+  const places: Array<[string, () => string | null]> = isScratchAsset(rel)
+    ? [
+      [scratchRecordFile(scratchAssetsMetaDir, rel), () => scratchLink(root, ['assets-meta', ...dirs.slice(1)])],
+      [doubledRecordFile(scratchAssetsMetaDir, rel), () => scratchLink(root, ['assets-meta', ...dirs])],
+    ]
+    : [
+      [path.join(provenanceDir, ...rel.split('/')) + '.json', () => symlinkInChain(root, ['pixelriver', 'provenance', ...dirs])],
+      [path.join(scratchAssetsMetaDir, ...rel.split('/')) + '.json', () => scratchLink(root, ['assets-meta', ...dirs])],
+    ];
+  for (const [file, linkIn] of places) {
     if (linkIn()) continue;
     try {
-      if (lstatSync(file).isFile()) return file;
+      // below assets-meta, a game file's path is also where the record of the scratch file .pixelriver/<that path> is
+      // written: that one is never this file's
+      if (lstatSync(file).isFile() && !(!isScratchAsset(rel) && file.startsWith(scratchAssetsMetaDir) && readObject(file)?.asset === `.pixelriver/${rel}`)) return file;
     } catch {
       // not there
     }
@@ -831,6 +1246,26 @@ export function readAssetMeta(projectRoot: string, assetFile: string): Record<st
   } catch {
     return null;
   }
+}
+
+/**
+ * The source of a move that was made by hand already, or null: `src` is no file now and has a record (not a legacy one)
+ * pinning a hash, and `dst` is a regular file with that hash, reached through no link.
+ */
+function movedByHand(root: string, src: string, dst: string): string | null {
+  let from: string;
+  let to: string;
+  try {
+    from = assetRelPath(root, src);
+    to = assetRelPath(root, dst);
+  } catch {
+    return null;
+  }
+  if (linkOnPath(root, from) || existsSync(path.join(root, ...from.split('/')))) return null;
+  const rec = readAssetMeta(root, from);
+  if (!rec || rec.legacy === true || typeof rec.hash !== 'string' || !HASH_RE.test(rec.hash)) return null;
+  // a destination with a record of its own is another file, never this one's new place
+  return contentHash(root, to) === rec.hash && readAssetMeta(root, to) === null ? from : null;
 }
 
 /** A regular file inside the project, never through a link: its project-relative path. */
@@ -909,17 +1344,24 @@ function moveError(err: unknown, what: string, done: string[]) {
  * path; nothing else in it changes; a `.pixelriver/images-meta/` sidecar output is re-pathed). The destination must not
  * exist, and the folder its record goes in is checked before anything moves. A move either happens whole or not at all:
  * when the file could only be copied (the original cannot be removed) the copy is removed and the move fails, and when
- * the record cannot be written the file is moved back. Returns `{ from, to, record }` (`record`: the new record file,
- * or null when the file had none).
- *   `rename` and `remove` are test hooks
+ * the record cannot be written the file is moved back. Every move, with a record or without, gets a line in the receipts'
+ * moves log (recipes/moves.mts), so the Library keeps the receipts made at the old path; a record moved out of the game
+ * (into `.pixelriver/`) takes the committed receipt it named with it when no other record names it. Returns
+ * `{ from, to, record, warnings }` (`record`: the new record file, or null when the file had none; `warnings`: the
+ * moves log line that could not be written, which never undoes the move). A file already moved by hand (its source
+ * gone, the destination holding the bytes its record pins, with no record of its own) moves only its record.
+ *   `rename` and `remove` are test hooks; `now` is the move's time in the moves log
  */
-export function moveAssetMeta(projectRoot: string, src: string, dst: string, { redact, rename, remove }: { redact?: (t: string) => string; rename?: typeof import('node:fs').renameSync; remove?: typeof import('node:fs').rmSync } = {}) {
+export function moveAssetMeta(projectRoot: string, src: string, dst: string, { redact, rename, remove, now }: { redact?: (t: string) => string; rename?: typeof import('node:fs').renameSync; remove?: typeof import('node:fs').rmSync; now?: Date } = {}) {
   const root = path.resolve(projectRoot);
-  const from = projectFile(root, src, 'the move');
+  // a file moved by hand already: its source is gone, and the destination holds the bytes its record pins; only the
+  // record (and the moves log) follow it
+  const handMoved = movedByHand(root, src, dst);
+  const from = handMoved ?? projectFile(root, src, 'the move');
   const to = assetRelPath(root, dst);
   if (from === to) throw cliErr('the source and the destination are the same file', 'provenance-invalid', 'name the new path');
   const toAbs = path.join(root, ...to.split('/'));
-  if (existsSync(toAbs)) {
+  if (existsSync(toAbs) && handMoved === null) {
     const folder = lstatSync(toAbs).isDirectory();
     throw cliErr(
       `${to} already exists${folder ? ' and is a folder' : ''}`,
@@ -939,7 +1381,7 @@ export function moveAssetMeta(projectRoot: string, src: string, dst: string, { r
   const fromAbs = path.join(root, ...from.split('/'));
   let kept;
   try {
-    kept = moveFile(fromAbs, toAbs, { rename, remove });
+    kept = handMoved === null ? moveFile(fromAbs, toAbs, { rename, remove }) : null;
   } catch (err) {
     throw moveError(err, `moving ${from} to ${to}`, []);
   }
@@ -956,12 +1398,15 @@ export function moveAssetMeta(projectRoot: string, src: string, dst: string, { r
   try {
     if (rec) {
       const { asset: _asset, by: _by, legacy: _legacy, ...meta } = rec;
-      record = writeAssetMeta(root, to, { ...meta, provider: typeof rec.provider === 'string' && rec.provider ? rec.provider : 'unknown' }, { redact });
+      // the record keeps the hash it pinned: a move never makes an edited file the one its record was written for
+      const pinned = typeof rec.hash === 'string' && HASH_RE.test(rec.hash) ? rec.hash : undefined;
+      record = writeAssetMeta(root, to, { ...meta, provider: typeof rec.provider === 'string' && rec.provider ? rec.provider : 'unknown' }, { redact, pinned });
     }
     repathSidecars(root, from, to);
   } catch (err) {
-    // the record could not follow: put the file back, so the old record still names it
+    // the record could not follow: put the file back (one moved by hand stays), so the old record still names it
     if (record && (!oldRecord || path.resolve(oldRecord) !== path.resolve(record))) rmSync(record, { force: true });
+    if (handMoved !== null) throw err; // the file was moved by hand: it stays where it is, and its old record too
     const why = field(field(field(err, 'details'), 'error'), 'code') ?? errorCode(err) ?? 'error';
     const fix = 'close any program that holds the file (an editor, a dev server, a virus scanner), then run the command again';
     let stays;
@@ -976,7 +1421,10 @@ export function moveAssetMeta(projectRoot: string, src: string, dst: string, { r
   }
   // oldRecord is set only when rec is, and then writeAssetMeta set record (or the catch above threw)
   if (oldRecord && path.resolve(oldRecord) !== path.resolve(record!)) rmSync(oldRecord, { force: true });
-  return { from, to, record };
+  // a record moved out of the game (into .pixelriver/) no longer names its committed receipt there (either way)
+  if (rec) for (const run of namedRuns(rec)) pruneCommittedReceipt(root, run);
+  const logged = appendMoves(root, [{ from, to, hash: contentHash(root, to) }], { now });
+  return { from, to, record, warnings: logged ? [logged] : [] };
 }
 
 /**
@@ -984,7 +1432,10 @@ export function moveAssetMeta(projectRoot: string, src: string, dst: string, { r
  * `.pixelriver/retired/<time>/<path>`, each with a copy of its provenance record next to it (`<path>.provenance.json`), and
  * remove the record from pixelriver/provenance (and its output from a `.pixelriver/images-meta/` sidecar), so a replaced
  * original or a bake-off loser no longer ships or needs an asset page. Nothing is deleted. A file that cannot be moved
- * stops the run with an error naming the files already retired. Returns `{ dir, files: [{ from, to, record }], warnings }`
+ * stops the run with an error naming the files already retired. Each file retired gets a line in the receipts' moves log
+ * (recipes/moves.mts), so the Library lists it as retired with its receipts; a line that cannot be written is a warning.
+ * The committed receipt a retired record named goes when no other record names it (pruneCommittedReceipt).
+ * Returns `{ dir, files: [{ from, to, record }], warnings }`
  * (project-relative paths).
  * @param [opts] `rename` is a test hook
  */
@@ -1006,15 +1457,47 @@ export function retireAssets(projectRoot: string, files: string[], { now = new D
     try {
       const kept = moveFile(path.join(root, ...rel.split('/')), target, { rename });
       if (kept) warnings.push(keptWarning(rel, kept));
+      const to = path.relative(root, target).split(path.sep).join('/');
+      const logged = appendMoves(root, [{ from: rel, to, hash: contentHash(root, to) }], { now });
+      if (logged) warnings.push(logged);
       const rec = records.find((r) => r.asset === rel);
       const recFile = rec && !rec.legacy ? recordFileOf(root, rel) : null;
       if (rec) writeFileSync(`${target}.provenance.json`, `${JSON.stringify(rec, null, 2)}\n`);
       if (recFile) rmSync(recFile, { force: true });
+      if (recFile && rec) for (const run of namedRuns(rec)) pruneCommittedReceipt(root, run);
       repathSidecars(root, rel, null);
-      out.push({ from: rel, to: path.relative(root, target).split(path.sep).join('/'), record: Boolean(rec) });
+      out.push({ from: rel, to, record: Boolean(rec) });
     } catch (err) {
       throw moveError(err, `retiring ${rel}`, out.map((f) => `${f.from} retired to ${f.to}`));
     }
   }
   return { dir: path.relative(root, dir).split(path.sep).join('/'), files: out, warnings };
+}
+
+/**
+ * Retire an asset's provenance record alone, its file staying where it is: the record is kept as
+ * `.pixelriver/retired/<time>/<path>.provenance.json` (as `provenance retire` keeps one), removed from
+ * pixelriver/provenance (and its output from a `.pixelriver/images-meta/` sidecar), and the committed receipt it named
+ * goes when no other record names it. For a record that no longer describes the file at its path (shipping wrote a new
+ * file there that gets no record of its own). Returns where the copy is (project-relative), or null when there was none.
+ */
+export function retireRecord(projectRoot: string, file: string, { now = new Date() }: { now?: Date } = {}): string | null {
+  const root = path.resolve(projectRoot);
+  const rel = assetRelPath(root, file);
+  const recFile = recordFileOf(root, rel);
+  const rec = recFile ? readObject(recFile) : null;
+  if (!recFile || !rec) return null;
+  ensureScratch(root);
+  const link = scratchLink(root, ['retired']);
+  if (link) throw cliErr(`${link} is a symbolic link or junction, so nothing is retired into it`, 'provenance-symlink', `make ${link} an ordinary folder`);
+  const stamp = isoDateTime(now).replace(/[:]/g, '-');
+  let dir = path.join(root, '.pixelriver', 'retired', stamp);
+  for (let n = 2; existsSync(path.join(dir, ...`${rel}.provenance.json`.split('/'))); n++) dir = path.join(root, '.pixelriver', 'retired', `${stamp}-${n}`);
+  const copy = path.join(dir, ...`${rel}.provenance.json`.split('/'));
+  mkdirSync(path.dirname(copy), { recursive: true });
+  writeFileSync(copy, `${JSON.stringify({ ...rec, asset: rel }, null, 2)}\n`);
+  rmSync(recFile, { force: true });
+  repathSidecars(root, rel, null);
+  for (const run of namedRuns(rec)) pruneCommittedReceipt(root, run);
+  return path.relative(root, copy).split(path.sep).join('/');
 }

@@ -33,7 +33,7 @@ import { reviewOrchestration, reviewStatus } from './review.mts';
 import type { BundlePage } from './wiki.mts';
 import { askedItems, readBrief, requestBlocks } from './wiki-request.mts';
 import { wikiHealth } from './wiki-owners.mts';
-import { ASSET_BLOCK_START, recordsUnder, writeAssetPage, writeFilesPage } from './services/asset-page.mts';
+import { ASSET_BLOCK_START, recordsUnder, shippedLookup, writeAssetPage, writeFilesPage } from './services/asset-page.mts';
 import { readAllAssetMeta, symlinkInChain } from './services/provenance.mts';
 import { audioKindOf } from './aspect-names.mts';
 import { FEEL_LATEST } from './feel.mts';
@@ -589,16 +589,21 @@ const prunedText = (r: { pruned?: unknown } | null | undefined) => (Array.isArra
  * the provenance records (a record added later, the shipped copies), the page's status kept unless the winner
  * changed; (2) a draft page for each project aspect no page covers; (3) a page per folder of shipped files with
  * records that no page names; (4) every page's files block (frontmatter `pixelriver_files`) rewritten from the records.
- * `onlyExisting` (after a provenance command) does (1) and (4) for pages that exist, and creates none.
+ * `onlyExisting` (after a provenance command) does (1) and (4) for pages that exist, and creates none. `env` is the
+ * command's: the PixelRiver home the listing's rows would read cards from (the page line reads none).
  */
-export async function syncAssets(projectRoot: string, wikiRoot: string, project: ReturnType<typeof readProject>, out: SyncOut, { now = new Date(), onlyExisting = false }: { now?: Date; onlyExisting?: boolean } = {}) {
+export async function syncAssets(projectRoot: string, wikiRoot: string, project: ReturnType<typeof readProject>, out: SyncOut, { now = new Date(), onlyExisting = false, env = process.env }: { now?: Date; onlyExisting?: boolean; env?: Readonly<Record<string, string | undefined>> } = {}) {
   let list: ReturnType<typeof readAllAssetMeta> = [];
+  let read: typeof list | undefined;
   try {
-    list = readAllAssetMeta(projectRoot).filter((r) => typeof r?.asset === 'string');
+    list = read = readAllAssetMeta(projectRoot).filter((r) => typeof r?.asset === 'string');
   } catch {
     list = [];
   }
   const records = new Map(list.map((r) => [r.asset, r]));
+  // the rows of `pixelriver audit receipts`, read once for every files block this sync writes (and only if one lists a
+  // file), from the records read here
+  const shipped = shippedLookup(projectRoot, env, read);
   const assetPagesNow = () => loadBundle(wikiRoot).filter((p) => p.path.startsWith(`${ASSET_DIR}/`));
   const aspects = projectAspects(project);
   // (1) decided bake-offs
@@ -620,7 +625,7 @@ export async function syncAssets(projectRoot: string, wikiRoot: string, project:
       // another page covers the aspect (its frontmatter names it): that page is the record, nothing is added
       if (own ? !own.text.includes(ASSET_BLOCK_START) : onlyExisting || aspectCovered(pages, aspect)) continue;
       try {
-        const r = writeAssetPage({ root: projectRoot, wikiRoot, b: b!, label: d.label, decidedBy: d.decidedBy, explainText: explain(d.decidedBy), via: d.via, decisionRel: decisionRelOf(projectRoot, wikiRoot, d.page), now, date: d.at && Number.isFinite(Date.parse(d.at)) ? new Date(d.at) : now, refresh: true });
+        const r = writeAssetPage({ root: projectRoot, wikiRoot, b: b!, label: d.label, decidedBy: d.decidedBy, explainText: explain(d.decidedBy), via: d.via, decisionRel: decisionRelOf(projectRoot, wikiRoot, d.page), now, date: d.at && Number.isFinite(Date.parse(d.at)) ? new Date(d.at) : now, refresh: true, shipped });
         if (r.changed) out.change(r.rel, r.created ? 'bake-off winner page written (fill its Integration)' : 'bake-off block rewritten from the bake-off and the provenance records');
       } catch (err) {
         out.notes.push(`${rel}: ${String(errorMessage(err) ?? err).slice(0, 200)}`);
@@ -640,7 +645,7 @@ export async function syncAssets(projectRoot: string, wikiRoot: string, project:
       const src = typeof project.aspects[aspect]?.source === 'string' ? project.aspects[aspect].source : null;
       const files = src && sources.get(src)?.length === 1 ? [...records.values()].filter((r) => r.capability === src && /^(?:public|src\/assets)\//i.test(r.asset)).map((r) => r.asset) : [];
       try {
-        const r = writeFilesPage({ root: projectRoot, wikiRoot, rel: `${ASSET_DIR}/${aspect}.md`, entries: files, records, aspect, source: src, now });
+        const r = writeFilesPage({ root: projectRoot, wikiRoot, rel: `${ASSET_DIR}/${aspect}.md`, entries: files, records, shipped, aspect, source: src, now });
         if (r?.changed) out.change(r.rel, `draft page for aspect "${aspect}"${files.length ? ` with its ${count(files.length, 'shipped file')}` : ''}: fill what the records cannot say (TODO(pixelriver) lines), then set status: stable${prunedText(r)}`);
       } catch (err) {
         out.notes.push(`${ASSET_DIR}/${aspect}.md: ${String(errorMessage(err) ?? err).slice(0, 200)}`);
@@ -676,8 +681,9 @@ export async function syncAssets(projectRoot: string, wikiRoot: string, project:
       const rel = claimed?.path ?? kin[0] ?? own;
       const where = [...new Set(fam.files.map((f) => `${path.posix.dirname(f)}/`))].join(', ');
       try {
-        const r = writeFilesPage({ root: projectRoot, wikiRoot, rel, entries: [...fam.files].sort(), records, aspect: fam.aspect, now });
-        if (r?.changed) out.change(r.rel, `${r.created ? 'draft page listing' : 'now lists'} ${count(fam.files.length, 'shipped file')} in ${where} from their records${r.created ? ': fill its TODO(pixelriver) lines, then set status: stable' : ''}${prunedText(r)}`);
+        const r = writeFilesPage({ root: projectRoot, wikiRoot, rel, entries: [...fam.files].sort(), records, shipped, aspect: fam.aspect, now });
+        // what the sync added, and what the page lists now: a page that listed files before lists more than were added
+        if (r?.changed) out.change(r.rel, r.created ? `draft page listing ${count(r.listed, 'shipped file')} in ${where} from their records: fill its TODO(pixelriver) lines, then set status: stable${prunedText(r)}` : r.added ? `added ${count(r.added, 'shipped file')} in ${where} from their records; it lists ${r.listed} now${prunedText(r)}` : `lists ${count(r.listed, 'shipped file')} in ${where} from their records${prunedText(r)}`);
       } catch (err) {
         out.notes.push(`${rel}: ${String(errorMessage(err) ?? err).slice(0, 200)}`);
       }
@@ -687,7 +693,7 @@ export async function syncAssets(projectRoot: string, wikiRoot: string, project:
   for (const p of assetPagesNow()) {
     if (p.error || p.data?.pixelriver_files === undefined) continue;
     try {
-      const r = writeFilesPage({ root: projectRoot, wikiRoot, rel: p.path, records, create: false, now });
+      const r = writeFilesPage({ root: projectRoot, wikiRoot, rel: p.path, records, shipped, create: false, now });
       if (r?.changed) out.change(r.rel, `files block rewritten from the provenance records${prunedText(r)}`);
     } catch (err) {
       out.notes.push(`${p.path}: ${String(errorMessage(err) ?? err).slice(0, 200)}`);
@@ -739,7 +745,7 @@ function syncStamps(projectRoot: string, wikiRoot: string, out: SyncOut, now: Da
  * `pixelriver wiki sync`: regenerate the records the data already holds. `only` picks parts (scenarios, assets, stamps).
  * Returns `{ wiki, changes: [{ page, what }], notes }`; the indexes are rebuilt when a page changed.
  */
-export async function syncWiki(projectRoot: string, { only = null, now = new Date() }: { only?: string[] | null; now?: Date } = {}) {
+export async function syncWiki(projectRoot: string, { only = null, now = new Date(), env = process.env }: { only?: string[] | null; now?: Date; env?: Readonly<Record<string, string | undefined>> } = {}) {
   let project;
   try {
     project = readProject(projectRoot);
@@ -758,7 +764,7 @@ export async function syncWiki(projectRoot: string, { only = null, now = new Dat
     },
   };
   if (parts.includes('scenarios')) syncScenarios(projectRoot, wikiRoot, out);
-  if (parts.includes('assets')) await syncAssets(projectRoot, wikiRoot, project, out, { now });
+  if (parts.includes('assets')) await syncAssets(projectRoot, wikiRoot, project, out, { now, env });
   if (parts.includes('stamps')) syncStamps(projectRoot, wikiRoot, out, now);
   if (byPage.size) buildIndexes(wikiRoot);
   return { wiki: toPosix(path.relative(projectRoot, wikiRoot)) || '.', changes: [...byPage].map(([page, what]) => ({ page, what: what.join('; ') })), notes: out.notes };
@@ -766,16 +772,17 @@ export async function syncWiki(projectRoot: string, { only = null, now = new Dat
 
 /**
  * After a provenance command: rewrite the bake-off and files blocks of the asset pages that exist (no page is created),
- * so a record added later shows on its page at once. Best effort: returns the pages changed, never throws.
+ * so a record added later shows on its page at once. Best effort: returns the pages changed, never throws. `env`: the
+ * command's (syncAssets).
  */
-export async function refreshAssetBlocks(projectRoot: string) {
+export async function refreshAssetBlocks(projectRoot: string, env: Readonly<Record<string, string | undefined>> = process.env) {
   try {
     const project = readProject(projectRoot);
     const wikiRoot = wikiRootFor(projectRoot, project);
     if (!existsSync(path.join(wikiRoot, ASSET_DIR))) return [];
     const changed: string[] = [];
     const out: SyncOut = { notes: [], change: (page) => changed.push(page) };
-    await syncAssets(projectRoot, wikiRoot, project, out, { onlyExisting: true });
+    await syncAssets(projectRoot, wikiRoot, project, out, { onlyExisting: true, env });
     if (changed.length) buildIndexes(wikiRoot);
     return [...new Set(changed)];
   } catch {
@@ -1686,7 +1693,8 @@ function doneStanding(project: ReturnType<typeof readProject>, open: string[], l
  * lane is open; at done on a time budget with a lane open, that it is done under (or past) the budget with it open
  * (`standing`, doneStanding: the last message's opening carries it too). A core loop the owner never judged says so
  * plainly ("you haven't played the core loop yet"), unless the owner's play reports were counted (as `pixelriver status`
- * counts them: the plan's outline and log.md).
+ * counts them: the plan's outline and log.md); beside it, the shipped files the done audit's record lists as approved
+ * by a stand-in.
  */
 function lanesItems(projectRoot: string, project: ReturnType<typeof readProject>, pages: BundlePage[], scores: ReturnType<typeof lastCriticScores>, now: Date): { items: string[]; standing: string | null } {
   const juice = pages.find((p) => p.path === 'polish/juice.md' && !p.error);
@@ -1709,12 +1717,16 @@ function lanesItems(projectRoot: string, project: ReturnType<typeof readProject>
   const word = (x: ReturnType<typeof computeLanes>['works']) => (x.met === true ? 'met' : x.met === null ? 'stand-in' : 'open');
   const core = areaState(readVerdicts(projectRoot), CORE_LOOP).state;
   const unplayed = (core === 'unjudged' || core === 'skipped') && !(l.owner.reports !== undefined && l.owner.reports > 0) ? '; you haven\'t played the core loop yet' : '';
+  // the done audit record's stand-in approvals line (references/done-audit.md, Record): shipped files the owner never judged
+  const verification = pages.find((p) => p.path === 'tech/verification.md' && !p.error);
+  const approved = verification ? [...verification.body.matchAll(/^\s*(?:[-*+]\s+)?approved by a stand-in, not judged by the owner\s*:\s*(\S.*)$/gim)].at(-1)?.[1] : undefined;
+  const standIns = approved ? `; approved by a stand-in, not judged by the owner: ${clipText(approved, 300)}` : '';
   const standing = doneStanding(project, l.open, l.looks.text, scores, now);
   return {
     items: [
       `- **Works (tests):** ${word(l.works)}: ${sentenceEnd(l.works.text)}`,
       `- **Looks (critics):** ${word(l.looks)}: ${sentenceEnd(l.looks.text)}`,
-      `- **Owner (your verdicts):** ${word(l.owner)}: ${sentenceEnd(`${l.owner.text}${unplayed}`)}`,
+      `- **Owner (your verdicts):** ${word(l.owner)}: ${sentenceEnd(`${l.owner.text}${unplayed}${standIns}`)}`,
       `- **Done needs all three:** ${standing ? `${standing}.` : l.open.length ? `open: ${l.open.join(', ')}.` : 'all three met.'}`,
     ],
     standing,

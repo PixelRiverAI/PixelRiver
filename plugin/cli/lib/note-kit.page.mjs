@@ -22,8 +22,8 @@ export const noteKit = function noteKit(K, host) {
   const toast = host.toast;
   const post = host.post;
   const autoNameText = host.autoName;
-  /** What became of a note: [words, icon]. */
-  const STATUS = { sent: ['Sent', 'send'], seen: ['Seen', 'eye'], working: ['Working', 'wand'], fixed: ['Fixed', 'check'], wontfix: ["Won't fix", 'x'], question: ['Question', 'chat'] };
+  /** What became of a note: [words, icon]. A note the agent finished is Done, as a request on the Workshop's bench is. */
+  const STATUS = { sent: ['Sent', 'send'], seen: ['Seen', 'eye'], working: ['Working', 'wand'], fixed: ['Done', 'check'], wontfix: ["Won't fix", 'x'], question: ['Question', 'chat'] };
   const deleteSheet = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'del-title' });
   const discardSheet = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'discard-title' });
 
@@ -43,6 +43,7 @@ export const noteKit = function noteKit(K, host) {
     snap.origin = noteKey();
     const hint = host.hint ? host.hint(snap) : '';
     snapHint.textContent = hint || '';
+    snapHint.title = (host.hintLong ? host.hintLong(snap) : '') || hint || '';
     snapHint.hidden = !hint;
     snapEl.hidden = false;
     renderSnap();
@@ -457,8 +458,10 @@ export const noteKit = function noteKit(K, host) {
   }
   async function confirmDelete() {
     deleteSheet.close();
-    if (!doomed) return;
-    const n = doomed.n;
+    if (doomed) await removeNote(doomed.n);
+  }
+  /** Delete note `n` (asked first by the page): the agent is told, the host forgets it, a toast says so. */
+  async function removeNote(n) {
     const body = new URLSearchParams();
     body.set('token', TOKEN);
     body.set('action', 'delete');
@@ -537,7 +540,7 @@ export const noteKit = function noteKit(K, host) {
 
   return {
     snap, el: snapEl, sheets: [deleteSheet, discardSheet], STATUS,
-    open: openSnap, close: closeSnap, dirty, undo: undoMark, send: sendNote, edit: editNote, askDelete, layout: layoutSnapPic, card: noteCard,
+    open: openSnap, close: closeSnap, dirty, undo: undoMark, send: sendNote, edit: editNote, askDelete, remove: removeNote, layout: layoutSnapPic, card: noteCard,
     /** Say why the note cannot be saved any more (the page ended under it). */
     fail(text) {
       snap.error = text;

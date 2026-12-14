@@ -17,11 +17,11 @@ TODO(pixelriver): repo paths of the shipped files (e.g. `public/assets/sprites/p
 
 ## Source
 
-TODO(pixelriver): how it was made: generated (`pixelriver image --purpose asset`, provider and model from .pixelriver/images-meta/), drawn in code (file and function), a 3D model (rendered live or baked to sprites), made by the user, or third-party; and why this method reaches the target look (its aspect's Look breakdown on /art/direction.md).
+TODO(pixelriver): how it was made: a recipe run (name its files in frontmatter `pixelriver_files` and run `pixelriver wiki sync`: its files block gives each file's recipe, revision, run and approval from the receipts; write "See the files block: written from the receipts." here and do not retype them), generated (`pixelriver image --purpose asset`, provider and model from .pixelriver/images-meta/), drawn in code (file and function), a 3D model (rendered live or baked to sprites), made by the user, or third-party; and why this method reaches the target look (its aspect's Look breakdown on /art/direction.md).
 
 ## Prompt or recipe
 
-TODO(pixelriver): the full generation prompt incl. the shared style block, or the drawing routine's parameters, so it can be regenerated consistently.
+TODO(pixelriver): for files a recipe run made, "See the files block: written from the receipts." (do not retype its prompts); else the full generation prompt incl. the shared style block, or the drawing routine's parameters, so it can be regenerated consistently.
 
 ## License
 

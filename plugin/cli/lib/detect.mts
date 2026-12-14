@@ -41,7 +41,11 @@ export type DetectSignals = { engines: string[], languages: string[], codeFileCo
 
 export type DetectResult = { kind: 'blank' | 'context-only' | 'existing-project' | 'pixelriver-project'; reason: string; signals: DetectSignals };
 
-export function detect(dir: string): DetectResult {
+/**
+ * `ignore`: files (posix paths from the folder) the classification leaves out as if they were not there: pixelriver
+ * init passes the starter files pixelriver scaffold wrote that are still unchanged (scaffold.mts untouchedStarter).
+ */
+export function detect(dir: string, { ignore }: { ignore?: (rel: string) => boolean } = {}): DetectResult {
   const root = path.resolve(dir);
   let st;
   try {
@@ -51,7 +55,7 @@ export function detect(dir: string): DetectResult {
   }
   if (!st.isDirectory()) throw new Error(`Not a folder: ${root}`);
 
-  const { files, truncated, partial } = walk(root);
+  const { files, truncated, partial } = walk(root, ignore);
   const engines = new Set<string>();
   const languages = new Set<string>();
   const manifests: string[] = [];
@@ -165,9 +169,9 @@ export function detect(dir: string): DetectResult {
  * Files below `root`, breadth-first in name order. Every folder is read (at most MAX_DIRS of them) so code beside or
  * below a large asset folder is still seen: context files stop being listed after MAX_FILES of them, code and manifest
  * files after MAX_FILES of their own. When part of the folder was not read, the project markers in PROBES that exist
- * are added.
+ * are added. Files `ignore` names are left out.
  */
-function walk(root: string): { files: string[]; truncated: boolean; partial: boolean } {
+function walk(root: string, ignore: (rel: string) => boolean = () => false): { files: string[]; truncated: boolean; partial: boolean } {
   const files: string[] = [];
   const queue = [''];
   let contextCount = 0;
@@ -189,6 +193,7 @@ function walk(root: string): { files: string[]; truncated: boolean; partial: boo
       if (e.isDirectory()) {
         if (!SKIP_DIRS.has(e.name)) queue.push(rel);
       } else if (e.isFile()) {
+        if (ignore(rel)) continue;
         if (isCodeOrMarker(e.name)) {
           if (files.length - contextCount >= MAX_FILES) {
             codeFull = true;
@@ -213,7 +218,7 @@ function walk(root: string): { files: string[]; truncated: boolean; partial: boo
     }
     const markers = [...PROBES, ...rootNames.filter((n) => PROBE_EXTS.has(path.extname(n).toLowerCase()))];
     for (const rel of markers) {
-      if (seen.has(rel)) continue;
+      if (seen.has(rel) || ignore(rel)) continue;
       try {
         if (statSync(path.join(root, rel)).isFile()) files.push(rel);
       } catch {

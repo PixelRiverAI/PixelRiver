@@ -200,6 +200,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** How long an ended page server keeps reading after its last answer before it stops listening (servePage shutdown). */
 const SHUTDOWN_GRACE_MS = 250;
+/** How recently a page's ticket ended for a new page of it to wait for the port its server may still hold (createTicket). */
+const ENDED_PORT_MS = 10_000;
 
 // ---------------------------------------------------------------------------------------- durations
 
@@ -324,13 +326,14 @@ export function ticketMayHoldUrl(env: Record<string, string | undefined> = proce
  * `$PIXELRIVER_HOME/pending` (a sandboxed agent) learns no way into the page. A new ticket for the same kind+name REPLACES
  * the old one in place: the old page's server sees a different id at its next poll (every 2 s), treats that as
  * `superseded` and exits, and a submit it receives in the meantime is refused. The new ticket records the
- * replaced pending id as `supersedes`.
+ * replaced pending id as `supersedes`, and one that ended a moment ago (`pixelriver home stop`, then `pixelriver home`:
+ * its server may still hold its port until its next poll) as `follows`.
  */
 export function createTicket({ home, kind, name, payload }: { home: string; kind: string; name: string; payload?: object }): { id: string; token: string; file: string; superseded?: string } {
   const file = ticketFile(home, kind, name);
   const old = readJson(file);
   const token = randomBytes(16).toString('hex');
-  const ticket: { id: string; kind: string; name: string; tokenHash: string; createdAt: string; state: string; payload?: object; supersedes?: string } = {
+  const ticket: { id: string; kind: string; name: string; tokenHash: string; createdAt: string; state: string; payload?: object; supersedes?: string; follows?: string } = {
     id: randomBytes(8).toString('hex'),
     kind,
     name,
@@ -341,6 +344,8 @@ export function createTicket({ home, kind, name, payload }: { home: string; kind
   if (payload !== undefined) ticket.payload = payload;
   const superseded = old && old.state === 'pending' && typeof old.id === 'string' ? old.id : null;
   if (superseded) ticket.supersedes = superseded;
+  const ended = old && !superseded && typeof old.id === 'string' && typeof old.finishedAt === 'string' ? Date.parse(old.finishedAt) : NaN;
+  if (Number.isFinite(ended) && Date.now() - ended < ENDED_PORT_MS) ticket.follows = old!.id as string;
   writeJsonAtomic(file, ticket);
   return { id: ticket.id, token, file, ...(superseded ? { superseded } : {}) };
 }
@@ -639,6 +644,46 @@ function readBody(req: IncomingMessage, max: number) {
   });
 }
 
+/** How much of a too-large form's body the page server reads and drops before it answers 413, and for how long. */
+const DROP_BODY_MAX_BYTES = 64 * 1024 * 1024;
+const DROP_BODY_MAX_MS = 10_000;
+
+/**
+ * Read the rest of a refused request's body and drop it as it arrives (nothing is kept), so that the answer, which
+ * closes the connection, reaches the sender: a socket closed with received bytes still unread sends a reset, and a
+ * client that has not read the answer yet loses it to the reset (on Windows) and shows a connection error instead.
+ * Resolves `arrived` once the whole body has been read; `cut` past DROP_BODY_MAX_BYTES or DROP_BODY_MAX_MS, or at once
+ * for a declared length beyond the byte cap (the answer is then sent without waiting and may still be lost); `gone`
+ * when the sender went away first.
+ */
+function dropBody(req: IncomingMessage, declared: number) {
+  return new Promise<'arrived' | 'cut' | 'gone'>((resolve) => {
+    if (req.complete) return resolve('arrived');
+    if (declared > DROP_BODY_MAX_BYTES) return resolve('cut');
+    let dropped = 0;
+    const settle = (how: 'arrived' | 'cut' | 'gone') => {
+      clearTimeout(timer);
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('close', onClose);
+      req.off('error', onClose);
+      resolve(how);
+    };
+    const onData = (chunk: Buffer) => {
+      dropped += chunk.length;
+      if (dropped > DROP_BODY_MAX_BYTES) settle('cut');
+    };
+    const onEnd = () => settle('arrived');
+    const onClose = () => settle(req.complete ? 'arrived' : 'gone');
+    const timer = setTimeout(() => settle('cut'), DROP_BODY_MAX_MS);
+    timer.unref();
+    req.on('data', onData);
+    req.once('end', onEnd);
+    req.once('close', onClose);
+    req.once('error', onClose);
+  });
+}
+
 /**
  * What servePage hands `render`, `onSubmit`, `files`, `api`, `game` and `modules`: the page token, when the page closes by
  * itself (set once it listens), the answer's script nonce (`scripts`) and, for `onSubmit` of a page that lists files,
@@ -741,7 +786,8 @@ type SubmitAnswer = { html?: string; json?: unknown; done?: boolean; result?: un
  * `GET /alive/<ticket id>` (a `reopenable` page; Host check only, no session) answers `{ "seen": <seconds> }`: how
  * long ago a request that carried a session arrived, null when none has. Any other id is 404.
  * `port` 0 (the default) listens on `preferPort` when given and free (a page's own port: stablePort), else on a random
- * port; a ticket that supersedes an older page waits up to `preferWaitMs` for that page to let its port go.
+ * port; a ticket that supersedes an older page, or follows one that ended a moment ago, waits up to `preferWaitMs` for
+ * that page to let its port go.
  */
 export async function servePage({ home, ticketId, token, publishUrl = false, port = 0, preferPort = 0, preferWaitMs = PREFER_PORT_WAIT_MS, timeoutMs = DEFAULT_PAGE_TIMEOUT_MS, pollMs = TICKET_POLL_MS, reopenedMessage = REOPENED_MESSAGE, closedMessage = CLOSED_MESSAGE, doneMessage = null, scripts = false, reopenable = false, cacheFiles = false, maxBodyBytes = MAX_BODY_BYTES, viewer = false, rootRedirect = false, noSession = null, idleMs = 0, maxMs = 0, lifeCheckMs = LIFE_CHECK_MS, sleepGapMs = SLEEP_GAP_MS, clock = Date.now, render, onSubmit, files, api, game, modules, readFile = readFileSync }: {
     home: string; ticketId: string; token: string; publishUrl?: boolean; port?: number; preferPort?: number; preferWaitMs?: number; timeoutMs?: number; pollMs?: number;
@@ -1271,9 +1317,9 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
       if (Number.isFinite(declared) && declared > maxBodyBytes) throw Object.assign(new Error('body too large'), { code: 'E2BIG' });
       body = await readBody(req, maxBodyBytes);
     } catch {
-      retry(res, 413, 'Too large', 'That form was too large.', { Connection: 'close' });
-      req.resume();
-      res.on('finish', () => setTimeout(() => req.socket.destroy(), 100).unref());
+      // refused, and nothing of it is kept or acted on; the answer closes the connection, so the rest of the body is
+      // read and dropped first (dropBody), and a sender that went away gets no answer
+      if ((await dropBody(req, declared)) !== 'gone') retry(res, 413, 'Too large', 'That form was too large.', { Connection: 'close' });
       return undefined;
     }
     const form = new URLSearchParams(body);
@@ -1359,7 +1405,7 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
   if (!port && preferPort) {
     // the page's own port, so what its browser keeps per origin (a window's layout) outlives the window; the page this
     // ticket replaces may still hold it for a moment (it notices within a ticket poll), else a random port
-    const until = Date.now() + (found.ticket.supersedes ? preferWaitMs : 0);
+    const until = Date.now() + (found.ticket.supersedes || found.ticket.follows ? preferWaitMs : 0);
     for (;;) {
       try {
         await listenOn(preferPort);

@@ -7,7 +7,7 @@
 // MEDIA_CSS styles the views and their row of controls.
 import { SAMPLE_GROUNDS } from './play-review.mts';
 import { modelKit, reviewMedia } from './review-media.page.mjs';
-import { CHECKER } from './ui-kit.mts';
+import { CHECKER, TOKENS } from './ui-kit.mts';
 
 export type { ModelFile, ModelStats, ThreeViewerParts, ModelKitParts, ModelKitFn, ReviewMediaHost, ReviewView, ReviewMediaParts, ReviewMediaFn } from './review-media.page.mjs';
 // modelKit and reviewMedia live in ./review-media.page.mjs (their text ships; it is typed by its .page.d.mts).
@@ -37,6 +37,67 @@ export const MEDIA_CSS = `<style>
 .rv-range.wide{flex:1 1 160px;min-width:110px;width:auto}
 .rv-3d{display:block;overflow:hidden}
 .rv-3d .v3d-canvas{position:absolute;inset:0}
+.rv-3d>.empty,.rv-3d>.rv-fail{position:absolute;inset:0;margin:auto;width:fit-content;height:fit-content}
+.v3d-lean .lbl{display:none}
+.rv-3d.v3d-lean:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.rv-ctl-in.v3d-lean{overflow:visible;flex-wrap:wrap;padding:4px 0}
+.rv-ctl-in.v3d-lean .rv-range{flex:1 1 70px;min-width:60px;width:auto}
+.rv-ctl-in.v3d-lean .rv-sel{flex:0 1 auto;min-width:0;max-width:150px}
+.rv-3d.v3d-character{position:relative}
+.v3d-rig,.v3d-bones{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+/* Keep a bright skeleton with a dark outline over the mesh, independent of the page theme. */
+.v3d-rig{--bone:${TOKENS.dark.live};--joint:${TOKENS.dark.gold};--outline:${TOKENS.dark.bg}}
+.v3d-bones path{fill:none;stroke-linecap:round}
+.v3d-bones .v3d-outline{stroke:var(--outline);stroke-width:5;opacity:.9}
+.v3d-bones .v3d-links{stroke:var(--bone);stroke-width:2.5}
+.v3d-bones .v3d-leader{stroke:var(--gold);stroke-width:1.5}
+.v3d-bones circle{stroke:var(--outline);stroke-width:2;fill:color-mix(in srgb,var(--bone) 40%,white)}
+.v3d-bones circle.is-picked{fill:var(--joint);r:6px}
+.v3d-joint-name,.v3d-joint{position:absolute;max-width:min(220px,70%);padding:5px 9px;color:var(--text);background:var(--chrome);border:1px solid var(--line-strong);border-radius:var(--r-md);font:600 var(--fs-small) var(--font-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v3d-joint-name{color:color-mix(in srgb,var(--joint) 60%,white);background:${TOKENS.dark.surface}}
+.v3d-joint{pointer-events:auto;bottom:8px;left:12px;min-height:32px;cursor:pointer}
+.bn-3d{container-type:inline-size}
+.bn-3d:has(.v3d-character){background:var(--stage)}
+.bn-3d>.bn-camera:not(:empty){order:-1;position:relative;top:auto;left:auto;transform:none;align-self:center;margin-top:8px}
+@container (max-width:460px){
+  .bn-3d .bn-camera .btn span{display:none}
+  .bn-3d .bn-camera .btn{padding:0 8px}
+  .bn-3d .bn-camera .btn[aria-label=Skeleton] span{display:inline}
+}
+@container (min-width:360px) and (max-width:560px){
+  .bn-3d .bn-camera .btn[data-fk=bench-pose-note] span{display:inline}
+}
+.bn-3d>.rv-ctl:has(.v3d-review){position:relative;left:auto;bottom:auto;transform:none;container-type:inline-size;width:min(780px,calc(100% - 24px));margin:0 auto 12px;border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-md)}
+.bn-stage:has(.bn-facts:not(:empty)) .bn-3d>.rv-ctl:has(.v3d-review){margin-bottom:36px}
+.bn-stage:has(.bn-cap:not([hidden])) .bn-3d>.rv-ctl:has(.v3d-review){margin-bottom:58px}
+.rv-ctl-in.v3d-lean.v3d-review{display:grid;grid-template-areas:"action steps clock tracks rate camera" "timeline timeline timeline timeline timeline timeline";grid-template-columns:minmax(0,1fr) auto auto auto auto auto;gap:6px 12px;padding:8px 0}
+.v3d-review :is(.v3d-action,.v3d-steps,.v3d-camera){display:flex;align-items:center;min-width:0}
+.v3d-review .v3d-action{grid-area:action;gap:8px;font-size:var(--fs-ui);font-weight:600;color:var(--muted)}
+.rv-ctl-in.v3d-review .v3d-action .rv-sel{width:100%;max-width:none}
+.v3d-review .v3d-steps{grid-area:steps}
+.v3d-review .v3d-steps .tbtn:nth-child(2):enabled{border-radius:50%;background:var(--accent);color:var(--accent-ink)}
+.v3d-review .v3d-steps .tbtn:nth-child(2):hover:enabled{background:var(--accent-hover)}
+.v3d-timeline{grid-area:timeline;min-width:0}
+.rv-ctl-in.v3d-review .rv-range{display:block;width:100%;min-width:0;margin:0;height:18px;cursor:pointer}
+.v3d-marks{display:flex;justify-content:space-between;position:relative;margin:0 8px;padding-top:7px;min-height:22px;color:var(--muted);font-size:var(--fs-small);font-variant-numeric:tabular-nums}
+.v3d-marks:not(:empty)::before{content:'';position:absolute;inset:0 0 auto;height:4px;background:repeating-linear-gradient(90deg,var(--line-strong) 0 1px,transparent 1px 5%);border-right:1px solid var(--line-strong)}
+.v3d-marks span{position:absolute;white-space:nowrap;transform:translateX(-50%)}
+.v3d-marks span:first-child{left:-6px;transform:none}
+.v3d-marks span:nth-child(2){left:25%}
+.v3d-marks span:nth-child(3){left:50%}
+.v3d-marks span:nth-child(4){left:75%}
+.v3d-marks span:last-child{right:-6px;transform:none}
+.v3d-review .v3d-clock{grid-area:clock;justify-self:end;font-size:var(--fs-ui);color:var(--text)}
+.v3d-review .v3d-tracks{grid-area:tracks;font-size:var(--fs-small)}
+.v3d-review .v3d-rate{grid-area:rate;justify-self:end}
+.v3d-review .v3d-camera{grid-area:camera;justify-self:end}
+@container (max-width:650px){
+  .rv-ctl-in.v3d-lean.v3d-review{grid-template-areas:"action action rate camera" "steps tracks clock clock" "timeline timeline timeline timeline";grid-template-columns:auto minmax(0,1fr) auto auto;gap:4px 8px}
+}
+@container (max-width:380px){
+  .v3d-review .v3d-action span,.v3d-review .v3d-tracks,.v3d-marks span:nth-child(even){display:none}
+  .rv-ctl-in.v3d-review .tbtn{padding:0;min-width:30px}
+}
 .rv-audio{flex-direction:column;padding:24px}
 .rv-wavebox{position:relative;flex:none;width:100%;height:min(300px,72%);margin:auto 0;border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow),0 0 0 1px var(--pane-line);overflow:hidden}
 .rv-wave{display:block;width:100%;height:100%;cursor:crosshair;touch-action:none}

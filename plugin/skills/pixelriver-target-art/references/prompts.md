@@ -155,7 +155,8 @@ style block above in every image prompt. PixelRiver's own asset workflow adds th
 
 - Backgrounds: no `--transparent`; parallax layers as separate images. UI: panels and icons with
   transparent backgrounds; text is always rendered by the game, never baked into an image.
-- Save into the game's asset folder (e.g. `public/assets/sprites/`), display at the on-screen size
+- Ship it into the game's asset folder (e.g. `public/assets/sprites/`) as a recipe run's `--out` (`custom` when no
+  recipe makes it: `pixelriver guide asset-recipes`), display at the on-screen size
   from `art/direction.md`, and check integration in a screenshot: no halo or opaque box, right scale
   against its peers, pivot, facing. Register each asset family on an `assets/<slug>.md` page as you
   add it (`pixelriver wiki lint` requires one for every shipped generated file before done).

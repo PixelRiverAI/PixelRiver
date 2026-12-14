@@ -200,8 +200,9 @@ export function noise(dur: number, vol = 0.35, cutoff = 1500, when = audio.curre
 | UI hover / confirm / back | `tone(1200, 1260, 0.03, 'sine', 0.06)` / `tone(600, 900, 0.09, 'triangle', 0.14)` / `tone(500, 300, 0.09, 'triangle', 0.12)` |
 | Game over | 3 falling triangle notes, 180 ms apart, last one long |
 
-Audio files the user supplies or that are licensed go in `public/audio/`; play them through the
-same buses.
+Audio files the user supplies or that are licensed go in `public/audio/`, each recorded as it lands
+(`pixelriver made <file> --tool <its source> --what "<words>" --by person`, or `--brought` when no one knows its
+source); play them through the same buses.
 
 ## 8. Music loops
 

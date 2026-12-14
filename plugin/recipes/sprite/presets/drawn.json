@@ -1,0 +1,7 @@
+{
+  "name": "drawn",
+  "title": "Drawn",
+  "summary": "your agent draws the sprite in code with the pixel kit: no image service, nothing spent",
+  "variants": { "paint": "drawn" },
+  "set": {}
+}

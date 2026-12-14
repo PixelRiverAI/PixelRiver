@@ -1,0 +1,226 @@
+{
+  "schema": 1,
+  "id": "object-3d",
+  "revision": 5,
+  "title": "3D object",
+  "makes": { "kind": "mesh", "what": "a textured 3D model of one object as GLB, at its real height in metres, standing on the ground" },
+  "summary": "Three concepts, your pick (and its side and back when asked), a model made from it (or from the brief), fitted, checked, turned to face forward, textures shrunk, marked where held, for your approval.",
+  "from": null,
+  "inputs": [
+    { "name": "brief", "type": "text", "summary": "what the object is: one thing, its shape, material and at most four features that must read in the game" },
+    { "name": "height", "type": "number", "min": 0.01, "max": 100, "unit": "m", "picks": [{ "value": 0.8, "word": "crate" }, { "value": 1.1, "word": "sword" }, { "value": 2.1, "word": "door" }], "summary": "its height in metres as it stands in the game (a sword 1.1, a crate 0.8, a door 2.1)" },
+    { "name": "faces", "type": "number", "picks": [2000, 5000, 10000], "summary": "the face budget: how many faces the model may have, a target the provider aims at (a prop 2000 to 10000)" },
+    { "name": "look", "type": "text", "optional": true, "tier": "main", "example": "storybook, warm dusk", "summary": "the game's look in a few words, as its style or art direction says it: the concept follows it" },
+    { "name": "reference", "type": "file", "kind": "image", "optional": true, "summary": "a picture to follow, such as a target frame or a sketch" },
+    { "name": "holds", "type": "choice", "values": ["grip", "grip-muzzle"], "optional": true, "tier": "main", "summary": "where a hand holds it: grip (a tool, a sword) or grip-muzzle (a gun, a wand: also where its shot leaves); none when not given" }
+  ],
+  "steps": [
+    {
+      "id": "concept",
+      "stage": "concept",
+      "title": "Concept",
+      "when": { "runs": "model", "as": ["meshy", "tripo", "blender", "meshy-views", "tripo-views"] },
+      "kind": "tool",
+      "type": "image",
+      "takes": 3,
+      "needs": { "ref": "$input.reference" },
+      "with": { "prompt": { "text": "prompts/concept.md" }, "size": "1024x1024", "transparent": true, "purpose": "asset" },
+      "rail": { "basic": [], "advanced": [{ "option": "size", "label": "Canvas" }, { "option": "quality", "label": "Quality" }, { "option": "model", "label": "Image model" }] }
+    },
+    {
+      "id": "pick",
+      "stage": "pick",
+      "title": "Pick",
+      "kind": "choose",
+      "from": "concept.image"
+    },
+    {
+      "id": "subject",
+      "stage": "pick",
+      "title": "One subject",
+      "kind": "check",
+      "type": "image.subject",
+      "needs": { "image": "$step.pick" }
+    },
+    {
+      "id": "side",
+      "stage": "views",
+      "title": "Side view",
+      "when": { "runs": "model", "as": ["meshy-views", "tripo-views"] },
+      "kind": "tool",
+      "type": "image",
+      "takes": 2,
+      "needs": { "ref": "$step.pick" },
+      "with": { "prompt": { "text": "prompts/side.md" }, "size": "1024x1024", "transparent": true, "purpose": "asset" },
+      "rail": { "basic": [], "advanced": [{ "option": "size", "label": "Canvas" }, { "option": "quality", "label": "Quality" }, { "option": "model", "label": "Image model" }] }
+    },
+    {
+      "id": "back",
+      "stage": "views",
+      "title": "Back view",
+      "when": { "runs": "model", "as": ["meshy-views", "tripo-views"] },
+      "kind": "tool",
+      "type": "image",
+      "takes": 2,
+      "needs": { "ref": "$step.pick" },
+      "with": { "prompt": { "text": "prompts/back.md" }, "size": "1024x1024", "transparent": true, "purpose": "asset" },
+      "rail": { "basic": [], "advanced": [{ "option": "size", "label": "Canvas" }, { "option": "quality", "label": "Quality" }, { "option": "model", "label": "Image model" }] }
+    },
+    {
+      "id": "side-pick",
+      "stage": "views",
+      "title": "Pick the side",
+      "kind": "choose",
+      "from": "side.image"
+    },
+    {
+      "id": "back-pick",
+      "stage": "views",
+      "title": "Pick the back",
+      "kind": "choose",
+      "from": "back.image"
+    },
+    {
+      "id": "model",
+      "stage": "model",
+      "title": "Model",
+      "variants": [
+        {
+          "id": "meshy",
+          "kind": "service",
+          "operation": "meshy.3d-gen:image-to-model",
+          "needs": { "image": "$step.pick" },
+          "with": { "faces": "$input.faces" },
+          "rail": { "basic": [], "advanced": ["model", "texture"] }
+        },
+        {
+          "id": "tripo",
+          "kind": "service",
+          "operation": "tripo.3d-gen:image-to-model",
+          "needs": { "image": "$step.pick" },
+          "with": { "faces": "$input.faces" },
+          "rail": { "basic": [], "advanced": ["model", "textureQuality"] }
+        },
+        {
+          "id": "meshy-text",
+          "kind": "service",
+          "operation": "meshy.3d-gen:text-to-model",
+          "with": { "prompt": { "text": "prompts/text.md" }, "faces": "$input.faces" },
+          "rail": { "basic": [], "advanced": ["model", "texture"] }
+        },
+        {
+          "id": "tripo-text",
+          "kind": "service",
+          "operation": "tripo.3d-gen:text-to-model",
+          "with": { "prompt": { "text": "prompts/text.md" }, "faces": "$input.faces" },
+          "rail": { "basic": [], "advanced": ["model", "textureQuality"] }
+        },
+        {
+          "id": "blender",
+          "kind": "agent",
+          "tool": "blender.mcp",
+          "candidate": true,
+          "instructions": "prompts/blender.md",
+          "needs": { "image": "$step.pick", "reference": "$input.reference" },
+          "outputs": [
+            { "name": "model", "kind": "mesh", "promises": { "format": "glb" } },
+            { "name": "blend", "kind": "file", "promises": { "format": "blend" } }
+          ]
+        },
+        {
+          "id": "meshy-views",
+          "kind": "service",
+          "operation": "meshy.3d-gen:views-to-model",
+          "needs": { "images": ["$step.pick", "$step.side-pick", "$step.back-pick"] },
+          "with": { "faces": "$input.faces" },
+          "rail": { "basic": [], "advanced": ["model", "texture"] }
+        },
+        {
+          "id": "tripo-views",
+          "kind": "service",
+          "operation": "tripo.3d-gen:views-to-model",
+          "needs": { "front": "$step.pick", "left": "$step.side-pick", "back": "$step.back-pick" },
+          "with": { "faces": "$input.faces" },
+          "rail": { "basic": [], "advanced": ["model", "textureQuality"] }
+        }
+      ]
+    },
+    {
+      "id": "fit",
+      "stage": "fit",
+      "title": "Fit",
+      "kind": "tool",
+      "type": "model.mark",
+      "needs": { "model": "$step.model.model" },
+      "with": { "height": "$input.height", "ground": true }
+    },
+    {
+      "id": "check",
+      "stage": "check",
+      "title": "Check",
+      "kind": "check",
+      "type": "model.check",
+      "needs": { "model": "$step.fit.model" },
+      "with": { "height": "$input.height", "grounded": true, "faces": "$input.faces" },
+      "rail": { "basic": [], "advanced": [{ "option": "facesTolerance", "label": "Faces over" }] }
+    },
+    {
+      "id": "sides",
+      "stage": "front",
+      "title": "Four sides",
+      "kind": "tool",
+      "type": "model.shot",
+      "needs": { "model": "$step.fit.model" }
+    },
+    {
+      "id": "front",
+      "stage": "front",
+      "title": "Name the front",
+      "kind": "agent",
+      "instructions": "prompts/front.md",
+      "needs": { "shot": "$step.sides.shot" },
+      "outputs": [{ "name": "front", "kind": "data", "promises": { "format": "json" } }]
+    },
+    {
+      "id": "turn",
+      "stage": "front",
+      "title": "Turn to the front",
+      "kind": "tool",
+      "type": "model.mark",
+      "needs": { "model": "$step.fit.model", "front": "$step.front.front" },
+      "skip": { "model": "$step.fit.model" }
+    },
+    {
+      "id": "textures",
+      "stage": "finish",
+      "title": "Textures",
+      "kind": "tool",
+      "type": "model.optimize",
+      "needs": { "model": "$step.turn.model" },
+      "with": { "max": 2048 },
+      "skip": { "model": "$step.turn.model" },
+      "rail": { "basic": [{ "option": "max", "label": "Texture" }], "advanced": [{ "option": "meshopt", "label": "Compress" }] }
+    },
+    {
+      "id": "marks",
+      "stage": "finish",
+      "title": "Hold marks",
+      "when": { "input": "holds", "given": true },
+      "kind": "tool",
+      "type": "model.mark",
+      "needs": { "model": "$step.textures.model" },
+      "with": { "estimate": "$input.holds" }
+    },
+    {
+      "id": "shot",
+      "stage": "look",
+      "title": "Shot",
+      "kind": "tool",
+      "type": "model.shot",
+      "needs": { "model": ["$step.marks.model", "$step.textures.model"] },
+      "rail": { "basic": [], "advanced": [{ "option": "size", "label": "Picture" }] }
+    }
+  ],
+  "results": [{ "name": "object", "from": ["$step.marks.model", "$step.textures.model"] }],
+  "stageTitles": { "look": "Preview", "front": "Front" }
+}

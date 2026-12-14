@@ -30,3 +30,16 @@ const BOM = String.fromCharCode(0xfeff);
 
 /** The line ending's name, for messages. */
 export const eolName = (style: { eol?: string } | null | undefined) => (style?.eol === '\r\n' ? 'CRLF' : 'LF');
+
+/** Files never read as text by the hashes, whatever their bytes (images, audio, fonts, models, archives). */
+export const BINARY_EXT = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|tiff?|psd|ase(?:prite)?|ktx2?|basis|dds|hdr|exr|glb|bin|wasm|mp3|ogg|oga|wav|flac|m4a|aac|opus|webm|mp4|mov|ttf|otf|woff2?|eot|zip|gz|br|pdf)$/i;
+
+/**
+ * A text file's bytes with CRLF line ends as LF; binary files (by extension, or a NUL byte in the first 8000 bytes,
+ * git's own test) unchanged. A git checkout, restore or stash under core.autocrlf rewrites line ends only. The file
+ * hashes of scenario runs (scenario-runs.mts) and the content hash of receipts (recipes/hash.mts) share it.
+ */
+export function eolNormalized(buf: Buffer, file: string = '') {
+  if (buf.indexOf(0x0d) === -1 || BINARY_EXT.test(file) || buf.subarray(0, 8000).includes(0)) return buf;
+  return Buffer.from(buf.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+}

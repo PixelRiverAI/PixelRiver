@@ -28,6 +28,8 @@ export interface NoteViewMark { kind: string; shape: string; box: number[]; poin
 /** A note as a page lists it (what noteSummary makes of it, in the page's data). */
 export interface NoteView {
   n: number; name: string; named: boolean; rev: number; sentAt: unknown; editedAt: unknown; status: string;
+  /** Whether the agent was given any version of it (its deletion is then told to the agent). */
+  handed: boolean;
   items: { tags: string[]; text: string; mark?: NoteViewMark }[]; image: boolean; frame: boolean; size: { w: number; h: number } | null;
   subject: NoteSubject | null; thread: { at: unknown; status: string | null; say: string; item: number | null; rev: number }[];
   edit: { changes: number; files: string[] } | null;
@@ -39,7 +41,7 @@ export interface NoteHost {
   ink: { change: string; keep: string; onKeep: string; edge: string; [kind: string]: string | undefined }; tags: string[][]; limits: { text: number; name: number; items: number; penPoints: number };
   mod: string; token: string; toast: Pick<KitToaster, 'show'>; post: (body: URLSearchParams) => Promise<{ ok: boolean; json?: unknown; error?: string }>;
   autoName: (text: string) => string; notes: () => readonly NoteView[]; frameUrl: (note: NoteView, clean: boolean) => string;
-  title: (snap: NoteSnap) => string; sub: (snap: NoteSnap) => KitChild; hint?: (snap: NoteSnap) => string; noFrame?: (snap: NoteSnap) => string;
+  title: (snap: NoteSnap) => string; sub: (snap: NoteSnap) => KitChild; hint?: (snap: NoteSnap) => string; hintLong?: (snap: NoteSnap) => string; noFrame?: (snap: NoteSnap) => string;
   nameExample: string; saves?: boolean; crisp?: boolean; tooLarge?: string; firstTags?: (subject: NoteSubject | null) => string[];
   isFresh?: (n: number) => boolean; subjectChip?: (note: NoteView) => Element | null; noteChips?: (note: NoteView) => Element | null;
   onClose: (snap: NoteSnap, cancelled: boolean) => void; onSaved: (note: NoteView | null, edited: number | null) => void; onDeleted: (n: number) => void;
@@ -48,6 +50,8 @@ export interface NoteHost {
 export interface NoteKit {
   snap: NoteSnap; el: HTMLDivElement; sheets: HTMLDialogElement[]; open(o: NoteOpen): void; close(cancelled: boolean, sure?: boolean): void;
   dirty: () => boolean; fail: (text: string) => void; undo(): void; send(): Promise<void>; edit: (n: number) => void; askDelete: (n: number) => void;
+  /** Delete note `n` once the page asked (the notes panel's ask): the agent is told, the host forgets it, a toast says so. */
+  remove: (n: number) => Promise<void>;
   layout(): void; card: (note: NoteView) => HTMLElement; STATUS: Readonly<Record<string, readonly string[]>>;
 }
 /** The note kit's function: given the review kit and the page's host, it returns the kit. */

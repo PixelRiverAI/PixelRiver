@@ -1,6 +1,6 @@
 ---
 name: pixelriver-build
-description: Build a PixelRiver game milestone by milestone until it matches its plan, with the playtest kit and the committed scenarios. Use when executing or continuing a PixelRiver plan (pixelriver/wiki/plan.md), when the interview or onboarding hands off, or when the user asks to build, continue, finish or add features to a PixelRiver game.
+description: Build or continue a PixelRiver game from pixelriver/wiki/plan.md. Use after interview or onboarding handoff and when asked to build, continue, finish or add features to a PixelRiver game.
 license: PixelRiver License 1.1 (LICENSE at the plugin root)
 ---
 
@@ -11,10 +11,13 @@ rung ([references/verify.md](references/verify.md): rung 5, seen in the running 
 visible or interactive, rung 4 for wiring and sound; "(user judgment)" tasks never block done), the
 polish milestone is complete when the plan has one, and the Finishing checklist below passes.
 
-**A milestone is not a stopping point. End your turn only when the Finishing checklist is complete
-or you asked a question that genuinely blocks the work.** A hands-off user expects no check-ins
+**A milestone is not a stopping point. End your turn only when Finishing is done or that is
+how a work-blocking question waits (`pixelriver guide question-handoff`).** A hands-off user expects no check-ins
 (what waits on them: `pixelriver turn`). Nor is a side request: answer, say "back to
 <next task>", go on.
+
+**Every file the game loads comes from a recipe run** (`pixelriver guide asset-recipes`): `pixelriver recipe list`;
+none fits: `recipe run custom`; made outside a run: `pixelriver made`.
 
 **Waiting on your own background work is not a stopping point either**: build the next item meanwhile; no sleep-poll
 loops, at most one check of a notes file per real work item. When only background results remain, end the turn only
@@ -75,8 +78,7 @@ playable version of the game so far.**
 once, ticks per commit); `pixelriver playtest .` once per milestone (under 2 h none before Finishing 3) plus targeted
 re-runs. Reach deep states with setup scenarios (`inject`) and `pixelriver playtest script`, never a harness per feature. Hand large, self-contained implementation
 chunks to helpers that own disjoint files (orchestration.md), and edit files with your host's
-file-edit tool or a script file, never heredoc or `sed` patches. Read only the references the
-milestone needs.
+file-edit tool or a script file, never heredoc or `sed` patches. Read only the references you need.
 
 ## Before the first milestone
 
@@ -100,12 +102,14 @@ For the current milestone in `plan.md`:
 1. **Query** (`pixelriver-wiki`): at milestone start, the area's learnings and decisions
    (`pixelriver wiki brief <area>` prints them with the owning sections). Reread a page only when another
    agent or session wrote it, after a compaction, or before changing a fact it owns.
+   Plan [game objects](references/game-objects.md) for Workshop and Editor.
 2. **Implement** the tasks to the wiki's numbers: feel values from `design/controls.md`, palette
    and on-screen sizes from `art/direction.md`, sounds from `audio/direction.md`, screens from
    `ui/flow.md`. Every helper that edits code or makes assets gets `pixelriver wiki brief <area|file…> --out .pixelriver/briefs/<name>.md`
    in its prompt (orchestration.md §5).
    **Declare as you build** ([references/playtest-kit.md](references/playtest-kit.md), pixelriver-editor.md §1;
    editor lint from M1's close):
+   - record each tool, its inputs and results in `pixelriver/objects.json`;
    - each `## Asked for` item that can be stated in state or event terms (the boss has 3 phases,
      6 gem colors spawn) gets an objective or `emit()`ed event
      and a committed scenario `pixelriver/scenarios/<name>.json` whose `proves` names the item and that
@@ -198,20 +202,16 @@ budget, budget-mode.md "Finishing under a budget" times each step.
 - Never weaken an acceptance criterion to pass it. Change the plan only with the user (or as a
   logged agent decision when they delegated).
 - Keep scope finite: your own ideas go under Open questions on `plan.md`. Tell the owner about a
-  scope cut or a late milestone ("Cut: touch controls (time budget). Say if you want them
-  back."), and post a line at the start and end of any phase over about 10 min
+  scope cut or a late milestone (what, why, "say if you want it back"), and post a line at the start and end of any phase over about 10 min
   without a message (orchestration.md §7).
 - **A request after done** becomes M<n+1> (`pixelriver project set stage=building`):
   `pixelriver guide finishing --section "A request after done"`.
 - Follow the existing code's conventions in onboarded projects.
-- **Windows:** run pixelriver in the Bash tool; write multi-line files with the file-edit tool or a script
-  file, never quoted heredocs or `node -e`; assume no Python imaging library (`pixelriver zoom`,
-  `pixelriver sheet`, `pixelriver sprite check`, `pixelriver compare` or ffmpeg instead); strip CR characters from
-  generated path lists; start dev servers only through pixelriver commands or your host's preview tool,
+- **Windows:** run pixelriver in the Bash tool; no quoted heredocs or `node -e` (Keep overhead, above); assume no
+  Python imaging library (pixelriver's image commands or ffmpeg instead); strip CR characters from generated path lists; start dev servers only through pixelriver commands or your host's preview tool,
   or stop them by their own handle.
 
 ## Art, assets and audio
 
-Before you source, generate, draw, place or check any art or asset, and at the asset pass, read
-`## Art and assets` in [references/art-and-audio.md](references/art-and-audio.md) (`pixelriver guide art-and-audio`).
-Before you add or check sound, read `## Audio` in the same reference.
+Before you source, make, place or check art, an asset or sound, and at the asset pass:
+[references/art-and-audio.md](references/art-and-audio.md), [references/asset-recipes.md](references/asset-recipes.md).

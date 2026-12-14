@@ -25,7 +25,7 @@
         "checked": "2026-10-13"
       },
       "cost": { "tier": "free", "note": "free", "source": "https://kenney.nl/support", "checked": "2026-10-13" },
-      "notes": "2D, 3D, UI, font and audio packs as ZIPs, linked from each asset page on kenney.nl. No API and no llms.txt. Vendor the files into the build. The best default for a consistent prototype style; the audio packs are the safest free SFX.",
+      "notes": "2D, 3D, UI, font and audio packs as ZIPs, linked from each asset page on kenney.nl. No API and no llms.txt. Vendor the files into the build, recording them as they land: pixelriver made <files…> --tool kenney.assets --what \"<the pack>\". The best default for a consistent prototype style; the audio packs are the safest free SFX.",
       "status": "active"
     }
   ],

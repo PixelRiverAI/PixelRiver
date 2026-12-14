@@ -37,8 +37,8 @@ the whole round at once. It starts no window of its own. Rounds, the summary, th
 - **Telling the user:** the numbered sheet first (attach it with your host's file tool where it has one), a line per
   picture by its number, then "Answer here, or open the review to mark them up", then **the link, alone on the last
   line of your message, in bold, nothing after it**: `**[Your turn: mark 5 target images](<url>)**`, as the command
-  printed it. A link buried mid-message gets missed. Keep building while the round is
-  pending, but the message that ends your turn while the round is still unsent ends with the same link line again:
+  printed it. A link buried mid-message gets missed. Keep working while the round is
+  pending (a new game's build itself starts after the lock), but the message that ends your turn while the round is still unsent ends with the same link line again:
   keep the line from the review's output. The link is never stored (`targets show` prints none), so when you no
   longer have it (after a compaction, in a new session) and the round is still unsent, run `pixelriver targets review` with
   no files (or `pixelriver turn`): it prints the link line again without adding a round.

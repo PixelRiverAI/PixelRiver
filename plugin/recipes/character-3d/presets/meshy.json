@@ -1,0 +1,7 @@
+{
+  "name": "meshy",
+  "title": "Meshy",
+  "summary": "Meshy makes the model, rigs it and makes its clips (up to 10 roles, die included); the states drafted from the clips' roles",
+  "variants": { "model": "meshy", "rig": "meshy", "clips": "meshy", "states": "drafted" },
+  "set": {}
+}

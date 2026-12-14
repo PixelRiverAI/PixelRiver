@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "id": "sprite",
+  "revision": 1,
+  "title": "Sprite",
+  "makes": { "kind": "image", "what": "a 2D pixel-art sprite at its native size in game pixels, with 1-bit alpha" },
+  "summary": "Three painted takes (or one drawn in code), your pick, cleaned to its size in game pixels, checked, and shown on a capture of the game before you approve it.",
+  "from": null,
+  "inputs": [
+    { "name": "brief", "type": "text", "summary": "what the sprite shows: one subject, its pose and view, and at most four features that must read at its size" },
+    { "name": "size", "type": "size", "picks": [16, 24, 32, 48, 64], "summary": "its size in game pixels, WxH (for example 32x32)" },
+    { "name": "sizes", "type": "list", "of": "size", "optional": true, "multipleOf": "size", "label": "Larger", "summary": "larger sizes it is also made at, each a whole multiple of size (64x64,96x96): an exact enlargement each" },
+    { "name": "look", "type": "text", "optional": true, "tier": "main", "example": "storybook, warm dusk", "summary": "the game's look in a few words, as its style or art direction says it: the painting follows it" },
+    { "name": "palette", "type": "file", "kind": "any", "optional": true, "summary": "the only colours it may use: a palette PNG, a .gpl or .hex file, or the art direction page; the clean step snaps to it, and the painter is not given it (name the colours in look)" },
+    { "name": "reference", "type": "file", "kind": "image", "optional": true, "summary": "a picture to follow, such as a target frame or a sketch" }
+  ],
+  "steps": [
+    {
+      "id": "paint",
+      "stage": "takes",
+      "title": "Make the takes: painted by an image model, or drawn in code",
+      "variants": [
+        {
+          "id": "image",
+          "kind": "tool",
+          "type": "image",
+          "takes": 3,
+          "needs": { "ref": "$input.reference" },
+          "with": { "prompt": { "text": "prompts/paint.md" }, "size": "1024x1024", "transparent": true, "purpose": "asset" },
+          "rail": { "basic": [], "advanced": [{ "option": "size", "label": "Canvas" }, { "option": "quality", "label": "Quality" }, { "option": "model", "label": "Image model" }] }
+        },
+        {
+          "id": "drawn",
+          "kind": "agent",
+          "instructions": "prompts/draw.md",
+          "needs": { "palette": "$input.palette", "reference": "$input.reference" },
+          "outputs": [
+            { "name": "image", "kind": "image", "promises": { "format": "png", "alpha": "binary", "size": { "input": "size" } } },
+            { "name": "script", "kind": "any" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pick",
+      "stage": "pick",
+      "title": "Pick: the take to finish",
+      "kind": "choose",
+      "from": "paint.image"
+    },
+    {
+      "id": "clean",
+      "stage": "clean",
+      "title": "Clean: trim, find the pixel grid, scale to size, snap to palette, 1-bit alpha",
+      "kind": "tool",
+      "type": "sprite.clean",
+      "needs": { "image": "$step.pick", "palette": "$input.palette" },
+      "with": { "size": "$input.size", "anchor": "bottom" },
+      "rail": { "basic": [{ "option": "anchor", "label": "Anchor" }], "advanced": [{ "option": "near", "label": "Too big" }, { "option": "merge", "label": "Merge" }, { "option": "cell", "label": "Pixel cell" }, { "option": "sample", "label": "Sampling" }, { "option": "fit", "label": "Resample" }] }
+    },
+    {
+      "id": "check",
+      "stage": "check",
+      "title": "Check: its size, its alpha and its colours",
+      "kind": "check",
+      "type": "sprite.check",
+      "needs": { "image": "$step.clean.sprite", "palette": "$input.palette" },
+      "with": { "size": "$input.size" }
+    },
+    {
+      "id": "place",
+      "stage": "in the game",
+      "title": "Place: show it at game scale on a capture of the game (else a plain ground)",
+      "kind": "tool",
+      "type": "sprite.place",
+      "needs": { "sprite": "$step.clean.sprite" },
+      "rail": { "basic": [{ "option": "scale", "label": "Scale" }], "advanced": [] }
+    },
+    {
+      "id": "sized",
+      "stage": "sizes",
+      "title": "Enlarge: the cleaned sprite exactly to this size, every pixel a block",
+      "kind": "tool",
+      "type": "sprite.scale",
+      "each": "$input.sizes",
+      "needs": { "sprite": "$step.clean.sprite" },
+      "with": { "size": "$item" }
+    },
+    {
+      "id": "sized-check",
+      "stage": "sizes",
+      "title": "Check this size: its size, its alpha and its colours",
+      "kind": "check",
+      "type": "sprite.check",
+      "each": "$input.sizes",
+      "needs": { "image": "$step.sized.sprite", "palette": "$input.palette" },
+      "with": { "size": "$item" }
+    },
+    {
+      "id": "sized-place",
+      "stage": "sizes",
+      "title": "Place this size: at game scale on a capture of the game",
+      "kind": "tool",
+      "type": "sprite.place",
+      "each": "$input.sizes",
+      "needs": { "sprite": "$step.sized.sprite" },
+      "rail": { "basic": [{ "option": "scale", "label": "Scale" }], "advanced": [] }
+    }
+  ],
+  "results": [{ "name": "sprite", "from": "$step.clean.sprite" }, { "name": "sized", "from": "$step.sized.sprite" }],
+  "stageTitles": { "in the game": "Preview" }
+}

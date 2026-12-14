@@ -124,9 +124,44 @@ a 70 ms hit-stop on contact."
 
 ## Making it in PixelRiver
 
-- **three.js runtime**: `AnimationMixer` per character, `AnimationAction.crossFadeTo(next, 0.15, true)` for
-  warped crossfades, `action.setEffectiveTimeScale(speed / clipSpeed)` for stride matching, and
-  `action.setEffectiveWeight` to drive blend spaces by hand (three has no blend-space asset).
+- **three.js runtime** (a character without a states file): `AnimationMixer` per character,
+  `AnimationAction.crossFadeTo(next, 0.15, true)` for warped crossfades, `action.setEffectiveTimeScale(speed /
+  clipSpeed)` for stride matching, and `action.setEffectiveWeight` to drive blend spaces by hand (three has no
+  blend-space asset).
+- **Animation states (the kit's `three-anim.js`)**: a character with a states file plays through `createAnimator`,
+  which blends the clips itself, starts a walk-to-run change in step and is the only `mixer.update` for that
+  character (no `crossFadeTo` on its clips). The file sits beside the model as `<model>.anim.json`; clip names are
+  the model's, exactly; band speeds are each clip's own ground speed from `pixelriver model check`:
+
+  ```json
+  { "schema": 1, "default": "move", "fade": 0.15,
+    "states": { "move": { "bands": [{ "clip": "Idle", "speed": 0 }, { "clip": "Walk", "speed": 1.4 }] },
+                "attack": { "clip": "Slash", "once": true, "then": "move" },
+                "dead": { "clip": "Die", "once": true } },
+    "transitions": [{ "on": "attack", "from": "move", "to": "attack" }, { "on": "die", "from": "*", "to": "dead" }] }
+  ```
+
+  The game owns the speed and fires the triggers:
+
+  ```js
+  import { createAnimator } from './playtest/three-anim.js';
+  const states = await (await fetch('/models/guard.anim.json')).json();
+  // throws here, naming the clip, when the file and the model disagree
+  const anim = createAnimator({ mixer: new THREE.AnimationMixer(gltf.scene), clips: gltf.animations, states });
+  function update(dt) {                                    // seconds, from the kit's fixed step
+    if (guard.wantsAttack && anim.fire('attack')) startSwing(guard);   // false: not taken from this state
+    anim.update(dt, { speed: guard.speed });               // ground speed in m/s
+  }
+  definePlaytest({ state: () => ({ anim: { guard: anim.state() } }) });   // scenarios read game.anim.guard
+  ```
+
+  A one-shot (`"once": true`) blends back to its `then` state as its clip ends, or stays on its last frame (a
+  death); its blends in and back each take at most a quarter of its clip, so it is in full view for at least half
+  of it. A trigger the current state does not take returns false, and so does one that would start a one-shot again
+  while its last play still blends out; an unknown trigger throws. The default state's clip plays from the moment
+  the animator is made; `reset()` snaps back to it at full weight (a respawn). Slow motion is a smaller `dt`, never
+  `mixer.timeScale`. An upper-body layer is not part of it: an attack over walking legs is still a hand-built layer
+  (below).
 - **Additive layers**: `THREE.AnimationUtils.makeClipAdditive(clip)` and `action.blendMode =
   THREE.AdditiveAnimationBlendMode` for aim offsets, breathing and flinches. Mask by filtering the clip's tracks to
   spine and arm bones (`clip.tracks.filter(...)`) before creating the action.
@@ -143,10 +178,12 @@ a 70 ms hit-stop on contact."
   without skin) go through Blender. Bone names arrive in three as `mixamorigHips` (the colon is stripped).
 - **Retargeting**: `SkeletonUtils.retargetClip(target, source, clip, options)` from three/addons/utils, or in
   Blender by script (`pixelriver run --app blender`): match rest poses, copy rotations per bone map, keep hip location
-  only, bake actions, then export GLB with all actions.
+  only, bake actions, then export GLB with all actions (in a recipe run's step: the file ships as its result).
 - **2D (Phaser, canvas)**: sprite sheets via `this.anims.create({ frames, frameRate })`; set frameRate from speed
   for walk cycles; hold anticipation frames with per-frame `duration`; smear frames for swings. Generate key poses
-  with `pixelriver image` using the target crop as --ref, lay out strips with `pixelriver sheet` and check spacing.
+  with the `animated-sprite` recipe (`pixelriver guide asset-recipes`: the sheet, its frame data, and how Phaser plays
+  it); `pixelriver sprite frames` packs a strip, a GIF or frames into a sheet, `pixelriver sheet` only makes review
+  sheets.
 - **Verify in motion**: record a scenario that runs each state (`pixelriver scenario run`), capture frame strips with
   `pixelriver playtest`, and step through contacts. Record timing that felt right with `pixelriver wiki learn` and
   dead ends with `pixelriver wiki tried`.

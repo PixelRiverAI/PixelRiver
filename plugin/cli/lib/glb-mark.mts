@@ -12,18 +12,27 @@
 import { isDeepStrictEqual } from 'node:util';
 import { errorMessage, field, isInt } from './guards.mts';
 import { CliError } from './output.mts';
-import { parseGlb } from './glb.mts';
-import { heldInfo, heldKind, markerKind } from './glb-held.mts';
+import { parseGlb, rigOf } from './glb.mts';
+import { handleFindings, heldInfo, heldKind, markerKind } from './glb-held.mts';
 import { I4, apply, applyDir, mInv, parentsOf, worldOf } from './glb-math.mts';
 
 const err = (message: string, code: string, fix?: string) => new CliError(message, 1, { error: { code, fix } });
 
 /** The node names markers get (three-hold's addMarkers names them so; markerKind reads them). */
 export const MARKER_NODE = Object.freeze({ grip: 'grip', muzzle: 'muzzle' });
-/** The node --scale puts above the model's roots (a name no marker rule matches). */
+/** The node --scale, --height, --ground and a turn put above the model's roots (a name no marker rule matches). */
 export const SCALE_NODE = 'real-size';
-/** The extras key on a node this command wrote: { marker, from } on a marker, { scale } on the scale node. */
+/** The extras key on a node this command wrote: { marker, from } on a marker, { scale, lift, turn } on the scale node. */
 export const MARK_EXTRAS = 'modelMark';
+/** The quarter turns a model may be given about its vertical axis, in degrees (three.js's and glTF's: counter-clockwise seen from above). */
+export const QUARTER_TURNS: readonly number[] = Object.freeze([0, 90, 180, 270]);
+/** Cosine and sine of each quarter turn, exactly (no float noise in a written rotation). */
+const TURN_CS: Readonly<Record<number, [number, number]>> = Object.freeze({ 0: [1, 0], 90: [0, 1], 180: [-1, 0], 270: [0, -1] });
+/** A point turned `deg` (a quarter turn) about +Y: x' = x cos + z sin, z' = -x sin + z cos (glTF's rotation about Y). */
+export function turnY(p: readonly number[], deg: number): number[] {
+  const [c, s] = TURN_CS[deg] ?? [1, 0];
+  return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
+}
 /** What this command recorded on a node (under MARK_EXTRAS), or null. */
 function markOf(nd: unknown): Record<string, unknown> | null {
   const x = nd && typeof nd === 'object' && 'extras' in nd ? nd.extras : null;
@@ -201,15 +210,30 @@ export function parsePoint(text: unknown) {
  * cannot be read). Existing markers are kept: an estimate never replaces one, a given point is refused without `force`,
  * and with it the marker's own node moves (refused when two nodes claim the kind, or a clip animates it).
  * `fromEstimate` takes glb-held's grip, and its muzzle unless the file's name says a thing that does not fire (a torch,
- * a blade). New markers hang from the scene's one root node (so both gltf.scene and its child find them), else from
- * the scene itself.
+ * a blade); `estimateMuzzle` decides that in place of the name (a recipe's step, whose take has no telling name: false
+ * estimates the grip alone, true the muzzle too). New markers hang from the scene's one root node (so both gltf.scene
+ * and its child find them), else from the scene itself.
+ * `height` scales the model so its standing height (its drawn bounds, as pixelriver model check measures them, through
+ * its joints when it is skinned) is that many metres, and `ground` moves it so its lowest point is at y = 0: both by the
+ * same root node above every root of the scene (above the armature, so a skin follows its joints), refused when a joint
+ * of a skin does not hang from the scene (mark-skin-outside) or the model has no bounds (mark-no-bounds).
+ * `turn` (a quarter turn, QUARTER_TURNS) turns the model about its vertical axis by the same root node, so the side
+ * that faced that way faces +Z, the front glTF and three.js give a model (model-stage.mts STAGE_VIEWS: the view of that
+ * turn showed it); its markers turn with it, and its height and ground do not change. A turn of 0 writes nothing.
  *   `name`: the file's name (its kind: pistol, torch…)
- *   `bytes` null: nothing to write (every marker asked for is there and no --scale)
+ *   `bytes` null: nothing to write (every marker asked for is there, no --scale, no turn, and the fit asked for is there already)
  */
-export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, fromEstimate = false, force = false, scale = null }: { name?: string; grip?: number[] | null; muzzle?: number[] | null; fromEstimate?: boolean; force?: boolean; scale?: number | null } = {}): {
+export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, fromEstimate = false, estimateMuzzle = null, force = false, scale = null, height = null, ground = false, turn = null }: { name?: string; grip?: number[] | null; muzzle?: number[] | null; fromEstimate?: boolean; estimateMuzzle?: boolean | null; force?: boolean; scale?: number | null; height?: number | null; ground?: boolean; turn?: number | null } = {}): {
   bytes: Buffer | null; written: Array<{ kind: string; node: string; index: number; at: number[]; up?: number[]; from: 'given' | 'estimate'; moved: boolean }>;
   kept: Array<{ kind: string; node: string; at: number[] }>; skipped: Array<{ kind: string; why: string }>; scale: number | null;
   parent: string; length: number | null; lengthAfter: number | null; size: { before: number; after: number | null }; kind: string | null;
+  fit: { height: number; lowest: number; heightAfter: number; lowestAfter: number; lift: number } | null;
+  /** It has a skin (the fit node then sits above its armature). */
+  skinned: boolean;
+  /** The quarter turn written about its vertical axis (0: none), or null when none was asked. */
+  turn: number | null;
+  /** With a grip asked for: its grip against its handle as model check holds it (held-no-handle, held-grip-off-handle). */
+  held: ReturnType<typeof handleFindings>;
 } {
   const parts = splitGlb(bytes);
   let parsed: ReturnType<typeof parseGlb>;
@@ -225,12 +249,44 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
   const scene = Array.isArray(gltf.scenes) ? gltf.scenes[sceneIx] : null;
   if (!scene || !Array.isArray(scene.nodes) || !scene.nodes.length) throw err('it has no scene listing its root nodes, so a viewer draws nothing of it', 'mark-no-scene', 'export it again with its scene');
   if (scale !== null && !(Number.isFinite(scale) && scale > 0)) throw err('--scale is a factor above 0', 'mark-scale', 'e.g. --scale 0.26 (pixelriver model check prints it)');
-  if (scale !== null && Array.isArray(gltf.scenes) && gltf.scenes.length > 1) throw err(`--scale: it has ${gltf.scenes.length} scenes, and a node can hang under one scale node only`, 'mark-scenes', 'export the held model as one scene');
+  if (scale !== null && height !== null) throw err('--scale and --height both set the size: give one', 'mark-scale', '--height <metres> scales it to a standing height; --scale <k> by a factor');
+  if (height !== null && !(Number.isFinite(height) && height > 0)) throw err('--height is a standing height in metres, above 0', 'mark-scale', 'e.g. --height 1.8');
+  if (turn !== null && !QUARTER_TURNS.includes(turn)) throw err(`a turn is a quarter turn: ${QUARTER_TURNS.join(', ')} degrees, not ${String(turn).slice(0, 20)}`, 'mark-turn', `turn it by ${QUARTER_TURNS.join(', ')} degrees: the turn of the view that shows its front`);
+  const fitting = height !== null || ground;
+  const turnOff = turn !== null && turn !== 0;
+  if ((scale !== null || fitting || turnOff) && Array.isArray(gltf.scenes) && gltf.scenes.length > 1) throw err(`${scale !== null ? '--scale' : height !== null ? '--height' : ground ? '--ground' : 'a turn'}: it has ${gltf.scenes.length} scenes, and a node can hang under one scale node only`, 'mark-scenes', 'export the model as one scene');
   const parent = parentsOf(nodes);
   // each cast follows Array.isArray of the same read, which also shows s (or a) is there
   const joints = new Set((gltf.skins ?? []).flatMap((s: unknown) => (Array.isArray(field(s, 'joints')) ? (field(s, 'joints') as unknown[]) : [])));
   const animated = new Set((gltf.animations ?? []).flatMap((a: unknown) => (Array.isArray(field(a, 'channels')) ? (field(a, 'channels') as unknown[]) : []).map((c) => field(field(c, 'target'), 'node'))).filter(Number.isInteger));
   const nameOf = (i: number) => (typeof nodes[i]?.name === 'string' && nodes[i].name ? nodes[i].name : `node ${i}`);
+  // a node above the scene's roots moves a skin only when every joint of it hangs from the scene
+  const skinOutside = () => {
+    const reached = new Set<number>();
+    const walk = (scene.nodes as unknown[]).filter((r): r is number => isInt(r)); // scene.nodes is a list: the scene check above
+    while (walk.length && reached.size < 200000) {
+      const i = walk.pop()!; // the loop condition proves it is not empty
+      if (reached.has(i) || !nodes[i]) continue;
+      reached.add(i);
+      walk.push(...(Array.isArray(nodes[i].children) ? nodes[i].children.filter(isInt) : []));
+    }
+    const outside = [...joints].filter((j): j is number => isInt(j) && !reached.has(j));
+    if (outside.length) throw err(`the joint${outside.length === 1 ? '' : 's'} ${outside.slice(0, 4).map((j) => `"${nameOf(j)}"`).join(', ')} of its skin ${outside.length === 1 ? 'does' : 'do'} not hang from its scene, so a node above the scene would not move the skin with it`, 'mark-skin-outside', 'export the armature inside the scene (Blender: the armature and the mesh in one scene), or fit it in the game with fitModel');
+  };
+  if (turnOff && !fitting) skinOutside();
+  // the fit: a scale to the standing height and a lift to the ground, by one root node above the scene's roots
+  let fit: { k: number; lift: number; height: number; lowest: number } | null = null;
+  if (fitting) {
+    const rig = rigOf(gltf, bin);
+    if (rig.bounds === null) throw err('its height and lowest point cannot be read soundly (a mesh with no POSITION bounds, or a skin whose inverse bind matrices are compressed or unreadable), so nothing is fitted', 'mark-no-bounds', 'fit the file before it is compressed (pixelriver model optimize --meshopt comes after the fit), or export it again with its mesh');
+    skinOutside();
+    if (height !== null && !(rig.height > 0)) throw err(`it has no height to scale (its bounds are flat: ${rig.height} m)`, 'mark-no-bounds', 'scale it by a factor with --scale <k>, or fit it in the game');
+    const k = height !== null ? height / rig.height : scale ?? 1;
+    // a factor this far from 1 is a model in other units or a height read wrong more often than a fit: said, not written
+    if (height !== null && (k < 0.01 || k > 100) && !force) throw err(`--height ${height} would scale it ${num(k)}x: it measures ${rig.height} m tall`, 'mark-fit-extreme', `check the height asked and the model's units (pixelriver model check ${name || '<file.glb>'} prints its height); --force writes ${num(k)}x all the same`);
+    fit = { k, lift: ground ? -rig.bounds.min[1] * k : 0, height: rig.height, lowest: rig.bounds.min[1] };
+  }
+  const fitOff = fit !== null && (Math.abs(fit.k - 1) > 1e-6 || Math.abs(fit.lift) > 1e-6);
   const atOf = (i: number) => apply(worldOf(nodes, parent, i), [0, 0, 0]).map(r3);
   // the markers it has (glb-held's rule: never a mesh, joint or camera), every node of each kind
   const existing: Record<string, number[]> = { grip: [], muzzle: [], support: [] };
@@ -241,10 +297,14 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
   });
   const kind = heldKind(String(name).replace(/\.glb$/i, ''));
   const compressed = (Array.isArray(gltf.extensionsUsed) ? gltf.extensionsUsed : []).filter((e) => COMPRESSED.includes(e));
+  // how it is held: a thing asked for its grip alone (a recipe's grip, not grip and muzzle) or named as a thing that does
+  // not fire is held by a handle along its length; one asked for a muzzle, or named as a gun, by a grip across its bore;
+  // else its shape says (heldInfo)
+  const heldAlong = estimateMuzzle !== null ? !estimateMuzzle : kind ? !kind.muzzle : null;
   let info: ReturnType<typeof heldInfo> = null;
   if (!compressed.length) {
     try {
-      info = heldInfo(gltf, bin);
+      info = heldInfo(gltf, bin, { long: heldAlong });
     } catch {
       info = null;
     }
@@ -252,7 +312,12 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
   // --scale again on a file this command already scaled multiplies (a retried fix line: 0.26 then 0.068 m): refused,
   // unless --force asks for the second factor on top
   if (scale !== null && !force) {
-    const done = nodes.map((nd, i) => ({ nd, i })).filter(({ nd }) => nd?.name === SCALE_NODE || Number.isFinite(markOf(nd)?.scale));
+    // a node this command wrote only to lift the model to the ground or to turn it (no scale of its own) does not count
+    const liftOnly = (nd: unknown) => {
+      const m = markOf(nd);
+      return m !== null && m.scale === undefined && (m.lift !== undefined || m.turn !== undefined);
+    };
+    const done = nodes.map((nd, i) => ({ nd, i })).filter(({ nd }) => (nd?.name === SCALE_NODE && !liftOnly(nd)) || Number.isFinite(markOf(nd)?.scale));
     if (done.length) {
       const was = done.map(({ nd }) => Number(markOf(nd)?.scale ?? nd.scale?.[0])).filter((v) => Number.isFinite(v) && v > 0);
       const total = was.reduce((a, b) => a * b, 1);
@@ -271,7 +336,11 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
     let at = k === 'grip' ? grip : muzzle;
     let from: 'given' | 'estimate' = 'given';
     if (!at && fromEstimate) {
-      if (k === 'muzzle' && kind && !kind.muzzle) {
+      if (k === 'muzzle' && estimateMuzzle === false) {
+        skipped.push({ kind: k, why: 'the grip alone was asked of the estimate' });
+        continue;
+      }
+      if (k === 'muzzle' && estimateMuzzle === null && kind && !kind.muzzle) {
         skipped.push({ kind: k, why: `its name says a ${kind.kind}, which does not fire (--muzzle x,y,z writes one anyway)` });
         continue;
       }
@@ -299,15 +368,21 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
     if (animated.has(have[0])) throw err(`its ${k} marker "${nameOf(have[0])}" is animated: a clip would move it back`, 'mark-animated', 'move it in Blender, in the clip');
     plan.push({ kind: k, at, from, move: have[0] });
   }
-  const base = { kept, skipped, scale, kind: kind?.kind ?? null, length: info?.length ?? null, lengthAfter: info && scale !== null ? r3(info.length * scale) : info?.length ?? null };
-  if (!plan.length && scale === null) return { ...base, bytes: null, written: [], parent: '', size: { before: bytes.length, after: null } };
+  // the factor written: --scale, or the one --height asks
+  const k = fit && height !== null ? fit.k : scale;
+  // a grip asked for (given or estimated) is held to the handle the shape has: none (its grip is not known), or a grip
+  // marker off it (handleFindings)
+  const gripAsked = grip !== null || fromEstimate;
+  const base = { kept, skipped, scale: k !== null ? num(k) : null, kind: kind?.kind ?? null, length: info?.length ?? null, lengthAfter: info && k !== null ? r3(info.length * k) : info?.length ?? null, turn };
+  if (!plan.length && scale === null && !fitOff && !turnOff) return { ...base, held: gripAsked ? handleFindings(info, name || 'model.glb') : [], bytes: null, written: [], parent: '', size: { before: bytes.length, after: null }, skinned: joints.size > 0, fit: fit ? { height: fit.height, lowest: fit.lowest, heightAfter: fit.height, lowestAfter: fit.lowest, lift: 0 } : null };
 
   // where new markers hang: under the scale node, else the scene's one root (gltf.scene and its child both find them),
   // else the scene itself
   // scene.nodes is a list: the check after the scene's read throws otherwise
   const roots = [...new Set((scene.nodes as unknown[]).filter((r: unknown): r is number => isInt(r) && nodes[r]))];
   const N = nodes.length;
-  const W = scale !== null ? N : null;
+  const W = scale !== null || fitOff || turnOff ? N : null;
+  const lift = fit?.lift ?? 0;
   const single = roots.length === 1 && !joints.has(roots[0]) && !Number.isInteger(nodes[roots[0]]?.camera) && !markerKind(nodes[roots[0]]?.name) ? roots[0] : null;
   const anchor = W ?? single;
   const parentDesc = W !== null ? `the new "${SCALE_NODE}" scale node` : single !== null ? `its root node "${nameOf(single)}"` : 'the scene root';
@@ -328,7 +403,14 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
   const freshIdx = fresh.map((_, j) => N + (W !== null ? 1 : 0) + j);
   const newNodes: Array<Record<string, unknown>> = [];
   // W is not null exactly when scale is not null (its definition above)
-  if (W !== null) newNodes.push({ name: SCALE_NODE, scale: [num(scale!), num(scale!), num(scale!)], children: [...roots, ...freshIdx], extras: { [MARK_EXTRAS]: { scale: num(scale!) } } });
+  if (W !== null) {
+    // W is set when a factor or a lift is written (its definition above)
+    const kk = num(k ?? 1);
+    // a quarter turn about +Y as a quaternion (x, y, z, w): (0, sin θ/2, 0, cos θ/2)
+    const half = ((turnOff ? (turn ?? 0) : 0) * Math.PI) / 360;
+    const rotation = turnOff ? [0, num(Math.sin(half)), 0, num(Math.cos(half))] : null;
+    newNodes.push({ name: SCALE_NODE, ...(lift ? { translation: [0, num(lift), 0] } : {}), ...(rotation ? { rotation } : {}), ...(kk !== 1 ? { scale: [kk, kk, kk] } : {}), children: [...roots, ...freshIdx], extras: { [MARK_EXTRAS]: { ...(kk !== 1 ? { scale: kk } : {}), ...(lift ? { lift: num(lift) } : {}), ...(turnOff ? { turn } : {}) } } });
+  }
   fresh.forEach((p) => newNodes.push({ name: MARKER_NODE[p.kind], ...placed(p.kind, p.at, anchorWorld), extras: { [MARK_EXTRAS]: { marker: p.kind, from: p.from } } }));
   const moved = new Map<number, Record<string, unknown>>();
   for (const p of plan.filter((x): x is (typeof plan)[number] & { move: number } => x.move !== null)) {
@@ -403,7 +485,12 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
     reach.add(i);
     stack.push(...(Array.isArray(field(bn[i], 'children')) ? (field(bn[i], 'children') as unknown[]) : []));
   }
-  const k0 = scale ?? 1;
+  const k0 = W !== null ? num(k ?? 1) : 1;
+  const l0 = W !== null ? num(lift) : 0;
+  const t0 = turnOff ? (turn ?? 0) : 0;
+  // where a point of the file lands under the new root node: scaled, turned, then lifted (glTF's T * R * S)
+  const landed = (p: readonly number[]) => turnY(p.map((v) => v * k0), t0).map((v, c) => v + (c === 1 ? l0 : 0));
+  const upLanded = turnY(up, t0);
   const written: ReturnType<typeof markGlb>['written'] = [];
   const index = new Map<string, number>(fresh.map((p, j): [string, number] => [p.kind, freshIdx[j]]));
   for (const p of plan) {
@@ -411,10 +498,10 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
     const i = p.move ?? index.get(p.kind)!;
     const Wm = worldOf(bn, bp, i);
     const got = apply(Wm, [0, 0, 0]);
-    const wantAt = p.at.map((v) => v * k0);
+    const wantAt = landed(p.at);
     const off = Math.hypot(...got.map((v, c) => v - wantAt[c]));
     const gotUp = unit([Wm[4], Wm[5], Wm[6]]);
-    if (!reach.has(i) || off > 1e-6 * Math.max(1, len3(wantAt)) || (p.kind === 'grip' && (!gotUp || Math.hypot(...gotUp.map((v, c) => v - up[c])) > 1e-4))) {
+    if (!reach.has(i) || off > 1e-6 * Math.max(1, len3(wantAt)) || (p.kind === 'grip' && (!gotUp || Math.hypot(...gotUp.map((v, c) => v - upLanded[c])) > 1e-4))) {
       throw err(`internal: the ${p.kind} marker did not read back where it was put (nothing written)`, 'mark-internal', 'report this file to PixelRiver');
     }
     // bn[i] is there: reach holds only nodes that are (the walk above), and an unreached one threw on the line above
@@ -423,15 +510,25 @@ export function markGlb(bytes: Buffer, { name = '', grip = null, muzzle = null, 
   // and as pixelriver model check reads a held model (a file it reads no shape from gets no held checks there either)
   let check: ReturnType<typeof heldInfo> = null;
   try {
-    check = info ? heldInfo(back.gltf, back.bin) : null;
+    check = info ? heldInfo(back.gltf, back.bin, { long: heldAlong }) : null;
   } catch {
     check = null;
   }
   for (const p of check ? plan : []) {
     // the loop runs over plan only when check is set (the line above)
     const m = check!.markers?.[p.kind];
-    const wantAt = p.at.map((v) => v * k0);
+    const wantAt = landed(p.at);
     if (!m || Math.hypot(...m.at.map((v, c) => v - wantAt[c])) > 2e-3 * Math.max(1, len3(wantAt))) throw err(`internal: pixelriver model check would not read the ${p.kind} marker where it was put (nothing written)`, 'mark-internal', 'report this file to PixelRiver');
   }
-  return { ...base, bytes: out, written, parent: parentDesc, size: { before: bytes.length, after: out.length } };
+  // and the fit as pixelriver model check measures it: the standing height asked for, the lowest point on the ground
+  let fitDone: ReturnType<typeof markGlb>['fit'] = null;
+  if (fit) {
+    const after = rigOf(back.gltf, back.bin);
+    const want = { height: height ?? fit.height * (k ?? 1), lowest: ground ? 0 : fit.lowest * (k ?? 1) };
+    if (after.bounds === null || Math.abs(after.height - want.height) > 1e-3 * Math.max(1, want.height) || Math.abs(after.bounds.min[1] - want.lowest) > 1e-3 * Math.max(1, want.height)) {
+      throw err('internal: the model did not measure back at the height and ground asked for (nothing written)', 'mark-internal', 'report this file to PixelRiver');
+    }
+    fitDone = { height: fit.height, lowest: fit.lowest, heightAfter: after.height, lowestAfter: after.bounds.min[1], lift: num(lift) };
+  }
+  return { ...base, held: gripAsked ? handleFindings(check, name || 'model.glb') : [], bytes: out, written, parent: parentDesc, size: { before: bytes.length, after: out.length }, fit: fitDone, skinned: joints.size > 0 };
 }

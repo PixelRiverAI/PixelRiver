@@ -24,6 +24,12 @@ report anything below its rung as unproven (`pixelriver-build` references/verify
 `pixelriver/wiki/plan.md` you are not done until every task is checked with evidence (`pixelriver-build`).
 Juice, menus, feel: `pixelriver-polish`; art and matching the target frames: `pixelriver-target-art`.
 
+**Assets:** every file that goes into the game (a picture, a sprite, a model, a clip, a sound) is made by a recipe
+run (`pixelriver recipe list`); none fits: `pixelriver recipe run custom` with any tool (its `tool` input the
+capability that makes it: `codex-native-image.host`, `blender.mcp`), then `pixelriver recipe capture <asset>`. Work
+done outside a run: `pixelriver made <file>… --tool <capability or words> --what "<words>"` before you go on (a file
+the game had before, maker unknown: `--brought`). Drafts and target images stay in `.pixelriver/drafts/`.
+
 **Services** (providers, local apps and models): this game's are in `pixelriver/project.json` and
 `pixelriver/wiki/tech/services.md`. Run `pixelriver services status` at session start (under Codex, the PixelRiver
 gateway tool `services_status`; keyed calls with `service_http`) and use only what it shows as
@@ -45,7 +51,7 @@ builds name PixelRiver only in the credit: the badge, its alt text "Made with Pi
 the link to https://pixelriver.ai. It belongs on the credits page, never the title screen;
 `pixelriver ship-check` reports `credit-missing` without it.
 
-CLI: `pixelriver <command>` (`status`, `budget`, `wiki search|new|index|lint|log|tick|sync|note|owners|brief|learn`, `playtest`, `critic packet`, `capabilities`, `image`,
+CLI: `pixelriver <command>` (`status`, `budget`, `wiki search|new|index|lint|log|tick|sync|note|owners|brief|learn`, `playtest`, `critic packet`, `capabilities`, `recipe`, `image`,
 `services status|suggest|setup`, `keys add`, `http`, `run`). On Windows run it in the Bash tool:
 PowerShell may lack it on PATH, so its "not recognized" is no proof pixelriver is missing. Else use the
 stable launcher `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>` (the session-start

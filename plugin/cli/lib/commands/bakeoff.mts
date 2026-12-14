@@ -27,7 +27,7 @@ const WAIT_DEFAULT_MS = 10 * 60 * 1000;
 const WAIT_POLL_MS = 250;
 type BakeoffContext = CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> };
 /** A decision as bakeoff.json records it (the parts these lines print). */
-type Decision = { label?: unknown; source?: unknown; decidedBy?: unknown; page?: unknown; assetPage?: unknown; warning?: unknown; settled?: unknown; tie?: unknown };
+type Decision = { label?: unknown; source?: unknown; decidedBy?: unknown; page?: unknown; assetPage?: unknown; warning?: unknown; settled?: unknown; tie?: unknown; runs?: unknown };
 /** A file of a candidate as bakeoff.json records it: where it came from and its copy in the bake-off folder. */
 type CandidateFile = { from?: unknown; path?: unknown };
 type Candidate = { label?: unknown; files?: unknown };
@@ -40,7 +40,7 @@ const plain = (s: unknown, max = 200) => visibleText(String(s ?? '').replace(/\s
 const byWord = (by: unknown) => (by === 'human' || String(by).startsWith('both:') ? 'the user' : by);
 
 /** A flag that some bakeoff subcommand takes a value for (no flag is a value flag in one subcommand and a boolean in another). */
-type ValueFlag = 'agent-judge' | 'brief' | 'by' | 'criteria' | 'evidence' | 'files' | 'kind' | 'label' | 'reviewer' | 'seed' | 'source' | 'target' | 'timeout' | 'why';
+type ValueFlag = 'agent-judge' | 'brief' | 'by' | 'criteria' | 'evidence' | 'files' | 'kind' | 'label' | 'reviewer' | 'run' | 'seed' | 'source' | 'target' | 'timeout' | 'why';
 /** The flags once checkFlags has passed them: a value flag that is given is a non-empty string. */
 type CheckedFlags = Record<string, string | boolean> & Partial<Record<ValueFlag, string>>;
 
@@ -106,10 +106,19 @@ const aspectArg = (ctx: BakeoffContext, form: string) => {
 };
 const cardsFor = (ctx: BakeoffContext, root: string) => ctx.deps?.cards ?? loadCards({ home: pixelriverHome(ctx.env ?? process.env), projectRoot: root });
 
+/** A run candidate's recipe, revision, preset, variants and run, in words. */
+const runWords = (r: { id: string; recipe: string; revision: number; preset: string | null; variants: Record<string, string> }) => {
+  const variants = Object.keys(r.variants).sort().map((step) => `${step}=${r.variants[step]}`);
+  return `recipe ${plain(r.recipe, 40)} revision ${r.revision}, ${r.preset !== null ? `preset ${plain(r.preset, 40)}` : 'no preset'}${variants.length ? `, variants ${plain(variants.join(' '), 200)}` : ''} · run ${plain(r.id, 40)}`;
+};
+
 function renderShow(s: ReturnType<typeof showBakeoff>) {
   const lines = [`bake-off ${s.aspect} (${s.status}) · ${s.bakeoff}`, `brief: ${plain(s.brief, 300)}`, `criteria: ${s.criteria.map((c: unknown) => plain(c, 80)).join('; ')}`, `target: ${s.target ? plain(s.target.from) : 'none'}`];
   lines.push(s.candidates.length ? 'candidates:' : 'candidates: none yet (pixelriver bakeoff add)');
-  for (const c of s.candidates) lines.push(`  ${c.label.padEnd(14)} ${plain(c.source, 60).padEnd(26)} ${count(c.files, 'file')}, ${count(c.evidence, 'screenshot')}${c.commercialClear ? '' : '  [NOT commercial-clear]'}\n      license: ${plain(c.license, 300)}`);
+  for (const c of s.candidates) {
+    lines.push(`  ${c.label.padEnd(14)} ${plain(c.source, 60).padEnd(26)} ${count(c.files, 'file')}, ${count(c.evidence, 'screenshot')}${c.commercialClear ? '' : '  [NOT commercial-clear]'}\n      license: ${plain(c.license, 300)}`);
+    if (c.run) lines.push(`      ${runWords(c.run)}`);
+  }
   for (const r of s.reviews) {
     const agent = r.agent?.pick ? `agent ${plain(r.agent.judge?.id)} picks ${r.agent.pick} (${r.agent.pickLabel})${r.agent.tie ? ', a tie' : ''}` : r.agent ? `no agent verdict (${count(r.agent.failures?.length ?? 0, 'judge')} failed)` : '';
     const state = r.status === 'judging' ? `judging (${r.running ? `running, pid ${r.runner?.pid ?? '?'}` : 'stopped: review again to restart it'})` : r.status;
@@ -140,8 +149,32 @@ const notesOf = (review: Partial<Pick<ReviewRecord, 'human'>> | null | undefined
 const notesText = (notes: PictureNote[], lead: string) =>
   (notes.length ? `\n${lead}\n${notes.map((n) => `  ${plain(n.blind, 4)} (${plain(n.label, 40)}), ${plain(n.picture, 40)}: ${plain(n.file, 80)}, from ${plain(n.from, 200)}: "${plain(n.text, 2000)}"`).join('\n')}` : '');
 
+/** Who a choice the pick wrote into a run is by, in words. */
+const CHOICE_BY: Readonly<Record<string, string>> = Object.freeze({ person: "the user's", agent: "the agent's, under the approval rule", 'stand-in': "a stand-in's for the user" });
+/** A list of records from bakeoff.json as written (not validated on read): its records only. */
+const records = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []);
+
+/**
+ * What a pick did to the candidates' recipe runs (bakeoff.json `decision.runs`), as lines: the approvals and cancels
+ * it wrote, the results that wait for the user, the runs left as they were, then each next command on a line of its own
+ * (the one that ships the approved result first).
+ */
+function runLines(runs: unknown): string[] {
+  if (!isRecord(runs)) return [];
+  const choices = records(runs.choices);
+  const approvals = choices.filter((c) => c.kind === 'approve');
+  const cancels = choices.filter((c) => c.kind === 'cancel');
+  const lines = [];
+  if (approvals.length) lines.push(`approved: ${approvals.map((c) => `result ${plain(c.result, 40)} of run ${plain(c.run, 40)} (${CHOICE_BY[String(c.by)] ?? plain(c.by, 20)})`).join(', ')}`);
+  for (const w of records(runs.waits)) lines.push(`waits for the user: result ${plain(w.result, 40)} of run ${plain(w.run, 40)} (${plain(w.why, 200)}); the pick wrote no approval for it`);
+  if (cancels.length) lines.push(`cancelled (lost the bake-off; receipts kept): run ${cancels.map((c) => plain(c.run, 40)).join(', ')}`);
+  for (const l of records(runs.left)) lines.push(`left as it was: run ${plain(l.run, 40)} (${plain(l.why, 200)})`);
+  for (const n of Array.isArray(runs.next) ? runs.next : []) lines.push(`next: ${plain(n, 400)}`);
+  return lines;
+}
+
 const decisionText = (aspect: string, d: Decision) =>
-  `${aspect}: ${d.label} (${plain(d.source, 80)}) wins; decided by ${plain(byWord(d.decidedBy), 60)}${settledText(d)}.${d.page ? ` Decision page: ${d.page}.` : ''}${d.assetPage ? ` Asset page: ${d.assetPage} (draft: list the shipped files and fill its Integration from the running game; pixelriver wiki lint requires it before done).` : ''}${d.warning ? ` warning: ${plain(d.warning)}` : ''}`;
+  [`${aspect}: ${d.label} (${plain(d.source, 80)}) wins; decided by ${plain(byWord(d.decidedBy), 60)}${settledText(d)}.${d.page ? ` Decision page: ${d.page}.` : ''}${d.assetPage ? ` Asset page: ${d.assetPage} (draft: list the shipped files and fill its Integration from the running game; pixelriver wiki lint requires it before done).` : ''}${d.warning ? ` warning: ${plain(d.warning)}` : ''}`, ...runLines(d.runs)].join('\n');
 
 // ------------------------------------------------------------------------------------------- subcommands
 
@@ -162,21 +195,27 @@ function newCommand(ctx: BakeoffContext) {
   if (r.kindFrom === 'aspect') text.push(`kind: ${r.data.kind} (an audio aspect by its name; pass --kind <kind> to set another)`);
   if (r.replaced) text.push(`(the open bake-off ${r.replaced} is no longer current)`);
   if (r.closedPick) text.push('closed the pick that was waiting for the user in the Home page (a new bake-off replaced its bake-off)');
-  text.push(`next: make each candidate from the same brief, put it in the game, capture in-game screenshots, then pixelriver bakeoff add ${aspect} --label <name> --source <capability> --files <paths…> --evidence <screenshots…>`);
+  text.push(`next: make each candidate from the same brief, put it in the game, capture in-game screenshots, then pixelriver bakeoff add ${aspect} --label <name> --source <capability> --files <paths…> --evidence <screenshots…>; a recipe run of this brief (recipe run … --aspect ${aspect} --trial) is added with --run <run> in place of --source and --files`);
   // aspect first in the output (r.data's own aspect, the same value, keeps that place)
   return { data: { ...{ aspect }, bakeoff: r.rel, ...r.data, replaced: r.replaced, ...(r.closedPick ? { closedPick: true } : {}), ...(r.kindFrom ? { kindFrom: r.kindFrom } : {}) }, text: text.join('\n') };
 }
 
-function add(ctx: BakeoffContext) {
-  checkFlags(ctx.flags, { values: ['label', 'source', 'files', 'evidence'] }, 'add');
+async function add(ctx: BakeoffContext) {
+  checkFlags(ctx.flags, { values: ['label', 'source', 'files', 'evidence', 'run'] }, 'add');
   const lists = listFlags(ctx.rawArgv);
-  const { aspect, extra } = aspectArg(ctx, 'pixelriver bakeoff add <aspect> --label <name> --source <capability-id|agent.*> --files <paths…> [--evidence <screenshots…>]');
+  const { aspect, extra } = aspectArg(ctx, 'pixelriver bakeoff add <aspect> --label <name> (--run <run> | --source <capability-id|agent.*> --files <paths…>) [--evidence <screenshots…>]');
   if (extra.length !== lists.extra) usage('pixelriver bakeoff add takes one aspect; put the paths after --files and --evidence');
+  if (ctx.flags.run !== undefined && (ctx.flags.source !== undefined || lists.files.length)) usage('--run takes the place of --source and --files: give one or the other');
   const env = ctx.env ?? process.env;
   const root = requireProject(ctx);
-  const r = addCandidate({ projectRoot: root, aspect, label: ctx.flags.label, source: ctx.flags.source, files: lists.files, evidence: lists.evidence, cards: cardsFor(ctx, root), home: pixelriverHome(env), env, cwd: ctx.cwd });
+  const common = { projectRoot: root, aspect, label: ctx.flags.label, evidence: lists.evidence, cards: cardsFor(ctx, root), home: pixelriverHome(env), env, cwd: ctx.cwd };
+  // a recipe run as the candidate (its module is loaded already: services/bakeoff.mts reads a pick's runs through it)
+  const r = ctx.flags.run !== undefined
+    ? (await import('../services/bakeoff-runs.mts')).addRunCandidate({ ...common, run: ctx.flags.run })
+    : addCandidate({ ...common, source: ctx.flags.source, files: lists.files });
   const c = r.candidate;
-  const text = `${r.replaced ? 'replaced' : 'added'} candidate ${c.label} (${c.source}): ${count(c.files.length, 'file')}, ${count(c.evidence.length, 'screenshot')}; ${count(r.count, 'candidate')} now\nlicense: ${plain(c.licenseNote, 300)}${c.commercialClear ? '' : '\nflag: not cleared for commercial use on the current plan (kept in the bake-off; the user may upgrade)'}${r.closedPick ? `\nclosed the pick that was waiting for the user in the Home page (its candidates changed): pixelriver bakeoff review ${aspect} asks again` : ''}${r.warning ? `\nwarning: ${plain(r.warning, 400)}` : ''}`;
+  const flag = c.run ? 'a capability its run used is not cleared for commercial use, or its licence is not known' : 'not cleared for commercial use on the current plan';
+  const text = `${r.replaced ? 'replaced' : 'added'} candidate ${c.label} (${c.source}): ${count(c.files.length, 'file')}, ${count(c.evidence.length, 'screenshot')}; ${count(r.count, 'candidate')} now${c.run ? `\nrun ${c.run.id}: ${count(c.run.results.length, 'result')}, nothing written into the run` : ''}\nlicense: ${plain(c.licenseNote, 300)}${c.commercialClear ? '' : `\nflag: ${flag} (kept in the bake-off; the user may upgrade)`}${r.closedPick ? `\nclosed the pick that was waiting for the user in the Home page (its candidates changed): pixelriver bakeoff review ${aspect} asks again` : ''}${r.warning ? `\nwarning: ${plain(r.warning, 400)}` : ''}`;
   return { data: { aspect, ...r }, text };
 }
 
@@ -275,7 +314,16 @@ async function wait(ctx: BakeoffContext) {
     const pending = latest?.status === 'pending';
     if (!judging && !pending) {
       // the review this wait followed is gone: a new candidate or a new bake-off closed the pick
-      if (first) return { data: { aspect, state: 'replaced', decision: null, status }, text: `${aspect}: the pick was closed (the candidates changed, or a new bake-off was started); nothing was recorded. Run pixelriver bakeoff review ${aspect} again.`, exitCode: 1 };
+      if (first) {
+        // a pick sent from Home over a candidate's run that changed keeps the refusal's why and fix (closedPick)
+        const closed = b?.data.closedPick;
+        const why = typeof closed?.why === 'string' && closed.why ? closed.why : null;
+        const fix = typeof closed?.fix === 'string' && closed.fix ? closed.fix : null;
+        const text = why && fix
+          ? `${aspect}: the pick was closed (${why}); nothing was recorded.\nnext: ${fix}`
+          : `${aspect}: the pick was closed (the candidates changed, or a new bake-off was started); nothing was recorded. Run pixelriver bakeoff review ${aspect} again.`;
+        return { data: { aspect, state: 'replaced', decision: null, status, why, fix }, text, exitCode: 1 };
+      }
       throw new CliError(`no review of "${plain(aspect, 64)}" is waiting`, 1, { error: { code: 'bakeoff-no-review', fix: `pixelriver bakeoff review ${aspect}` } });
     }
     first ??= latest.id;
@@ -300,9 +348,11 @@ async function wait(ctx: BakeoffContext) {
 function pick(ctx: BakeoffContext) {
   checkFlags(ctx.flags, { values: ['why', 'by'] }, 'pick');
   const [aspect, label, ...extra] = ctx.argv;
-  if (!aspect || !label || extra.length) usage('usage: pixelriver bakeoff pick <aspect> <label> [--why "<reason>"] [--by human|agent]');
+  if (!aspect || !label || extra.length) usage('usage: pixelriver bakeoff pick <aspect> <label> [--why "<reason>"] [--by human|agent] (a bake-off with a recipe run\'s candidate: --by human --why "<their words>", or --by agent --why "<reason>")');
   const env = ctx.env ?? process.env;
-  const r = pickBakeoff({ projectRoot: requireProject(ctx), aspect, label, why: ctx.flags.why, by: ctx.flags.by ?? 'human', home: pixelriverHome(env), env });
+  // --by left out is the user's pick in a bake-off of hand candidates; where a candidate is a recipe run (the pick
+  // approves or cancels it) the service asks for it said
+  const r = pickBakeoff({ projectRoot: requireProject(ctx), aspect, label, why: ctx.flags.why, by: ctx.flags.by, home: pixelriverHome(env), env });
   return { data: r, text: decisionText(aspect, r.decision) };
 }
 
@@ -390,7 +440,7 @@ function drop(ctx: BakeoffContext) {
   const env = ctx.env ?? process.env;
   const r = dropBakeoff({ projectRoot: requireProject(ctx), aspect, why: ctx.flags.why, home: pixelriverHome(env), env });
   const n = r.dropped.candidates.length;
-  return { data: r, text: `${aspect}: bake-off dropped with no pick (${plain(r.dropped.why, 160)}); ${n ? `its ${n} candidate${n === 1 ? '' : 's'} stay in ${r.bakeoff}` : 'it had no candidates'}. A new candidate or review reopens it.` };
+  return { data: r, text: `${aspect}: bake-off dropped with no pick (${plain(r.dropped.why, 160)}); ${n ? `its ${n} candidate${n === 1 ? ' stays' : 's stay'} in ${r.bakeoff}` : 'it had no candidates'}. A new candidate or review reopens it.` };
 }
 
 /** The review subcommand's result, and the review that `closeups --rejudge` runs (./bakeoff-closeups.mts). */

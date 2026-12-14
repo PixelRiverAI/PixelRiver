@@ -68,7 +68,8 @@ instead.
    - below the bar in two rounds in a row makes it the next round's **"Mandatory first:"** item,
      with a concrete change and measured evidence;
    - every round from round 2 logs each dimension's last flaw as "addressed: …", "partly addressed: …" or "not addressed: …";
-   - a look flaw on an art asset is fixed in the art script that draws it (redraw, re-export), never by a runtime
+   - a look flaw on an art asset is fixed in the art script that draws it (redraw, re-export through a run: a fork
+     of the run that shipped it, or a `custom` run to its path, approved with `--replace`), never by a runtime
      tint or overlay; art drawn in code at load is redrawn in its draw function; the next round checks it;
    - a dimension below 7 in its last two rounds blocks Finishing unless `### Could not raise` records what was
      tried, the measured result and why it could not be raised.

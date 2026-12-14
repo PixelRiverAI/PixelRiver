@@ -119,9 +119,9 @@ add a curb trim, a drain decal and a vertex-blended dirt mask".
 - **Blockout**: three.js `BoxGeometry` at real meters (1 unit = 1 m) or Phaser tile rectangles at the target's tile
   size; capture the target framing with a setup scenario and `pixelriver compare` before any art.
 - **Kit and heroes in 3D**: Blender by script (`pixelriver run --app blender`) for modular kit on a grid, bevel
-  modifier (width 0.02-0.05, 2-3 segments) and export to glTF; Meshy or Tripo image-to-3D (via `pixelriver http`) for
-  heroes and unique props from a `pixelriver image` render that used a target crop as --ref. Do not decimate generated
-  models locally (`pixelriver model check` flags it); pick a lower-poly generation setting instead.
+  modifier (width 0.02-0.05, 2-3 segments) and export to glTF in a `custom` run's step; Meshy or Tripo image-to-3D
+  (the `object-3d` recipe) for heroes and unique props from a concept that used a target crop as reference. Do not
+  decimate generated models locally (`pixelriver model check` flags it); pick a lower-poly generation setting instead.
 - **CC0 kit and props**: Kenney kits for stylized modular pieces, Poly Haven models and HDRIs, ambientCG textures.
   Rescale every import to meters and seat it on y = 0.
 - **Repetition in three.js**: `InstancedMesh` for filler (rocks, crates, grass clumps) with per-instance random yaw,

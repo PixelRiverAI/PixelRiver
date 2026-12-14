@@ -1,12 +1,12 @@
 // Balance snapshots for credit providers (ElevenLabs characters, Meshy and Tripo credits): many of their calls report no
-// cost, so `pixelriver services spend` measures them by their balance instead. The broker runs the card's balance recipe
+// cost, so `pixelriver services spend` measures them by their balance instead. The broker runs the card's balance request
 // right before the FIRST paid call of a project (a keyed call that is not a GET/HEAD and not the check or balance
 // endpoint) and keeps what it extracts in `.pixelriver/services-state.json` under `balances.<provider>.start`; `spend` reads
-// the balance again and reports the difference. Only a card with an `auth.balance` recipe takes part (a user card that
-// replaces a shipped one and has none borrows the shipped recipe when its host is one the user card allows:
+// the balance again and reports the difference. Only a card with an `auth.balance` request takes part (a user card that
+// replaces a shipped one and has none borrows the shipped request when its host is one the user card allows:
 // `balanceCard`). A balance is account-wide: every project (and every other use) of the same key moves it, so the
 // broker also notes which projects use each credential (`noteKeyUse`, under `<PIXELRIVER_HOME>/key-use/`) and `spend` names
-// the others that used it since the snapshot. Nothing here holds a key: the recipe gets the resolved values from the
+// the others that used it since the snapshot. Nothing here holds a key: the request gets the resolved values from the
 // caller and the state keeps only the extracted figures.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -16,9 +16,10 @@ import { field, isRecord } from '../guards.mts';
 import { ID_RE, hostAllowed, pathAllowed } from './cards.mts';
 import { isCreditField } from './credit-hold.mts';
 import { isObj, readState, updateState } from './ledger.mts';
-import { runBalance } from './recipes.mts';
+import { runBalance } from './card-requests.mts';
 
-const BALANCE_TIMEOUT_MS = 10_000;
+/** How long one balance read may take (the snapshot before a first paid call, and the spend door's read before a run). */
+export const BALANCE_TIMEOUT_MS = 10_000;
 /** After a balance read that failed, the next paid calls do not try again for this long. */
 export const BALANCE_RETRY_MS = 10 * 60_000;
 const MAX_KEY_USERS = 200;
@@ -27,9 +28,9 @@ const MAX_KEY_USERS = 200;
 const numbers = (extract: unknown) => Object.fromEntries(Object.entries(isRecord(extract) ? extract : {}).filter(([k, v]) => k !== '__proto__' && typeof v === 'number' && Number.isFinite(v))) as Record<string, number>; // the typeof filter proves the values
 
 /**
- * The card to run a balance recipe from: the card itself when it has one; else, for a user or project card that
- * replaces a shipped card of the same id and has no recipe, a copy carrying the shipped card's recipe, but only when
- * the recipe's URL is on the replacing card's `apiHosts` (and its `pathAllow`, if any), so the key goes nowhere the
+ * The card to run a balance request from: the card itself when it has one; else, for a user or project card that
+ * replaces a shipped card of the same id and has no request, a copy carrying the shipped card's request, but only when
+ * the request's URL is on the replacing card's `apiHosts` (and its `pathAllow`, if any), so the key goes nowhere the
  * approved card does not already send it. Null when there is none. The copy is never stored or hashed.
  * @param cards a loadCards() result
  */
@@ -37,19 +38,19 @@ export function balanceCard(card: any, cards: { seeds?: Map<string, any> } | nul
   if (!isObj(card) || !isObj(card.auth)) return null;
   if (isObj(card.auth.balance)) return card;
   const seed = cards?.seeds instanceof Map ? cards.seeds.get(card.id) : null;
-  const recipe = seed && seed !== card && isObj(seed.auth) && isObj(seed.auth.balance) ? seed.auth.balance : null;
-  if (!recipe || typeof recipe.url !== 'string') return null;
+  const request = seed && seed !== card && isObj(seed.auth) && isObj(seed.auth.balance) ? seed.auth.balance : null;
+  if (!request || typeof request.url !== 'string') return null;
   let url;
   try {
-    url = new URL(recipe.url);
+    url = new URL(request.url);
   } catch {
     return null;
   }
-  const method = typeof recipe.method === 'string' ? recipe.method : 'GET';
+  const method = typeof request.method === 'string' ? request.method : 'GET';
   if (method !== 'GET' && method !== 'HEAD') return null;
   if (!hostAllowed(url, card.auth.apiHosts)) return null;
   if (Array.isArray(card.auth.pathAllow) && !pathAllowed(card.auth.pathAllow, method, url.pathname)) return null;
-  return { ...card, auth: { ...card.auth, balance: recipe }, balanceFrom: 'seed' };
+  return { ...card, auth: { ...card.auth, balance: request }, balanceFrom: 'seed' };
 }
 
 /** The recorded starting balance of a provider: `{ at, credential, extract }`, or null. */
@@ -65,7 +66,7 @@ function failedRecently(projectRoot: string, providerId: string, nowMs: number) 
 }
 
 /**
- * Before the first paid call to a provider with a balance recipe: read the balance and keep it as the project's
+ * Before the first paid call to a provider with a balance request: read the balance and keep it as the project's
  * starting point. Never throws and never blocks the call. A failed read is tried again at a later paid call, but not
  * within BALANCE_RETRY_MS (a card whose balance endpoint is gone must not add a slow request to every call).
  * @returns true when a snapshot was taken now
@@ -169,7 +170,7 @@ function resetIso(v: unknown) {
  * stem (ElevenLabs' characterCount and characterLimit) as limit minus count, at least 0. Different stems never pair;
  * when several pairs exist the one counting characters or credits is used, else it cannot tell. `resetAt` is the
  * time a figure with the word "reset" in its name gives (unix seconds or ms, or ISO), as an ISO UTC time. Never throws.
- * @param extract a balance recipe's extracted figures
+ * @param extract a balance request's extracted figures
  */
 export function creditsLeft(extract: Record<string, unknown> | null | undefined): { left: number; from: 'credit' | 'limit'; name?: string; count?: string; limit?: string; resetAt?: string } | null {
   const all = Object.entries(isRecord(extract) ? extract : {}).filter(([k]) => k !== '__proto__');

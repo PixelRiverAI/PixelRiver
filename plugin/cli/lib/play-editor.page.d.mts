@@ -80,6 +80,11 @@ export interface EditorHost {
   unfoldPanel?: () => void;
   noteAbout?: (object: { id: string; type: string; typeLabel: string; label: string; at: { x: number; y: number; w: number; h: number; rotation: number }; props: unknown }, pin: number[] | null) => void;
   noteKey?: string;
+  workshop?: {
+    linked: (entity: string) => boolean;
+    open: (entity: string) => void;
+    selected: (entity: string | null) => void;
+  };
 }
 /** One of the tabs under the window's Tweaks tab (EditorApi.tabs): `badge` counts the changes not kept, or is '!' for a panel with problems. */
 export interface EditorTab {
@@ -113,6 +118,9 @@ export interface EditorApi {
   readonly show: (id: string, fresh?: boolean) => void;
   readonly refreshBar: () => void;
   readonly selected: () => unknown;
+  readonly sceneObjects: () => Array<{ id: string; label: string; type: string }>;
+  readonly viewProps: (id: string) => Record<string, unknown> | null;
+  readonly inspect: (id: string) => boolean;
   readonly noteAbout: () => boolean;
   readonly menuPlace: () => { setting: string; place: 'game' | 'panel' | 'both' } | null;
   readonly prefsChanged: () => void;

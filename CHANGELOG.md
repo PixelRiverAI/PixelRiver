@@ -3,6 +3,36 @@
 Notable changes to PixelRiver, newest first. Versions follow the `version` in the plugin manifests; hosts cache a
 plugin by its version, so every release bumps it.
 
+## 0.13.0
+
+### Workshop for game assets
+
+Start with the thing you want to change. Open a character, tile map or prop, see how your agent made it and send back a note on the exact part you mean.
+
+- **Studio, Editor and Workshop** share navigation, search and pinned destinations. Jump from a placed object in Editor to its current pose in Workshop. Return to the running game to try a change. Inspector values and floating controls stay in sync while paused.
+- **Assets** replaces the Classic switch and recipe shelf. Search, sort and filter the timeline by date and type. See art already in the game, including files without a recorded recipe. Existing asset links still open the workbench.
+- **Ask agent** accepts a brief and multiple references. Request a variation from an existing result, answer a question or choose between options in the same request. Pin feedback to an image point, tile, sprite frame or 3D pose. The note keeps its original target while you preview other frames.
+- **History** shows the tool, version, inputs, operation and output for each recorded step. Expand the prompt or repeat instructions when needed. Attach a specific step to a change request.
+- **Game objects** let agents bring related views, editable properties, placements and custom steps together in `pixelriver/objects.json`. For example, a hero can have a sprite sheet, a model and a set of gameplay properties. Several placements can share a definition.
+
+### Sprite and 3D animation
+
+- Play a sprite walk frame by frame, overlay neighboring poses with onion skin and check the anchor and timing. Compare source art with cleaned pixel art and inspect the conversion settings.
+- Switch actions on a GLB, scrub the timeline or step by 1/30 second. Show the moving skeleton on a rigged model and select a joint to pause. In a game object, a pose note includes the joint name, clip and time. Inspect foot contact from the side.
+- Sprite tools support strip extraction, whole-number scaling, placement and frame checks. Model tools support multiple views, rig and motion checks, clip assembly and checks for animated props without a skin.
+- Meshy and Tripo service cards describe model operations and costs. Review the expected cost before a paid step and resume an interrupted provider job where supported. Provider charges are separate from PixelRiver.
+
+### Repeatable work
+
+- Asset commands record file hashes, the settings used, measured results and provider details where available. Inspect these records with `pixelriver library` and `pixelriver receipt show`. Keep the receipts for shipped assets with the game.
+- Start with a shipped sprite, animated sprite, object or character recipe, capture a process from existing work, or describe custom stages. Repeat a step from saved inputs, branch from an earlier result and compare takes before choosing one. A restored input is checked by its contents even if its size and timestamp stayed the same.
+- Choose who approves art. Review agent approvals and set aside or remake a result. Failed checks hold dependent paid steps. The completion audit checks the records behind shipped files. The game wiki can sync those records into asset pages.
+
+### Starting a game
+
+- Before scaffolding a new game, the agent records the design review, the selected look or your decision to skip target images, and your go-ahead. Hands-off development requires an explicit request. Existing games and unattended runs retain their own start paths.
+- New projects track font provenance alongside the game. License previews show where notices will go. Phone reports distinguish possible rotation prompts from confirmed play failures.
+
 ## 0.12.0
 
 - **`pixelriver image --transparent` checks what it delivered.** A model may ignore or refuse the transparent

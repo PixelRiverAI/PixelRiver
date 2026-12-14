@@ -7,7 +7,7 @@
 // check also reads each model's rig (glb.mts rigOf): an armature scaled far from 1, missing idle / move / attack clips,
 // a rest-pose height far from the expected one, feet off the ground and a head count off the style; the expected
 // height, style and clips come from flags or the wiki ("Model height:", "Proportions:", "Clips:" lines), never from a
-// product name. A model with no skin (a static prop) skips them with a note. Each clip is sampled from the file
+// product name. Rigid models can also animate nodes directly. Only skinned clips are sampled from the file
 // (glb-clips.mts): a limb rolled past 90 deg in the clip itself, and each locomotion clip's own ground speed against
 // the speeds the game plays it at ("Speeds:" line or --speeds) or the speeds its name says. A model a "Holds:" line
 // names (or --holds) is checked as a held object (glb-held.mts): grip and muzzle markers, and its size in the hand.
@@ -19,10 +19,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { errorMessage } from './guards.mts';
-import { describeGlb, parseGlb, rigOf, slotSizes } from './glb.mts';
+import { errorMessage, isRecord } from './guards.mts';
+import { animationTracks, describeGlb, parseGlb, rigOf, slotSizes } from './glb.mts';
 import { clipFindings, clipReport, clipSummary, isLocomotion, parseSpeeds } from './glb-clips.mts';
-import { heldFindings, heldInfo, heldKind } from './glb-held.mts';
+import { handleFindings, heldFindings, heldInfo, heldKind } from './glb-held.mts';
+import { groundSpeed, readClipsData } from './glb-pack.mts';
+import { statesFindings } from './model-states.mts';
 import { detectKitEngine, installedKit, kitAddCommand } from './kit.mts';
 import { playwrightSearchDirs } from './resolve-playwright.mts';
 import { readAllAssetMeta } from './services/provenance.mts';
@@ -41,9 +43,38 @@ const SKIP_TOP = new Set(['dist', 'build', 'pixelriver', 'coverage']);
 const PROCESSING_NORMALS = /recalc\w* normals|normals? recalc|custom normals clear|clear\w* custom normals|smooth[- ]by[- ]angle|flat shading|shade[_ ]flat|auto[- ]?smooth/i;
 const LOSSY = new Set(['jpeg', 'webp']);
 /** One finding of a model check. */
-type ModelFinding = { level: 'error' | 'warning' | 'note'; code: string; file: string; message: string };
-/** What one model is checked against, from flags (checkModels `expect`). */
-type CheckExpect = { height?: number; style?: string; heads?: [number, number]; clips?: string; holds?: string; speeds?: string };
+type ModelFinding = { level: 'error' | 'warning' | 'note'; code: string; file: string; message: string; measured?: number; limit?: number | [number, number] };
+/**
+ * What one model is checked against, from flags (checkModels `expect`): `faces` the face budget and `facesTolerance` the
+ * percent over it allowed (default FACES_TOLERANCE); `states` the animation states file of the one model checked, and
+ * `clipsFile` the clips data its bands are held to in place of the one beside the model (a recipe step's, which is
+ * another step's take); `held` says each model checked is the thing `holds` names, whatever its file is called (a
+ * recipe step's take is named for its output), and `holds` gives its kind.
+ */
+type CheckExpect = { height?: number; style?: string; heads?: [number, number]; clips?: string; holds?: string; speeds?: string; faces?: number; facesTolerance?: number; states?: string; clipsFile?: string; held?: boolean };
+/** The percent a model's faces may run over its budget before faces-over (a provider's count is a target, not a cap). */
+export const FACES_TOLERANCE = 10;
+/** Every warning code model check gives: the codes --fail-on may name. */
+export const MODEL_WARNINGS: readonly string[] = Object.freeze([
+  'large-model', 'normals-changed', 'map-dropped', 'texture-shrunk', 'no-environment-map', 'armature-scale', 'clips-missing', 'height-off', 'not-grounded', 'proportion-off', 'no-finger-bones',
+  'clip-twist', 'clip-speed-off', 'speeds-unreadable', 'speeds-unscoped', 'held-markers-missing', 'held-scale-off', 'faces-over', 'anim-band-speed', 'clips-scale-stale', 'clips-file-invalid',
+  'held-no-handle', 'held-grip-off-handle',
+]);
+/** The warning codes read from sampled clips (a band's speed is its clip's): a model whose clips did not sample cannot give them. */
+const UNSAMPLED_CODES: ReadonlyArray<[string, readonly string[]]> = [['clip-unsampled', ['clip-twist', 'clip-speed-off']], ['clips-unreadable', ['clip-twist', 'clip-speed-off']], ['anim-speeds-unmeasured', ['anim-band-speed']]];
+
+/**
+ * The fail-on codes a model's check could not measure, each with the note that says why: a code read from clips it could
+ * not sample was never looked for, so a check that fails on it fails (the command and a recipe's step hold one rule).
+ */
+export function failOnUnmeasured(notes: ReadonlyArray<{ code: string; message: string }>, failOn: readonly string[]): Array<{ code: string; why: string }> {
+  const out = new Map<string, string>();
+  for (const [note, codes] of UNSAMPLED_CODES) {
+    const n = notes.find((x) => x.code === note);
+    if (n) for (const c of failOn) if (codes.includes(c) && !out.has(c)) out.set(c, n.message);
+  }
+  return [...out].map(([code, why]) => ({ code, why }));
+}
 /** What the held-object pass adds to a held model's row: its holders, its markers and its size. */
 type HeldRow = { by: string[]; markers: string[]; size: number[]; matched?: string };
 /** A model as read, for the held-object pass (a held model's row gains `held`). */
@@ -165,8 +196,20 @@ export async function optimizeModel({ src, out, max = 2048, normalMax, quality =
       await compressTexture(texture, { encoder: lib.sharp, targetFormat: 'webp', quality, resize: [max, max] });
     }
   }
-  if (doc.getRoot().listTextures().some((t) => t.getMimeType() === 'image/webp')) doc.createExtension(lib.extensions.EXTTextureWebP).setRequired(true);
-  if (meshopt) await doc.transform(lib.functions.meshopt({ encoder: deps['meshopt.encoder'], level: 'medium' }));
+  if (doc.getRoot().listTextures().some((t: { getMimeType(): string }) => t.getMimeType() === 'image/webp')) doc.createExtension(lib.extensions.EXTTextureWebP).setRequired(true);
+  if (meshopt) {
+    // a skin with no inverse bind matrices has identity ones (the glTF rule), and the quantize step of meshopt rescales a
+    // skin's matrices as if they were there: write the identity matrices out first, which draws the same
+    for (const skin of doc.getRoot().listSkins()) {
+      if (skin.getInverseBindMatrices()) continue;
+      const joints = skin.listJoints().length;
+      const identity = new Float32Array(16 * joints);
+      for (let j = 0; j < joints; j++) for (const k of [0, 5, 10, 15]) identity[16 * j + k] = 1;
+      const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
+      skin.setInverseBindMatrices(doc.createAccessor().setType('MAT4').setArray(identity).setBuffer(buffer));
+    }
+    await doc.transform(lib.functions.meshopt({ encoder: deps['meshopt.encoder'], level: 'medium' }));
+  }
   mkdirSync(path.dirname(out), { recursive: true });
   await io.write(out, doc);
   const after = describeGlb(out);
@@ -392,6 +435,17 @@ export function parseHeads(text: unknown): [number, number] | null {
   return one && Number(one[1]) > 0 ? [Number(one[1]) - 0.5, Number(one[1]) + 0.5] : null;
 }
 
+/**
+ * The head count a style option asks for: a head count alone ("3", "2-3", "4 heads") or a named style (HEADS_BY_STYLE),
+ * else null (a style with no head-count range, which no model can be checked against).
+ */
+export function styleHeads(text: string): [number, number] | null {
+  const t = text.trim();
+  return /^\d+(?:\.\d+)?$/.test(t) ? parseHeads(t) : parseProportions(t).heads;
+}
+/** The values a style option takes, in words for a refusal. */
+export const STYLE_VALUES = `a head count (3, 2-3, "4 heads") or a named style: ${Object.keys(HEADS_BY_STYLE).join(', ')}`;
+
 /** A Proportions value ("chibi", "chibi (2-3 heads)", "4 heads", "stocky dwarves") → { style, heads }. */
 export function parseProportions(text: unknown): { style: string | null; heads: [number, number] | null } {
   const s = String(text ?? '').trim();
@@ -551,53 +605,84 @@ export function wikiModelExpectations(root: string, rel: string, wikiRoot: strin
   return out;
 }
 
+/** A rig or bounds finding: height-off and not-grounded carry what was measured and the limit it broke. */
+type RigFinding = { level: 'warning' | 'note'; code: string; message: string; measured?: number; limit?: number | [number, number] };
+
+/**
+ * Height and grounding from a model's drawn bounds (glb.mts rigOf: through its node transforms, a skinned mesh through
+ * its joints), rigged or not: height-off (over HEIGHT_FACTOR off the expected height either way), not-grounded (its lowest
+ * point more than max(2 cm, 5% of its height) off y = 0), the height-unchecked note with no height to compare.
+ */
+export function boundsFindings(rig: Pick<ReturnType<typeof rigOf>, 'bounds' | 'height'>, want: { height?: number; from?: Record<string, string> } = {}): RigFinding[] {
+  const out: RigFinding[] = [];
+  if (rig.bounds === null || rig.height === null) return [{ level: 'note', code: 'bounds-unknown', message: 'no POSITION bounds to measure: height and grounding were not checked' }];
+  const h = rig.height;
+  const from = want.from?.height ? ` (${want.from.height})` : '';
+  if (typeof want.height === 'number' && want.height > 0) {
+    const ratio = h / want.height;
+    const limit: [number, number] = [Math.round((want.height / HEIGHT_FACTOR) * 1e4) / 1e4, Math.round(want.height * HEIGHT_FACTOR * 1e4) / 1e4];
+    if (ratio > HEIGHT_FACTOR || ratio < 1 / HEIGHT_FACTOR) out.push({ level: 'warning', code: 'height-off', message: `drawn ${h} m tall in its rest pose against the expected ${want.height} m${from}: ${ratio.toFixed(2)}x; fitModel scales it to the target height at load, pixelriver model mark --height ${want.height} --ground writes it into the file, or fix the export scale`, measured: h, limit });
+  } else {
+    out.push({ level: 'note', code: 'height-unchecked', message: `drawn ${h} m tall in its rest pose; no expected height to compare ("Model height: <n> m" on its asset page or art/direction.md, or --height)` });
+  }
+  const minY = rig.bounds.min[1];
+  const tol = Math.round(Math.max(0.02, h * 0.05) * 1e4) / 1e4;
+  if (Math.abs(minY) > tol) out.push({ level: 'warning', code: 'not-grounded', message: `its lowest point is ${Math.abs(minY)} m ${minY > 0 ? 'above' : 'below'} the origin (${h} m tall): fitModel grounds it (lowest point at y = 0), pixelriver model mark --ground writes it into the file, or move the origin to the feet in Blender`, measured: minY, limit: tol });
+  return out;
+}
+
 /**
  * Rig findings for one model's rig (glb.mts rigOf): armature-scale, clips-missing, height-off, not-grounded,
- * proportion-off, no-finger-bones when it holds something (warnings), and notes when a check cannot run (rig-skipped for a model with no skin: a static prop).
+ * proportion-off, no-finger-bones when it holds something (warnings), and notes for checks needing a skeleton.
  */
-export function rigFindings(rig: ReturnType<typeof rigOf>, want: { height?: number; heads?: [number, number] | null; style?: string | null; clips?: string | null; holds?: string | null; from?: Record<string, string> } = {}): Array<{ level: 'warning' | 'note'; code: string; message: string }> {
-  const out: Array<{ level: 'warning' | 'note'; code: string; message: string }> = [];
+export function rigFindings(rig: ReturnType<typeof rigOf>, want: { height?: number; heads?: [number, number] | null; style?: string | null; clips?: string | null; holds?: string | null; from?: Record<string, string> } = {}): RigFinding[] {
+  const out: RigFinding[] = [];
   const add = (level: 'warning' | 'note', code: string, message: string) => out.push({ level, code, message });
   const from = (k: string) => (want.from?.[k] ? ` (${want.from[k]})` : '');
+  function checkClipNames() {
+    const clips = want.clips ?? null;
+    if (!(clips && NO_CLIPS_RE.test(clips.trim()))) {
+      const groups = clips ? clips.split(',').map((g) => g.trim()).filter(Boolean) : [...DEFAULT_CLIPS];
+      const names = rig.animations.map((a) => a.name.toLowerCase());
+      const missing = groups.filter((g) => !g.split('|').some((w) => w.trim() && names.some((n) => n.includes(w.trim().toLowerCase()))));
+      if (missing.length) {
+        add('warning', 'clips-missing', `no clip named ${missing.map((g) => `"${g}"`).join(', ')}${rig.animations.length ? ` (clips: ${rig.animations.map((a) => a.name).slice(0, 8).join(', ')})` : ' (no animation clips)'}${clips ? from('clips') : ' (default: idle, move, attack)'}: add them (the provider's animation step, or Blender), or when the clips ship as other files write "Clips: separate files" on its asset page (or pass --clips none)`);
+      }
+    }
+  }
   if (!rig.skins.length) {
-    add('note', 'rig-skipped', `no skin${rig.animations.length ? ` (${countOf(rig.animations.length, 'node animation clip')})` : ''}: a static prop, so the rig checks (armature scale, clips, height, grounding, proportions) were skipped`);
+    // a height given as a flag measures any model's height and grounding from its bounds (a recipe's fit check)
+    const measured = want.from?.height === '--height' && typeof want.height === 'number';
+    // A rigid door and a character made of animated pieces both use node clips. Check what the
+    // game asks for without assuming either model needs the default humanoid actions.
+    const animated = rig.animations.length > 0;
+    if (animated && want.clips?.trim()) checkClipNames();
+    const kind = animated ? countOf(rig.animations.length, 'node animation clip') : 'a static prop';
+    add('note', 'rig-skipped', `no skin: ${kind}. Skipped armature scale and proportions${measured ? '. Measured height and grounding from bounds' : ''}`);
+    if (measured) out.push(...boundsFindings(rig, want));
     return out;
   }
-  const h = rig.height;
+  const h0 = rig.height;
   for (const skin of rig.skins) {
     const s = skin.scaled[0];
     if (!s) continue;
     const factor = s.scale < 1 ? Math.round(1 / s.scale) : Math.round(s.scale);
     // inverse bind matrices often undo the scale: raw and drawn heights that agree (within HEIGHT_FACTOR) are no trap
-    const off = rig.rawHeight !== null && h !== null && rig.rawHeight > 0 && h > 0 ? Math.max(rig.rawHeight / h, h / rig.rawHeight) : null;
+    const off = rig.rawHeight !== null && h0 !== null && rig.rawHeight > 0 && h0 > 0 ? Math.max(rig.rawHeight / h0, h0 / rig.rawHeight) : null;
     if (off !== null && off <= HEIGHT_FACTOR) {
-      add('note', 'armature-scale', `${s.joint ? 'joint' : 'armature node'} "${s.node}" is scaled ${s.scale}, but the raw geometry (${rig.rawHeight} tall) and the drawn model (${h} m) agree: its inverse bind matrices compensate, so bounds read either way are consistent`);
+      add('note', 'armature-scale', `${s.joint ? 'joint' : 'armature node'} "${s.node}" is scaled ${s.scale}, but the raw geometry (${rig.rawHeight} tall) and the drawn model (${h0} m) agree: its inverse bind matrices compensate, so bounds read either way are consistent`);
       continue;
     }
-    add('warning', 'armature-scale', `${s.joint ? 'joint' : 'armature node'} "${s.node}" is scaled ${s.scale}: bounds read from the raw geometry${rig.rawHeight !== null ? ` (${rig.rawHeight} tall)` : ''} or before a full matrix update are about ${factor}x off what is drawn${h !== null ? ` (${h} m)` : ''}: load it through fitModel (src/core/fit-model.ts: world matrices updated, skinned bounds, scaled to the target height, grounded), or apply the scale in Blender (Apply All Transforms) and export again`);
+    add('warning', 'armature-scale', `${s.joint ? 'joint' : 'armature node'} "${s.node}" is scaled ${s.scale}: bounds read from the raw geometry${rig.rawHeight !== null ? ` (${rig.rawHeight} tall)` : ''} or before a full matrix update are about ${factor}x off what is drawn${h0 !== null ? ` (${h0} m)` : ''}: load it through fitModel (src/core/fit-model.ts: world matrices updated, skinned bounds, scaled to the target height, grounded), or apply the scale in Blender (Apply All Transforms) and export again`);
   }
-  const clips = want.clips ?? null;
-  if (!(clips && NO_CLIPS_RE.test(clips.trim()))) {
-    const groups = clips ? clips.split(',').map((g) => g.trim()).filter(Boolean) : [...DEFAULT_CLIPS];
-    const names = rig.animations.map((a) => a.name.toLowerCase());
-    const missing = groups.filter((g) => !g.split('|').some((w) => w.trim() && names.some((n) => n.includes(w.trim().toLowerCase()))));
-    if (missing.length) {
-      add('warning', 'clips-missing', `no clip named ${missing.map((g) => `"${g}"`).join(', ')}${rig.animations.length ? ` (clips: ${rig.animations.map((a) => a.name).slice(0, 8).join(', ')})` : ' (no animation clips)'}${clips ? from('clips') : ' (default: idle, move, attack)'}: add them (the provider's animation step, or Blender), or when the clips ship as other files write "Clips: separate files" on its asset page (or pass --clips none)`);
-    }
-  }
+  checkClipNames();
   out.push(...handFindings(rig, want));
-  if (h === null) {
+  if (rig.bounds === null) {
     add('note', 'bounds-unknown', 'no POSITION bounds to measure: height, grounding and proportions were not checked');
     return out;
   }
-  if (typeof want.height === 'number' && want.height > 0) {
-    const ratio = h / want.height;
-    if (ratio > HEIGHT_FACTOR || ratio < 1 / HEIGHT_FACTOR) add('warning', 'height-off', `drawn ${h} m tall in its rest pose against the expected ${want.height} m${from('height')}: ${ratio.toFixed(2)}x; fitModel scales it to the target height at load, or fix the export scale`);
-  } else {
-    add('note', 'height-unchecked', `drawn ${h} m tall in its rest pose; no expected height to compare ("Model height: <n> m" on its asset page or art/direction.md, or --height)`);
-  }
-  const minY = rig.bounds.min[1];
-  if (Math.abs(minY) > Math.max(0.02, h * 0.05)) add('warning', 'not-grounded', `its lowest point is ${Math.abs(minY)} m ${minY > 0 ? 'above' : 'below'} the origin (${h} m tall): fitModel grounds it (lowest point at y = 0), or move the origin to the feet in Blender`);
+  out.push(...boundsFindings(rig, want));
+  const h = rig.height;
   const heads = want.heads ?? null;
   if (heads) {
     if (rig.headJoint === null || rig.headBaseY === null) {
@@ -606,7 +691,8 @@ export function rigFindings(rig: ReturnType<typeof rigOf>, want: { height?: numb
       const headH = rig.bounds.max[1] - rig.headBaseY;
       const count = headH > 0 ? h / headH : null;
       if (count === null) add('note', 'proportions-unchecked', `the head joint "${rig.headJoint}" is at or above the top of the model: proportions were not checked`);
-      else if (count < heads[0] || count > heads[1]) add('warning', 'proportion-off', `about ${count.toFixed(1)} heads tall (head joint "${rig.headJoint}"), the style${want.style ? ` "${want.style}"` : ''} wants ${heads[0]}-${heads[1]}${from('proportions')}: regenerate with the style-true prompt (pixelriver-target-art references/art-trial.md) before rigging or animating more of the family`);
+      // the head count measured, as data (a recipe's check says it as the value that would pass)
+      else if (count < heads[0] || count > heads[1]) out.push({ level: 'warning', code: 'proportion-off', message: `about ${count.toFixed(1)} heads tall (head joint "${rig.headJoint}"), the style${want.style ? ` "${want.style}"` : ''} wants ${heads[0]}-${heads[1]}${from('proportions')}: regenerate with the style-true prompt (pixelriver-target-art references/art-trial.md) before rigging or animating more of the family`, measured: Math.round(count * 10) / 10, limit: [heads[0], heads[1]] });
     }
   } else if (want.style) {
     add('note', 'proportions-unchecked', `the style "${want.style}" has no head-count range: write "Proportions: <style> (<n>-<m> heads)" or pass --heads <n>-<m>`);
@@ -682,8 +768,12 @@ function holdFindings(checked: Checked[]) {
     if (!c.held) continue;
     const by = holders.filter((h) => h.props.has(c.rel));
     // a page that names both (Holds: on the holder's page, which also lists this file), or --holds, with no holder checked
-    const own = !by.length && c.want.holds && (holdsNames(c.want.holds, c.rel) || holdsKind(c.want.holds, c.rel)) ? { rel: null, holds: c.want.holds, from: c.want.from?.holds ?? null, height: c.want.height ?? null } : null;
-    if (!by.length && !own) continue;
+    const own = !by.length && c.want.holds && (c.want.held || holdsNames(c.want.holds, c.rel) || holdsKind(c.want.holds, c.rel)) ? { rel: null, holds: c.want.holds, from: c.want.from?.holds ?? null, height: c.want.height ?? null } : null;
+    if (!by.length && !own) {
+      // held by nobody named, but marked as held (a grip marker): its grip is still held to its handle
+      if (c.held.markers.grip) for (const f of handleFindings(c.held, c.rel)) out.push({ level: f.level, code: f.code, file: c.rel, message: f.message });
+      continue;
+    }
     const h = own ?? by[0];
     // nulls first, then the heights above 0: null > 0 is false, so the same heights stay, in the same order
     const heights = by.map((x) => x.height).filter((v) => v !== null).filter((v) => v > 0);
@@ -802,6 +892,7 @@ function modelWant(root: string, rel: string, expect: CheckExpect, wikiRoot: str
     style: flagged ? expect.style ?? null : prop.style,
     clips: expect.clips ?? wiki.clips ?? null,
     holds: expect.holds ?? wiki.holds ?? null,
+    held: expect.held === true,
     speeds,
     // one line read for every model (a page's own Speeds line, or an unscoped --speeds): checked for shared clip names
     speedsShared: Boolean(speeds) && (expect.speeds !== undefined ? !flagSpeeds?.scoped : wiki.unscoped.includes('speeds')),
@@ -815,6 +906,42 @@ function modelWant(root: string, rel: string, expect: CheckExpect, wikiRoot: str
   };
 }
 
+/** A clips file's height and a model's that differ by more than this share: clips-scale-stale. */
+export const CLIPS_SCALE_TOLERANCE = 0.02;
+
+/**
+ * The speeds a states file's bands are held to: the clips file `given`, else the one beside the model (model pack writes it), read at the
+ * model's size now (its speeds times the model's height over the height it records; more than CLIPS_SCALE_TOLERANCE
+ * apart is clips-scale-stale), else the speeds measured here (glb-pack's measure). A clips file that does not read is a
+ * warning and the measure is used; clips that could not be sampled (compressed key data) give no speeds (null: the
+ * bands are not checked, said in a note), never "does not move".
+ */
+function bandSpeeds(root: string, abs: string, rig: ReturnType<typeof rigOf>, clips: ReturnType<typeof clipReport>, parsed: ReturnType<typeof parseGlb> | null, add: (level: ModelFinding['level'], code: string, message: string) => void, notes: Array<{ code: string; message: string }>, given: string | undefined): { from: string; of: Map<string, number | null> } | null {
+  const clipsFile = given !== undefined ? path.resolve(root, given) : abs.replace(/\.glb$/i, '.clips.json');
+  const clipsShown = path.relative(root, clipsFile).split(path.sep).join('/');
+  if (clipsFile !== abs && existsSync(clipsFile)) {
+    let read: ReturnType<typeof readClipsData>;
+    try {
+      read = readClipsData(JSON.parse(readFileSync(clipsFile, 'utf8')));
+    } catch (err) {
+      read = { problem: `it is not JSON (${errorMessage(err)})` };
+    }
+    if ('problem' in read) add('warning', 'clips-file-invalid', `${clipsShown}${given !== undefined ? ', the clips data bound to the check,' : ' beside it'} could not be read (${read.problem}): the bands are held to the speeds measured here`);
+    else {
+      const was = read.data.height;
+      const k = was !== null && was > 0 && rig.height !== null && rig.height > 0 ? rig.height / was : 1;
+      if (Math.abs(k - 1) > CLIPS_SCALE_TOLERANCE) add('warning', 'clips-scale-stale', `${clipsShown} was measured with the model ${was} m tall and it stands ${rig.height} m now: its speeds are read times ${Math.round(k * 1000) / 1000}; write it again at this size (${given !== undefined ? 'in a recipe: give the step that packs it, model.pack, its height and ground, and fit nothing after it' : `pixelriver model pack … --height ${rig.height}, or fit with pixelriver model mark --height, which rewrites it`})`);
+      return { from: clipsShown, of: new Map(read.data.clips.map((c) => [c.name, c.speed === null ? null : Math.round(c.speed * k * 100) / 100])) };
+    }
+  }
+  const unread = parsed ? animationTracks(parsed.gltf, parsed.bin).filter((t) => t.skipped > 0).map((t) => t.name) : [];
+  if (!clips || unread.length) {
+    notes.push({ code: 'anim-speeds-unmeasured', message: `the clips${unread.length ? ` ${unread.map((n) => `"${n}"`).join(', ')}` : ''} could not be sampled (compressed or unreadable key data): the bands' speeds were not checked; check the file before it is compressed, or keep its clips file beside it` });
+    return null;
+  }
+  return { from: 'as measured here', of: new Map(clips.clips.map((c) => [c.name, groundSpeed(c)?.speed ?? null])) };
+}
+
 /**
  * Check shipped models against their raw downloads and the game's lighting.
  * Findings: `{ level: 'error'|'warning'|'note', code, file, message }`. Errors: local-decimation (a textured model with
@@ -825,7 +952,8 @@ function modelWant(root: string, rel: string, expect: CheckExpect, wikiRoot: str
  * Rig warnings (rigFindings): armature-scale, clips-missing, height-off, not-grounded, proportion-off; a rig check that
  * cannot run (a static prop: rig-skipped) is a note on the model's row (`notes`), never a finding.
  * Clip warnings (glb-clips.mts): clip-twist, clip-speed-off, speeds-unreadable; held warnings (glb-held.mts, for a
- * model a "Holds:" line or --holds names): held-markers-missing, held-scale-off.
+ * model a "Holds:" line or --holds names): held-markers-missing, held-scale-off; and for that model or any other with a
+ * grip marker, held along its length: held-no-handle, held-grip-off-handle.
  *   models or folders to check (default: every shipped .glb); `expect` (from flags) wins over the wiki's lines;
  *   `wikiRoot`: the project's wiki folder (wiki.mts wikiRootFor: project.json paths.wiki), pixelriver/wiki when not given
  */
@@ -849,7 +977,7 @@ export function checkModels(root: string, { files, largeBytes = LARGE_MODEL_BYTE
   const checked: Checked[] = [];
   for (const abs of [...new Set(list)]) {
     const rel = path.relative(root, abs).split(path.sep).join('/');
-    const add = (level: ModelFinding['level'], code: string, message: string) => findings.push({ level, code, file: rel, message });
+    const add = (level: ModelFinding['level'], code: string, message: string, measure: Pick<ModelFinding, 'measured' | 'limit'> = {}) => findings.push({ level, code, file: rel, message, ...measure });
     let desc: ReturnType<typeof describeGlb>;
     try {
       desc = describeGlb(abs);
@@ -873,6 +1001,11 @@ export function checkModels(root: string, { files, largeBytes = LARGE_MODEL_BYTE
       const what = lossyNormal.format === 'jpeg' ? 'JPEG' : 'lossy WebP';
       if (rawLossy) add('note', 'provider-normal-lossy', `normal map is ${what}, as the provider delivered it: re-encoding cannot repair it; regenerate if the surface shows blocks`);
       else add('error', 'normal-map-lossy', `normal map is ${what} (${lossyNormal.width} px): compression blocks read as dents and seams; rebuild it from the raw download with pixelriver model optimize (lossless WebP)`);
+    }
+    if (typeof expect.faces === 'number') {
+      const tolerance = expect.facesTolerance ?? FACES_TOLERANCE;
+      const limit = Math.floor(Math.round(expect.faces * (100 + tolerance) * 1e6) / 1e8);
+      if (desc.triangles > limit) add('warning', 'faces-over', `${desc.triangles} faces against the budget of ${expect.faces} (${tolerance}% over it allowed: at most ${limit}): ask the provider again with the budget (Meshy target_polycount, Tripo face_limit), never decimate a textured model here`, { measured: desc.triangles, limit });
     }
     if (desc.bytes > largeBytes) add('warning', 'large-model', `${(desc.bytes / MB).toFixed(2)} MB: run pixelriver model optimize ${rel} --out <smaller.glb> (WebP maps, triangles untouched)`);
     const normalsStep = steps.find((s) => PROCESSING_NORMALS.test(s));
@@ -905,7 +1038,7 @@ export function checkModels(root: string, { files, largeBytes = LARGE_MODEL_BYTE
     if (rig) {
       for (const f of rigFindings(rig, want)) {
         if (f.level === 'note') notes.push({ code: f.code, message: f.message });
-        else add(f.level, f.code, f.message);
+        else add(f.level, f.code, f.message, { ...(f.measured !== undefined ? { measured: f.measured } : {}), ...(f.limit !== undefined ? { limit: f.limit } : {}) });
       }
     }
     if (rig?.skins.length && rig.animations.length) {
@@ -922,14 +1055,41 @@ export function checkModels(root: string, { files, largeBytes = LARGE_MODEL_BYTE
     }
     if (parsed && !rig?.skins.length) {
       try {
-        held = heldInfo(parsed.gltf, parsed.bin);
+        // a thing that does not fire, by what it holds or its file's name, is held by a handle along its length
+        const kind = heldKind(want.holds ?? '') ?? heldKind(path.posix.basename(rel).replace(/\.glb$/i, ''));
+        held = heldInfo(parsed.gltf, parsed.bin, { long: kind ? !kind.muzzle : null });
       } catch (err) {
         held = null;
         notes.push({ code: 'held-unreadable', message: `its shape could not be read as a held object (${errorMessage(err)}): the held checks (markers, size in the hand) were skipped` });
       }
     }
+    // the animation states file: the one given (--states), else <base>.anim.json beside the model
+    const given = expect.states !== undefined;
+    const statesFile = given ? path.resolve(root, String(expect.states)) : abs.replace(/\.glb$/i, '.anim.json');
+    if (rig && (given || (statesFile !== abs && existsSync(statesFile)))) {
+      const shown = path.relative(root, statesFile).split(path.sep).join('/');
+      let value: { json: unknown } | { problem: string };
+      try {
+        value = { json: JSON.parse(readFileSync(statesFile, 'utf8')) };
+      } catch (err) {
+        value = { problem: `it could not be read as JSON (${errorMessage(err)})` };
+      }
+      // beside the model and not named: only a PixelRiver states file ("schema": 1 with "states") is checked, so a file
+      // of the game's own by that name never fails its check
+      const ours = 'json' in value && isRecord(value.json) && value.json.schema === 1 && 'states' in value.json;
+      if (!given && !ours) {
+        notes.push({ code: 'anim-not-checked', message: `${shown} is not a PixelRiver states file ("schema": 1 with "states"): not checked` });
+      } else {
+        const speeds = bandSpeeds(root, abs, rig, clips, parsed, add, notes, expect.clipsFile);
+        for (const f of statesFindings(value, rig.animations.map((a) => a.name), speeds, new Map(rig.animations.map((a) => [a.name, a.seconds])))) {
+          if (f.level === 'note') notes.push({ code: f.code, message: `${shown}: ${f.message}` });
+          else add(f.level, f.code, `${shown}: ${f.message}`, { ...(f.measured !== undefined ? { measured: f.measured } : {}), ...(f.limit !== undefined ? { limit: f.limit } : {}) });
+        }
+      }
+    }
     const rigRow = rig ? { skins: rig.skins.length, joints: rig.joints, clips: rig.animations.map((a) => a.name), height: rig.height, rawHeight: rig.rawHeight, ...(rig.hands?.length ? { hands: rig.hands, twistJoints: rig.twistJoints ?? 0 } : {}), ...(clips && (clips.limbs || clipSpeeds(clips).length) ? { clipCheck: clipSummary(clips), speeds: clipSpeeds(clips) } : {}) } : null;
-    const row: { file: string; raw: string | null; triangles: number; rawTriangles: number | null; bytes: number; maps: string; rig: typeof rigRow; notes: typeof notes; held?: HeldRow } = { file: rel, raw: rawDesc ? raw : null, triangles: desc.triangles, rawTriangles: rawDesc?.triangles ?? null, bytes: desc.bytes, maps: mapsLine(desc), rig: rigRow, notes };
+    // what a caller reads the outcome by: the standing height and lowest point from the drawn bounds, the faces
+    const row: { file: string; raw: string | null; triangles: number; rawTriangles: number | null; bytes: number; maps: string; height: number | null; lowest: number | null; faces: number; rig: typeof rigRow; notes: typeof notes; held?: HeldRow } = { file: rel, raw: rawDesc ? raw : null, triangles: desc.triangles, rawTriangles: rawDesc?.triangles ?? null, bytes: desc.bytes, maps: mapsLine(desc), height: rig?.height ?? null, lowest: rig?.bounds ? rig.bounds.min[1] : null, faces: desc.triangles, rig: rigRow, notes };
     models.push(row);
     checked.push({ rel, rig, want, held, row });
   }

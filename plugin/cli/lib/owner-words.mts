@@ -3,7 +3,8 @@
 //     another session started, "Background (from the session that started this one):") that quotes the owner: the
 //     quoted spans that follow a mention of the owner or the user are their words, the rest is the relaying session's;
 //   - the answers a question tool returns (Claude Code AskUserQuestion: { questions, answers }; Codex
-//     request_user_input, read tolerantly);
+//     request_user_input, read tolerantly); never the result of an asynchronous one (Codex request_user_input_async:
+//     it says the questions were shown, and the answers come later as a message);
 //   - a plain prompt that answers the question the last assistant message asked (hooks/stop.mts askedQuestion).
 // Pure functions: no files, no network. hooks/owner-words.mts records what they find in pixelriver/sources/brief.md and
 // `pixelriver wiki capture` runs them over a transcript.
@@ -43,8 +44,17 @@ const CONNECTIVE_RE = /^\s*[,;.]?\s*(?:and|also|plus|then)\s*:?\s*$/i;
  */
 const OTHER_PEOPLE_RE = /\b(?:play-?testers?|testers?|reviewers?|critics?|judges?|friends?|fans?|community|teammates?|colleagues?|someone|everyone|others)\b/i;
 
-/** The question tools (Claude Code, Codex, Copilot spellings). */
+/** The question tools whose result is the answer (Claude Code, Codex, Copilot spellings): the call waits for the owner. */
 export const QUESTION_TOOL_RE = /^(?:AskUserQuestion|request_user_input|ask_user|askQuestion)$/i;
+/**
+ * The asynchronous question tools (Codex request_user_input_async, the function name its hooks match): the
+ * call returns at once with an acknowledgement that the questions were shown, and the answers come later as a message
+ * of the owner. Kept apart from QUESTION_TOOL_RE on purpose: a turn that ends on one has no answer yet
+ * (question-wait.mts keeps what is owed), and no reader of a transcript takes the next prompt for its answer.
+ */
+export const ASYNC_QUESTION_TOOL_RE = /^request_user_input_async$/i;
+/** Any question tool, blocking or asynchronous: the owner is shown a question card. */
+export const isQuestionToolName = (name: unknown): boolean => typeof name === 'string' && (QUESTION_TOOL_RE.test(name) || ASYNC_QUESTION_TOOL_RE.test(name));
 
 const oneSpace = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 
@@ -204,12 +214,20 @@ export function relayOf(prompt: unknown) {
  * itself a question ("which one is the 3D one?") is no answer.
  */
 export function ownWordsOf(prompt: unknown) {
+  const t = typedWordsOf(prompt);
+  return !t || /\?\s*$/.test(t) ? null : t;
+}
+
+/**
+ * The text the owner typed, whatever it says (a question of their own too), or null: not a host turn (tagged text, a
+ * host marker, a message from another session) and not a slash command (PixelRiver's front door with words is fine).
+ */
+export function typedWordsOf(prompt: unknown): string | null {
   let t = stripHostNotes(prompt);
   if (!t || TAGGED_RE.test(t) || HOST_MARKER_RE.test(t) || peerMessageOf(t)) return null;
   if (FRONT_DOOR_RE.test(t)) t = t.replace(FRONT_DOOR_RE, '').trim();
   else if (SLASH_RE.test(t)) return null;
-  if (!t || /\?\s*$/.test(t)) return null;
-  return t;
+  return t || null;
 }
 
 /** The question lines of an assistant message: its last lines that end with "?" (at most 2, near its end). */
@@ -230,11 +248,71 @@ const textOfAnswer = (a: unknown): string | null => {
   return null;
 };
 
+/** The keys a host may wrap a tool's result in. */
+const RESULT_WRAPPERS: readonly string[] = ['output', 'result', 'content', 'text', 'structuredContent', 'tool_result', 'tool_response', 'data'];
+/** A `status` of a result that says the questions never reached the owner, or were closed unanswered. */
+const FAILED_STATUS_RE = /^(?:error|errored|failed|failure|rejected|denied|cancell?ed|dismissed|expired|timed?[-_ ]?out)$/i;
+/** Does a result record say it failed: `is_error`, `success: false`, an `error`, a failed `status`? */
+const saysFailed = (r: Record<string, unknown>): boolean => r.is_error === true || r.isError === true || r.success === false
+  || (r.error !== undefined && r.error !== null && r.error !== false && r.error !== '')
+  || (typeof r.status === 'string' && FAILED_STATUS_RE.test(r.status.trim()));
+
+/**
+ * The part of a tool result that says `accepted`, wherever a host put it: the result itself, JSON text (also after
+ * words before it, or encoded twice), content blocks with text, or below a wrapper key (RESULT_WRAPPERS), a few levels
+ * deep. Null when no part of the result says `accepted`. Only the result's own wrappers are read: an `accepted` in an
+ * echo of the tool's input, or under any other key, is not the result's.
+ */
+function acceptedPart(response: unknown, depth = 0): Record<string, unknown> | null {
+  if (depth > 4) return null;
+  if (typeof response === 'string') {
+    const text = response.trim();
+    const from = text.startsWith('"') ? 0 : text.indexOf('{');
+    if (from < 0) return null;
+    try {
+      return acceptedPart(JSON.parse(from === 0 ? text : text.slice(from, text.lastIndexOf('}') + 1)), depth + 1);
+    } catch {
+      return null; // plain text
+    }
+  }
+  if (Array.isArray(response)) {
+    for (const part of response) {
+      const found = acceptedPart(isRecord(part) && typeof part.text === 'string' ? part.text : part, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isRecord(response)) return null;
+  if (response.accepted !== undefined) return response;
+  for (const key of RESULT_WRAPPERS) {
+    const found = acceptedPart(response[key], depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * What an asynchronous question tool's result is. `acknowledged`: it says `accepted: true`, in whatever wrapper, and
+ * says no failure beside it: the questions were shown and the answers are owed. `unconfirmed`: anything else, so
+ * nothing says the questions were shown: a refusal in words ("... is unavailable in Default mode"), `accepted: false`,
+ * an error, an empty or missing result, a shape this reader does not know. Never "answered": the tool's contract is
+ * that the answers come later as a message, so nothing in its result is the owner's, whatever it holds (an option a
+ * card shows as selected is no choice).
+ * @param response the tool's result
+ */
+export function asyncQuestionResult(response: unknown): 'acknowledged' | 'unconfirmed' {
+  const part = acceptedPart(response);
+  if (!part || part.accepted !== true || saysFailed(part)) return 'unconfirmed';
+  return isRecord(response) && saysFailed(response) ? 'unconfirmed' : 'acknowledged';
+}
+
 /**
  * The questions and the owner's answers of a question tool call, or null when there are none: `[{ n, header,
  * question, options: string[], answer }]`. Claude Code's AskUserQuestion result is `{ questions: [{ question, header,
  * options: [{ label }] }], answers: { "<question>": "<label or their own words>" } }`; a text result ("…"="…") and
- * Codex's request_user_input (answers keyed by question id, unverified) are read as well as they can be.
+ * Codex's request_user_input (answers keyed by question id, unverified) are read as well as they can be. An
+ * asynchronous question tool's result holds no answer, whatever it carries: an acknowledgement is never the owner's
+ * answer (asyncQuestionResult).
  * @param input the tool's input (its questions)
  * @param response the tool's result
  */

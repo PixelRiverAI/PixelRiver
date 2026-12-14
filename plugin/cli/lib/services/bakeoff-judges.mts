@@ -26,7 +26,8 @@ import { defaultRun } from './keystore.mts';
 import { errorCode, errorMessage, field, isInt, isRecord } from '../guards.mts';
 import { appendSpend } from './ledger.mts';
 import { pageFileType } from './pages.mts';
-import { extractPath } from './recipes.mts';
+import { extractPath } from './card-requests.mts';
+import { renderTemplate as renderCardTemplate } from './templates.mts';
 import { AUDIO_KINDS } from '../aspect-names.mts';
 
 export { AUDIO_KINDS };
@@ -135,38 +136,10 @@ export function inside(child: string, parent: string) {
 // --------------------------------------------------------------------------------------------- templates
 
 /**
- * Render a request template: a string that is exactly `{{x}}` becomes the value of x (any JSON); placeholders in a
- * longer string interpolate as text (lists joined with "; "); `{"$each": "<list var>", "template": …}` renders the
- * template once per item (an object item's fields, or `{{item}}`, plus `{{index}}`), spliced into an array; a template
- * that is itself an array splices all of its items per list item (`[label text, image]` for each candidate). An
- * unknown placeholder is a judge failure (the card's template is wrong).
+ * Render a judge's request template (the shared card template language, templates.mts); a template that is wrong
+ * for the vars a judge provides is a judge failure.
  */
-export function renderTemplate(tpl: unknown, vars: Record<string, unknown>, depth = 0): unknown {
-  if (depth > 32) throw judgeFail('the request template nests too deeply');
-  const lookup = (name: string) => {
-    if (!Object.hasOwn(vars, name)) throw judgeFail(`the card's request template uses {{${name}}}, which PixelRiver does not provide`);
-    return vars[name];
-  };
-  const asText = (v: unknown): string => (v === null || v === undefined ? '' : Array.isArray(v) ? v.map(asText).join('; ') : isRecord(v) ? JSON.stringify(v) : String(v));
-  const isEach = (v: unknown): v is Record<string, unknown> & { $each: string } => isRecord(v) && typeof v.$each === 'string';
-  const each = (spec: Record<string, unknown> & { $each: string }): unknown[] => {
-    const items = lookup(spec.$each);
-    if (!Array.isArray(items)) throw judgeFail(`{"$each": "${clean(spec.$each, 40)}"} needs a list`);
-    const many = Array.isArray(spec.template);
-    return items.flatMap((item, index) => {
-      const one = renderTemplate(spec.template, { ...vars, ...(isRecord(item) ? item : { item }), index }, depth + 1);
-      return many ? one : [one];
-    });
-  };
-  if (typeof tpl === 'string') {
-    const whole = /^\{\{\s*([A-Za-z]\w*)\s*\}\}$/.exec(tpl);
-    if (whole) return structuredClone(lookup(whole[1]) ?? null);
-    return tpl.replace(/\{\{\s*([A-Za-z]\w*)\s*\}\}/g, (_, name) => asText(lookup(name)));
-  }
-  if (Array.isArray(tpl)) return tpl.flatMap((item) => (isEach(item) ? each(item) : [renderTemplate(item, vars, depth + 1)]));
-  if (isRecord(tpl)) return isEach(tpl) ? each(tpl) : Object.fromEntries(Object.entries(tpl).map(([k, v]) => [k, renderTemplate(v, vars, depth + 1)]));
-  return tpl;
-}
+export const renderTemplate = (tpl: unknown, vars: Record<string, unknown>): unknown => renderCardTemplate(tpl, vars, (message) => judgeFail(message));
 
 // ------------------------------------------------------------------------------------------------ the plan
 
@@ -266,7 +239,7 @@ const SELECT_SEGMENT_RE = /^\[([A-Za-z_][\w-]*)=([^\]]*)\]$/;
 
 /**
  * A value in a judge's answer at a response path (`choicePath`, `scorePaths`, `textPath`). Dot segments work as in
- * recipes' `extractPath` (an object's own key, or an array index); a `[key=value]` segment, on an array, selects the
+ * card requests' `extractPath` (an object's own key, or an array index); a `[key=value]` segment, on an array, selects the
  * first object element whose own `key` holds a string, number or boolean that reads as `value` (so a card can name an
  * answer by its question name when a vendor returns answers as an ordered list: `answers.[name=winner].choice`).
  * A value cannot hold `.` or `]`. Undefined when any segment misses.

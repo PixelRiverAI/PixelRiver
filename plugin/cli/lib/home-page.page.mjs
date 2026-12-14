@@ -3,14 +3,31 @@
 // home-page.page.d.mts declares its type, and tsconfig.page.json checks it as the browser code it is.
 
 /**
+ * The theme the address needs, from the page's head, before anything is drawn. The Style Browser
+ * (`#/review/styles`) is night whatever the system's theme, but its night comes from its shell, which the app makes,
+ * and the app is a script of more than a megabyte at the end of the body: the frames drawn while the browser reads it
+ * would have the system's ground. So the head puts the kit's forced dark theme (`data-theme="dark"`) on the root
+ * element for that address, and homeApp takes it off in the same task its router shows the address, when the place
+ * shown holds its own theme. Any other address is left to follow the system.
+ */
+export const homeFirstTheme = function homeFirstTheme() {
+  'use strict';
+  // the router's reading of the address (review-kit.page.mjs router): the path without a query, its segments
+  const segs = window.location.hash.slice(1).split('?')[0].split('/').filter(Boolean);
+  if (segs.length === 2 && segs[0] === 'review' && segs[1] === 'styles') document.documentElement.setAttribute('data-theme', 'dark');
+};
+
+/**
  * The page's app, sent as source text and run with the review kit, the reviews (./review-page.mts `reviews`), the
  * parts they build with and the wiki's viewer (its three modules: ./wiki-view.page.mjs `wikiView`, the shell, with
- * ./wiki-media.page.mjs and ./wiki-ask.page.mjs). It draws the data block the server
+ * ./wiki-media.page.mjs and ./wiki-ask.page.mjs), and the Workshop (./workshop.page.mjs `workshopView` and the
+ * modules beside it). It draws the data block the server
  * wrote, asks `api/home` for news (every 2 s while the tab shows, once a minute while it is hidden) and redraws only the
  * parts whose data changed. Every text goes in with textContent. `#/review/<id>` shows a review in place of the page,
- * `#/wiki/<page>` the wiki (`#/wiki/` its front page, `#/wiki/<folder>/` a folder); `#/` is the page.
+ * `#/wiki/<page>` the wiki (`#/wiki/` its front page, `#/wiki/<folder>/` a folder), `#/workshop` the Workshop (its
+ * Library, `#/workshop/thing/<id>` a thing, `#/workshop/recipes` the shelf); `#/` is the page.
  */
-export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
+export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, workshopParts, parts) {
   'use strict';
   const { h, fill, ic } = K;
   // this script's CSP nonce: a review's 3D viewer loads its module script with it (the page allows no other script)
@@ -19,8 +36,10 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
   const app = document.getElementById('app');
   const reviewBox = document.getElementById('review');
   const wikiBox = document.getElementById('wiki');
+  const workshopBox = document.getElementById('workshop');
+  const objectBox = document.getElementById('objects');
   const token = /** @type {Partial<HTMLInputElement>} */ (document.querySelector('#send input[name="token"]') || {}).value || '';
-  const ICONS = { mark: 'image', pick: 'scale', styles: 'grid', play: 'play', key: 'key', approve: 'shield', decide: 'target', answer: 'message' };
+  const ICONS = { mark: 'image', pick: 'scale', styles: 'grid', take: 'side', result: 'check-circle', play: 'play', key: 'key', approve: 'shield', decide: 'target', answer: 'message' };
   const IN_CHAT = 'Answer your agent in chat.';
   const KEEP_OPEN = 'Keep this tab open while you make the game. If it stops, ask your agent for Home.';
   /** home: the data; off: 'stopped' or 'newer' once the server is gone; closed: no answer will come any more. */
@@ -43,6 +62,8 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       under: h('div'),
       plan: h('div', { class: 'home-card home-plan' }),
       sofar: h('section', { class: 'home-sec', 'aria-labelledby': 'home-sofar', hidden: true }),
+      recent: h('div', { class: 'st-recent' }),
+      studio: h('div', { class: 'st-prompt' }),
       keep: h('p', { class: 'home-keep', hidden: true, text: KEEP_OPEN }),
       toasts: h('div', { class: 'toasts' }),
       say: h('div', { class: 'sr', role: 'status', 'aria-live': 'polite' }),
@@ -54,18 +75,22 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
     wikiLink.addEventListener('click', (ev) => {
       if (S.off) ev.preventDefault();
     });
+    const wsLink = h('a', { class: 'home-wiki ws-link', href: '#/workshop/objects', 'aria-label': 'Game objects', title: 'Game objects' }, ic('cube', 16), h('span', { class: 'home-wiki-l', text: 'Objects' }));
+    wsLink.addEventListener('click', (ev) => {
+      if (S.off) ev.preventDefault();
+    });
     // the page's own scroll is Home's: back from the wiki, it returns to where the owner was
     if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
     fill(app,
-      h('header', { class: 'home-bar' }, h('div', { class: 'home-bar-in' }, h('div', { class: 'home-id' }, mark ? mark.content.cloneNode(true) : null, el.title), wikiLink, el.pills, el.agent)),
-      h('div', { class: 'home-col' }, el.notices, el.said, el.turn, el.game, el.sofar, el.keep),
+      h('header', { class: 'home-bar' }, h('div', { class: 'home-bar-in' }, h('div', { class: 'home-id' }, el.title), el.pills, el.agent, wikiLink, wsLink)),
+      h('div', { class: 'home-col' }, el.notices, el.said, h('div', { class: 'st-grid' }, el.turn, el.game), el.studio, el.recent, el.sofar, el.keep),
       h('footer', { class: 'home-foot' }, h('b', { text: 'PixelRiver' }), h('span', { text: 'Local page on this computer' })),
       el.toasts, el.say);
     const toast = K.toaster(el.toasts);
     const say = K.announcer(el.say);
     let route = null;
     /** What a review says while Home is off (the words of the notice at the top of the page), else ''. */
-    const offText = () => (S.off === 'stopped' ? 'Home stopped at ' + timeOfDay(S.offAt) + '. Ask your agent for Home to bring it back.' : S.off === 'newer' ? "Home has a newer link. Use the latest link in your agent's chat, then close this tab." : '');
+    const offText = () => (S.off === 'stopped' ? 'Home stopped at ' + timeOfDay(S.offAt) + '. Ask your agent for Home to bring it back.' : S.off === 'newer' ? "Home restarted. Open its newest link from your agent's chat: this tab follows." : '');
     /**
      * A copy of the mark with ids of its own (`suffix`): the page's copy is not drawn while a review or the wiki
      * shows, and a gradient, clip or shape inside an element that is not drawn paints nothing.
@@ -85,8 +110,12 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       return copy;
     }
     /** Back to the page; a send that ends a place (a review's round) says so here, once, and its row is gone with the next answer. */
+    /** Where a review was opened from when that was the Workshop: its back link and its send return there. */
+    let reviewFrom = null;
     function home(sent) {
-      route.go('/');
+      const back = reviewFrom;
+      reviewFrom = null;
+      route.go(back || '/');
       if (sent) {
         toast.show(sent);
         say(sent.text);
@@ -94,9 +123,24 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       }
     }
     const title = () => (S.home ? S.home.title : S.title);
-    const review = reviews(K, reviewParts, { root: reviewBox, token, nonce: NONCE, title, mark: () => markCopy('-rv'), off: offText, home });
+    const review = reviews(K, reviewParts, { root: reviewBox, token, nonce: NONCE, title, mark: () => markCopy('-rv'), off: offText, home, backLabel: () => (reviewFrom ? 'Workshop' : 'Home') });
     const offKind = () => (S.off === 'stopped' || S.off === 'newer' ? S.off : '');
     const wiki = wikiParts.view(K, reviewParts, { root: wikiBox, token, nonce: NONCE, title, mark: () => markCopy('-wk'), off: offText, offKind, home, go: (to) => route.go(to) }, wikiParts);
+    /**
+     * The Workshop's 3D viewer: the reviews' model view, lean; three.js loads only when the first model is opened. Its
+     * grounds are the reviews' own, from the boot data (the dark one is its stage under the low light, as in a review).
+     */
+    const wsModels = reviewParts.modelKit(K, NONCE, (f) => f.url || '');
+    let wsMedia = null;
+    const wsModelAt = (src) => {
+      wsMedia = wsMedia || reviewParts.reviewMedia(K, wsModels, { url: () => '', frameUrl: () => '', name: () => '', word: () => '', strip: () => null, grounds: boot.grounds });
+      return wsMedia.modelAt(src);
+    };
+    const space = parts.studio(K, parts, {
+      title, token, mark: markCopy('-studio'), go: (to) => route.go(to), recent: el.recent, studio: el.studio, turn: el.turn, root: objectBox,
+      play: openPlay, off: offText, media: { models: wsModels, modelAt: wsModelAt, artViewer: workshopParts.artViewer, colourKit: workshopParts.colourKit, clip: workshopParts.clip },
+    });
+    const workshop = workshopParts.view(K, workshopParts, { root: workshopBox, token, title, mark: (suffix) => markCopy(suffix || '-ws'), off: offText, go: (to) => route.go(to), onLibrary: space.library, cover: space.cover, pollMs: boot.pollMs || 2000, modelAt: wsModelAt, note: { kit: reviewParts.noteKit, autoName: reviewParts.autoName, shell: boot.noteShell || null } });
     /** The place on show, where the page itself was scrolled when the owner left it, and what had the focus there. */
     let shownPlace = 'app';
     let homeY = 0;
@@ -120,6 +164,9 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
      */
     const frame = app.parentElement && app.parentElement.tagName === 'MAIN' ? app.parentElement : null;
     if (frame && wikiBox && frame.contains(wikiBox)) frame.after(wikiBox);
+    // the Workshop too: it has a main of its own
+    if (frame && workshopBox && frame.contains(workshopBox)) frame.after(workshopBox);
+    if (frame && frame.contains(objectBox)) frame.after(objectBox);
     /** Where the page itself is scrolled, kept before another place opens (opening one can already scroll the document). */
     function leaveHome() {
       if (shownPlace !== 'app') return;
@@ -163,15 +210,17 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       return node.getClientRects().length > 0 && r.bottom > 0 && r.top < window.innerHeight;
     };
     /** Show one of the page's places: the page itself (`app`), a review or the wiki; leaving one closes it. The place it was before when it is Home again after another, else ''. */
-    function showPlace(place) {
+    function showPlace(place, path = '') {
       const back = shownPlace !== 'app' && place === 'app' ? shownPlace : '';
       shownPlace = place;
       app.hidden = place !== 'app';
-      if (frame) frame.hidden = place === 'wiki';
+      if (frame) frame.hidden = place === 'wiki' || place === 'workshop' || place === 'objects';
       // a review fills the window and scrolls inside itself; the wiki reads down the page (the document scrolls)
       document.body.classList.toggle('app-on', place === 'review');
       if (place !== 'review') review.close();
       if (place !== 'wiki') wiki.close();
+      if (place !== 'workshop') workshop.close();
+      space.show(place, path);
       return back;
     }
     /**
@@ -198,6 +247,15 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       const folder = page !== '' && head.endsWith('/');
       if (!wiki.open(folder ? page + '/' : page, anchor)) return false;
       showPlace('wiki');
+      return true;
+    }
+
+    /** Open the Workshop at a route's address (`/workshop`, `/workshop/<place>`); a stopped Home opens none. */
+    function openWorkshop(path) {
+      if (S.off && !workshop.isOpen()) return false;
+      leaveHome();
+      if (!workshop.open(path.replace(/^\/workshop/, ''))) return false;
+      showPlace('workshop');
       return true;
     }
 
@@ -230,13 +288,13 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
     // -------------------------------------------------------------------------------------------- Play
     /** Is a press that starts Play still on its way? */
     const opening = () => S.sending || (S.launch && S.launch.state === 'opening');
-    async function openPlay() {
+    async function openPlay(object = '') {
       if (opening() || S.off) return;
       S.sending = true;
       draw();
       let out = null;
       try {
-        const res = await fetch(window.location.pathname, { method: 'POST', body: new URLSearchParams({ token, action: 'open-play' }), credentials: 'same-origin', headers: { accept: 'application/json' } });
+        const res = await fetch(window.location.pathname, { method: 'POST', body: new URLSearchParams({ token, action: 'open-play', ...(object ? { object } : {}) }), credentials: 'same-origin', headers: { accept: 'application/json' } });
         out = (res.headers.get('content-type') || '').includes('application/json') ? await res.json() : { ok: false, error: res.status === 410 ? 'Home has stopped. Ask your agent for Home to bring it back.' : 'Home could not start Play. Tell your agent: let me play.' };
       } catch {
         out = { ok: false, error: 'Home could not be reached. Tell your agent: let me play.' };
@@ -244,9 +302,11 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       S.sending = false;
       if (out && out.ok) {
         S.launch = { state: 'opening' };
+        space.status('Opening Editor…');
         say('Opening Play.');
       } else {
-        toast.show({ text: 'Play did not open', sub: (out && out.error) || 'Tell your agent: let me play.', icon: 'alert', timeout: 8000 });
+        if (shownPlace !== 'app') space.status(out?.error || 'Could not open Editor.');
+        else toast.show({ text: 'Play did not open', sub: (out && out.error) || 'Tell your agent: let me play.', icon: 'alert', timeout: 8000 });
       }
       draw();
       poll();
@@ -254,7 +314,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
     /** The button that starts Play: `label`, filled when it is the page's one filled button; "Opening" while a press is on its way. */
     function playButton(label, { filled, fk }) {
       const busy = opening();
-      return h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : '') + (busy ? ' is-busy' : ''), type: 'button', disabled: busy || Boolean(S.off), 'data-fk': fk, on: { click: openPlay } }, busy ? null : ic('play', 14), busy ? 'Opening' : label);
+      return h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : '') + (busy ? ' is-busy' : ''), type: 'button', disabled: busy || Boolean(S.off), 'data-fk': fk, on: { click: () => openPlay() } }, busy ? null : ic('play', 14), busy ? 'Opening' : label);
     }
 
     // -------------------------------------------------------------------------------------------- parts
@@ -262,7 +322,8 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       const n = D ? D.turns.length : 0;
       const title = D ? D.title : S.title;
       // the wiki names the tab after what it shows
-      if (shownPlace !== 'wiki') document.title = (n ? '(' + n + ') ' : '') + title;
+      if (shownPlace === 'app') document.title = (n ? '(' + n + ') ' : '') + title;
+      space.update(n);
       part('title', title, () => { el.title.textContent = title; });
       part('pills', D && [D.stage.label, D.clock, D.style && D.style.name], () => fill(el.pills, D ? [h('span', { class: 'pill pill-lg', text: D.stage.label }), D.clock ? h('span', { class: 'pill pill-lg', title: 'Hours and minutes used of the time set for this build', text: D.clock }) : null, D.style ? h('span', { class: 'pill pill-lg', title: 'The art style this game is made in', text: 'Style: ' + D.style.name }) : null] : []));
       part('agent', [D && D.agent, S.off], () => {
@@ -283,7 +344,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
     function drawNotices(D) {
       const list = [];
       if (S.off === 'stopped') list.push(['warn', 'Home stopped at ' + timeOfDay(S.offAt) + '. This page shows what it knew then. Ask your agent for Home to bring it back.']);
-      if (S.off === 'newer') list.push(['warn', "Home has a newer link. Use the latest link in your agent's chat, then close this tab."]);
+      if (S.off === 'newer') list.push(['warn', "Home restarted. Open its newest link from your agent's chat: this tab follows."]);
       if (S.trouble === 'cannot-read') list.push(['err', boot.cannotRead]);
       if (D && D.agent && D.agent.notice && !S.off) list.push(['warn', D.agent.notice]);
       part('notices', list, () => fill(el.notices, list.map(([kind, text]) => notice(kind, text))));
@@ -298,11 +359,11 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       else lines.push(row.detail + ' · ' + when);
       const canPlay = row.kind === 'play' && D.game.play.can;
       // a review in this page: the row's button opens it
-      const place = typeof row.to === 'string' && row.to.indexOf('/review/') === 0 && row.state === 'waiting' ? row.to : null;
+      const place = typeof row.to === 'string' && (row.to.indexOf('/review/') === 0 || row.to.indexOf('/workshop/') === 0) && row.state === 'waiting' ? row.to : null;
       // a question about how close a scene is has no window here: the agent asked it in chat
       if (row.kind === 'decide' && row.state === 'waiting') lines.push(IN_CHAT);
       const button = place ? row.button || 'Open it' : canPlay && row.state === 'waiting' ? row.button || 'Play it' : canPlay && row.state === 'building' ? 'Building' : null;
-      return { id: row.id, kind: row.kind, title: row.title, lines, button, place, disabled: row.state === 'building', quiet: row.state === 'closed' || row.state === 'failed' };
+      return { id: row.id, kind: row.kind, title: row.title, long: typeof row.long === 'string' && row.long ? row.long : null, lines, button, place, disabled: row.state === 'building', quiet: row.state === 'closed' || row.state === 'failed' };
     }
     /** The button of a row whose review opens in this page. */
     const placeButton = (r, filled) => h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : ''), type: 'button', disabled: Boolean(S.off), 'data-fk': 'row-' + r.id, on: { click: () => route.go(r.place) } }, r.button);
@@ -314,7 +375,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
         el.turn.classList.toggle('is-wait', rows.length > 0);
         const head = h('h2', { class: 'home-h', id: 'home-turn' }, 'Your turn', rows.length ? h('span', { class: 'home-count', 'aria-label': rows.length + ' waiting', text: String(rows.length) }) : null);
         if (!rows.length) return fill(el.turn, head, h('p', { class: 'home-none', text: D.nothing }));
-        return fill(el.turn, head, h('ul', { class: 'rows turns' }, rows.map((r, i) => h('li', { class: 'row' + (r.quiet ? ' is-quiet' : '') },
+        return fill(el.turn, head, h('ul', { class: 'rows turns' }, rows.map((r, i) => h('li', { class: 'row' + (r.quiet ? ' is-quiet' : ''), title: r.long },
           h('span', { class: 'row-icon', 'aria-hidden': 'true' }, ic(ICONS[r.kind] || 'info', 20)),
           h('div', { class: 'row-text' }, h('p', { class: 'row-title', text: r.title }), r.lines.map((text) => h('p', { class: 'row-detail', text }))),
           !r.button ? null : r.disabled ? h('button', { class: 'btn btn-lg', type: 'button', disabled: true, text: r.button }) : r.place ? placeButton(r, i === first) : playButton(r.button, { filled: i === first, fk: 'row-' + r.id })))));
@@ -410,6 +471,8 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       el.turn.hidden = el.game.hidden = !D;
       el.keep.hidden = !D || D.built;
       drawWikiLink();
+      if (S.off) wsLink.setAttribute('aria-disabled', 'true');
+      else wsLink.removeAttribute('aria-disabled');
       // an open review and the wiki follow the page's state (Home stopped, a newer link)
       review.refresh();
       wiki.refresh();
@@ -431,7 +494,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
         // a stopped Home opens no wiki: the link says so, and a press does nothing
         if (S.off) {
           wikiLink.setAttribute('aria-disabled', 'true');
-          wikiLink.title = S.off === 'stopped' ? 'Home has stopped' : 'Home has a newer link';
+          wikiLink.title = S.off === 'stopped' ? 'Home has stopped' : 'Home restarted';
         } else {
           wikiLink.removeAttribute('aria-disabled');
           wikiLink.removeAttribute('title');
@@ -468,6 +531,8 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
 
     // -------------------------------------------------------------------------------------------- news
     let timer = 0;
+    /** The wait before the next look for a Home back on this port (follow), 0 while none waits. */
+    let followT = 0;
     const pace = () => (S.off ? 10000 : document.hidden ? 60000 : boot.pollMs || 2000);
     const again = () => {
       clearTimeout(timer);
@@ -513,11 +578,37 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       }
       draw();
       again();
+      if (S.off && !followT) follow();
+    }
+    /**
+     * While Home is off: a Home back on this port that this browser holds the session of (a restart whose newest link
+     * was opened here) answers its root with its page, and this tab goes there, keeping the place it shows; a browser
+     * without its session is refused there and waits on.
+     */
+    async function follow() {
+      // one look at a time (-1: one is on its way)
+      if (followT === -1) return;
+      clearTimeout(followT);
+      followT = 0;
+      if (!S.off) return;
+      followT = -1;
+      try {
+        const res = await fetch('/', { cache: 'no-store', credentials: 'same-origin' });
+        const to = new URL(res.url);
+        if (res.ok && /^\/s\/[^/]+\/$/.test(to.pathname) && to.pathname !== location.pathname) {
+          location.replace(to.pathname + location.hash);
+          return;
+        }
+      } catch {
+        // no Home on this port yet
+      }
+      followT = setTimeout(follow, document.hidden ? 30000 : 5000);
     }
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return;
       poll();
       pollWiki();
+      if (S.off) follow();
     });
     // "asked 14 min ago" moves on between two answers too
     setInterval(draw, 20000);
@@ -534,14 +625,25 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
         }
         // back from the wiki: the focus goes to the link that leads there again (else to the one the owner pressed when
         // only that one shows), and the move is said
-        if (back === 'wiki') {
+        if (back === 'wiki' || back === 'workshop' || back === 'objects') {
           const from = homeFrom;
           homeFrom = null;
-          (!inWindow(wikiLink) && from && from.isConnected && inWindow(from) ? from : wikiLink).focus({ preventScroll: true });
+          const link = back === 'wiki' ? wikiLink : wsLink;
+          (!inWindow(link) && from && from.isConnected && inWindow(from) ? from : link).focus({ preventScroll: true });
           say('Home');
         }
       },
       '/review/:id': (p) => {
+        // Stay on the bench for a review reached inside Workshop. A standalone
+        // review link still opens Home's focused pick or approval page.
+        const onBench = workshop.isOpen() && workshop.benchOf(p.id);
+        if (onBench) {
+          window.history.replaceState(null, '', '#' + onBench);
+          return openWorkshop(onBench);
+        }
+        const from = route.current();
+        if (from && from.indexOf('/workshop') === 0) reviewFrom = from;
+        else if (from && from.indexOf('/review/') !== 0) reviewFrom = null;
         leaveHome();
         if (S.off || !review.open(p.id)) return false;
         showPlace('review');
@@ -549,11 +651,20 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts) {
       },
       '/wiki': (p, path) => openWiki(path),
       '/wiki/*path': (p, path) => openWiki(path),
+      '/workshop': (p, path) => openWorkshop(path),
+      '/workshop/objects/*path': (p, path) => {
+        leaveHome();
+        showPlace('objects', path);
+      },
+      '/workshop/*path': (p, path) => openWorkshop(path),
     });
     route.start();
+    // the theme the head set for the first frames (homeFirstTheme): the place shown now holds its own (Home sets no
+    // theme of its own on the root element)
+    document.documentElement.removeAttribute('data-theme');
     pollWiki();
     // for checks and tests: the open review's controls (null on the page itself), and the wiki's
-    window.__pixelriverHome = Object.freeze({ review: () => review.hooks(), wiki: () => wiki.hooks(), go: (to) => route.go(to), poll: () => poll() });
+    window.__pixelriverHome = Object.freeze({ review: () => review.hooks(), wiki: () => wiki.hooks(), workshop: () => workshop.hooks(), go: (to) => route.go(to), poll: () => poll() });
     again();
   });
 };

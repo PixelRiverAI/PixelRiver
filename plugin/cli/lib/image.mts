@@ -35,6 +35,7 @@ import { decodeGif } from './gif.mts';
 import { decodePng, encodePng } from './png.mts';
 import { isInsideRel, toPosix } from './paths.mts';
 import { PROJECT_FILE, readProject } from './project.mts';
+import type { ChildProcess } from 'node:child_process';
 import { runProcess } from './proc.mts';
 import { findCapability, hostAllowed, loadCards } from './services/cards.mts';
 import { clearNoCredits, holdNoCredits, isOutOfCredits, noCreditsHold, outOfCreditsPolicy, outOfCreditsSetting } from './services/credit-hold.mts';
@@ -45,8 +46,12 @@ import { credentialFailure, heldNoCredits, invalidKeyFailure, licenseFor, noCred
 import { commandBackend, envBackend, osBackend } from './services/keystore.mts';
 import { appendSpend, readState, redactDeep, updateState } from './services/ledger.mts';
 import { estimateCost } from './services/pricing.mts';
-import { writeAssetMeta } from './services/provenance.mts';
-import type { DeliveredBackground } from './services/provenance.mts';
+import { scrubUrl, writeAssetMeta } from './services/provenance.mts';
+import type { DeliveredBackground, ReceiptLink } from './services/provenance.mts';
+import { hashBytes } from './recipes/hash.mts';
+import { recordStep } from './recipes/recorder.mts';
+import type { StepRecorder } from './recipes/recorder.mts';
+import type { CostRef, StepFile } from './recipes/receipts.mts';
 import { makeRedactor } from './services/redact.mts';
 import { programFor } from './services/run.mts';
 import type { Backends, ResolvedCredential } from './services/credentials.mts';
@@ -69,11 +74,31 @@ type ImageApiOptions = { format: string; quality?: string; complexity?: string; 
  * as sent, 'omitted' when the model refused 'transparent'; Codex: what its prompt asked), never what the file has: the
  * sidecar keeps it as `backgroundAsked`.
  */
-type ImageResult = { model: string; requestedModel: string | null; modelSource: 'env' | 'flag' | 'cache' | 'discovery' | 'last-resort' | undefined; notes: string[]; background: 'transparent' | 'auto' | 'omitted'; base: string | undefined; svgModel?: string | undefined; alpha: string | null };
+type ImageResult = { model: string; requestedModel: string | null; modelSource: 'env' | 'flag' | 'cache' | 'discovery' | 'last-resort' | undefined; notes: string[]; background: 'transparent' | 'auto' | 'omitted'; base: string | undefined; svgModel?: string | undefined; alpha: string | null; cost?: CostRef | null;
+  /** The pictures written, in the order of the files asked for, each with the bytes written (the receipt pins their hashes). */
+  made: Array<{ file: string; bytes: Buffer }>;
+  /** Why fewer pictures were written than asked (the error that stopped them), or null when every one was. */
+  short: unknown;
+};
 /** The background of a delivered image as its file shows it (see deliveredBackground). */
 export type { DeliveredBackground };
 /** A warning on what `pixelriver image` delivered: the command prints it and --json carries it. */
 export type ImageWarning = { code: 'not-transparent'; files: string[]; message: string; fix: string };
+/** What generateImage is asked (see it for each field). */
+export type ImageRequest = {
+  prompt: string; out: string; size?: string; transparent?: boolean; provider?: string; n?: number;
+  env?: Record<string, string | undefined>; purpose?: string; model?: string; fast?: boolean;
+  fetch?: FetchLike; projectRoot?: string; now?: Date; timeoutMs?: number; which?: (n: string) => string | null;
+  home?: string; cards?: { providers: Map<string, any> }; backends?: Backends; removeTemp?: (dir: string) => string | null;
+  format?: string; quality?: string; complexity?: string; frames?: number; frameMs?: number; markup?: string;
+  svgModel?: string; refs?: string | string[];
+  /** The options the person gave (the receipt's `asked`): the command says which; absent, the receipt says nothing of it. */
+  asked?: string[];
+  /** Aborted to stop the work: a request in flight is cancelled, a Codex run is ended through its own handle. */
+  signal?: AbortSignal;
+};
+/** What generateImage hands back; `meta` (the sidecar) is null for a step recorded into a recipe run. */
+export type ImageRun<Meta extends string | null> = { files: string[]; provider: string; model: string; meta: Meta; provenance: string[]; receipt: string | null; notes: string[]; warnings: ImageWarning[]; delivered?: Array<{ file: string; background: DeliveredBackground }> };
 
 /**
  * The last-resort model, asked for only when model discovery (GET /v1/models) fails (a note says so, and a refusal of
@@ -101,12 +126,17 @@ export const CODEX_ASK = 'ask the user whether they want to install and sign in 
 
 const SIZE_RE = /^(\d{2,5}x\d{2,5}|auto)$/;
 const OPENAI_BASE = 'https://api.openai.com/v1';
+/** How long an Images API call and a Codex run may take when the caller names no timeout. */
+export const OPENAI_TIMEOUT_MS = 300_000;
+export const CODEX_TIMEOUT_MS = 15 * 60 * 1000;
+/** The start of the note an animated GIF gets: a recipe run whose own step makes its sheet leaves the note out. */
+export const GIF_SHEET_NOTE = 'animated GIF: a game plays a sprite sheet, so';
 /** The only hosts a vault key is ever sent to by `pixelriver image` (the openai card's auth.apiHosts). */
 const OPENAI_API_HOSTS = Object.freeze(['api.openai.com']);
 const IMAGE_MODEL_RE = /^gpt-image/;
 // Known limitations: model discovery always gets 20 s (the call's own timeout does not shorten it) and a failed
 // discovery is not remembered, so the next call tries again.
-const DISCOVERY_TIMEOUT_MS = 20_000;
+export const DISCOVERY_TIMEOUT_MS = 20_000;
 
 /** Folder names compared ignoring case where the disk does by default (Windows, macOS). */
 const foldCase = (s: string) => (process.platform === 'win32' || process.platform === 'darwin' ? s.toLowerCase() : s);
@@ -170,10 +200,32 @@ export function imageScope(env = process.env) {
  *   With `transparent`, each file delivered is checked (deliveredBackground): `delivered` lists what each one is, and
  *   an opaque one is a not-transparent entry in `warnings` (empty otherwise), with the next step.
  */
-export async function generateImage({
+export async function generateImage(o: ImageRequest): Promise<ImageRun<string>> {
+  const r = await generate(o);
+  const { meta } = r;
+  // a sidecar is written whenever no recorder is passed
+  if (meta === null) throw new CliError('pixelriver image wrote no sidecar for an image made outside a recipe run', 1);
+  return { ...r, meta };
+}
+
+/**
+ * generateImage for a step of a recipe run: the step record, its provider with the licence record, goes to `recorder`,
+ * and no one-step receipt, provenance record or sidecar is written (`meta` is null); the recorder is told before each
+ * call is sent.
+ */
+export async function generateImageStep(o: ImageRequest, recorder: StepRecorder): Promise<ImageRun<null>> {
+  const r = await generate(o, recorder);
+  return { ...r, meta: null };
+}
+
+/** The size a picture is asked at when none is given. */
+export const DEFAULT_IMAGE_SIZE = '1536x1024';
+
+/** The work of generateImage and generateImageStep: with `recorder` the step is recorded into it, else as its own receipt. */
+async function generate({
   prompt,
   out,
-  size = '1536x1024',
+  size = DEFAULT_IMAGE_SIZE,
   transparent = false,
   provider,
   n = 1,
@@ -198,14 +250,12 @@ export async function generateImage({
   frameMs,
   markup,
   svgModel,
-}: {
-    prompt: string; out: string; size?: string; transparent?: boolean; provider?: string; n?: number;
-    env?: Record<string, string | undefined>; purpose?: string; model?: string; fast?: boolean;
-    fetch?: FetchLike; projectRoot?: string; now?: Date; timeoutMs?: number; which?: (n: string) => string | null;
-    home?: string; cards?: { providers: Map<string, any> }; backends?: Backends; removeTemp?: (dir: string) => string | null;
-    format?: string; quality?: string; complexity?: string; frames?: number; frameMs?: number; markup?: string;
-    svgModel?: string; refs?: string | string[];
-  }): Promise<{ files: string[]; provider: string; model: string; meta: string; provenance: string[]; notes: string[]; warnings: ImageWarning[]; delivered?: Array<{ file: string; background: DeliveredBackground }> }> {
+  signal,
+  asked,
+}: ImageRequest, recorder?: StepRecorder): Promise<ImageRun<string | null>> {
+  // the receipt's clock: the injected `now` when this generation's work starts, plus the real time elapsed since
+  const begun = Date.now();
+  const clockNow = () => new Date(now.getTime() + (Date.now() - begun));
   const text = String(prompt ?? '').trim();
   if (!text) throw new CliError('Image prompt is empty', 2);
   if (!out) throw new CliError('--out <file> is required', 2);
@@ -274,15 +324,33 @@ export async function generateImage({
   const redact: Redact = (t) => redactor.redact(String(t ?? ''));
 
   const outAbs = path.resolve(out);
-  const files = plannedFiles(outAbs, n, `.${fmt === 'jpeg' ? 'jpg' : fmt}`);
-  for (const f of files) mkdirSync(path.dirname(f), { recursive: true });
+  const planned = plannedFiles(outAbs, n, `.${fmt === 'jpeg' ? 'jpg' : fmt}`);
+  for (const f of planned) mkdirSync(path.dirname(f), { recursive: true });
 
+  // an animated GIF's frames are held to the card's size limits as one sheet (gifFrameSize): a frame size whose sheet
+  // would not fit is asked smaller, and recorded as sent
+  let sent = size;
+  const framed = /^(\d+)x(\d+)$/.exec(String(size));
+  if (chosen === 'openai' && opts26.api.frames !== undefined && framed) {
+    const capability = references.length ? 'openai.image-edit' : 'openai.image-gen';
+    const [w, h] = [Number(framed[1]), Number(framed[2])];
+    const g = gifFrameSize([w, h], opts26.api.frames, sizeLimitsOf(vault?.cards ?? cards ?? safeCards(homeDir, root), capability));
+    if (g.size[0] !== w || g.size[1] !== h) {
+      sent = `${g.size[0]}x${g.size[1]}`;
+      notes.push(`the GIF's frames were asked at ${sent}, not ${size}: the service lays ${opts26.api.frames} frames out as a sheet ${g.grid[0]} across and ${g.grid[1]} down, which at ${size} is ${g.grid[0] * w}x${g.grid[1] * h}, over the model's limits on its card (${capability}: limits.size); at ${sent} it is ${g.sheet[0]}x${g.sheet[1]}`);
+    }
+  }
   // vault as UsableVault: chosen 'openai' with no vault.cred threw above (image.mts:254)
+  const sending = (what: string) => recorder?.sending?.(what);
   const result = chosen === 'openai'
-    ? await viaOpenAI({ prompt: text, files, size, n, transparent, env, model, fast, fetchImpl, timeoutMs, vault: vault as UsableVault, root, now, redact, notes, home: homeDir, policy, policyKey, references, markupRef, api: opts26.api })
-    : await viaCodex({ prompt: text, files, size, transparent, env, which: lookup, timeoutMs, redact, notes, root, removeTemp });
+    ? await viaOpenAI({ prompt: text, files: planned, size: sent, n, transparent, env, model, fast, fetchImpl, timeoutMs, vault: vault as UsableVault, root, now, redact, notes, home: homeDir, policy, policyKey, references, markupRef, api: opts26.api, sending, signal })
+    : await viaCodex({ prompt: text, files: planned, size, transparent, env, which: lookup, timeoutMs, redact, notes, root, removeTemp, sending, signal });
+  // a short answer (fewer pictures than asked, or one that could not be written): the pictures that came are written
+  // already. By hand the command still ends with the error, naming them; in a recipe run they are the attempt's takes
+  if (result.short !== null && (!recorder || !result.made.length)) throw withWritten(result.short, result.made.map((m) => displayPath(root, m.file)));
+  const files = result.made.map((m) => m.file);
   if (chosen === 'openai' && fmt === 'gif') {
-    notes.push(`animated GIF: a game plays a sprite sheet, so run \`pixelriver sprite frames ${toPosix(path.relative(root, files[0]) || files[0])} --out <sheet.png>\` (it writes the frames as one PNG and their timing as JSON, with provenance).`);
+    notes.push(`${GIF_SHEET_NOTE} run \`pixelriver sprite frames ${toPosix(path.relative(root, files[0]) || files[0])} --out <sheet.png>\` (it writes the frames as one PNG and their timing as JSON, with provenance).`);
   }
   // --transparent is decided from the files delivered, never from the request: a model may ignore or refuse it
   const delivered = transparent ? files.map((f) => ({ file: displayPath(root, f), ...deliveredBackground(f, fmt) })) : null;
@@ -302,10 +370,50 @@ export async function generateImage({
     ...(result.svgModel ? { svgModel: result.svgModel } : {}),
     ...(result.alpha ? { alpha: result.alpha } : {}),
   };
+  // the receipt first (from the files written), then the provenance records that name it
+  const openai = chosen === 'openai';
+  const inputs: StepFile[] = [
+    ...references.map((r) => ({ name: 'ref', file: path.resolve(root, r.shown), hash: hashBytes(r.bytes, r.name), bytes: r.bytes.length })),
+    ...(markupRef ? [{ name: 'markup', file: path.resolve(root, markupRef.shown), hash: hashBytes(markupRef.bytes, markupRef.name), bytes: markupRef.bytes.length }] : []),
+  ];
+  const capabilityId = openai ? (references.length ? 'openai.image-edit' : 'openai.image-gen') : 'codex-native-image.cli';
+  const providerRef = { id: openai ? 'openai' : 'codex-native-image', capability: capabilityId, model: openai ? result.model : null, credential: vault?.cred?.name ?? null, plan: vault?.cred?.plan ?? null };
+  const receipt = recordStep(root, {
+    type: 'image',
+    ...(asked ? { asked } : {}),
+    // the whole option object; for Codex what it never received (a model, --fast) is null
+    options: {
+      prompt: text, size: sent, n, transparent, format: fmt, frames: opts26.api.frames ?? null, purpose, provider: openai ? 'openai' : 'codex',
+      model: openai ? result.model : null, fast: openai ? fast : null, quality: opts26.api.quality ?? null, complexity: opts26.api.complexity ?? null,
+      frameMs: opts26.api.frameMs ?? null, svgModel: result.svgModel ?? null,
+    },
+    inputs,
+    // the bytes written: a file another command wrote meanwhile is never receipted as this one's
+    outputs: result.made.map((m) => ({ name: 'image', file: m.file, hash: hashBytes(m.bytes, m.file), bytes: m.bytes.length })),
+    // in a recipe run the provider carries the licence record a provenance record would, so shipping has it
+    provider: recorder ? { ...providerRef, license: licenseRecord(vault?.cards ?? cards ?? safeCards(homeDir, root), capabilityId, vault?.cred?.plan ?? null) } : providerRef,
+    cost: result.cost ?? null,
+    details: {
+      // how the call was made: its timeout, and an API base other than OpenAI's own (host and path only)
+      timeout: timeoutMs ?? (openai ? OPENAI_TIMEOUT_MS : CODEX_TIMEOUT_MS),
+      ...(openai && result.base && result.base !== OPENAI_BASE ? { base: scrubUrl(result.base) } : {}),
+      modelSource: result.modelSource ?? null,
+      ...(openai ? {} : { modelReported: result.model }),
+      backgroundAsked: result.background,
+      delivered: delivered ? delivered.map((d) => d.background) : null,
+      alpha: result.alpha,
+      // fewer pictures came than were asked (a recipe run keeps those that came)
+      ...(result.short !== null ? { short: { asked: planned.length, came: files.length, why: redact(errorMessage(result.short) ?? String(result.short)) } } : {}),
+    },
+    startedAt: now,
+  }, { redact, now: clockNow() }, recorder);
+  if (receipt.note) notes.push(receipt.note);
+  // a recipe run holds the whole record: no provenance record and no sidecar of the step's own
+  if (recorder) return { files, provider: chosen, model: result.model, meta: null, provenance: [], receipt: null, notes, warnings, ...(delivered ? { delivered: delivered.map((d) => ({ file: d.file, background: d.background })) } : {}) };
   const provenance = writeProvenance({
     root, files, chosen, cards: vault?.cards ?? cards, cred: vault?.cred ?? null, model: chosen === 'openai' ? result.model : undefined,
-    base: result.base, prompt: text, size, n, purpose, transparent, now, redact, notes, home: homeDir, refs: refSummary, extra,
-    delivered: delivered ? delivered.map((d) => d.background) : [],
+    base: result.base, prompt: text, size: sent, n, purpose, transparent, now, redact, notes, home: homeDir, refs: refSummary, extra,
+    delivered: delivered ? delivered.map((d) => d.background) : [], receiptFor: receipt.linkFor,
   });
   const meta = writeSidecar(root, outAbs, redactDeep({
     prompt: text,
@@ -314,7 +422,7 @@ export async function generateImage({
     model: result.model,
     requestedModel: result.requestedModel,
     modelSource: result.modelSource,
-    size,
+    size: sent,
     n,
     purpose,
     transparent,
@@ -330,7 +438,7 @@ export async function generateImage({
     created: isoDateTime(now),
     notes,
   }, redact));
-  return { files, provider: chosen, model: result.model, meta, provenance, notes, warnings, ...(delivered ? { delivered: delivered.map((d) => ({ file: d.file, background: d.background })) } : {}) };
+  return { files, provider: chosen, model: result.model, meta, provenance, receipt: receipt.run, notes, warnings, ...(delivered ? { delivered: delivered.map((d) => ({ file: d.file, background: d.background })) } : {}) };
 }
 
 /**
@@ -540,9 +648,23 @@ export const ALPHA_RAISED = `raised: almost no pixel was fully opaque (the model
  * the rest scale by 255/250 (soft edges keep their shape). Returns ALPHA_RAISED when the file was rewritten, else null.
  */
 export function solidifyAlpha(file: string) {
+  let bytes;
+  try {
+    bytes = readFileSync(file);
+  } catch {
+    return null;
+  }
+  const raised = raisedAlpha(bytes);
+  if (!raised) return null;
+  writeFileSync(file, raised);
+  return ALPHA_RAISED;
+}
+
+/** A PNG's bytes with its capped alpha raised by solidifyAlpha's rule, or null when they are kept as they are. */
+function raisedAlpha(bytes: Buffer): Buffer | null {
   let frame;
   try {
-    frame = decodePng(readFileSync(file));
+    frame = decodePng(bytes);
   } catch {
     return null;
   }
@@ -564,8 +686,18 @@ export function solidifyAlpha(file: string) {
     const a = d[i];
     if (a) d[i] = a >= ALPHA_CAP_FLOOR ? 255 : Math.round((a * 255) / ALPHA_CAP_FLOOR);
   }
-  writeFileSync(file, encodePng(frame));
-  return ALPHA_RAISED;
+  return encodePng(frame);
+}
+
+/**
+ * Write an image's bytes, with capped alpha raised first when `solidify` (solidifyAlpha's rule); returns the bytes
+ * written and whether alpha was raised.
+ */
+function writeImage(file: string, bytes: Buffer, solidify: boolean): { bytes: Buffer; raised: boolean } {
+  const raised = solidify ? raisedAlpha(bytes) : null;
+  const out = raised ?? bytes;
+  writeFileSync(file, out);
+  return { bytes: out, raised: raised !== null };
 }
 
 /**
@@ -654,6 +786,23 @@ function noFallbackError(vault: OpenAIVault, key = 'services.onOutOfCredits') {
   const { code, text } = failureText(vault);
   const message = `pixelriver image has no usable OpenAI key: ${text}. Codex was not used: pixelriver/project.json ${key} is "stop", so pixelriver image never switches providers by itself (only the user chooses Codex: --provider codex or services.imageProvider=codex). See "pixelriver capabilities".`;
   return new CliError(message, 1, { error: { code, message } });
+}
+
+/**
+ * The provider a generation that names none (no --provider, no services.imageProvider) would use if it were made now,
+ * by the rule generateImageStep follows at the call: `openai` with a usable OpenAI key, else `codex` when Codex is
+ * usable and the project's OpenAI policy is not "stop", else null (the call would be refused now, or the key could not
+ * be looked up: nothing is said that is not known). A reference image or an Images API option makes it OpenAI whatever
+ * this says. Sends nothing; reads the key store as `pixelriver capabilities` does.
+ */
+export async function unnamedImageProvider({ root, home, env }: { root: string; home: string; env: Env }): Promise<'openai' | 'codex' | null> {
+  try {
+    if ((await resolveOpenAIKey({ root, home, env })).cred) return 'openai';
+    if (outOfCreditsPolicy(root, 'openai') === 'stop') return null;
+  } catch {
+    return null;
+  }
+  return codexStatus({ env, cwd: root }).usable ? 'codex' : null;
 }
 
 /**
@@ -986,10 +1135,13 @@ function modelHint(source: string | undefined) {
   }
 }
 
-async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flagModel, fast, fetchImpl, timeoutMs, vault, root, now, redact, notes, home, policy, policyKey, references = [], markupRef = null, api = { format: 'png' } }: {
+async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flagModel, fast, fetchImpl, timeoutMs, vault, root, now, redact, notes, home, policy, policyKey, references = [], markupRef = null, api = { format: 'png' }, sending = () => {}, signal }: {
   prompt: string; files: string[]; size: string; n: number; transparent: boolean; env: Env; model?: string; fast: boolean; fetchImpl: FetchLike; timeoutMs?: number;
   vault: UsableVault; root: string; now: Date; redact: Redact; notes: string[]; home: string; policy: 'stop' | 'fallback'; policyKey: string;
   references?: Reference[]; markupRef?: Reference | null; api?: ImageApiOptions;
+  /** Told right before each image request is sent. */
+  sending?: (what: string) => void;
+  signal?: AbortSignal;
 }): Promise<ImageResult> {
   if (typeof fetchImpl !== 'function') throw new CliError('fetch is not available (Node >= 18 required)', 1);
   const key = vault.key;
@@ -1015,7 +1167,9 @@ async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flag
   const author = svg ? await chooseSvgAuthor({ env, flagModel: api.svgModel, key, base, fetchImpl, root, now, redact, notes }) : null;
   let sendAuthor = Boolean(author); // true only while author is set (it only ever turns false): author! below
   let spendWarned = false;
-  const record = (status: number | undefined, count: number, { usage, cost, svgUsage }: { usage?: unknown; cost?: { usd: number; basis: string } | null; svgUsage?: Record<string, unknown> | null } = {}) => {
+  /** Log the call in the spend ledger; the line's cost fields (usd, estimated, usage) when it was written, else null. */
+  const record = (status: number | undefined, count: number, { usage, cost, svgUsage }: { usage?: unknown; cost?: { usd: number; basis: string } | null; svgUsage?: Record<string, unknown> | null } = {}): CostRef | null => {
+    const used = { model: m, count, ...usageTokens(usage), ...(svgUsage ? svgTokens(svgUsage) : {}) };
     try {
       appendSpend(root, {
         provider: 'openai',
@@ -1023,13 +1177,17 @@ async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flag
         method: 'POST',
         path: new URL(url).pathname,
         status,
-        usage: { model: m, count, ...usageTokens(usage), ...(svgUsage ? svgTokens(svgUsage) : {}) },
+        usage: used,
         ...(cost ? { usd: cost.usd, estimated: true, basis: cost.basis } : {}),
         purpose: SPEND_PURPOSE,
+        // what fixes its price beside the path and the model, so a later dry run quotes only a call like it
+        call: { size, ...(api.quality ? { quality: api.quality } : {}), asked: n, inputs: references.length + (markupRef ? 1 : 0), ...(api.frames !== undefined ? { frames: api.frames } : {}) },
       }, { redact, now });
+      return { ...(cost ? { usd: cost.usd, estimated: true } : {}), usage: used };
     } catch (err) {
       if (!spendWarned) notes.push(`the spend ledger (.pixelriver/spend.jsonl) was not updated: ${redact(errorMessage(err) ?? err)}`);
       spendWarned = true;
+      return null;
     }
   };
 
@@ -1055,6 +1213,7 @@ async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flag
     }
     heldNow();
     const sentAt = clock();
+    sending(`POST ${new URL(url).pathname}`);
     let res;
     try {
       res = await fetchImpl(url, {
@@ -1062,7 +1221,7 @@ async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flag
         headers,
         body,
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs ?? 300000),
+        signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs ?? OPENAI_TIMEOUT_MS), signal]) : AbortSignal.timeout(timeoutMs ?? OPENAI_TIMEOUT_MS),
       });
     } catch (err) {
       record(undefined, 0);
@@ -1083,32 +1242,46 @@ async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flag
       json = null;
     }
     if (res.ok) {
-      const items = Array.isArray(json?.data) ? json.data : [];
-      if (items.length < files.length || items.some((d: unknown) => typeof field(d, 'b64_json') !== 'string')) {
-        record(res.status, 0);
-        throw new CliError(`OpenAI Images API returned ${countOf(items.length, 'image')} without b64_json (expected ${files.length})`, 1);
+      const items: unknown[] = Array.isArray(json?.data) ? json.data : [];
+      // the pictures that came, written before anything else that can throw: they are paid for
+      const pictures = items.map((d) => field(d, 'b64_json')).filter((b): b is string => typeof b === 'string').slice(0, files.length);
+      const solidify = api.format === 'png' && background === 'transparent';
+      const made: Array<{ file: string; bytes: Buffer }> = [];
+      let raisedAny = false;
+      let short: unknown = null;
+      for (const [i, b64] of pictures.entries()) {
+        try {
+          // the bytes as written (alpha raised where it was capped), which the receipt pins
+          const w = writeImage(files[i], Buffer.from(b64, 'base64'), solidify);
+          made.push({ file: files[i], bytes: w.bytes });
+          raisedAny ||= w.raised;
+        } catch (err) {
+          short ??= err;
+        }
       }
+      if (pictures.length < files.length) short = new CliError(`OpenAI Images API returned ${countOf(pictures.length, 'image')} with b64_json (expected ${files.length})`, 1);
       // an edit is billed like a generation: its own cost note, else the image-generation one (the same models)
-      const cost = (edit ? estimateImageCost({ usage: json?.usage, note: costNote(vault, 'openai.image-edit'), count: files.length, model: m }) : null)
-        ?? estimateImageCost({ usage: json?.usage, note: costNote(vault), count: files.length, model: m });
+      const cost = (edit ? estimateImageCost({ usage: json?.usage, note: costNote(vault, 'openai.image-edit'), count: pictures.length, model: m }) : null)
+        ?? estimateImageCost({ usage: json?.usage, note: costNote(vault), count: pictures.length, model: m });
       const svgUsage = isRecord(json?.svg_usage) ? json.svg_usage : null;
-      record(res.status, files.length, { usage: json?.usage, cost, svgUsage });
+      const spent = record(res.status, pictures.length, { usage: json?.usage, cost, svgUsage });
       // a paid call sent after a hold began (another process got the refusal meanwhile) that succeeded ends it
-      const began = noCreditsHold(home, 'openai', vault.name, clock());
-      if (began && Date.parse(began.at) <= sentAt) clearNoCredits(home, 'openai', vault.name);
-      files.forEach((f, i) => writeFileSync(f, Buffer.from(items[i].b64_json, 'base64')));
-      let alpha = null;
-      if (api.format === 'png' && background === 'transparent') {
-        for (const f of files) alpha = solidifyAlpha(f) ?? alpha;
-        if (alpha) notes.push(`alpha ${alpha}.`);
+      try {
+        const began = noCreditsHold(home, 'openai', vault.name, clock());
+        if (began && Date.parse(began.at) <= sentAt) clearNoCredits(home, 'openai', vault.name);
+      } catch (err) {
+        notes.push(`the no-credits hold could not be read or ended: ${redact(errorMessage(err) ?? err)}`);
       }
-      if (svg) {
-        const head = readFileSync(files[0], 'utf8').slice(0, 512);
+      if (!made.length) throw short ?? new CliError(`OpenAI Images API returned no image (expected ${files.length})`, 1);
+      const alpha = raisedAny ? ALPHA_RAISED : null;
+      if (alpha) notes.push(`alpha ${alpha}.`);
+      if (svg && made[0].file === files[0]) {
+        const head = made[0].bytes.toString('utf8', 0, 512);
         if (!/<svg[\s>]/i.test(head)) notes.push('the SVG answer does not start with an <svg> element: open it and check it before use.');
         if (svgUsage) notes.push(`the SVG was written by ${svgUsage.model ?? author?.id ?? 'a text model'} (${svgUsage.input_tokens ?? '?'} input, ${svgUsage.output_tokens ?? '?'} output tokens): they are billed at that model's text rates and are not in the usd estimate (https://developers.openai.com/api/docs/pricing).`);
       }
       const svgModel = svg ? (typeof svgUsage?.model === 'string' ? svgUsage.model : sendAuthor ? author!.id : undefined) : undefined;
-      return { model: m, requestedModel: m, modelSource: picked.source, notes, background: background ?? 'omitted', base, svgModel, alpha };
+      return { model: m, requestedModel: m, modelSource: picked.source, notes, background: background ?? 'omitted', base, svgModel, alpha, cost: spent, made, short };
     }
     record(res.status, 0);
     const message = redact(json?.error?.message ?? raw.slice(0, 300));
@@ -1179,25 +1352,24 @@ function markInvalid(home: string, vault: UsableVault, nowMs: number) {
  * to commit by writeAssetMeta). A file outside the project gets a note. A refusal (a linked folder, say) is a note:
  * the image has been paid for and written already. `delivered[i]` is what `files[i]` turned out to have
  * (deliveredBackground): its record says so beside the request, never in it, so a file derived from it does not inherit it.
+ * `receiptFor(file)` is the receipt link each record names (commandReceipt).
  * @returns the records written
  */
-function writeProvenance({ root, files, chosen, cards, cred, model, base, prompt, size, n, purpose, transparent, now, redact, notes, home, refs = [], extra = {}, delivered = [] }: {
+function writeProvenance({ root, files, chosen, cards, cred, model, base, prompt, size, n, purpose, transparent, now, redact, notes, home, refs = [], extra = {}, delivered = [], receiptFor = () => null }: {
   root: string; files: string[]; chosen: string | undefined; cards: Cards | undefined; cred: ResolvedCredential | null; model: string | undefined; base: string | undefined;
   prompt: string; size: string; n: number; purpose: string; transparent: boolean; now: Date; redact: Redact; notes: string[]; home: string;
-  refs?: string[]; extra?: Record<string, unknown>; delivered?: DeliveredBackground[];
+  refs?: string[]; extra?: Record<string, unknown>; delivered?: DeliveredBackground[]; receiptFor?: (file: string) => ReceiptLink | null;
 }): string[] {
   const openai = chosen === 'openai';
   const edit = openai && refs.length > 0;
   const capabilityId = openai ? (edit ? 'openai.image-edit' : 'openai.image-gen') : 'codex-native-image.cli';
   const loaded = cards ?? safeCards(home, root);
-  const found = findCapability(loaded, capabilityId);
-  const lic = found ? licenseFor(found.capability, cred?.plan ?? null) : null;
   const meta = {
     provider: openai ? 'openai' : 'codex-native-image',
     capability: capabilityId,
     credential: cred?.name,
     plan: cred?.plan ?? undefined,
-    license: lic ? { commercial: lic.commercial, summary: lic.summary, obligations: lic.obligations, source: lic.source, checked: lic.checked, plan: lic.plan, planKnown: lic.planKnown } : undefined,
+    license: licenseRecord(loaded, capabilityId, cred?.plan ?? null) ?? undefined,
     model,
     request: {
       method: openai ? 'POST' : undefined,
@@ -1214,7 +1386,7 @@ function writeProvenance({ root, files, chosen, cards, cred, model, base, prompt
       outside = true;
       continue;
     }
-    const own = delivered[i] ? { ...meta, deliveredBackground: delivered[i] } : meta;
+    const own = { ...meta, ...(delivered[i] ? { deliveredBackground: delivered[i] } : {}), receipt: receiptFor(f) };
     try {
       written.push(writeAssetMeta(root, f, own, { redact, now }));
     } catch (err) {
@@ -1223,6 +1395,46 @@ function writeProvenance({ root, files, chosen, cards, cred, model, base, prompt
   }
   if (outside) notes.push('an image is outside the project, so it has no provenance record in pixelriver/provenance/ (only the sidecar in .pixelriver/images-meta/).');
   return written;
+}
+
+/** A capability's size limits as its card gives them (`limits.size`: from the vendor's docs), each null when not given. */
+export type SizeLimits = { edge: number | null; multiple: number | null; pixels: [number, number] | null };
+
+/** The size limits of a capability in the loaded cards, or null when its card gives none. */
+export function sizeLimitsOf(cards: Cards, capabilityId: string): SizeLimits | null {
+  const s = findCapability(cards, capabilityId)?.capability.limits?.size;
+  if (!isRecord(s)) return null;
+  const whole = (v: unknown) => (Number.isInteger(v) && Number(v) >= 1 ? Number(v) : null);
+  const px = Array.isArray(s.pixels) && s.pixels.length === 2 && s.pixels.every((n) => Number.isInteger(n)) ? [Number(s.pixels[0]), Number(s.pixels[1])] as [number, number] : null;
+  return { edge: whole(s.edge), multiple: whole(s.multiple), pixels: px };
+}
+
+/**
+ * The frame size an animated GIF asks for, so that its frames fit the card's limits. The service lays the frames out as
+ * one sheet a power-of-two number of frames across (its answer to 6 frames of 1024x1024 names a 4096x2048 sheet: 4
+ * across, 2 down) and holds that sheet to the model's longest edge and pixel count. A size whose sheet does not fit is
+ * made smaller by one share both ways, each edge rounded down to the card's multiple; one that fits, or a card that
+ * gives no limits, is kept. `grid` is the sheet's frames across and down, `sheet` its size at the frame size returned.
+ */
+export function gifFrameSize(size: [number, number], frames: number, limits: SizeLimits | null): { size: [number, number]; grid: [number, number]; sheet: [number, number] } {
+  const across = 2 ** Math.ceil(Math.log2(Math.max(1, Math.ceil(Math.sqrt(frames)))));
+  const down = Math.ceil(frames / across);
+  const [w, h] = size;
+  const share = Math.min(1,
+    limits?.edge ? limits.edge / (across * w) : 1,
+    limits?.edge ? limits.edge / (down * h) : 1,
+    limits?.pixels ? Math.sqrt(limits.pixels[1] / (across * down * w * h)) : 1);
+  const step = limits?.multiple ?? 1;
+  const fit = (v: number) => (share >= 1 ? v : Math.max(step, Math.floor((v * share) / step) * step));
+  const made: [number, number] = [fit(w), fit(h)];
+  return { size: made, grid: [across, down], sheet: [across * made[0], down * made[1]] };
+}
+
+/** The licence record a provenance record of this capability carries (its card's licence on the plan), or null when no card names it. */
+function licenseRecord(cards: Cards, capabilityId: string, plan: string | null) {
+  const found = findCapability(cards, capabilityId);
+  const lic = found ? licenseFor(found.capability, plan) : null;
+  return lic ? { commercial: lic.commercial, summary: lic.summary, obligations: lic.obligations, source: lic.source, checked: lic.checked, plan: lic.plan, planKnown: lic.planKnown } : null;
 }
 
 function safeCards(home: string, root: string) {
@@ -1234,6 +1446,18 @@ function safeCards(home: string, root: string) {
 }
 
 // --- Codex ----------------------------------------------------------------------------------------
+
+/** A short answer's error, its message naming the pictures that came and were written (when any did). */
+function withWritten(err: unknown, written: string[]) {
+  if (!written.length) return err;
+  const extra = `; the ${countOf(written.length, 'picture')} that came ${written.length === 1 ? 'was' : 'were'} written: ${written.join(', ')}`;
+  if (err instanceof Error) {
+    err.message += extra;
+    if (err instanceof CliError && isRecord(err.details?.error) && typeof err.details.error.message === 'string') err.details.error.message += extra;
+    return err;
+  }
+  return new CliError(`${String(err)}${extra}`, 1);
+}
 
 /** Never start a program by a bare name (Windows would look in the current directory first). */
 function absoluteProgram(program: { cmd: string; args: string[] }) {
@@ -1305,8 +1529,51 @@ export function resolveCodex({ env = process.env, which, cwd = process.cwd() }: 
  * (`codex-bin-in-project`), or on Windows no Codex Windows sandbox (`codex-windows-sandbox-missing`); else null.
  * Never throws.
  *   `lookup`: the PATH lookup (default: PATH without the project's folders)
+ * The default lookup's answer is kept for this process while everything it reads is as it was (codexStatusKey).
  */
-export function codexStatus({ env = process.env, cwd = process.cwd(), lookup, platform = process.platform }: { env?: Record<string, string | undefined>; cwd?: string; lookup?: (name: string) => string | null; platform?: string } = {}): { found: boolean; usable: boolean; problem: null | { code: string; why: string; fix: string } } {
+export function codexStatus({ env = process.env, cwd = process.cwd(), lookup, platform = process.platform }: { env?: Record<string, string | undefined>; cwd?: string; lookup?: (name: string) => string | null; platform?: string } = {}): CodexStatus {
+  if (lookup) return codexStatusNow({ env, cwd, lookup, platform });
+  const key = codexStatusKey(env, cwd, platform);
+  const had = codexKept.get(key);
+  const status = had ?? codexStatusNow({ env, cwd, platform });
+  if (!had) {
+    if (codexKept.size >= 32) codexKept.clear();
+    codexKept.set(key, status);
+  }
+  return { ...status, problem: status.problem && { ...status.problem } };
+}
+
+type CodexStatus = { found: boolean; usable: boolean; problem: null | { code: string; why: string; fix: string } };
+/** codexStatus's answers in this process, by codexStatusKey: a search of PATH reads every folder on it. */
+const codexKept = new Map<string, CodexStatus>();
+
+/**
+ * Everything codexStatus's answer follows: the platform, the folder it is asked from and the project's folders the search
+ * leaves out, the environment's say (PATH, PATHEXT, CODEX_BIN, where Codex's config is), the stat of every folder on
+ * PATH (a program added or removed changes its folder's), of CODEX_BIN and of Codex's config.toml.
+ */
+function codexStatusKey(env: Record<string, string | undefined>, cwd: string, platform: string): string {
+  const stat = (p: string) => {
+    try {
+      const st = statSync(p, { bigint: true });
+      return `${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.ino}`;
+    } catch {
+      return '-';
+    }
+  };
+  const NAMES = ['PATH', 'PATHEXT', 'CODEX_BIN', 'CODEX_HOME', 'USERPROFILE', 'HOME'];
+  const said = Object.keys(env).filter((k) => NAMES.includes(k.toUpperCase())).sort().map((k) => `${k}=${env[k] ?? ''}`);
+  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  const dirs = String(pathKey === undefined ? '' : env[pathKey] ?? '').split(platform === 'win32' ? ';' : ':').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter((d) => isAbsoluteFor(platform, d));
+  const bin = String(env.CODEX_BIN ?? '').trim();
+  const homes = ['CODEX_HOME', 'USERPROFILE', 'HOME'].flatMap((n) => Object.keys(env).filter((k) => k.toUpperCase() === n).map((k) => String(env[k] ?? '').trim()));
+  // config.toml under CODEX_HOME, or under .codex of a home (codexWindowsSandbox)
+  const configs = [...homes.flatMap((h) => [path.join(h, 'config.toml'), path.join(h, '.codex', 'config.toml')]), path.join(os.homedir(), '.codex', 'config.toml')];
+  return [platform, path.resolve(cwd), os.homedir(), ...said, `roots:${untrustedRoots(cwd).join('|')}`, ...dirs.map((d) => `${d}:${stat(d)}`), `bin:${bin ? stat(bin) : ''}`, ...configs.map((c) => `${c}:${stat(c)}`)].join('\n');
+}
+
+/** codexStatus, worked out now. */
+function codexStatusNow({ env, cwd, lookup, platform }: { env: Record<string, string | undefined>; cwd: string; lookup?: (name: string) => string | null; platform: string }): CodexStatus {
   let found = false;
   let problem: { code: string; why: string; fix: string } | null = null;
   const bin = String(env.CODEX_BIN ?? '').trim();
@@ -1644,9 +1911,13 @@ function withLeftoverDir(err: unknown, dir: string, problem: unknown) {
 /** A Codex run that failed, with its code (a batch stops on it: the next item would fail the same way). */
 const codexFailure = (code: string, message: string, more = {}) => new CliError(message, 1, { error: { code, message, ...more } });
 
-async function viaCodex({ prompt, files, size, transparent, env, which, timeoutMs, redact, notes, root, removeTemp = removeDir }: {
+async function viaCodex({ prompt, files, size, transparent, env, which, timeoutMs, redact, notes, root, removeTemp = removeDir, sending = () => {}, signal }: {
   prompt: string; files: string[]; size: string; transparent: boolean; env: Env; which: (name: string) => string | null; timeoutMs?: number;
   redact: Redact; notes: string[]; root: string; removeTemp?: (dir: string) => unknown;
+  /** Told right before each Codex run starts. */
+  sending?: (what: string) => void;
+  /** Aborted to stop: the running codex exec is ended through its own handle, and no further picture is started. */
+  signal?: AbortSignal;
 }): Promise<ImageResult> {
   const codex = resolveCodex({ env, which, cwd: root });
   if (!codex) {
@@ -1660,15 +1931,40 @@ async function viaCodex({ prompt, files, size, transparent, env, which, timeoutM
   const allowed = codexImageEnv(env, { exclude: untrustedRoots(root) });
   for (const k of Object.keys(allowed)) if (/^(TEMP|TMP|TMPDIR)$/i.test(k)) delete allowed[k];
   let alpha: string | null = null;
+  const made: Array<{ file: string; bytes: Buffer }> = [];
+  // a picture that fails after earlier ones were made ends the run of pictures: those made are kept (a short answer)
+  const stop = (err: unknown): ImageResult | never => {
+    if (!made.length) throw err;
+    if (alpha) notes.push(`alpha ${alpha}.`);
+    return { model: 'codex', requestedModel: null, modelSource: undefined, notes, background: transparent ? 'transparent' : 'auto', base: undefined, alpha, made, short: err };
+  };
+  const aborted = () => codexFailure('codex-aborted', 'the step was stopped (its time limit passed), so codex exec was ended');
   for (const file of files) {
+    if (signal?.aborted) return stop(aborted());
     // one fresh folder per image: nothing left by another call can pass for this one
-    const dir = codexTempDir(root);
+    let dir: string;
+    try {
+      dir = codexTempDir(root);
+    } catch (err) {
+      return stop(err);
+    }
     // its temp roots are its own folder too (a Windows sandbox makes TEMP and TMP writable otherwise)
     const childEnv = { ...allowed, TEMP: dir, TMP: dir, TMPDIR: dir };
     let failure = null;
+    // an abort ends the running codex through its own handle, never by a bare pid
+    let child: ChildProcess | null = null;
+    const end = () => {
+      if (child && child.exitCode === null && child.signalCode === null) child.kill();
+    };
+    signal?.addEventListener('abort', end, { once: true });
     try {
       const saved = path.join(dir, CODEX_IMAGE_FILE);
-      const r = await runProcess({ cmd: codex.cmd, args: [...codex.args, ...codexImageArgs(dir, { windowsSandbox })], cwd: dir, env: childEnv, input: codexPrompt(saved, prompt, { size, transparent }), timeoutMs: timeoutMs ?? 15 * 60 * 1000 });
+      sending('codex exec');
+      const r = await runProcess({ cmd: codex.cmd, args: [...codex.args, ...codexImageArgs(dir, { windowsSandbox })], cwd: dir, env: childEnv, input: codexPrompt(saved, prompt, { size, transparent }), timeoutMs: timeoutMs ?? CODEX_TIMEOUT_MS, onSpawn: (c) => {
+        child = c;
+        if (signal?.aborted) end();
+      } });
+      if (signal?.aborted) throw aborted();
       const tail = redact(`${r.stdout}\n${r.stderr}`.trim().slice(-600));
       if (r.error) throw codexFailure('codex-start-failed', `Could not start codex: ${redact(r.error)}`);
       if (r.timedOut) throw codexFailure('codex-timeout', `codex exec timed out after ${Math.round(r.durationMs / 1000)}s (process tree killed)`);
@@ -1680,16 +1976,19 @@ async function viaCodex({ prompt, files, size, transparent, env, which, timeoutM
         const message = `codex exec finished (exit ${r.code}) but the file it saved ${got.problem}, so ${file} was not written.`;
         throw new CliError(message, 1, { error: { code: got.code, message } });
       }
-      writeFileSync(file, got.bytes);
       // Codex's image tool caps alpha below 255 as the Images API does
-      if (transparent) alpha = solidifyAlpha(file) ?? alpha;
+      const w = writeImage(file, got.bytes, transparent);
+      made.push({ file, bytes: w.bytes });
+      if (w.raised) alpha = ALPHA_RAISED;
     } catch (err) {
       failure = { err };
+    } finally {
+      signal?.removeEventListener('abort', end);
     }
     const problem = removeTemp(dir);
-    if (failure) throw problem ? withLeftoverDir(failure.err, dir, redact(problem)) : failure.err;
+    if (failure) return stop(problem ? withLeftoverDir(failure.err, dir, redact(problem)) : failure.err);
     if (problem) notes.push(`the temp folder ${dir} could not be removed: ${redact(problem)}`);
   }
   if (alpha) notes.push(`alpha ${alpha}.`);
-  return { model: 'codex', requestedModel: null, modelSource: undefined, notes, background: transparent ? 'transparent' : 'auto', base: undefined, alpha };
+  return { model: 'codex', requestedModel: null, modelSource: undefined, notes, background: transparent ? 'transparent' : 'auto', base: undefined, alpha, made, short: null };
 }

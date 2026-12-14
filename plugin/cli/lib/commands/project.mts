@@ -29,7 +29,11 @@ export async function run({ argv, cwd, flags = {}, env = process.env }: CommandC
   const root = findProjectRoot(cwd);
   if (sub === 'show') {
     const project = attempt(() => readProject(root));
-    return { data: { root, project }, text: JSON.stringify(project, null, 2) };
+    // who approves the art and who picks among a recipe run's takes: two choices, each said with what decides it
+    const { approvalWords } = await import('../recipes/approval.mts');
+    const { pickWho, PICK_SETTING_WORDS } = await import('../recipes/choices.mts');
+    const art = { approves: approvalWords(root, env), picks: pickWho(root, env).words };
+    return { data: { root, project, art }, text: [JSON.stringify(project, null, 2), `who approves the art: ${art.approves}`, `who picks among a recipe run's takes: ${art.picks} (${PICK_SETTING_WORDS})`].join('\n') };
   }
   if (sub === 'set') {
     if (rest.length === 0) usage('pixelriver project set needs at least one <key>=<value>');
@@ -49,6 +53,9 @@ export async function run({ argv, cwd, flags = {}, env = process.env }: CommandC
     const review = setsStage ? await import('../review.mts') : null;
     const runsLib = setsStage ? await import('../scenario-runs.mts') : null;
     const hitchLib = setsStage ? await import('../hitch.mts') : null;
+    // the start of a new game: stage=building out of the interview is held to what the start still owes the owner
+    const gameStart = setsStage ? await import('../game-start.mts') : null;
+    const startCheckOf = gameStart ? (dir: string, before: Record<string, unknown>) => gameStart.startCheck(dir, before, { env }) : null;
     // playtest!, runsLib!, review!: each is loaded whenever setsStage is true, the only case that makes this closure
     const doneCheckOf = setsStage ? (dir: string) => joinDoneChecks([playtestDoneCheck(dir, playtest!), scenarioGpuDoneCheck(dir, runsLib!), reviewDoneCheck(dir, review!, env), hitchDoneCheck(dir, hitchLib)]) : null;
     // a `style` set by hand is checked against the style atlas (loaded only then): its id a style's, its name that style's
@@ -59,7 +66,7 @@ export async function run({ argv, cwd, flags = {}, env = process.env }: CommandC
     // sets no stage before the floor
     let result;
     try {
-      result = attempt(() => setProject(root, rest, { force: flags.force === true, reason, userApproved, criticLastOf: criticLastAt, doneCheckOf, styleName }));
+      result = attempt(() => setProject(root, rest, { force: flags.force === true, reason, userApproved, criticLastOf: criticLastAt, doneCheckOf, styleName, startCheckOf }));
     } catch (err) {
       // --force against a refusal (exit 1, "<what> refused: …") is the M gate's "--force use"; a usage error is not
       if (flags.force === true && isRefusal(err)) await forceSignal(root, rest);

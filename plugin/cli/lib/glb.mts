@@ -185,11 +185,19 @@ export const isHeadName = (n: string) => (/(?:^|[^a-z])head(?![a-z])/i.test(n) |
 /** The scale a matrix applies along each axis (its column lengths). */
 const scaleOf = (m: number[]) => [0, 4, 8].map((o) => Math.hypot(m[o], m[o + 1], m[o + 2]));
 
-/** The 8 corners of an accessor's min/max box (the file's values, unchecked), or null when it has none. */
+/**
+ * The 8 corners of an accessor's min/max box as a loader reads the positions, or null when it has none. The min and max
+ * of a quantized accessor (KHR_mesh_quantization: integer components) are in its stored units, so a normalized one's are
+ * mapped to -1..1 or 0..1 as its data is (the node transforms then undo the quantization, as in a loader); they are in
+ * the JSON even when the data itself is compressed (EXT_meshopt_compression).
+ */
 function corners(acc: unknown): unknown[][] | null {
   const [min, max] = [field(acc, 'min'), field(acc, 'max')];
   if (!Array.isArray(min) || !Array.isArray(max) || min.length < 3 || max.length < 3) return null;
-  const [a, b]: unknown[][] = [min, max];
+  const type = field(acc, 'componentType');
+  const normalized = field(acc, 'normalized') === true;
+  const unit = (v: unknown): unknown => (normalized && isFiniteNumber(v) && isInt(type) && type !== 5126 ? readNormalized(v, type) : v);
+  const [a, b]: unknown[][] = [min.map(unit), max.map(unit)];
   const out: unknown[][] = [];
   for (const x of [a[0], b[0]]) for (const y of [a[1], b[1]]) for (const z of [a[2], b[2]]) out.push([x, y, z]);
   return out;
@@ -283,10 +291,14 @@ export function rigOf(gltf: Gltf, bin: Buffer): {
     const ibm = isInt(ibmIndex) ? readMat4s(gltf, bin, ibmIndex) : null;
     const skinName = field(skin, 'name');
     // a root is one of the joints, so the skin's joints are the array `list` holds
-    return { name: typeof skinName === 'string' ? skinName : null, joints: joints.length, jointNodes: joints, scaled, root, rootIbm: root !== null ? ibm?.[list.indexOf(root)] ?? null : null };
+    // inverse bind matrices the skin declares but that cannot be read (compressed, past the data) leave its bounds unknown;
+    // a skin with none has identity matrices (the glTF rule)
+    return { name: typeof skinName === 'string' ? skinName : null, joints: joints.length, jointNodes: joints, scaled, root, rootIbm: root !== null ? ibm?.[list.indexOf(root)] ?? null : null, ibmUnread: ibmIndex !== undefined && !ibm };
   });
   const bounds = emptyBox();
   const rawBounds = emptyBox();
+  // a drawn primitive whose positions have no readable box leaves the model's bounds unknown, never a part of them
+  let unsound = false;
   for (const i of drawn) {
     const node = nodes[i];
     const meshIndex = field(node, 'mesh');
@@ -294,14 +306,18 @@ export function rigOf(gltf: Gltf, bin: Buffer): {
     if (!mesh) continue;
     const skinIndex = field(node, 'skin');
     const skin = isInt(skinIndex) ? skins[skinIndex] : null;
-    // a skinned mesh is drawn through its joints (the mesh node's own transform does not apply); without readable
-    // inverse bind matrices, the root joint's world matrix stands in
+    // a skinned mesh is drawn through its joints (the mesh node's own transform does not apply): its root joint's world
+    // matrix times that joint's inverse bind matrix (identity when the skin has none)
     let m = worldOf(i);
+    if (skin && skin.ibmUnread) unsound = true;
     if (skin && skin.root !== null) m = skin.rootIbm ? mul(worldOf(skin.root), skin.rootIbm) : worldOf(skin.root);
     for (const prim of mesh.primitives ?? []) {
       // the key is worked out only when there are accessors, as the optional chain did (a null primitive)
       const c = corners(gltf.accessors == null ? undefined : field(gltf.accessors, prim.attributes?.POSITION));
-      if (!c) continue;
+      if (!c || !c.every((p) => p.every(isFiniteNumber))) {
+        unsound = true;
+        continue;
+      }
       grow(rawBounds, c);
       grow(bounds, c.map((p) => apply(m, p)));
     }
@@ -348,7 +364,7 @@ export function rigOf(gltf: Gltf, bin: Buffer): {
     joints: new Set(skins.flatMap((s) => s.jointNodes)).size,
     animations,
     // bounds and height are set together (box returns null exactly when boxOk fails), in the same key order
-    ...(boxOk(bounds) ? { bounds: box(bounds)!, rawBounds: box(rawBounds), height: r4(bounds.max[1] - bounds.min[1]) } : { bounds: null, rawBounds: box(rawBounds), height: null }),
+    ...(boxOk(bounds) && !unsound ? { bounds: box(bounds)!, rawBounds: box(rawBounds), height: r4(bounds.max[1] - bounds.min[1]) } : { bounds: null, rawBounds: box(rawBounds), height: null }),
     rawHeight: boxOk(rawBounds) ? r4(rawBounds.max[1] - rawBounds.min[1]) : null,
     headJoint: head !== undefined ? nameOf(head) : null,
     headBaseY: head !== undefined ? r4(worldOf(head)[13]) : null,
@@ -376,10 +392,26 @@ const SPARSE_INDEX_TYPES: readonly number[] = Object.freeze([5121, 5123, 5125]);
  * Where data starts in the binary chunk: a view of buffer 0 (the .glb's own chunk; buffer 0 with a uri is a file
  * beside it, never read) at whole, non-negative offsets; null otherwise.
  */
-function dataStart(gltf: Gltf, view: unknown, byteOffset: unknown): number | null {
+export function dataStart(gltf: Gltf, view: unknown, byteOffset: unknown): number | null {
   if (!view || (field(view, 'buffer') ?? 0) !== 0 || typeof field(field(gltf.buffers, 0), 'uri') === 'string') return null;
   const [a, b] = [field(view, 'byteOffset') ?? 0, byteOffset ?? 0];
   return isInt(a) && isInt(b) && a >= 0 && b >= 0 ? a + b : null;
+}
+
+/** A normalized integer component as a number from -1 or 0 to 1 (the glTF spec's mapping); NaN for a type that is not one. */
+function readNormalized(v: number, type: number): number {
+  switch (type) {
+    case 5120:
+      return Math.max(v / 127, -1);
+    case 5121:
+      return v / 255;
+    case 5122:
+      return Math.max(v / 32767, -1);
+    case 5123:
+      return v / 65535;
+    default:
+      return NaN;
+  }
 }
 
 /** One component at a byte offset, normalized when the accessor says so. */
@@ -389,19 +421,19 @@ function readComponent(bin: Buffer, at: number, type: unknown, normalized: boole
       return bin.readFloatLE(at);
     case 5120: {
       const v = bin.readInt8(at);
-      return normalized ? Math.max(v / 127, -1) : v;
+      return normalized ? readNormalized(v, 5120) : v;
     }
     case 5121: {
       const v = bin.readUInt8(at);
-      return normalized ? v / 255 : v;
+      return normalized ? readNormalized(v, 5121) : v;
     }
     case 5122: {
       const v = bin.readInt16LE(at);
-      return normalized ? Math.max(v / 32767, -1) : v;
+      return normalized ? readNormalized(v, 5122) : v;
     }
     case 5123: {
       const v = bin.readUInt16LE(at);
-      return normalized ? v / 65535 : v;
+      return normalized ? readNormalized(v, 5123) : v;
     }
     case 5125:
       return bin.readUInt32LE(at);

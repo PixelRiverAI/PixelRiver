@@ -25,18 +25,25 @@ type Pose = { t: Vec | null; q: Quat | null; s: Vec | null };
 type Limb = { axis: Vec; kind: string; foot: number | null };
 /** The worst sample of a bone: its angle, when, and (twist, from bind) the bone's own twist. */
 type Worst = { bone: string; deg: number; t: number; kind?: string; twist?: number };
-/** The ground speed a clip was authored for: from the hips' root travel or the planted feet. */
-type Speed = { mps: number; from: string; feet?: number; stances?: number };
+/**
+ * The ground speed a clip was authored for: from the hips' root travel or the planted feet, along the body's own front
+ * (across it for a clip named as a sidestep); `across`, what moved the other way (a two-footed body only).
+ */
+type Speed = { mps: number; from: string; across?: number; feet?: number; stances?: number };
 /** One clip of a clipReport. */
 export type ClipRow = {
   name: string; seconds: number; samples: number; kind: string | null; down: boolean;
   twist: Worst[]; bend: Worst[]; fromBind: Worst[]; speed: Speed | null; crouch: { drop: number; share: number } | null;
+  /** Its last pose is its first, apart from the hips' travel along the ground (LOOP_TOLERANCE); `loopGap` the farthest joint apart, m. */
+  loops: boolean; loopGap: number;
 };
 /** What clipReport returns. */
 export type ClipReport = { fps: number; limbs: number; figure: number; clips: ClipRow[]; unsampled: Array<{ name: string; why: string }> };
 /** A finding of clipFindings. */
 type Finding = { level: 'warning' | 'note'; code: string; message: string };
 
+/** A clip whose name says it steps to the side: its speed is measured across the body's front, not along it. */
+const SIDEWAYS = /strafe|side|left|right/i;
 /** Samples per second of clip time. */
 export const CLIP_FPS = 30;
 /** The most samples one clip gets: a longer clip is sampled at a lower rate. */
@@ -45,6 +52,12 @@ export const MAX_CLIP_SAMPLES = 20_000;
 export const CLIP_LIMITS = Object.freeze({ twist: 90, spine: 35, neck: 60, head: 60 });
 /** The playback rates a locomotion clip reads right at (rate = the body's speed / the clip's own speed). */
 export const RATE_BAND = Object.freeze([0.8, 1.25]);
+/**
+ * A clip loops when no joint of its last pose is farther than this share of the figure's height from where it is in
+ * its first pose, the hips' travel along the ground taken away: a death that ends lying down and a turn do not; a walk,
+ * and a jump that lands standing as it began, do.
+ */
+export const LOOP_TOLERANCE = 0.05;
 /** A crouched clip: the hips sit this share of their rest height lower on average. */
 export const CROUCH_SHARE = 0.1;
 /**
@@ -209,6 +222,17 @@ const median = (xs: number[]): number | null => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
+/**
+ * A two-footed body's forward along the ground, as a unit [x, z]: across the line between its two feet at rest (sign
+ * free: a stride is measured either way along it). null for any other count of feet, or feet at one spot.
+ */
+export function feetForward(feet: readonly Vec[]): [number, number] | null {
+  if (feet.length !== 2) return null;
+  const side = [feet[1][0] - feet[0][0], feet[1][2] - feet[0][2]];
+  const l = Math.hypot(side[0], side[1]);
+  return l > 1e-6 ? [-side[1] / l, side[0] / l] : null;
+}
+
 /** What a clip's name says it is ({ kind, band } of NAME_BANDS), or null. */
 export function clipKind(name: string) {
   return NAME_BANDS.find((b) => b.rx.test(String(name))) ?? null;
@@ -218,7 +242,7 @@ export function clipKind(name: string) {
  * The skeleton a clip check reads: joints, bind locals, limb axes (upper and lower bone of each elbow and knee), the
  * spine/neck/head joints, hips and feet. null when the file has no skin.
  */
-function skeletonOf(gltf: Gltf, bin: Buffer) {
+export function skeletonOf(gltf: Gltf, bin: Buffer) {
   const nodes: unknown[] = Array.isArray(gltf.nodes) ? gltf.nodes : [];
   const skins: unknown[] = Array.isArray(gltf.skins) ? gltf.skins : [];
   const skin = skins.reduce<unknown>((best, s) => ((field(field(s, 'joints'), 'length') ?? 0) > (field(field(best, 'joints'), 'length') ?? 0) ? s : best), null);
@@ -293,7 +317,7 @@ function skeletonOf(gltf: Gltf, bin: Buffer) {
   let hips = joints.find((j) => RX.hips.test(name(j)));
   if (hips === undefined) hips = joints.find((j) => !isJoint.has(parent.get(j)));
   const feet = [...limbs.values()].map((l) => l.foot).filter((f): f is number => f !== null && f >= 0);
-  return { nodes, parent, joints, name, bindQ, limbs, trunk, hips, feet };
+  return { nodes, parent, joints, name, bindQ, bindLocal, limbs, trunk, hips, feet };
 }
 
 /**
@@ -336,11 +360,31 @@ export function clipReport(gltf: Gltf, bin: Buffer, { fps = CLIP_FPS, height = n
     return m ? [m[12], m[13], m[14]] : [0, 0, 0];
   };
   const restHipsY = hips !== undefined ? pos(restWorld, hips)[1] : null;
+  // a joint's place in the bind pose, in the frame the samples are in: its bind local under its parent joint's bind
+  // place, or under its parent node at rest (an armature node above the skeleton)
+  const bindWorld = new Map<number, Mat>();
+  const bindAt = (j: number): Mat => {
+    const had = bindWorld.get(j);
+    if (had) return had;
+    const p = parent.get(j);
+    const local = sk.bindLocal.get(j) ?? trs(rest[j].t, rest[j].q, rest[j].s);
+    const above = p === undefined ? null : sk.bindLocal.has(p) ? bindAt(p) : restWorld.get(p) ?? null;
+    const m = above ? mul(above, local) : local;
+    bindWorld.set(j, m);
+    return m;
+  };
+  const bindFront = feetForward(feet.map((f) => bindAt(f).slice(12, 15)));
   const clips = [];
   const unsampled = [];
   for (const clip of animationTracks(gltf, bin)) {
     if (!Number.isFinite(clip.seconds)) {
       unsampled.push({ name: clip.name, why: `its last key time is ${clip.seconds}` });
+      continue;
+    }
+    // keys that could not be read (compressed, as Meshopt stores them, or past the file's data) are no motion: a clip
+    // missing them is not sampled, rather than measured as if it stood still
+    if (clip.skipped > 0) {
+      unsampled.push({ name: clip.name, why: `${clip.skipped} of its channels hold key data that could not be read (compressed, or past the file's data)` });
       continue;
     }
     const by = new Map<number, Partial<Record<string, Channel>>>();
@@ -357,6 +401,8 @@ export function clipReport(gltf: Gltf, bin: Buffer, { fps = CLIP_FPS, height = n
     const fromBind = new Map<number, Worst>();
     const hipsAt: Vec[] = [];
     const feetAt: Vec[][] = feet.map(() => []);
+    // every joint's place in the first and the last pose, against the hips' place along the ground
+    const ends: Vec[][] = [];
     for (let k = 0; k <= n; k++) {
       const t = Math.min(clip.seconds, k * step);
       const local = (i: number): Pose | null => {
@@ -384,19 +430,38 @@ export function clipReport(gltf: Gltf, bin: Buffer, { fps = CLIP_FPS, height = n
       if (hips !== undefined) {
         const W = worldAt(local);
         hipsAt.push(pos(W, hips));
+        if (k === 0 || k === n) {
+          const h = pos(W, hips);
+          ends.push(sk.joints.map((j) => {
+            const p = pos(W, j);
+            return [p[0] - h[0], p[1], p[2] - h[2]];
+          }));
+        }
         feet.forEach((f, i) => feetAt[i].push(pos(W, f)));
       }
     }
     const dt = clip.seconds / n;
+    const loopGap = ends.length === 2 ? Math.max(0, ...ends[0].map((p, i) => Math.hypot(p[0] - ends[1][i][0], p[1] - ends[1][i][1], p[2] - ends[1][i][2]))) : 0;
+    // the travel is over the clip's keyed time: a provider's clip often starts at its second frame, not 0
+    const start = clip.channels.length ? Math.min(...clip.channels.map((c) => c.times[0])) : 0;
+    const keyed = clip.seconds - Math.max(0, Math.min(start, clip.seconds));
     // ground speed: root travel (the hips' net horizontal move over the clip) when it travels, else the planted feet
-    // against the hips (a foot on the ground moves back past the hips at the body's speed, in place or not)
+    // against the hips (a foot on the ground moves back past the hips at the body's speed, in place or not); both along
+    // the body's own front (across the line between its two feet in the bind pose: the same whichever way the body faces,
+    // and a planted foot's sway to the side as the hips rock is no stride), or across it for a clip named as a sidestep;
+    // `across` keeps what moved the other way. A body with other than two feet is measured in any direction.
     let speed: Speed | null = null;
     if (hipsAt.length > 1 && clip.seconds > 0) {
       const a = hipsAt[0];
       const b = hipsAt[hipsAt.length - 1];
       const net = Math.hypot(b[0] - a[0], b[2] - a[2]);
       const pairs: number[] = [];
+      const pairsAcross: number[] = [];
       let stances = 0;
+      const front = bindFront;
+      const axis = front && SIDEWAYS.test(clip.name) ? [-front[1], front[0]] : front;
+      const along = (d: number[]) => (axis ? Math.abs(d[0] * axis[0] + d[1] * axis[1]) : Math.hypot(d[0], d[1]));
+      const across = (d: number[]) => (axis ? Math.abs(d[0] * axis[1] - d[1] * axis[0]) : 0);
       feetAt.forEach((ps) => {
         let minY = Infinity;
         for (const p of ps) minY = Math.min(minY, p[1]);
@@ -412,12 +477,19 @@ export function clipReport(gltf: Gltf, bin: Buffer, { fps = CLIP_FPS, height = n
           run++;
           const rel0 = [ps[k - 1][0] - hipsAt[k - 1][0], ps[k - 1][2] - hipsAt[k - 1][2]];
           const rel1 = [ps[k][0] - hipsAt[k][0], ps[k][2] - hipsAt[k][2]];
-          pairs.push(Math.hypot(rel1[0] - rel0[0], rel1[1] - rel0[1]) / dt);
+          const d = [rel1[0] - rel0[0], rel1[1] - rel0[1]];
+          pairs.push(along(d) / dt);
+          pairsAcross.push(across(d) / dt);
         }
       });
       const feetSpeed = median(pairs);
-      if (net > 0.1 * (figure / 1.75)) speed = { mps: r2(net / clip.seconds), from: 'root', ...(feetSpeed !== null ? { feet: r2(feetSpeed) } : {}) };
-      else if (feetSpeed !== null) speed = { mps: r2(feetSpeed), from: 'feet', stances };
+      const feetAcross = median(pairsAcross);
+      const time = keyed > 0 ? keyed : clip.seconds;
+      const travel = [b[0] - a[0], b[2] - a[2]];
+      // `across`: only where a front was measured along
+      const side = (v: number | null) => (axis && v !== null ? { across: r2(v) } : {});
+      if (net > 0.1 * (figure / 1.75)) speed = { mps: r2(along(travel) / time), from: 'root', ...side(across(travel) / time), ...(feetSpeed !== null ? { feet: r2(feetSpeed) } : {}) };
+      else if (feetSpeed !== null) speed = { mps: r2(feetSpeed), from: 'feet', ...side(feetAcross), stances };
     }
     let crouch: ClipRow['crouch'] = null;
     if (restHipsY && hipsAt.length) {
@@ -438,6 +510,8 @@ export function clipReport(gltf: Gltf, bin: Buffer, { fps = CLIP_FPS, height = n
       fromBind: top(fromBind).slice(0, 3),
       speed,
       crouch,
+      loops: loopGap <= LOOP_TOLERANCE * figure,
+      loopGap: r2(loopGap),
     });
   }
   return { fps, limbs: limbs.size, figure: r2(figure), clips, unsampled };
@@ -480,7 +554,9 @@ export const playBand = (mps: number) => [r2(mps * RATE_BAND[0]), r2(mps * RATE_
 export function clipFindings(report: (Omit<ClipReport, 'unsampled'> & { unsampled?: ClipReport['unsampled'] }) | null, want: { speeds?: string | null; from?: Record<string, string>; height?: number | null; rigHeight?: number | null } = {}): Finding[] {
   const out: Finding[] = [];
   const add = (level: Finding['level'], code: string, message: string) => out.push({ level, code, message });
-  if (report?.unsampled?.length) add('note', 'clip-unsampled', `${report.unsampled.map((u) => `"${u.name}" (${u.why})`).join(', ')} could not be sampled, so the clip checks skipped ${report.unsampled.length === 1 ? 'it' : 'them'}: re-export ${report.unsampled.length === 1 ? 'the clip' : 'those clips'}`);
+  // keys clipReport could not read (its own words) are most often a compressed file's: the file before it was compressed reads
+  const unread = report?.unsampled?.some((u) => u.why.includes('could not be read')) ? ', or check the file before it is compressed' : '';
+  if (report?.unsampled?.length) add('note', 'clip-unsampled', `${report.unsampled.map((u) => `"${u.name}" (${u.why})`).join(', ')} could not be sampled, so the clip checks skipped ${report.unsampled.length === 1 ? 'it' : 'them'}: re-export ${report.unsampled.length === 1 ? 'the clip' : 'those clips'}${unread}`);
   if (!report?.clips?.length) return out;
   // the game fits the figure to the page's height: the clip's speeds scale with it
   const fit = want.height && want.rigHeight && want.rigHeight > 0 ? want.height / want.rigHeight : 1;
@@ -488,6 +564,8 @@ export function clipFindings(report: (Omit<ClipReport, 'unsampled'> & { unsample
   const shown = fit !== 1 && want.height ? want.height : report.figure;
   const fitNote = Math.abs(fit - 1) > 0.02 ? ` (at the page's ${want.height} m: the file's figure is ${want.rigHeight} m)` : '';
   const mps = (c: ClipRow) => (c.speed ? r2(c.speed.mps * fit) : null);
+  // a clip that steps across the body's front more than along it: made for a body facing another way
+  const sideways = (c: ClipRow) => (c.speed?.across !== undefined && c.speed.across > c.speed.mps ? `; it steps sideways, ${r2(c.speed.across * fit)} m/s across its front: a clip made for a body facing another way (check the front the model was turned to before it was rigged)` : '');
   const twisted = report.clips.map((c) => ({ c, bad: c.twist.filter((t) => t.deg > CLIP_LIMITS.twist) })).filter((x) => x.bad.length);
   if (twisted.length) {
     const list = twisted.map(({ c, bad }) => `${c.name} ${bad.map((t) => `${t.bone} ${Math.round(t.deg)} deg at ${t.t} s`).join(', ')}${c.down ? ' (a body going down)' : ''}`).join('; ');
@@ -502,7 +580,7 @@ export function clipFindings(report: (Omit<ClipReport, 'unsampled'> & { unsample
   if (useMap) {
     // one page often lists several models (a characters.md: the hero, the guard, the sidearm): a clip another
     // model has is not this file's; only a line naming none of this file's clips is a finding
-    const missing = [...useMap.keys()].filter((n) => !findClip(n));
+    const missing = [...useMap.keys()].filter((n) => !findClip(n) && !report.unsampled?.some((u) => u.name.toLowerCase() === n.toLowerCase()));
     if (missing.length === useMap.size) {
       add('warning', 'clip-speed-off', `Speeds${from} names ${missing.map((n) => `"${n}"`).join(', ')}, none of them a clip of this file (clips: ${report.clips.map((x) => x.name).slice(0, 12).join(', ')})`);
     }
@@ -531,12 +609,12 @@ export function clipFindings(report: (Omit<ClipReport, 'unsampled'> & { unsample
     const band = (NAME_BANDS.find((b) => b.kind === c.kind)?.band ?? [0, Infinity]).map((v) => r2((v * shown) / 1.75));
     const own = mps(c)!; // c.speed is set (the continue above), so mps gives a number
     if (own >= band[0] * 0.75 && own <= band[1] * 1.3) continue;
-    add('warning', 'clip-speed-off', `"${c.name}" is named a ${c.kind} but moves the body ${own} m/s${fitNote} (a ${c.kind} moves about ${band[0]}-${band[1]} m/s for this figure): check what it really is before the game plays it as a ${c.kind}; write "Speeds: ${c.name} <m/s>" on its asset page to check the game's use`);
+    add('warning', 'clip-speed-off', `"${c.name}" is named a ${c.kind} but moves the body ${own} m/s${fitNote} (a ${c.kind} moves about ${band[0]}-${band[1]} m/s for this figure)${sideways(c)}: check what it really is before the game plays it as a ${c.kind}; write "Speeds: ${c.name} <m/s>" on its asset page to check the game's use`);
   }
   const loco = report.clips.filter(isLocomotion);
   if (loco.length) {
     // a locomotion clip has a speed (isLocomotion), so mps gives a number
-    const rows = loco.map((c) => `${c.name} ${mps(c)} m/s${c.crouch ? ' (crouched)' : ''}, plays right at ${playBand(mps(c)!).join('-')} m/s`);
+    const rows = loco.map((c) => `${c.name} ${mps(c)} m/s${c.speed.across !== undefined && c.speed.across > c.speed.mps ? ` (${r2(c.speed.across * fit)} m/s across its front)` : ''}${c.crouch ? ' (crouched)' : ''}, plays right at ${playBand(mps(c)!).join('-')} m/s`);
     add('note', 'clip-speeds', `locomotion clips' own ground speeds${fitNote}: ${rows.join('; ')}.${useMap ? '' : ' Write "Speeds: <clip> <m/s or min-max>, ..." on its asset page (or pass --speeds) to check the speeds the game plays each one at'}`);
   }
   return out;

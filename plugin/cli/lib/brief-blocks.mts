@@ -1,5 +1,8 @@
 // The blocks of pixelriver/sources/brief.md, every kind: requests the prompt hook or `pixelriver wiki request` recorded, the owner's
-// answers (Answer <time>), messages from other sessions that quote the owner (Relayed <time> from <name>) and verdicts.
+// answers (Answer <time>), messages from other sessions that quote the owner (Relayed <time> from <name>), verdicts, and
+// what the owner wrote while questions of an asynchronous question tool were open (Reply while questions were open
+// <time>: their words, of which PixelRiver does not know what they answer; it bears no decision by itself and asks for
+// no plan task, and a decision the agent reads in it cites it with `pixelriver wiki decision --at`).
 // Reading only; wiki-request.mts appendBriefBlock writes them. A block bears owner decisions when it is an answer, a
 // relay, or a request whose words are another session's message quoting the owner (how an older PixelRiver recorded a
 // session's first prompt) or that answer the question just asked (`answered`: an answer that also asks for a change is
@@ -16,6 +19,7 @@ export const BLOCK_KINDS: readonly (readonly [string, RegExp])[] = Object.freeze
   ['relayed', /^relayed\b/i],
   ['request', REQUEST_HEADING_RE],
   ['verdict', /^verdict\b/i],
+  ['reply', /^reply\b/i],
 ]);
 /** The line under a block that says its words decide nothing: "no decision: <why>". */
 export const NO_DECISION_RE = /^\s*(?:[-*+]\s+)?(?:\*\*|__)?no decision(?:\*\*|__)?\s*:\s*(\S.*)$/i;
@@ -124,6 +128,7 @@ export function briefBlocks(text: string) {
     else if (answered) ownerWords = [texts.join('\n')];
     else if (kind === 'request') ownerWords = texts.flatMap((t) => relayOf(t)?.ownerWords ?? []);
     else if (kind === 'answer') ownerWords = questions.map((x) => x.answer).filter((a) => a.trim());
+    else if (kind === 'reply') ownerWords = texts.filter((t) => t.trim());
     out.push({ kind, heading: h.text, line: h.line + 1, level: h.level, end: h.end, time: blockStamp(h.text), texts, questions, asked: kind === 'request' && !answered ? [] : asked, from, ownerWords, answered, noDecision, na });
   }
   return out;

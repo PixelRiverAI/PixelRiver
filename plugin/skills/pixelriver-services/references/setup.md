@@ -58,7 +58,9 @@ You ran `pixelriver services setup` (traits `2d`, `pixel-art`). Then, in one mes
 >    free plan is not for commercial games. Spend up to $5 without asking, or ask each time? Or
 >    I'll go with: ask before any paid call.
 
-End your turn. On "1: OpenAI, 2: ask each time":
+End your turn: these are plain-text questions, and ending the turn is how they wait. (Asked with a question tool
+instead, wait as `pixelriver guide question-handoff` says: a tool's acknowledgement that the questions were shown
+is not the user's answer.) On "1: OpenAI, 2: ask each time":
 
 1. Connect OpenAI (next section), wait for the result and say it in one line: "OpenAI is
    connected (key valid, plan <plan>)."
@@ -121,6 +123,15 @@ End your turn. On "1: OpenAI, 2: ask each time":
 pixelriver project set services.openai.why="sprites and UI art" services.openai.allowance.mode=ask
 pixelriver project set services.zzfx.why="sound effects" sourcing.default=ask sourcing.reviewer=both
 ```
+
+**Art approval** is asked once, with the sourcing default (`pixelriver recipe run` refuses in an
+attended build until it is set): how much of the made art they approve before it goes into the
+game. All of it (`pixelriver project set art.approval.mode=all`), the early art (`early`: they approve
+the first results, you the rest), none of it (`none`), or their own words
+(`pixelriver project set art.approval.mode=words art.approval.words="<their words>"`): say the rule
+back in one or two lines and set `art.approval.confirmed=true` only once they confirm it. Who picks among a
+recipe run's takes is a second choice, said in the same question: `none` lets you pick too; otherwise
+`sourcing.reviewer` decides (`agent`: you; anything else: they pick in Home). `pixelriver project show` says both.
 
 On `pixelriver/wiki/tech/services.md`: one row per service you will use (free ones and `agent` too) with
 what it makes, why and its allowance; the sourcing default; license obligations; and under Open

@@ -4,6 +4,14 @@
 //     files; a WebGL game with no measured report (none, or one on a software renderer) unless the wiki log has a
 //     milestone closed with --skip-hitch. A --prod run that left the game's hitch scenarios out never stands for them:
 //     the newest report that played them is the one read, and with none, its absence is the blocker;
+//   - check 8: a shipped file whose receipt does not check (receipt damaged), whose recipe run is not sealed, or is
+//     sealed and still owes its record, or that no longer matches its receipt with no recorded step between (edited
+//     after its approval, a hand record in its place counted so), or whose result was set aside after its approval:
+//     the rows of `pixelriver audit receipts` (recipes/shipped.mts), read once, so the two never disagree. One
+//     blocker per run and kind, and one line for a kind with more than three runs. A file made by hand, files made
+//     before receipts and receipts not on this machine never block; an asset file in the game that no run, receipt or
+//     record names (the "no record" files of `audit receipts`) does, once for all of them, with the `pixelriver made`
+//     line that records one;
 //   - checks 8 and 6: the lead's long runs, the production playtest (`pixelriver playtest .` on the production build)
 //     and the `--prod` behaviour run (pixelriver/audit/behaviour.json when the game has it, else any `--prod` script run
 //     but touch.json), are missing, none started after the last game change (a run dates from its run folder's stamp,
@@ -38,12 +46,14 @@ import { stampForPath } from './dates.mts';
 import { shortTime } from './evidence.mts';
 import { lint, projectHasCode, wikiRootFor } from './wiki.mts';
 import { readProject } from './project.mts';
-import { CliError, count } from './output.mts';
+import { argWord, CliError, count } from './output.mts';
 import { EDITOR_EMPTY_TEXT, EDITOR_TODO_TEXT, EDITOR_UNREAD_TEXT, isWebglGame, PLAYTEST_RUNS, runReports, staleRunWhy } from './commands/milestone.mts';
 import type { RunReport } from './commands/milestone.mts';
 import { editorSurface } from './editor-surface.mts';
 import { isRecord } from './guards.mts';
 import { OUTPUT_DIRS, scriptOf } from './playtest.mts';
+import { madeLine, moveLine, shippedFiles } from './recipes/shipped.mts';
+import type { ShippedMatch, ShippedRow } from './recipes/shipped.mts';
 import { DEFAULT_VIEWPORT, defaultSizes, phoneSizesFor } from './viewports.mts';
 
 /** A blocker: the done-audit check it fails (number and name), what PixelRiver knows, and what to do first. */
@@ -241,8 +251,79 @@ function idleReason(root: string, report: unknown): string | null {
   return t.length > IDLE_REASON_MAX ? `${t.slice(0, IDLE_REASON_MAX - 1)}…` : t;
 }
 
-/** The done-audit blockers PixelRiver already knows for the game at `root` (see the top of this file). */
-export function auditReadiness(root: string): AuditReadiness {
+/**
+ * What of `pixelriver audit receipts` blocks the done audit, in the order the blockers are listed: four matches, and a
+ * result the person set aside after its approval (the row's `setAsideAfter`, whatever its match).
+ */
+const RECEIPT_BLOCKERS = Object.freeze(['receipt damaged', 'run open', 'record owed', 'changed', 'set aside'] as const);
+type ReceiptBlocker = (typeof RECEIPT_BLOCKERS)[number];
+/** Most paths a shipped-file blocker names, and most runs of one kind listed one line each, before they are counted. */
+const MAX_PATHS = 3;
+const MAX_RUNS = 3;
+
+/** The blocker kinds of one row (none for a row that blocks nothing). */
+function blockerKinds(r: ShippedRow): ReceiptBlocker[] {
+  const kinds: ReceiptBlocker[] = [];
+  const m: ShippedMatch = r.match;
+  if (m === 'receipt damaged' || m === 'run open' || m === 'record owed' || m === 'changed') kinds.push(m);
+  if (r.setAsideAfter !== null) kinds.push('set aside');
+  return kinds;
+}
+
+/**
+ * The check 8 blockers of the shipped files (the rows of recipes/shipped.mts): one per run and kind (RECEIPT_BLOCKERS,
+ * then by run), saying how many files and which, and what to run; a kind of more than MAX_RUNS runs is one line, with
+ * the count, the first paths and the fix once. Rows of any other match block nothing.
+ */
+function receiptBlockers(rows: readonly ShippedRow[]): Array<{ what: string; fix: string }> {
+  const groups = new Map<string, { kind: ReceiptBlocker; run: string; files: ShippedRow[] }>();
+  for (const r of rows) {
+    if (r.run === null) continue;
+    for (const kind of blockerKinds(r)) {
+      const key = `${kind}\n${r.run}`;
+      const g = groups.get(key) ?? { kind, run: r.run, files: [] };
+      g.files.push(r);
+      groups.set(key, g);
+    }
+  }
+  const pathsOf = (files: readonly ShippedRow[]) => `${files.slice(0, MAX_PATHS).map((f) => f.path).join(', ')}${files.length > MAX_PATHS ? ` and ${files.length - MAX_PATHS} more (pixelriver audit receipts lists them)` : ''}`;
+  // the words of each kind: `of` names the run (or, `many`, counts the runs), `run` and `recipe` go in the fix
+  const words = (kind: ReceiptBlocker, of: string, many: boolean, n: string, paths: string, run: string, recipe: string, agent: { step: string; result: string; path: string } | null = null) => {
+    const [is, it] = many ? ['are', 'they'] : ['is', 'it'];
+    if (kind === 'receipt damaged') return { what: `the receipt${many ? 's' : ''} of ${of} ${many ? 'do' : 'does'} not verify (a log or header was changed or cut), so ${many ? 'they vouch' : 'it vouches'} for nothing, and the game ships ${n} ${it} shipped: ${paths}`, fix: `pixelriver receipt verify ${run} says what is wrong; restore pixelriver/receipts/${run}/ as git has it (and .pixelriver/recipes/runs/${run}/ from a backup on the machine that made it); pixelriver recipe advance never repairs a receipt` };
+    if (kind === 'run open') return { what: `${of} ${is} not sealed, and the game ships ${n} ${it} shipped: ${paths}`, fix: `pixelriver recipe status ${run} says what it still waits on (a result to approve or set aside, a path, a pick); once that is answered, pixelriver recipe advance ${run} seals it; a run that should not ship: pixelriver recipe cancel ${run} --why "<reason>", then pixelriver provenance retire <file>… for what it shipped` };
+    if (kind === 'record owed') return { what: `${of} ${is} sealed and still owe${many ? '' : 's'} the provenance record of ${n} ${it} shipped: ${paths}`, fix: `pixelriver recipe advance ${run} writes it and commits the run's receipt` };
+    if (kind === 'set aside') return { what: `the person set aside after its approval what ${of} shipped, and the game still ships ${n} of it: ${paths}`, fix: `have it made again and approved: pixelriver recipe fork ${run} --at <step>, or a new pixelriver recipe run ${recipe} --input <name>=<value>…, its result approved over the file with pixelriver recipe approve <new run> --by person --out <result>=<path> --replace; or take the file and its record out of the game: pixelriver provenance retire <file>…` };
+    // a result an agent step made (the custom recipe's): no step reads a file to bring the edit to, so the edited file is
+    // handed in to a fork at that step, and approved over the file
+    if (agent !== null) {
+      const p = argWord(agent.path);
+      return { what: `${n} that ${of} shipped changed since, with no recorded step between (edited after its approval): ${paths}`, fix: `to keep the edit, hand the edited file in to a fork of the run and approve it over the file: pixelriver recipe fork ${run} --at ${agent.step}, then pixelriver recipe submit <fork> ${agent.step} --file <output>=${p} --how "<what the edit did>" (pixelriver recipe status <fork> names the output), then pixelriver recipe approve <fork> --result ${agent.result} --by person --replace (or --by agent under the game's rule); else make it again from that run: pixelriver recipe fork ${run} --at ${agent.step}` };
+    }
+    return { what: `${n} that ${of} shipped changed since, with no recorded step between (edited after its approval): ${paths}`, fix: `to keep the edit, bring the edited file into a run and have its result approved: pixelriver recipe run ${recipe} --input <name>=<value>… --from <step> --bring <input>=<path> --out <result>=<path>, then pixelriver recipe approve <new run> --by person --out <result>=<path> --replace (the approval replaces the file there); else make it again from that run: pixelriver recipe fork ${run} --at <step>` };
+  };
+  const byRun = (a: { run: string }, b: { run: string }) => (a.run < b.run ? -1 : a.run > b.run ? 1 : 0);
+  return RECEIPT_BLOCKERS.flatMap((kind) => {
+    const of = [...groups.values()].filter((g) => g.kind === kind).sort(byRun);
+    if (of.length > MAX_RUNS) {
+      const files = of.flatMap((g) => g.files);
+      return [words(kind, count(of.length, 'run'), true, count(files.length, 'file'), pathsOf(files), '<run>', '<recipe>')];
+    }
+    return of.map(({ run, files }) => {
+      const recipe = files[0].recipe;
+      // the step that made the result: an agent step (no step type) of this run, for one file
+      const last = files.length === 1 ? files[0].steps.at(-1) : undefined;
+      const agent = last && last.type === null && last.run === run && files[0].shipped ? { step: last.step, result: files[0].shipped.result, path: files[0].path } : null;
+      return words(kind, `run ${run}${recipe ? ` (recipe ${recipe.id} r${recipe.revision})` : ''}`, false, count(files.length, 'file'), pathsOf(files), run, recipe?.id ?? '<recipe>', agent);
+    });
+  });
+}
+
+/**
+ * The done-audit blockers PixelRiver already knows for the game at `root` (see the top of this file). `env` names the
+ * PixelRiver home whose provider cards give a shipped file's licence, as `pixelriver audit receipts` reads them.
+ */
+export function auditReadiness(root: string, { env = process.env }: { env?: Readonly<Record<string, string | undefined>> } = {}): AuditReadiness {
   const blockers: AuditBlocker[] = [];
   const notes: string[] = [];
   let project: Record<string, unknown> | null = null;
@@ -284,6 +365,23 @@ export function auditReadiness(root: string): AuditReadiness {
   }
   if (hitch?.skippedNewer) notes.push(`the newer hitch report ${hitch.skippedNewer.file} is a --prod run that did not play the hitch scenarios ${scenarioList(hitch.skippedNewer.scenarios)}, so check 8 reads ${hitch.file}, the newest that played them`);
   if (change?.partial) notes.push(`the last game change was read from the first files of index.html, src/ and public/ only (${change.file}): a newer one may exist`);
+
+  // check 8: the shipped files against their receipts, as pixelriver audit receipts lists them (one read)
+  const shipped = shippedFiles(root, { env });
+  for (const b of receiptBlockers(shipped.rows)) block('ship', b.what, b.fix);
+  // and the asset files nothing records: how each was made is said by no run, receipt or record
+  // a recorded file moved by hand: its record follows it (the file the record pins, at a path no record names)
+  const moved = shipped.moved;
+  if (moved.length) {
+    const first = moved[0];
+    block('ship', `${count(moved.length, 'asset file')} ${moved.length === 1 ? 'was' : 'were'} moved by hand, so ${moved.length === 1 ? 'its record names' : 'their records name'} where ${moved.length === 1 ? 'it was' : 'they were'}: ${moved.slice(0, MAX_PATHS).map((m) => `${m.from} is now ${m.to}`).join(', ')}${moved.length > MAX_PATHS ? ` and ${moved.length - MAX_PATHS} more (pixelriver audit receipts lists them)` : ''}`, `carry each record to its file: ${moveLine(first.from, first.to)}${moved.length > 1 ? ', and the same for each' : ''}`);
+  }
+  const bare = shipped.unrecorded.filter((f) => !moved.some((m) => m.to === f));
+  if (bare.length) {
+    const paths = `${bare.slice(0, MAX_PATHS).join(', ')}${bare.length > MAX_PATHS ? ` and ${bare.length - MAX_PATHS} more (pixelriver audit receipts lists them)` : ''}`;
+    block('ship', `${count(bare.length, 'asset file')} in the game ${bare.length === 1 ? 'has' : 'have'} no record: no run, receipt or provenance record says how ${bare.length === 1 ? 'it was' : 'they were'} made: ${paths}`, `record how each was made: ${madeLine(bare.length === 1 ? bare[0] : '<file>…')}; or make it again through a recipe (pixelriver recipe run custom …)`);
+  }
+  if (shipped.problems.length) notes.push(`${count(shipped.problems.length, 'problem')} reading the receipts and records of the shipped files (pixelriver audit receipts names them): what could not be read is not checked here`);
 
   // checks 8 and 6: the lead's production playtest and --prod behaviour run of the current code, at every size
   // --sizes auto names, so the auditor reads them and never spends its box on a 4-6 minute run
@@ -370,7 +468,7 @@ export function auditReadiness(root: string): AuditReadiness {
 
 /** The readiness as text: the verdict line, a line per blocker, the notes, and what to do next. */
 export function formatAuditReadiness(r: AuditReadiness): string {
-  const lines = [r.ready ? 'audit ready: yes: no done-audit blocker PixelRiver knows of (the lead\'s production playtest and --prod behaviour run started after the last game change at every size, and the touch run at the phone sizes for a game with pixelriver/audit/touch.json, or a milestone closed with --skip-playtest and no production run that loaded and captured here; hitch report green and current, cited pictures current, every sound started on the current source, something declared to the editor or no playtest kit)' : `audit ready: NO: ${count(r.blockers.length, 'blocker')} the auditor would fail the audit on, already known`];
+  const lines = [r.ready ? 'audit ready: yes: no done-audit blocker PixelRiver knows of (the lead\'s production playtest and --prod behaviour run started after the last game change at every size, and the touch run at the phone sizes for a game with pixelriver/audit/touch.json, or a milestone closed with --skip-playtest and no production run that loaded and captured here; hitch report green and current, every shipped file of a recipe run sealed with its record and still what it shipped or made from it by recorded steps, cited pictures current, every sound started on the current source, something declared to the editor or no playtest kit)' : `audit ready: NO: ${count(r.blockers.length, 'blocker')} the auditor would fail the audit on, already known`];
   for (const b of r.blockers) lines.push(`- check ${b.check} (${b.name}): ${b.what}: ${b.fix}`);
   for (const n of r.notes) lines.push(`note: ${n}`);
   if (!r.ready) lines.push('next: fix these first, then pixelriver audit ready again; an auditor started now spends its box failing them');

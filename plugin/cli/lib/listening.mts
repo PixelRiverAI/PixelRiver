@@ -1,9 +1,9 @@
-// Who listens for the owner right now. A `pixelriver play wait`, `pixelriver turn wait` or `pixelriver wiki edits wait`
-// keeps a file in .pixelriver/listening/ while it waits (`<pid>-<random>.json`: { pid, command, covers, since }),
-// touches it every LISTEN_BEAT_MS and removes it when it ends. A file not touched for LISTEN_STALE_MS belongs to a wait
-// that was killed (a stopped background task, a closed terminal) and counts for nothing. `covers` is what the wait
-// hands over: 'all' (`turn wait`), or the kinds it waits on ('play' for `play wait`, 'wiki' for `wiki edits wait`, the
-// kind `turn wait --only` names). Readers: the Play window (whether the agent listens for notes), the Stop hook (a
+// Who listens for the owner right now. A `pixelriver play wait`, `pixelriver turn wait`, `pixelriver wiki edits wait` or
+// `pixelriver recipe requests wait` keeps a file in .pixelriver/listening/ while it waits (`<pid>-<random>.json`: { pid,
+// command, covers, since }), touches it every LISTEN_BEAT_MS and removes it when it ends. A file not touched for
+// LISTEN_STALE_MS belongs to a wait that was killed (a stopped background task, a closed terminal) and counts for
+// nothing. `covers` is what the wait hands over: 'all' (`turn wait`), or the kinds it waits on ('play' for `play wait`,
+// 'wiki' for `wiki edits wait`, 'requests' for `recipe requests wait`, the kind `turn wait --only` names). Readers: the Play window (whether the agent listens for notes), the Stop hook (a
 // turn does not end while Play or Home is open and nothing listens) and `pixelriver watch` (a note nothing listens
 // for). Also here: whether a tab of the game's Home page is open, from
 // .pixelriver/home-tab.json, which the Home page touches when a tab asks it anything (markHomeTab), so a reader makes
@@ -22,7 +22,7 @@ export const LISTEN_BEAT_MS = 5_000;
 export const LISTEN_STALE_MS = 20_000;
 /** A gone wait's file older than this is removed by the next wait that starts. */
 const LISTEN_PRUNE_MS = 60 * 60_000;
-/** The Home page touches this when a tab asks it anything (at most every HOME_TAB_BEAT_MS). */
+/** The Home page touches this when a tab asks it anything, any part of it (at most every HOME_TAB_BEAT_MS). */
 export const HOME_TAB_FILE = path.join('.pixelriver', 'home-tab.json');
 const HOME_TAB_BEAT_MS = 30_000;
 /** A tab counts as open when it asked Home anything this recently (a hidden tab asks once a minute). */
@@ -145,10 +145,17 @@ export function markHomeTab(root: string, now = new Date()) {
   }
 }
 
-/** Is a tab of the game's Home page open: did one ask it anything in the last TAB_SEEN_MS? */
+/**
+ * The one rule for "a tab of Home is open": a tab asked Home anything `ageMs` ago, within TAB_SEEN_MS. The Stop hook and
+ * `turn wait` (homeTabOpen, from HOME_TAB_FILE) and the link a command prints (home-link.mts, from the server's own
+ * seen time) all judge by it.
+ */
+export const tabSeen = (ageMs: number | null) => ageMs !== null && Number.isFinite(ageMs) && ageMs <= TAB_SEEN_MS;
+
+/** Is a tab of the game's Home page open: did one ask it anything in the last TAB_SEEN_MS (tabSeen)? */
 export function homeTabOpen(root: string, now = new Date()) {
   try {
-    return now.getTime() - statSync(path.join(root, HOME_TAB_FILE)).mtimeMs <= TAB_SEEN_MS;
+    return tabSeen(now.getTime() - statSync(path.join(root, HOME_TAB_FILE)).mtimeMs);
   } catch {
     return false;
   }

@@ -15,15 +15,18 @@
 // One deadline per event, counted from the start of the process, bounds the stdin read, the handler and the process
 // itself: as the hook process, the command writes its answer and ends the process once it is written (or at the
 // deadline), so a handler's leftover timer, socket or child process never keeps a host waiting.
-// A question tool's PreToolUse (AskUserQuestion, request_user_input: hooks.json matches them so a pending question card
-// reads as waiting on the owner) only records the activity: no shell guard runs for it. So does the PostToolUse of a
-// notebook, web or MCP tool (hooks.json matches them so the owner's approval of one ends its wait), and a SessionStart
-// is recorded before its handler when a prompt was left waiting.
+// A question tool's PreToolUse (AskUserQuestion, request_user_input, request_user_input_async: hooks.json matches them
+// so a pending question card reads as waiting on the owner) only records the activity: no shell guard runs for it. So
+// does the PostToolUse of a notebook, web or MCP tool (hooks.json matches them so the owner's approval of one ends its
+// wait), and a SessionStart is recorded before its handler when a prompt was left waiting. Before any of that, on
+// every event, the questions an asynchronous question tool asked are kept (question-wait.mts): its result is only an
+// acknowledgement, so the agent is told the answers are owed, and told again with the owner's first message since.
 import { readProject } from '../project-root.mts';
 import { grantedProject } from '../machine-record.mts';
 import { noteActivity, promptHeld } from '../activity.mts';
-import { HANDLER_FILES, MAX_PAYLOAD_BYTES, detectHookHost, formatHookOutput, hookRunEnded, hookRunStarted, normalizeEvent, normalizePayload, projectRootFor, writeHeartbeat } from '../hooks/index.mts';
-import { QUESTION_TOOL_RE } from '../owner-words.mts';
+import { HANDLER_FILES, MAX_PAYLOAD_BYTES, capFor, detectHookHost, formatHookOutput, hookRunEnded, hookRunStarted, normalizeEvent, normalizePayload, projectRootFor, writeHeartbeat } from '../hooks/index.mts';
+import { isQuestionToolName } from '../owner-words.mts';
+import { endQuestionTurn, noteQuestionWait } from '../question-wait.mts';
 import type { HookOutput, HookResult } from '../hooks/index.mts';
 import type { CommandContext } from './index.mts';
 
@@ -109,6 +112,8 @@ function parsePayload(text: string): Record<string, unknown> {
 type HookContext = {
   event: string; host: string; payload: Record<string, unknown>; raw: Record<string, unknown>; root: string; project: unknown;
   now: Date; deadline: number; env: Record<string, string | undefined>; cwd: string; deps: HookDeps;
+  /** This prompt is the owner's first message since an asynchronous question tool's questions (question-wait.mts): the tool and how many it asked. */
+  questionReply?: { tool: string; count: number };
 };
 type Handler = (ctx: HookContext) => unknown;
 /** A function value as a handler: it is called with the context alone. */
@@ -251,6 +256,19 @@ async function stopQuestion(payload: Record<string, unknown>): Promise<string | 
   }
 }
 
+/**
+ * `lead` before a handler's context, within the event's cap: when both do not fit, the handler's text is cut in its
+ * middle, so its last line (the line a handler keeps for the end, such as the owner's waiting requests) stays whole.
+ */
+export function leadContext(lead: string, rest: string | undefined, cap: number): string {
+  if (!rest?.trim()) return lead;
+  if (lead.length + 1 + rest.length <= cap) return `${lead}\n${rest}`;
+  const at = rest.lastIndexOf('\n');
+  const last = at >= 0 ? rest.slice(at) : '';
+  const room = cap - lead.length - 2 - last.length;
+  return room > 0 ? `${lead}\n${rest.slice(0, Math.min(room, at >= 0 ? at : room))}…${last}` : `${lead}\n${rest}`;
+}
+
 /** What the hook prints: `{ stdout, stderr, exitCode }` in the host's format, all empty when it stays silent. */
 async function dispatch(ctx: HookCtx, event: string | null, deadline: number): Promise<HookOutput> {
   const none = { stdout: '', stderr: '', exitCode: 0 };
@@ -299,17 +317,21 @@ async function dispatchIn(root: string, { ctx, event, host, payload, raw, env, d
   const left = () => Math.max(0, deadline - Date.now() - WRITE_RESERVE_MS);
   await writeHeartbeat(root, { event, host, now, source: payload.source, session: payload.session_id });
   const tool = typeof payload.tool_name === 'string' ? payload.tool_name : '';
+  // the questions an asynchronous question tool asked (question-wait.mts), kept before anything reads the activity: a
+  // Stop is the Stop handler's to hold, and a turn's end is reported below once no handler held it
+  const asked = event === 'Stop' ? null : noteQuestionWait(root, { event, payload, now });
+  const said = (result: HookResult | null): HookResult | null => (asked?.context ? { ...(result ?? {}), context: leadContext(asked.context, result?.context, capFor(event)) } : result);
   // a question card waits on the owner: recorded, and no shell guard is asked about it; a notebook, web or MCP tool's
   // result (hooks.json's anchored PostToolUse matcher) only ends a wait at its prompt: the edit handler never runs for it
-  if ((event === 'PreToolUse' && QUESTION_TOOL_RE.test(tool)) || (event === 'PostToolUse' && RECORD_ONLY_RESULT_RE.test(tool))) {
+  if ((event === 'PreToolUse' && isQuestionToolName(tool)) || (event === 'PostToolUse' && RECORD_ONLY_RESULT_RE.test(tool))) {
     noteActivity(root, { event, payload, now });
-    return none;
+    return formatHookOutput({ host, event, result: said(null) });
   }
   // a new session's start ends a prompt the previous one left: recorded before the handler tells the agent the owner's turn
   const early = event === 'SessionStart' && promptHeld(root);
   if (early) noteActivity(root, { event, payload, now });
   const handle = await loadHandler(event, deps.handlers);
-  if (!handle) return none;
+  if (!handle) return formatHookOutput({ host, event, result: said(null) });
   let project: unknown = null;
   try {
     // as the user's yes on this machine stands: a hands-off build or keep-going that a cloned or copied project.json
@@ -319,8 +341,11 @@ async function dispatchIn(root: string, { ctx, event, host, payload, raw, env, d
     // an unreadable project.json: handlers get null
   }
   // `deadline` (epoch ms): when the dispatcher stops waiting for the handler
-  const hctx: HookContext = { event, host, payload, raw, root, project, now, deadline: deadline - WRITE_RESERVE_MS, env, cwd: ctx.cwd, deps };
-  const result = hookResultOf(await settle(() => handle(hctx), deps.timeoutMs ?? left(), onError));
+  const hctx: HookContext = { event, host, payload, raw, root, project, now, deadline: deadline - WRITE_RESERVE_MS, env, cwd: ctx.cwd, deps, ...(asked?.reply ? { questionReply: asked.reply } : {}) };
+  // what the question wait says leads: the event's cap cuts the end of the text, never this
+  const result = said(hookResultOf(await settle(() => handle(hctx), deps.timeoutMs ?? left(), onError)));
+  // a turn that ended (a Stop no handler held): questions the owner replied to are read, and no longer waited on
+  if (event === 'Stop' && result?.decision !== 'block') endQuestionTurn(root, payload, now);
   // a turn that ended (a Stop the handler did not hold): the question it ended with, for the owner's row
   const question = event === 'Stop' && result?.decision !== 'block' ? await stopQuestion(payload) : null;
   if (!early) noteActivity(root, { event, payload, result, now, question }); // .pixelriver/activity.json: what the main agent is doing (activity.mts)

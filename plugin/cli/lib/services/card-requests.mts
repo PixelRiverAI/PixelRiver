@@ -1,8 +1,8 @@
-// Recipes: how a provider card says to validate a key (and read a balance), run generically.
-// A recipe is card data (`auth.check`, `auth.balance`); this module is the only code that runs it.
+// Card requests: how a provider card says to validate a key (and read a balance), run generically.
+// A card request is card data (`auth.check`, `auth.balance`); this module is the only code that runs it.
 //
 // Safety, enforced again here at runtime even though `validateCard` already checks it:
-//   - only GET/HEAD unless the recipe says `"safe": true`;
+//   - only GET/HEAD unless the request says `"safe": true`;
 //   - no `{field}` placeholder in a URL, no credentials embedded in a URL;
 //   - https, except loopback hosts (127.0.0.1, localhost, [::1]);
 //   - the host must be in the card's `auth.apiHosts` (exact host and port);
@@ -10,7 +10,7 @@
 //   - every message we return is scrubbed of all known credential values.
 import { errorCode, errorMessage, field, isRecord } from '../guards.mts';
 import { CliError } from '../output.mts';
-import { HEADER_NAME_RE, PLACEHOLDER_RE as CARD_PLACEHOLDER_RE, hostAllowed, isLoopbackUrl, isStatusList, recipeMethod } from './cards.mts';
+import { HEADER_NAME_RE, PLACEHOLDER_RE as CARD_PLACEHOLDER_RE, hostAllowed, isLoopbackUrl, isStatusList, cardRequestMethod } from './cards.mts';
 import { makeRedactor } from './redact.mts';
 
 type Redactor = ReturnType<typeof makeRedactor>;
@@ -97,11 +97,11 @@ export function extractPath(obj: any, dotPath: unknown): any {
 }
 
 /**
- * Apply a recipe `extract` map (name to dot path) to a JSON text. Only strings, numbers and
+ * Apply a request `extract` map (name to dot path) to a JSON text. Only strings, numbers and
  * booleans are kept; strings are scrubbed. Missing paths, objects and nulls are skipped.
- * Known limitations (messages only): a HEAD recipe with an extract map gets `{}` rather than "not JSON", and a body
+ * Known limitations (messages only): a HEAD request with an extract map gets `{}` rather than "not JSON", and a body
  * over the read cap is reported as "not JSON" rather than "too large". The `valid`/`invalid` status lists of a
- * recipe are checked by `validateCard` and again at runtime (`assertRecipeSafe`).
+ * request are checked by `validateCard` and again at runtime (`assertCardRequestSafe`).
  */
 function extractFrom(map: unknown, text: string, redactor: Redactor): { json: boolean; extract: Record<string, string | number | boolean> } {
   const extract: Record<string, string | number | boolean> = {};
@@ -127,13 +127,13 @@ function extractFrom(map: unknown, text: string, redactor: Redactor): { json: bo
 function statusList(value: unknown, which: string): readonly number[] {
   if (missing(value)) return which === 'valid' ? DEFAULT_VALID : DEFAULT_INVALID;
   if (!isStatusList(value)) {
-    throw refuse('status', `recipe "${which}" must be a non-empty array of HTTP status codes`);
+    throw refuse('status', `card request "${which}" must be a non-empty array of HTTP status codes`);
   }
   return value as number[];
 }
 
 /**
- * The URL rules every request that may carry a credential obeys (recipes and the broker): a valid absolute
+ * The URL rules every request that may carry a credential obeys (card requests and the broker): a valid absolute
  * URL, no `{field}` placeholder (credentials go in headers only), no embedded credentials, and https (http
  * only for 127.0.0.1, localhost or [::1]). Host membership is the caller's check. Throws a `CliError` whose
  * `details.rule` is `placeholder`, `url` or `https`; messages never echo the URL.
@@ -156,27 +156,27 @@ export function safeRequestUrl(value: string, what: string = 'request URL'): URL
 }
 
 /**
- * Check a recipe against its provider card before any request is built. Throws a `CliError` whose
- * `details.rule` names the rule (`recipe`, `method`, `url`, `placeholder`, `https`, `host`,
+ * Check a card request against its provider card before any HTTP request is built. Throws a `CliError` whose
+ * `details.rule` names the rule (`card-request`, `method`, `url`, `placeholder`, `https`, `host`,
  * `status`). Messages never echo the URL. The returned `invalid` list always includes 401 and 403
- * (a vendor refusing the key is `invalid` whatever the recipe lists); `valid` defaults to `[200]`.
- * @param recipe an `auth.check` or `auth.balance` object
+ * (a vendor refusing the key is `invalid` whatever the card request lists); `valid` defaults to `[200]`.
+ * @param request an `auth.check` or `auth.balance` object
  * @param provider the provider card
  */
-export function assertRecipeSafe(recipe: any, provider: any): { method: string; url: URL; valid: readonly number[]; invalid: readonly number[] } {
-  if (!isRecord(recipe)) throw refuse('recipe', 'the provider card has no such recipe');
+export function assertCardRequestSafe(request: any, provider: any): { method: string; url: URL; valid: readonly number[]; invalid: readonly number[] } {
+  if (!isRecord(request)) throw refuse('card-request', 'the provider card has no such request');
   const auth = isRecord(provider) && isRecord(provider.auth) ? provider.auth : null;
-  if (!auth) throw refuse('recipe', 'the provider card has no auth section');
+  if (!auth) throw refuse('card-request', 'the provider card has no auth section');
 
-  const method = recipeMethod(recipe);
-  if (method === null) throw refuse('method', 'recipe method must be GET or HEAD (anything else needs "safe": true)');
+  const method = cardRequestMethod(request);
+  if (method === null) throw refuse('method', 'card request method must be GET or HEAD (anything else needs "safe": true)');
 
-  if (typeof recipe.url !== 'string' || recipe.url === '') throw refuse('url', 'recipe has no url');
-  const url = safeRequestUrl(recipe.url, 'recipe URL');
-  if (!hostAllowed(url, auth.apiHosts)) throw refuse('host', `recipe URL host "${url.host}" is not in the card's apiHosts`);
+  if (typeof request.url !== 'string' || request.url === '') throw refuse('url', 'card request has no url');
+  const url = safeRequestUrl(request.url, 'card request URL');
+  if (!hostAllowed(url, auth.apiHosts)) throw refuse('host', `card request URL host "${url.host}" is not in the card's apiHosts`);
 
-  const invalid = [...new Set([...statusList(recipe.invalid, 'invalid'), ...DEFAULT_INVALID])];
-  return { method, url, valid: statusList(recipe.valid, 'valid'), invalid };
+  const invalid = [...new Set([...statusList(request.invalid, 'invalid'), ...DEFAULT_INVALID])];
+  return { method, url, valid: statusList(request.valid, 'valid'), invalid };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -243,7 +243,7 @@ function statusError(what: string, status: number, text: string, redactor: Redac
 /**
  * One request, never throwing: `{ status, text }` or `{ error }` (scrubbed).
  */
-async function attempt({ fetchImpl, target, headers, timeoutMs, redactor }: { fetchImpl: typeof fetch; target: ReturnType<typeof assertRecipeSafe>; headers: Record<string, string>; timeoutMs: number; redactor: Redactor }): Promise<{ status: number; text: string } | { error: string }> {
+async function attempt({ fetchImpl, target, headers, timeoutMs, redactor }: { fetchImpl: typeof fetch; target: ReturnType<typeof assertCardRequestSafe>; headers: Record<string, string>; timeoutMs: number; redactor: Redactor }): Promise<{ status: number; text: string } | { error: string }> {
   try {
     const res = await fetchImpl(target.url.href, {
       method: target.method,
@@ -289,7 +289,7 @@ export type CheckState = 'valid'|'invalid'|'non-discriminating'|'unverified';
 export type CheckResult = { state: CheckState, status: number|null, negativeStatus: number|null, extract: Record<string, string|number|boolean>, error: string|null };
 
 /**
- * Run a provider's `auth.check` recipe: send it with the rendered auth headers, then (only when that
+ * Run a provider's `auth.check` request: send it with the rendered auth headers, then (only when that
  * was accepted) again as a negative control: the same request without the key, that is with only the
  * auth headers that reference no credential field (static ones such as an API version).
  *
@@ -301,14 +301,14 @@ export type CheckResult = { state: CheckState, status: number|null, negativeStat
  * | in `valid`                    | 3xx, 408, 429, 5xx, network error or timeout        | `unverified`         |
  * | network error, timeout, 5xx, or any other status | not sent                         | `unverified`         |
  *
- * `valid` defaults to `[200]`; `invalid` is whatever the recipe lists plus 401 and 403. `valid` means
+ * `valid` defaults to `[200]`; `invalid` is whatever the request lists plus 401 and 403. `valid` means
  * the vendor accepted the key, not that it has credit. `unverified` carries a scrubbed one-line
- * `error`. Throws `CliError` for an unsafe recipe or a missing credential field.
+ * `error`. Throws `CliError` for an unsafe request or a missing credential field.
  */
 export async function runCheck({ provider, values, fetch: fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS }: { provider: any; values: Record<string, string>; fetch?: typeof fetch; timeoutMs?: number }): Promise<CheckResult> {
-  const recipe = provider?.auth?.check;
-  if (!isRecord(recipe)) throw new CliError('the provider card has no check recipe');
-  const target = assertRecipeSafe(recipe, provider);
+  const request = provider?.auth?.check;
+  if (!isRecord(request)) throw new CliError('the provider card has no check request');
+  const target = assertCardRequestSafe(request, provider);
   const keyedHeaders = requestHeaders(renderHeaders(provider.auth.headers, values));
   // The control is the same request minus the key: static auth headers (API version and the like)
   // stay, every entry that references a credential field goes.
@@ -330,22 +330,22 @@ export async function runCheck({ provider, values, fetch: fetchImpl = globalThis
   const negativeStatus = bare.status;
   if (is2xx(negativeStatus) || target.valid.includes(negativeStatus)) return result('non-discriminating', status, negativeStatus);
   if (target.invalid.includes(negativeStatus) || isDeterministicRefusal(negativeStatus)) {
-    return result('valid', status, negativeStatus, null, extractFrom(recipe.extract, keyed.text, redactor).extract);
+    return result('valid', status, negativeStatus, null, extractFrom(request.extract, keyed.text, redactor).extract);
   }
   return result('unverified', status, negativeStatus, statusError('the negative control (no key)', negativeStatus, bare.text, redactor));
 }
 
 /**
- * Run a provider's `auth.balance` recipe and pull the values named in its `extract` map (name to
+ * Run a provider's `auth.balance` request and pull the values named in its `extract` map (name to
  * dot path) out of the JSON response. `ok` is true when the vendor answered with a `valid` status
  * (default 200) and, if extraction was asked for, the body was JSON. Transport problems and bad
- * statuses give `ok: false` with a scrubbed `error`; an unsafe recipe or a missing credential field
+ * statuses give `ok: false` with a scrubbed `error`; an unsafe request or a missing credential field
  * throws `CliError`.
  */
 export async function runBalance({ provider, values, fetch: fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS }: { provider: any; values: Record<string, string>; fetch?: typeof fetch; timeoutMs?: number }): Promise<{ ok: boolean; status: number | null; extract: Record<string, string | number | boolean>; error: string | null }> {
-  const recipe = provider?.auth?.balance;
-  if (!isRecord(recipe)) return { ok: false, status: null, extract: {}, error: 'the provider card has no balance recipe' };
-  const target = assertRecipeSafe(recipe, provider);
+  const request = provider?.auth?.balance;
+  if (!isRecord(request)) return { ok: false, status: null, extract: {}, error: 'the provider card has no balance request' };
+  const target = assertCardRequestSafe(request, provider);
   const headers = requestHeaders(renderHeaders(provider.auth.headers, values));
   const redactor = redactorFor(values);
 
@@ -354,7 +354,7 @@ export async function runBalance({ provider, values, fetch: fetchImpl = globalTh
   if (!target.valid.includes(res.status)) {
     return { ok: false, status: res.status, extract: {}, error: statusError('the balance request', res.status, res.text, redactor) };
   }
-  const { json, extract } = extractFrom(recipe.extract, res.text, redactor);
+  const { json, extract } = extractFrom(request.extract, res.text, redactor);
   if (!json) return { ok: false, status: res.status, extract: {}, error: 'the balance response was not JSON' };
   return { ok: true, status: res.status, extract, error: null };
 }

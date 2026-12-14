@@ -1,0 +1,280 @@
+{
+  "schema": 1,
+  "id": "character-3d",
+  "revision": 4,
+  "title": "3D character",
+  "makes": { "kind": "mesh", "what": "a rigged, animated 3D character as one GLB, its clips named by role, with its animation states file beside it" },
+  "summary": "Three concept pictures in an A-pose, your pick, a model fitted and turned to face forward, rigged, its clips made by role and packed in one file, its states drafted and checked, for your approval.",
+  "from": null,
+  "inputs": [
+    { "name": "brief", "type": "text", "summary": "who the character is: one figure, its build, clothes and at most four features that must read in the game" },
+    { "name": "height", "type": "number", "min": 0.1, "max": 20, "unit": "m", "picks": [{ "value": 1.2, "word": "child" }, { "value": 1.8, "word": "person" }, { "value": 2.6, "word": "troll" }], "summary": "its standing height in metres (a person 1.8, a child 1.2, a troll 2.6)" },
+    { "name": "faces", "type": "number", "picks": [5000, 10000, 20000, 30000], "summary": "the face budget: how many faces the model may have, a target the provider aims at (a character 5000 to 30000)" },
+    { "name": "clips", "type": "list", "of": "word", "values": ["idle", "walk", "run", "jump", "attack", "hit", "die"], "summary": "the clips it gets, by role: idle,walk,run,jump,attack (on both cards, five a call); also hit; die on Meshy's card only; the drafted states need idle among them" },
+    { "name": "look", "type": "text", "optional": true, "tier": "main", "example": "storybook, warm dusk", "summary": "the game's look in a few words, as its style or art direction says it: the concept follows it" },
+    { "name": "reference", "type": "file", "kind": "image", "optional": true, "summary": "a picture to follow, such as a target frame or a sketch" },
+    { "name": "style", "type": "text", "optional": true, "summary": "its proportions: a head count (2-3, 7) or a named style (chibi, realistic), checked on the rig" }
+  ],
+  "steps": [
+    {
+      "id": "concept",
+      "stage": "concept",
+      "title": "Concept",
+      "when": { "runs": "model", "as": ["meshy", "tripo", "blender"] },
+      "kind": "tool",
+      "type": "image",
+      "takes": 3,
+      "needs": { "ref": "$input.reference" },
+      "with": { "prompt": { "text": "prompts/concept.md" }, "size": "1024x1536", "transparent": true, "purpose": "asset" },
+      "rail": { "basic": [], "advanced": [{ "option": "size", "label": "Canvas" }, { "option": "quality", "label": "Quality" }, { "option": "model", "label": "Image model" }] }
+    },
+    {
+      "id": "pick",
+      "stage": "pick",
+      "title": "Pick",
+      "kind": "choose",
+      "from": "concept.image"
+    },
+    {
+      "id": "subject",
+      "stage": "pick",
+      "title": "One subject",
+      "kind": "check",
+      "type": "image.subject",
+      "needs": { "image": "$step.pick" },
+      "with": { "pose": true },
+      "rail": { "basic": [], "advanced": [{ "option": "pose", "label": "Rig pose" }] }
+    },
+    {
+      "id": "model",
+      "stage": "model",
+      "title": "Model",
+      "variants": [
+        {
+          "id": "meshy",
+          "kind": "service",
+          "operation": "meshy.3d-gen:image-to-model",
+          "needs": { "image": "$step.pick" },
+          "with": { "faces": "$input.faces", "pose": "a-pose" },
+          "rail": { "basic": [], "advanced": ["model", "texture"] }
+        },
+        {
+          "id": "tripo",
+          "kind": "service",
+          "operation": "tripo.3d-gen:image-to-model",
+          "needs": { "image": "$step.pick" },
+          "with": { "faces": "$input.faces" },
+          "rail": { "basic": [], "advanced": ["model", "textureQuality"] }
+        },
+        {
+          "id": "meshy-text",
+          "kind": "service",
+          "operation": "meshy.3d-gen:text-to-model",
+          "candidate": true,
+          "with": { "prompt": { "text": "prompts/text.md" }, "faces": "$input.faces", "pose": "a-pose" },
+          "rail": { "basic": [], "advanced": ["model", "texture"] }
+        },
+        {
+          "id": "blender",
+          "kind": "agent",
+          "tool": "blender.mcp",
+          "candidate": true,
+          "instructions": "prompts/blender-model.md",
+          "needs": { "image": "$step.pick", "reference": "$input.reference" },
+          "outputs": [
+            { "name": "model", "kind": "mesh", "promises": { "format": "glb" } },
+            { "name": "blend", "kind": "file", "promises": { "format": "blend" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fit",
+      "stage": "model",
+      "title": "Fit",
+      "kind": "tool",
+      "type": "model.mark",
+      "needs": { "model": "$step.model.model" },
+      "with": { "height": "$input.height", "ground": true }
+    },
+    {
+      "id": "check",
+      "stage": "model",
+      "title": "Check",
+      "kind": "check",
+      "type": "model.check",
+      "needs": { "model": "$step.fit.model" },
+      "with": { "height": "$input.height", "grounded": true, "faces": "$input.faces" },
+      "rail": { "basic": [], "advanced": [{ "option": "facesTolerance", "label": "Faces over" }] }
+    },
+    {
+      "id": "sides",
+      "stage": "front",
+      "title": "Four sides",
+      "kind": "tool",
+      "type": "model.shot",
+      "needs": { "model": "$step.fit.model" }
+    },
+    {
+      "id": "front",
+      "stage": "front",
+      "title": "Name the front",
+      "kind": "agent",
+      "instructions": "prompts/front.md",
+      "needs": { "shot": "$step.sides.shot" },
+      "outputs": [{ "name": "front", "kind": "data", "promises": { "format": "json" } }]
+    },
+    {
+      "id": "turn",
+      "stage": "front",
+      "title": "Turn to the front",
+      "kind": "tool",
+      "type": "model.mark",
+      "needs": { "model": "$step.fit.model", "front": "$step.front.front" },
+      "skip": { "model": "$step.fit.model" }
+    },
+    {
+      "id": "rig",
+      "stage": "rig",
+      "title": "Rig",
+      "variants": [
+        {
+          "id": "meshy",
+          "kind": "service",
+          "operation": "meshy.3d-gen:rig",
+          "needs": { "model": "$step.turn.model" },
+          "with": { "height": "$input.height" },
+          "rail": { "basic": [], "advanced": [{ "option": "skeleton", "label": "Bones" }] }
+        },
+        {
+          "id": "tripo",
+          "kind": "service",
+          "operation": "tripo.3d-gen:rig",
+          "needs": { "model": "$step.turn.model" },
+          "rail": { "basic": [], "advanced": [{ "option": "skeleton", "label": "Bones" }] }
+        },
+        {
+          "id": "blender",
+          "kind": "agent",
+          "tool": "blender.mcp",
+          "candidate": true,
+          "instructions": "prompts/blender-rig.md",
+          "needs": { "model": "$step.turn.model" },
+          "outputs": [
+            { "name": "model", "kind": "mesh", "promises": { "format": "glb", "rigged": true } },
+            { "name": "blend", "kind": "file", "promises": { "format": "blend" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rigged",
+      "stage": "rig",
+      "title": "Rig check",
+      "kind": "check",
+      "type": "model.check",
+      "needs": { "model": "$step.rig.model" },
+      "with": { "rigged": true, "height": "$input.height", "style": "$input.style", "failOn": "armature-scale" }
+    },
+    {
+      "id": "clips",
+      "stage": "clips",
+      "title": "Clips",
+      "variants": [
+        {
+          "id": "meshy",
+          "kind": "service",
+          "operation": "meshy.3d-gen:clips",
+          "needs": { "rig": "$step.rig" },
+          "with": { "clips": "$input.clips" }
+        },
+        {
+          "id": "tripo",
+          "kind": "service",
+          "operation": "tripo.3d-gen:clips",
+          "needs": { "rig": "$step.rig" },
+          "with": { "clips": "$input.clips" }
+        },
+        {
+          "id": "blender",
+          "kind": "agent",
+          "tool": "blender.mcp",
+          "candidate": true,
+          "instructions": "prompts/blender-clips.md",
+          "needs": { "model": "$step.rig.model" },
+          "outputs": [
+            { "name": "clips", "kind": "mesh", "promises": { "format": "glb", "rigged": true } },
+            { "name": "blend", "kind": "file", "promises": { "format": "blend" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pack",
+      "stage": "clips",
+      "title": "Pack",
+      "kind": "tool",
+      "type": "model.pack",
+      "needs": { "models": "$step.clips.clips" },
+      "with": { "names": "$input.clips", "inPlace": true, "height": "$input.height", "ground": true }
+    },
+    {
+      "id": "textures",
+      "stage": "finish",
+      "title": "Textures",
+      "kind": "tool",
+      "type": "model.optimize",
+      "needs": { "model": "$step.pack.model" },
+      "with": { "max": 2048 },
+      "skip": { "model": "$step.pack.model" },
+      "rail": { "basic": [{ "option": "max", "label": "Texture" }], "advanced": [{ "option": "meshopt", "label": "Compress" }] }
+    },
+    {
+      "id": "states",
+      "stage": "states",
+      "title": "States",
+      "variants": [
+        {
+          "id": "drafted",
+          "kind": "tool",
+          "type": "model.states",
+          "needs": { "model": "$step.pack.model", "clips": "$step.pack.clips" }
+        },
+        {
+          "id": "written",
+          "kind": "agent",
+          "instructions": "prompts/states.md",
+          "needs": { "model": "$step.pack.model", "clips": "$step.pack.clips" },
+          "outputs": [{ "name": "states", "kind": "data", "promises": { "format": "json" } }]
+        }
+      ]
+    },
+    {
+      "id": "states-check",
+      "stage": "states",
+      "title": "States check",
+      "kind": "check",
+      "type": "anim.check",
+      "needs": { "model": "$step.textures.model", "states": "$step.states.states", "clips": "$step.pack.clips" }
+    },
+    {
+      "id": "clip-check",
+      "stage": "look",
+      "title": "Clip check",
+      "kind": "check",
+      "type": "rig.check",
+      "needs": { "model": "$step.textures.model", "states": "$step.states.states" }
+    },
+    {
+      "id": "shot",
+      "stage": "look",
+      "title": "Shot",
+      "kind": "tool",
+      "type": "model.shot",
+      "needs": { "model": "$step.textures.model" },
+      "rail": { "basic": [], "advanced": [{ "option": "size", "label": "Picture" }, { "option": "clip", "label": "Pose clip" }] }
+    }
+  ],
+  "results": [{ "name": "character", "from": "$step.textures.model", "parts": [{ "from": "$step.states.states", "suffix": ".anim.json" }] }],
+  "stageTitles": { "look": "Preview", "front": "Front" }
+}

@@ -248,12 +248,17 @@ async function show(ctx: TargetsContext) {
   return { data: { session: session.id, scope: session.review.scope, rounds: session.review.rounds, images, looks, sends, summaries }, text: lines.join('\n') };
 }
 
-/** `summary` also shows in the open review, as the first card of its notes. */
+/**
+ * `summary` also shows in the open review, as the first card of its notes. A review that has ended keeps it too (it is
+ * the answer to the round the owner sent, which the start of a new game reads: game-start.mts), shown nowhere.
+ * @returns whether an open review shows it
+ */
 const postToWindow = (root: string, { r, text }: { r: number; text: string }) => {
-  const s = newestReview(root, { open: true });
+  const open = newestReview(root, { open: true });
+  const s = open ?? newestReview(root);
   if (!s) return false;
   postSummary(root, s.id, { r: Math.min(r, s.review.rounds.length || r), text });
-  return true;
+  return Boolean(open);
 };
 
 /** A Game Targets subcommand (./game-targets.mts), with its flags checked and the project found. */

@@ -98,6 +98,8 @@ export async function openProbeRun(opts: {
     dir?: string; out?: string; state?: string; script?: string; seed?: number; gpu?: boolean; viewport?: Viewport;
     env?: Record<string, string | undefined>; now?: Date; resolvePlaywright?: typeof resolvePlaywright;
     say?: (line: string) => void; browserWait?: BrowserWaitSeams;
+    /** Init scripts installed after the three probe, before any game script (rig check --anim's watch). */
+    initScripts?: readonly string[];
   }) {
   const { cwd, env = process.env } = opts;
   const script = opts.script ? loadScript(opts.script, cwd) : null;
@@ -143,6 +145,7 @@ export async function openProbeRun(opts: {
     const viewport = opts.viewport ?? DEFAULT_VIEWPORT;
     run.context = await run.browser.newContext(contextOptions(viewport));
     await run.context.addInitScript({ content: THREE_PROBE_SCRIPT });
+    for (const content of opts.initScripts ?? []) await run.context.addInitScript({ content });
     // Vite's hot reloads and error overlay are held back from the page's start; until waitForKit arms it once the kit
     // is ready, a reload that names no file (a dependency re-optimize) goes through
     await run.context.addInitScript({ content: HMR_FREEZE_SCRIPT });

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="946" viewBox="0 0 1200 946" role="img" aria-labelledby="made-title made-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1054" viewBox="0 0 1200 1054" role="img" aria-labelledby="made-title made-desc">
   <title id="made-title">How a game gets made</title>
-  <desc id="made-desc">Five steps down one line. 1, Idea: you say what you want to make. 2, Interview and look: the agent asks a few questions, you pick an art style, then the look from mockups of your game. 3, Plan: the agent writes the wiki and a milestone plan; you read the summary and say yes, or what to change. 4, Build, milestone by milestone: build, quick check, compare with the look, fix, commit, with a full check at each milestone close before the next; a tweak you ask for shows in seconds while its checks run in the background; you play the build, leave notes and ask for tweaks. 5, Finish: critic rounds, a done audit and a ship check; then you play your game. Done means seen working. When the agent waits on you, Home and the status line say so.</desc>
+  <desc id="made-desc">Five steps down one line. 1, Idea: you say what you want to make. 2, Interview and look: the agent asks a few questions, you pick an art style, then the look from mockups of your game, and you say who approves the art. 3, Plan: the agent writes the wiki and a milestone plan; you read the summary and say yes, or what to change. 4, Build, milestone by milestone: build, quick check, compare with the look, fix, commit, with a full check at each milestone close before the next; a tweak you ask for shows in seconds while its checks run in the background; art is made by recipe: takes, a pick, checks, an approval (or a blind bake-off between recipe runs) and a receipt; you play the build, leave notes, ask for tweaks, pick takes and approve the art, or leave both to your agent. 5, Finish: critic rounds, a done audit that reads the receipts, and a ship check; then you play your game. Done means seen working. When the agent waits on you, Studio and the status line say so.</desc>
   <style>
     .h { font: 700 34px 'Courier Prime','Cascadia Code',Consolas,'Courier New',monospace; letter-spacing: -.03em; word-spacing: -.22em; fill: #ece8f5; }
     .t { font: 700 21px 'Courier Prime','Cascadia Code',Consolas,'Courier New',monospace; letter-spacing: -.02em; word-spacing: -.2em; fill: #ece8f5; }
@@ -16,17 +16,17 @@
   </style>
   <defs>
     <linearGradient id="strip" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6d28d9"/><stop offset=".5" stop-color="#4f46e5"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
-    <linearGradient id="river" gradientUnits="userSpaceOnUse" x1="0" y1="150" x2="0" y2="906"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".5" stop-color="#6366f1"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
+    <linearGradient id="river" gradientUnits="userSpaceOnUse" x1="0" y1="150" x2="0" y2="1014"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".5" stop-color="#6366f1"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
     <linearGradient id="flow" gradientUnits="userSpaceOnUse" x1="216" y1="0" x2="984" y2="0"><stop offset="0" stop-color="#8b5cf6"/><stop offset=".5" stop-color="#6366f1"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
     <radialGradient id="washA" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(120 0) scale(760 520)"><stop offset="0" stop-color="#6d28d9" stop-opacity=".22"/><stop offset="1" stop-color="#6d28d9" stop-opacity="0"/></radialGradient>
-    <radialGradient id="washB" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1140 946) scale(700 460)"><stop offset="0" stop-color="#38bdf8" stop-opacity=".10"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0"/></radialGradient>
+    <radialGradient id="washB" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1140 1054) scale(700 460)"><stop offset="0" stop-color="#38bdf8" stop-opacity=".10"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0"/></radialGradient>
   </defs>
 
   <!-- the night ground: the picture brings its own, so it reads the same on a light and on a dark page -->
-  <rect width="1200" height="946" rx="20" fill="#0d0a18"/>
-  <rect width="1200" height="946" rx="20" fill="url(#washA)"/>
-  <rect width="1200" height="946" rx="20" fill="url(#washB)"/>
-  <rect x=".5" y=".5" width="1199" height="945" rx="19.5" fill="none" stroke="#2d2548"/>
+  <rect width="1200" height="1054" rx="20" fill="#0d0a18"/>
+  <rect width="1200" height="1054" rx="20" fill="url(#washA)"/>
+  <rect width="1200" height="1054" rx="20" fill="url(#washB)"/>
+  <rect x=".5" y=".5" width="1199" height="1053" rx="19.5" fill="none" stroke="#2d2548"/>
   <!-- header: the mark, the title, the brand strip -->
   <svg x="40" y="34" width="52" height="52" viewBox="12 8 232 232"><defs><linearGradient id="prg" gradientUnits="userSpaceOnUse" x1="44" y1="206" x2="212" y2="62"><stop offset="0" stop-color="#5b21b6"/><stop offset=".3" stop-color="#6d28d9"/><stop offset=".62" stop-color="#4f46e5"/><stop offset="1" stop-color="#38bdf8"/></linearGradient><linearGradient id="prh" gradientUnits="userSpaceOnUse" x1="190" y1="112" x2="190" y2="172"><stop offset="0" stop-color="#2f80ed" stop-opacity="0"/><stop offset="1" stop-color="#6d28d9" stop-opacity=".85"/></linearGradient><clipPath id="prc"><path d="M128 14l66 68a92 92 0 1 1-132 0z"/></clipPath></defs><g clip-path="url(#prc)"><path fill="url(#prg)" d="M0 0h256v256H0z"/><path fill="#60a5fa" fill-opacity=".4" d="M128 14l34 35-34 29z"/><path fill="#fff" fill-opacity=".13" d="M111 62l17 16-17 18-17-17z"/><path fill="#1e1b4b" fill-opacity=".28" d="M145 62l17 17-17 17-17-18z"/><path fill="#1e1b4b" fill-opacity=".3" d="M94 49l17 13-17 17-17-13z"/><path fill="#22d3ee" fill-opacity=".55" d="M162 49l32 33 6 30-55-50z"/><path fill="#c026d3" fill-opacity=".38" d="M62 86l52 16-14 40-48-18z"/><path fill="#1e1b4b" fill-opacity=".3" d="M36 150l40-32 14 54-30 44z"/><path fill="url(#prh)" d="M168 126l53 20-2 14c-24 10-57 12-67 0-4-10 6-18 11-26z"/><path fill="none" stroke="#4f46e5" stroke-width="20" stroke-linecap="round" d="M66 102c22-2 40 6 36 20-14 14-22 30-18 52 6 30 52 52 98 48 24-2 42-16 52-30"/><path fill="none" stroke="#38bdf8" stroke-width="15" stroke-linecap="round" d="M84 94c22 0 42 8 46 18-12 12-30 28-28 52 2 24 38 46 78 42 20-2 34-10 46-24"/><path fill="#0a0a0c" d="M62 82c30-2 66 2 88 16 16 10 24 26 13 39-6 8-17 14-13 25 8 10 40 10 69-2l7 16c-14 16-40 24-66 20-26-4-40-18-44-34-4-16 6-28 18-38 8-8 2-18-12-25-18-8-40-12-60-14z"/></g></svg>
   <text class="h" x="108" y="68">How a game gets made</text>
@@ -35,10 +35,10 @@
 
   <!-- column heads -->
   <text class="l" x="104" y="172">WHAT THE AGENT DOES</text>
-  <text x="832" y="172"><tspan class="l" style="fill:#fbbf24">YOUR TURN</tspan><tspan class="b" dx="14">in Home</tspan></text>
+  <text x="832" y="172"><tspan class="l" style="fill:#fbbf24">YOUR TURN</tspan><tspan class="b" dx="14">in Studio</tspan></text>
 
   <!-- the river: one line from the idea to done -->
-  <path d="M64 224V872" stroke="url(#river)" stroke-width="3" fill="none"/>
+  <path d="M64 224V980" stroke="url(#river)" stroke-width="3" fill="none"/>
 
   <!-- 1. Idea -->
   <g>
@@ -64,6 +64,7 @@
     <rect class="card" x="832.5" y="294.5" width="327" height="89" rx="8"/>
     <path d="M834 303V375" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
     <text class="s" x="854" y="335">Pick a style and the look.</text>
+    <text class="s" x="854" y="361">Say who approves the art.</text>
   </g>
 
   <!-- 3. Plan -->
@@ -84,7 +85,7 @@
     <path class="wire" d="M82 536H104"/>
     <circle cx="64" cy="536" r="18" fill="#14101f" stroke="#44386b" stroke-width="1.5"/>
     <text class="n" x="64" y="542" text-anchor="middle">4</text>
-    <rect class="card" x="104.5" y="502.5" width="711" height="173" rx="8"/>
+    <rect class="card" x="104.5" y="502.5" width="711" height="281" rx="8"/>
     <text class="t" x="124" y="543">Build, milestone by milestone</text>
     <rect class="chip" x="124.5" y="562.5" width="75" height="35" rx="5"/>
     <text class="s" x="162" y="586" text-anchor="middle">Build</text>
@@ -104,47 +105,75 @@
     <rect x="304" y="603" width="292" height="24" fill="#14101f"/>
     <text class="b" x="450" y="621" text-anchor="middle">full check, then the next milestone</text>
     <text x="124" y="655"><tspan class="s">Ask for a tweak:</tspan><tspan class="b"> see it in seconds; its checks run in the background.</tspan></text>
+    <!-- art by recipe: takes, a pick, checks, an approval (or a blind bake-off between runs), a receipt; the amber bars are yours -->
+    <text class="s" x="124" y="703">Art by recipe:</text>
+    <rect class="chip" x="260.5" y="679.5" width="75" height="35" rx="5"/>
+    <text class="s" x="298" y="703" text-anchor="middle">Takes</text>
+    <path class="wire" d="M343 697H357M352 692l5 5-5 5"/>
+    <rect class="chip" x="364.5" y="679.5" width="66" height="35" rx="5"/>
+    <path d="M366.5 686V708" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+    <text class="s" x="399" y="703" text-anchor="middle">Pick</text>
+    <path class="wire" d="M438 697H452M447 692l5 5-5 5"/>
+    <rect class="chip" x="459.5" y="679.5" width="85" height="35" rx="5"/>
+    <text class="s" x="502" y="703" text-anchor="middle">Checks</text>
+    <path class="wire" d="M552 697H566M561 692l5 5-5 5"/>
+    <rect class="chip" x="573.5" y="679.5" width="96" height="35" rx="5"/>
+    <path d="M575.5 686V708" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+    <text class="s" x="623" y="703" text-anchor="middle">Approve</text>
+    <path class="wire" d="M677 697H691M686 692l5 5-5 5"/>
+    <rect class="chip" x="698.5" y="679.5" width="92" height="35" rx="5"/>
+    <text class="s" x="744.5" y="703" text-anchor="middle">Receipt</text>
+    <path class="wire" d="M621.5 715.5V727.5"/>
+    <rect class="chip" x="528.5" y="728.5" width="186" height="35" rx="5" stroke-dasharray="4 4"/>
+    <text class="b" x="621.5" y="752" text-anchor="middle">or a blind bake-off</text>
 
-    <rect class="card" x="832.5" y="502.5" width="327" height="173" rx="8"/>
-    <path d="M834 511V667" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+    <rect class="card" x="832.5" y="502.5" width="327" height="281" rx="8"/>
+    <path d="M834 511V775" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
     <text class="s" x="854" y="543">Play it. Leave notes.</text>
     <text class="s" x="854" y="569">Ask for tweaks.</text>
+    <text class="s" x="854" y="703">Pick takes. Approve the art.</text>
+    <text class="b" x="854" y="729">Or leave both to your agent.</text>
   </g>
 
   <!-- 5. Finish -->
   <g>
-    <path class="wire" d="M82 724H104"/>
-    <circle cx="64" cy="724" r="18" fill="#14101f" stroke="#44386b" stroke-width="1.5"/>
-    <text class="n" x="64" y="730" text-anchor="middle">5</text>
-    <rect class="card" x="104.5" y="690.5" width="711" height="145" rx="8"/>
-    <text class="t" x="124" y="731">Finish</text>
-    <rect class="chip" x="124.5" y="748.5" width="212.33333333333334" height="70" rx="5"/>
-    <text class="s" x="138" y="776" style="font-weight:600">Critic rounds</text>
-    <text class="b" x="138" y="802">Fresh agents score it.</text>
-    <rect class="chip" x="353.83333333333337" y="748.5" width="212.33333333333334" height="70" rx="5"/>
-    <text class="s" x="367.33333333333337" y="776" style="font-weight:600">Done audit</text>
-    <text class="b" x="367.33333333333337" y="802">A fresh agent checks it.</text>
-    <rect class="chip" x="583.1666666666667" y="748.5" width="212.33333333333334" height="70" rx="5"/>
-    <text class="s" x="596.6666666666667" y="776" style="font-weight:600">Ship check</text>
-    <text class="b" x="596.6666666666667" y="802">No test code ships.</text>
-    <rect class="card" x="832.5" y="690.5" width="327" height="145" rx="8"/>
-    <path d="M834 699V827" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
-    <text class="s" x="854" y="731">Play your game.</text>
+    <path class="wire" d="M82 832H104"/>
+    <circle cx="64" cy="832" r="18" fill="#14101f" stroke="#44386b" stroke-width="1.5"/>
+    <text class="n" x="64" y="838" text-anchor="middle">5</text>
+    <rect class="card" x="104.5" y="798.5" width="711" height="145" rx="8"/>
+    <text class="t" x="124" y="839">Finish</text>
+    <rect class="chip" x="124.5" y="856.5" width="212.33333333333334" height="70" rx="5"/>
+    <text class="s" x="138" y="884" style="font-weight:600">Critic rounds</text>
+    <text class="b" x="138" y="910">Fresh agents score it.</text>
+    <rect class="chip" x="353.83333333333337" y="856.5" width="212.33333333333334" height="70" rx="5"/>
+    <text class="s" x="367.33333333333337" y="884" style="font-weight:600">Done audit</text>
+    <text class="b" x="367.33333333333337" y="910">A fresh agent checks it.</text>
+    <rect class="chip" x="583.1666666666667" y="856.5" width="212.33333333333334" height="70" rx="5"/>
+    <text class="s" x="596.6666666666667" y="884" style="font-weight:600">Ship check</text>
+    <text class="b" x="596.6666666666667" y="910">No test code ships.</text>
+    <rect class="card" x="832.5" y="798.5" width="327" height="145" rx="8"/>
+    <path d="M834 807V935" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+    <text class="s" x="854" y="839">Play your game.</text>
+    <!-- the receipts of step 4 are read at the done audit -->
+    <path class="wire" stroke-dasharray="4 4" d="M744.5 715.5V820q0 6-6 6H466q-6 0-6 6V846"/>
+    <path class="wire" d="M455 847l5 5 5-5"/>
+    <rect x="556" y="812" width="112" height="24" fill="#14101f"/>
+    <text class="b" x="612" y="832" text-anchor="middle">the receipts</text>
   </g>
 
   <!-- done -->
   <g>
-    <circle cx="64" cy="872" r="18" fill="#14101f" stroke="#67e8f9" stroke-width="2"/>
-    <g transform="translate(54 862)" class="ic" style="stroke:#67e8f9"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></g>
-    <text class="t" x="104" y="869">Done means seen working.</text>
-    <text class="b" x="104" y="897">Hands-off? Say so, and the agent decides.</text>
+    <circle cx="64" cy="980" r="18" fill="#14101f" stroke="#67e8f9" stroke-width="2"/>
+    <g transform="translate(54 970)" class="ic" style="stroke:#67e8f9"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></g>
+    <text class="t" x="104" y="977">Done means seen working.</text>
+    <text class="b" x="104" y="1005">Hands-off? Say so, and the agent decides.</text>
   </g>
 
-  <!-- waiting on you: Home and the status line say so -->
+  <!-- waiting on you: Studio and the status line say so -->
   <g>
-    <path d="M834 852V904" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
-    <text class="s" x="854" y="869">Waiting on you?</text>
-    <text class="b" x="854" y="897">Home and the status line say so.</text>
+    <path d="M834 960V1012" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"/>
+    <text class="s" x="854" y="977">Waiting on you?</text>
+    <text class="b" x="854" y="1005">Studio and the status line say so.</text>
   </g>
 
   <!-- The title face, Courier Prime 700 (SIL OFL 1.1), embedded so the picture loads nothing. Where a viewer blocks it, the next face in the stack draws the titles. -->

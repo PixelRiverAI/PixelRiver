@@ -98,14 +98,19 @@ function cardLicense(meta: Record<string, unknown>, plan: string | null, cards: 
  * entry: when a plan is known now (the credential's), the card's entry for that plan applies instead.
  * @param meta the provenance record
  * @param plan the record's plan, else the credential's current one
+ *
+ * Also the lookup for one step of a receipt (recipes/shipped.mts): its provider entry (`capability`, `plan`, `license`)
+ * stands for the record, so a step's licence is the receipt's, else its card's. `cards` may be a function that loads
+ * them: it is called only when the licence must come from a card.
  */
-function licenseOf(meta: Record<string, any>, plan: string | null, cards: Parameters<typeof findCapability>[0]) {
+export function licenseOf(meta: Record<string, any>, plan: string | null, cards: Parameters<typeof findCapability>[0] | (() => Parameters<typeof findCapability>[0])) {
+  const cardsNow = () => (typeof cards === 'function' ? cards() : cards);
   const rec = isRecord(meta.license) ? meta.license : null;
   if (rec && COMMERCIAL_VALUES.has(rec.commercial)) {
     const recordPlan = str(meta.plan);
     const guessed = typeof rec.planKnown === 'boolean' ? !rec.planKnown : recordPlan === null;
     if (guessed && plan !== null) {
-      const now = cardLicense(meta, plan, cards);
+      const now = cardLicense(meta, plan, cardsNow());
       if (now?.planKnown) return now;
     }
     return {
@@ -119,10 +124,10 @@ function licenseOf(meta: Record<string, any>, plan: string | null, cards: Parame
       planKnown: !guessed,
     };
   }
-  return cardLicense(meta, plan, cards) ?? { from: 'none', commercial: null, summary: null, obligations: [], source: null, checked: null, licensePlan: plan, planKnown: plan !== null };
+  return cardLicense(meta, plan, cardsNow()) ?? { from: 'none', commercial: null, summary: null, obligations: [], source: null, checked: null, licensePlan: plan, planKnown: plan !== null };
 }
 
-type AppliedLicense = ReturnType<typeof licenseOf>;
+export type AppliedLicense = ReturnType<typeof licenseOf>;
 /** One row of licenseReport's assets (see licenseReport): a provenance record and the license that applies to it. */
 export type LicenseAsset = {
   asset: string; provider: string; capability: string | null; credential: string | null; plan: string | null;
@@ -234,7 +239,7 @@ export function licenseReport({ projectRoot, cards, credentials = {}, project = 
 }
 
 /** Is the shipped file `rel` an unaltered copy of an official PixelRiver brand file (credit.mts officialBrandFile)? */
-function isBrandCopy(root: string, rel: string): boolean {
+export function isBrandCopy(root: string, rel: string): boolean {
   if (!BRAND_EXT_RE.test(rel)) return false;
   try {
     return officialBrandFile(rel, readFileSync(path.join(root, ...rel.split('/')))) !== null;
@@ -320,7 +325,7 @@ export function packageFontLicenses(root: string, assets: string[]): FontLicense
     const family = name.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
     const id = license.replace(/[^A-Za-z0-9.-]/g, '');
     const target = `${LICENSES_DIR}/${name}-${id}.txt`;
-    out.set(m[1], { package: m[1], license, file: toPosix(path.relative(root, file)), target, credit: `${family} font (${m[1]}), ${license}: its license is in ${target}` });
+    out.set(m[1], { package: m[1], license, file: toPosix(path.relative(root, file)), target, credit: `${family} font (${m[1]}), ${license} (${target})` });
   }
   return [...out.values()];
 }
@@ -346,8 +351,39 @@ export function writeFontLicenses(root: string, licenses: FontLicense[]): string
   return written;
 }
 
-/** File types that are game media (images, audio, video, 3D, fonts): every shipped one needs a provenance record. */
-const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp|svg|ico|mp3|ogg|oga|wav|m4a|aac|flac|opus|weba|webm|mp4|glb|gltf|fbx|obj|usdz|ttf|otf|woff2?)$/i;
+/**
+ * File types that are game media (images and textures, audio and MIDI, video, 3D, fonts): every shipped one needs a
+ * provenance record. A glTF's `.bin` buffer counts when the `.gltf` beside it names it (gltfBuffer). JSON, shaders and
+ * code never do.
+ */
+const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp|svg|ico|tga|dds|ktx2|basis|hdr|exr|mp3|ogg|oga|wav|m4a|aac|flac|opus|weba|mid|midi|webm|mp4|mov|glb|gltf|fbx|obj|usdz|ttf|otf|woff2?|fnt)$/i;
+/**
+ * Whether a file name is a glTF buffer: a `.bin` that a `.gltf` beside it (in folder `dir`, holding `siblings`) names
+ * among its buffers. A `.gltf` that does not read names none.
+ */
+function gltfBuffer(dir: string, name: string, siblings: readonly string[]): boolean {
+  if (!/\.bin$/i.test(name)) return false;
+  for (const g of siblings.filter((n) => /\.gltf$/i.test(n))) {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(readFileSync(path.join(dir, g), 'utf8'));
+    } catch {
+      continue;
+    }
+    const buffers = isRecord(doc) && Array.isArray(doc.buffers) ? doc.buffers : [];
+    for (const b of buffers) {
+      if (!isRecord(b) || typeof b.uri !== 'string' || b.uri.startsWith('data:')) continue;
+      let uri: string;
+      try {
+        uri = decodeURIComponent(b.uri);
+      } catch {
+        uri = b.uri;
+      }
+      if (uri.replace(/^\.\//, '').toLowerCase() === name.toLowerCase()) return true;
+    }
+  }
+  return false;
+}
 const MAX_MEDIA_SCAN = 5000;
 
 /** A file's base name, lower case. */
@@ -368,9 +404,10 @@ function unhashed(file: string) {
 /**
  * The media files under public/, src/assets/ and the dist/ build (project-relative, forward slashes): links are not
  * followed, dot folders are skipped, and at most 5000 files are listed. The build adds what Vite emitted from
- * elsewhere: an npm package's font, a file imported from outside src/assets.
+ * elsewhere: an npm package's font, a file imported from outside src/assets. `dirs` walks other folders in their place
+ * (the game's asset folders, ASSET_DIRS, for the files no record covers).
  */
-export function shippedMedia(root: string) {
+export function shippedMedia(root: string, dirs: readonly string[] = SHIPPED_DIRS) {
   const out: string[] = [];
   const walk = (rel: string) => {
     if (out.length >= MAX_MEDIA_SCAN) return;
@@ -381,16 +418,39 @@ export function shippedMedia(root: string) {
       return;
     }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const names = entries.map((e) => e.name);
     for (const e of entries) {
       if (out.length >= MAX_MEDIA_SCAN) return;
       if (e.name.startsWith('.')) continue;
       const child = `${rel}/${e.name}`;
       if (e.isDirectory()) walk(child);
-      else if (e.isFile() && MEDIA_EXT_RE.test(e.name)) out.push(child);
+      else if (e.isFile() && (MEDIA_EXT_RE.test(e.name) || gltfBuffer(path.join(root, ...rel.split('/')), e.name, names))) out.push(child);
     }
   };
-  for (const top of SHIPPED_DIRS) walk(top); // the source folders first: the build is cut first when the cap is reached
+  for (const top of dirs) walk(top); // the source folders first: the build is cut first when the cap is reached
   return out;
+}
+
+/**
+ * The folders a game's own asset files live in: public/ (served as it is), src/ (what the code imports, which the
+ * bundler copies into the build) and a root assets/ where the game has one. The build output (dist/) is left out: it is
+ * made from these.
+ */
+export const ASSET_DIRS = Object.freeze(['public', 'src', 'assets']);
+/**
+ * Whether a project-relative path is a media file (an image, a sound, a video, a model, a font) in an asset folder; a
+ * `.bin` counts when `root` is given and a `.gltf` beside it names it as a buffer.
+ */
+export function isAssetMedia(rel: string, root: string | null = null): boolean {
+  if (!isUnderDirs(rel, ASSET_DIRS)) return false;
+  if (MEDIA_EXT_RE.test(rel)) return true;
+  if (root === null || !/\.bin$/i.test(rel)) return false;
+  try {
+    const dir = path.join(root, ...path.posix.dirname(rel).split('/'));
+    return gltfBuffer(dir, path.posix.basename(rel), readdirSync(dir));
+  } catch {
+    return false;
+  }
 }
 
 /** Committed records (pixelriver/provenance/) for files under .pixelriver/: scratch drafts that never ship; delete them. */
@@ -557,7 +617,9 @@ export function renderLicenses(report: ReturnType<typeof licenseReport>, { credi
   if (credits) {
     lines.push('', credits.created ? 'CREDITS.md created.' : credits.changed ? 'CREDITS.md updated.' : report.credits.length === 0 && !credits.lines ? 'CREDITS.md: nothing to credit, left as it is.' : 'CREDITS.md is up to date (unchanged).');
   } else if (report.credits.length) {
-    lines.push('', 'Run with --write to put these in CREDITS.md.');
+    lines.push('', report.fontLicenses.length
+      ? 'Run with --write to update CREDITS.md and copy the font licenses to public/licenses/.'
+      : 'Run with --write to put these in CREDITS.md.');
   }
   if (!report.blockers.length && report.assets.length && !outside.length) lines.push('', report.commercial ? 'No shipped asset is blocked for commercial use.' : 'Nothing blocks shipping.');
   lines.push('', TERMS_NOTE);

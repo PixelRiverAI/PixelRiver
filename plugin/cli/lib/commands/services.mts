@@ -12,7 +12,7 @@ import { grantedView } from '../machine-record.mts';
 import { formatHookOutput } from '../hooks/index.mts';
 import { detectHostCard } from '../host.mts';
 import { COMPACT_LINE, STATUS_DEPS, compactLine, hookBrief, stageAt } from '../hooks/session-start.mts';
-import { ID_RE, THIRD_PARTY_CODE_WARNING, cardJsonSchema, findCapability, loadCards, runsThirdPartyCode, securityHash } from '../services/cards.mts';
+import { ID_RE, THIRD_PARTY_CODE_WARNING, cardJsonSchema, findCapability, hiddenShipped, loadCards, operationLines, runsThirdPartyCode, securityHash } from '../services/cards.mts';
 import { GATEWAY_ID, HOSTS, SCOPES, hostCommand } from '../services/connect.mts';
 import { checkAppPath, programNameList, readAppPathsFile, removeAppPath, setAppPath } from '../services/apppaths.mts';
 import { insideAnyOf, renderBrief, servicesStatus, untrustedRoots } from '../services/detect.mts';
@@ -187,13 +187,17 @@ async function status(ctx: SubCtx) {
   if (hook && !projectRoot) return { data: null, silent: true };
   const compact = hook && ctx.flags.compact === true;
   try {
-    const result = await gatherStatus(ctx, projectRoot, { need: ctx.flags.need, deep: ctx.flags.deep === true && !hook, hook });
+    const cards = statusCards(ctx, projectRoot);
+    const result = await gatherStatus(ctx, projectRoot, { need: ctx.flags.need, deep: ctx.flags.deep === true && !hook, hook, cards });
     // --hook always prints the brief text (at most 1600 characters in all), even with --json; after a compaction the
     // reload line comes first and the services brief gets what is left. A project with a time budget gets its clock as
     // the last line, so every resume and compaction sees the time left.
     // with --hook, projectRoot is set (the hook returned above without one)
     if (hook) return { data: result, text: hookText(hookBrief(result, { root: projectRoot!, compact }), format), textOnly: true };
-    return { data: result, text: ctx.flags.brief === true ? renderBrief(result) : statusText(result) };
+    // a user's or project's copy of a shipped card hides the shipped one: said, with the copy's path
+    const hides = hiddenShipped(cards);
+    const hidden = hides.map((h) => `note: ${h.id}: your ${h.layer} copy at ${visibleText(h.file)} hides the shipped card`);
+    return { data: { ...result, hides }, text: [ctx.flags.brief === true ? renderBrief(result) : statusText(result), ...hidden].join('\n') };
   } catch (err) {
     // the reload line for the stage (no session transcript here, so it never says the interview is over)
     if (compact && projectRoot) return { data: null, text: hookText(compactLine(stageAt(projectRoot)), format), textOnly: true };
@@ -233,7 +237,7 @@ async function suggestCommand(ctx: SubCtx) {
  * of the variables in services/sandbox.mts CODEX_SESSION_ENV for its commands (inCodex: a user-set CODEX_HOME is not
  * one); another host (Copilot, Cursor, …) is known by its host card's strong markers.
  */
-function sessionHost(env: Record<string, string | undefined>) {
+export function sessionHost(env: Record<string, string | undefined>) {
   if (isSet(env, 'CLAUDECODE')) return 'claude';
   if (inCodex(env)) return 'codex';
   const family = detectHostCard({ env, strongOnly: true })?.family ?? null;
@@ -395,7 +399,20 @@ function show(ctx: SubCtx) {
   if (!card) fail(`No provider card or capability "${plain(id)}"`, 1, { error: { code: 'not-found', fix: 'pixelriver services list shows the loaded cards' } });
   // a card that runs community models says so before its JSON (the JSON carries auth.thirdPartyCode too)
   const warning = runsThirdPartyCode(card) ? `warning: ${THIRD_PARTY_CODE_WARNING}\n` : '';
-  return { data: card, text: `${warning}${prettyJson(card)}` };
+  const hides = card.layer !== 'seed' && cards.seeds.has(card.id) ? `note: your ${card.layer} copy at ${visibleText(card.file)} hides the shipped card ${card.id}\n` : '';
+  // what a recipe may name: each operation's inputs, options (with ranges) and outputs, before the JSON that holds them
+  const operations = operationLines(card);
+  // --json: direction and other invisible characters in the card's text shown as escapes, as the text shows them
+  return { data: visibleStrings(card), text: `${warning}${hides}${operations.length ? `${operations.join('\n')}\n\n` : ''}${prettyJson(card)}` };
+}
+
+/** A JSON value with every string's invisible characters (direction marks included) shown as escapes (visibleText). */
+function visibleStrings(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return visibleText(value);
+  if (depth > 64) return value;
+  if (Array.isArray(value)) return value.map((v) => visibleStrings(v, depth + 1));
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [visibleText(k), visibleStrings(v, depth + 1)]));
+  return value;
 }
 
 function schema(ctx: SubCtx) {
@@ -652,7 +669,7 @@ const roundMoney = (n: number) => Math.round(n * 1e6) / 1e6;
 const BALANCE_SHORT_EXIT = 3;
 
 /**
- * `balance <credential|provider> [--need <credits>]`: run the card's balance recipe with the stored key (the key is
+ * `balance <credential|provider> [--need <credits>]`: run the card's balance request with the stored key (the key is
  * never shown); with a usage counter and a limit (ElevenLabs), also the credits left and the reset date. `--need`
  * exits BALANCE_SHORT_EXIT when fewer credits are left (1 when it cannot tell). A balance read is never in the ledger.
  */
@@ -666,7 +683,7 @@ async function balance(ctx: SubCtx) {
   const [{ credentialForProvider, readCredentials, resolveCredentialWithReason, setCredentialMeta }, { credentialFailure }, { runBalance }, { commandBackend, envBackend, osBackend }, { clearNoCredits, showsCredit }, { balanceCard, creditsLeft }, { matchRule }] = await Promise.all([
     import('../services/credentials.mts'),
     import('../services/http.mts'),
-    import('../services/recipes.mts'),
+    import('../services/card-requests.mts'),
     import('../services/keystore.mts'),
     import('../services/credit-hold.mts'),
     import('../services/balances.mts'),
@@ -702,7 +719,7 @@ async function balance(ctx: SubCtx) {
   if (!res.resolved) throw credentialFailure(card, credName, res, hasOwn(all, credName), { home, env, projectRoot });
   const values = res.resolved.values;
 
-  // a user card that replaced a shipped one without a balance recipe borrows the shipped recipe (on its own hosts only)
+  // a user card that replaced a shipped one without a balance request borrows the shipped request (on its own hosts only)
   const result = await runBalance({ provider: balanceCard(card, cards) ?? card, values, ...(ctx.deps?.fetch ? { fetch: ctx.deps.fetch } : {}) });
 
   // Like every broker call: a refused key marks a stored credential invalid (not an answer the card's limits.noCredits
@@ -788,14 +805,14 @@ type BalanceEntry = {
 
 /**
  * The current balance of every provider that has a starting snapshot (taken by the broker before the project's first
- * paid call): runs each card's balance recipe with its stored key (never shown) and reports what was used since.
+ * paid call): runs each card's balance request with its stored key (never shown) and reports what was used since.
  * A provider whose card, key or balance cannot be read gets an `error` instead.
  */
 async function balancesSince(ctx: SubCtx, projectRoot: string, ids: string[]) {
   const [{ balanceCard, balanceStart, balanceUsed, keyUseNoted, otherKeyUsers }, { credentialForProvider, resolveCredentialWithReason }, { runBalance }, { commandBackend, envBackend, osBackend }] = await Promise.all([
     import('../services/balances.mts'),
     import('../services/credentials.mts'),
-    import('../services/recipes.mts'),
+    import('../services/card-requests.mts'),
     import('../services/keystore.mts'),
   ]);
   const env = ctx.env ?? process.env;

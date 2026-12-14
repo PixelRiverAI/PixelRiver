@@ -3,12 +3,13 @@
 // style review, the scenes, the agent's activity record) and stores nothing. `pixelriver turn`, `pixelriver status`, the status line and the hooks all
 // print these rows, so they never disagree.
 //
-//   Row = { id, kind: 'mark'|'pick'|'styles'|'play'|'key'|'approve'|'decide'|'answer', title, detail, since, blocking,
+//   Row = { id, kind: 'mark'|'pick'|'styles'|'take'|'result'|'unclear'|'request'|'play'|'key'|'approve'|'decide'|'answer', title, detail, since, blocking,
 //           state: 'waiting'|'closed'|'building'|'failed', button, to, tell, stamp, subject, facts, window, reopen }
 //
 // `title`, `detail` and `button` are the owner's words; `subject` and `facts` are the same row in the words an agent
 // reads in a terminal. `to` is the row's place in the Home page (`/`: the row itself, where the play row has its
-// button; `/review/<id>`: the review that opens there, a round, a pick or the Style Browser; null: it has none, as a key page, which
+// button; `/review/<id>`: the review that opens there, a round, a pick, the Style Browser, a recipe run's pick among its
+// takes or its result to approve; null: it has none, as a key page, which
 // opens in a tab of its own), `tell` the sentence the agent relays for a row with no link of its own, `window` whether a page
 // of its own is open for it now, `reopen` the command that opens that page again or prints the row's link again (for
 // a key or approval page, only once it closed). `stamp` changes when a row has
@@ -22,7 +23,7 @@
 // (its session's: activity.mts ownGate) runs in the background is no answer row: `gate` says what runs instead.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { durationText, questionText, readActivity, waitWhat } from './activity.mts';
+import { chatWait, durationText, questionText, readActivity, waitWhat } from './activity.mts';
 import { gameHash } from './game-hash.mts';
 import { field, isRecord } from './guards.mts';
 import { count } from './output.mts';
@@ -38,7 +39,7 @@ const PAGE_START_GRACE_MS = 60_000;
 /** A Connect page that closed without an answer stays a row this long, so the owner learns it has to be opened again. */
 const CLOSED_SHOWN_MS = 30 * 60_000;
 /** The kinds of row, in the order `--only` lists them. */
-export const TURN_KINDS = Object.freeze(['mark', 'pick', 'styles', 'play', 'key', 'approve', 'decide', 'answer']);
+export const TURN_KINDS = Object.freeze(['mark', 'pick', 'styles', 'take', 'result', 'unclear', 'request', 'play', 'key', 'approve', 'decide', 'answer']);
 
 export { gameHash };
 
@@ -201,6 +202,27 @@ function pickRows(root: string) {
     }));
   }
   return rows;
+}
+
+/**
+ * The recipe rows (recipe-home.mts): a recipe run that waits on the person's pick among a step's takes (`take`) or on
+ * their approval of its result (`result`), by the game's rules for who picks and who approves; a wait that is the
+ * agent's is no row, and one the person answered (a choice written, not folded yet) waits for the agent, not for them.
+ * An open run whose paid call may have gone through is a row (`unclear`: the owner checks their account), and so is a
+ * run request the agent asked the owner about in chat (`request`): the Workshop's "Waiting for you" and these rows are
+ * one count. Nothing loads for a game with neither a runs folder nor a requests folder.
+ */
+async function recipeRows(root: string, env: Record<string, string | undefined>) {
+  const runs = existsSync(path.join(root, '.pixelriver', 'recipes', 'runs'));
+  const requests = existsSync(path.join(root, '.pixelriver', 'recipes', 'requests'));
+  if (!runs && !requests) return [];
+  // the rows the last reader kept, read with stats alone when no run changed since; else the runs are read (and kept)
+  const kept = runs ? (await import('./recipe-rows.mts')).cachedRecipeRows(root, env) : [];
+  const home = !runs || !kept || requests ? await import('./recipe-home.mts') : null;
+  const rows = kept ?? (home ? home.recipeRowFacts(root, env) : []);
+  // the requests' rows are read from their store each time: its changes are not in the runs' stamps the kept rows follow
+  const asked = requests && home ? home.requestRowFacts(root, env) : [];
+  return [...rows, ...asked].map((r) => base({ ...r }));
 }
 
 /**
@@ -381,6 +403,9 @@ export type Row = { id: string, kind: string, title: string, detail: string, sin
  */
 function promptRow(a: ActivityView): Row | null {
   const own = a.state === 'waiting-on-owner' && a.wait ? { wait: a.wait, command: a.command, tool: a.tool, since: a.startedAt ?? a.at, session: null } : null;
+  // the questions an asynchronous question tool asked are answered in chat: no terminal prompt holds the agent
+  if (own && chatWait(own)) return answerRow(a);
+  if (a.sideWait && chatWait(a.sideWait)) return base({ id: 'answer:question', kind: 'answer', title: `Answer session ${a.sideWait.session}'s questions in its chat`, detail: `Session ${a.sideWait.session} asked you questions and waits for your answer there`, subject: 'in chat', facts: `${waitWhat(a.sideWait)} in the chat of session ${a.sideWait.session}`, since: a.sideWait.since, blocking: true, stamp: `question:${a.sideWait.since}` });
   const w: { wait: Wait; command?: string; tool?: string; since: string; session: string | null } | null = own ?? a.sideWait ?? null;
   if (!w) return null;
   const command = w.command ? oneLine(w.command) : '';
@@ -448,6 +473,7 @@ export async function turnsWatch(root: string, { home, env = process.env, now = 
   rows.push(...((await step(() => pickRows(root))) ?? []));
   const styles = await step(() => stylesRow(root));
   if (styles) rows.push(styles);
+  rows.push(...((await step(() => recipeRows(root, env))) ?? []));
   if (dir && names.includes(`${PLAY_KIND}-game-${hash}.json`)) {
     const r = await step(() => playRow(root, dir, now));
     if (r?.row) rows.push(r.row);

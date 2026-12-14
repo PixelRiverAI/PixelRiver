@@ -9,7 +9,7 @@ license: PixelRiver License 1.1 (LICENSE at the plugin root)
 Be the teammate who read everything and played the build before saying a word. Do the whole
 survey, the wiki write-up and the report **in one turn**; your first question to the user comes
 at the end of the report. If their message already named the work ("onboard it, then add a boss
-fight"), report briefly and carry straight on into that work.
+fight"), report briefly and go on into it (art work: its approver first, section 5).
 
 ## Calling the PixelRiver CLI
 
@@ -43,13 +43,17 @@ Work through all of it; skim large files, read the important ones:
   deep (skip node_modules, dist, build).
 - **Gameplay** (controls, enemies, levels, win/lose, scoring, saves) and **presentation** (asset
   counts, formats, style, placeholder shapes; UI screens; audio code; effects).
-- **History and debt:** `git log --oneline -20`, the most recently changed files, `TODO` /
+- **History and debt:** `git log --oneline -20`, the recently changed files, `TODO` /
   `FIXME` / `HACK` comments, tests and how they run.
+- **Asset records, after the survey:** `pixelriver audit receipts` lists the media with no record. What the owner
+  tells you was made, record with its real tool and maker (`pixelriver made <file>… --tool <capability or words>
+  --what "<words>" --by person|agent`); the rest `pixelriver made <file or folder>… --brought` (origin and licence
+  not known). Never invent who made a file or how; ask the owner about licences in the report.
 
 ## 3. Run it and look
 
 - **Web projects:** install dependencies if `node_modules` is missing, then `pixelriver playtest .`
-  (the production build, served and cleaned up; add `--keys "Enter,Space,ArrowRight"`
+  (the production build; add `--keys "Enter,Space,ArrowRight"`
   or what starts and plays it). No build script, or you need its dev server:
   `pixelriver playtest --cmd "<its dev command> -- --port <N>" --port <N> .` with N random in 5200-5899
   (stop any server you start yourself). Read `report.json` and **open every screenshot**. Build
@@ -71,10 +75,10 @@ Follow `pixelriver-wiki` for format. For every standard page in `pixelriver/wiki
 - **Design intent the code cannot show** (pillars, audience, tone, intended scope, the look they
   want) goes under `## Open questions`, never invented. Say "inferred from `src/player.ts`" for
   inferences. Set no `verified` until the user approves a read-back.
-- A page with no subject yet still tells the truth ("No audio: no audio files or audio code
-  found.") plus an open question about the intended direction.
+- A page with no subject yet still tells the truth ("No audio: no audio files or code
+  found.") plus an open question on the direction.
 - Fill `tech/stack.md` (commands, architecture map) and `tech/verification.md` (how you ran it,
-  what worked, scenarios) completely.
+  what worked, scenarios).
 - Entity pages (player, each enemy type, level or mechanic the code defines):
   `pixelriver wiki new <path> --type <Type> --title "<name>" --description "<one sentence>"`, linked
   from `game.md` or `design/progression.md`. Map the game; no stubs.
@@ -92,19 +96,10 @@ Follow the setup conversation in `pixelriver-services` (Setting up services):
 - `tech/services.md` from evidence: services the code already uses (SDK imports, API hosts, the
   env var names its config expects; never read `.env` files or key values) and what setup found.
 - The report's closing question carries ONE checklist from `checklist` (default "none for now:
-  free sources and code") and, when they fit a gap you found, the 1-2 `suggest`ions with why, cost
-  and license.
-- On the answer, connect what they said yes to, one at a time, record it, then start the work
-  they chose. You never see, ask for or type a key:
-  - Claude Code or Copilot: you run `pixelriver keys add <name>` (the user pastes the key on
-    the page), then `pixelriver keys wait <name>`;
-  - Codex on Windows, for an approved card: `keys_add` opens the page itself, then `keys_wait`;
-  - Codex on macOS or Linux, for a card the user has not approved, or whenever `keys_add` answers
-    `needs-user`: relay the absolute command it returns exactly (the user runs it in a terminal
-    outside Codex), then `keys_wait`;
-  - an app detection missed: `pixelriver services app-path`;
-  - an MCP server on Copilot: PixelRiver cannot register it there; show the exact entry to add
-    by hand (`pixelriver-services` references/setup.md §3), or say there is none.
+  free sources and code"), the 1-2 `suggest`ions that fit a gap you found (why, cost, license) and,
+  for art you will make or change, who approves it (`pixelriver guide services-exchange`).
+- On the answer, connect what they said yes to, one at a time, as `pixelriver-services` setup step 4 says (keys,
+  MCP servers, apps; you never see, ask for or type a key), record it, then start the work they chose.
 
 ## 6. Report, then ask what next
 
@@ -115,13 +110,14 @@ clause below) and, when they started without it, the starter, all from the host 
 - **What it is** (one or two sentences, the engine/stack) and **how to run it** (commands that
   worked).
 - **Health:** build result, console/page errors, what the screenshots show (paths), tests.
-- **Notable gaps:** e.g. no audio, placeholder art, no title or pause screen, no editor surface, bugs, TODOs.
+- **Notable gaps:** no audio, placeholder art, no title or pause screen, no editor surface, bugs, TODOs.
 - **What PixelRiver set up:** the wiki (page count), `.pixelriver/` (local only), the agents block.
 - **Services:** what is usable already, in one line (section 5).
 - **3-5 ranked suggestions**, one line each with why: severe bugs first, then the polish with the
   biggest player impact, then the next features. Mark the one you would start with.
 - Ask what to work on next (your #1 as the default; where workflows need opt-in, with the consent
-  clause) plus the services checklist: at most 2 questions. End your turn.
+  clause) plus the services checklist and art approver: at most 2 questions. In plain text, end your turn; a question
+  tool waits as `pixelriver guide question-handoff` says.
 
 ## 7. After they choose
 
@@ -132,8 +128,8 @@ names one, then `pixelriver project set stage=building` and build with `pixelriv
 
 ## Respect the existing project
 
-Follow its conventions, style and structure; do not reformat, rename or reorganize what you did
-not need to touch; keep its README and docs (the wiki links to them). Commit only if the project
+Follow its conventions, style and structure; do not reformat, rename or reorganize what you need
+not touch; keep its README and docs (the wiki links to them). Commit only if the project
 already uses git, staging only the files you created or changed (`git add pixelriver <each other file
 you created or changed>`, e.g. AGENTS.md), never `git add -A` over the user's uncommitted work. If
 a commit fails (e.g. no git identity), skip it and say so; never change git config.

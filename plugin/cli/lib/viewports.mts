@@ -105,8 +105,7 @@ export function defaultSizes(project: unknown, purpose: 'check' | 'look' = 'chec
 }
 
 /**
- * Notes for sizes that fight the recorded orientation: a portrait size in a landscape-only game (or the reverse) shows
- * the game's rotate card, not the game. Empty for `any`.
+ * Report sizes outside the project's declared orientation. A custom game can support both.
  */
 export function orientationNotes(project: unknown, viewports: ReadonlyArray<Viewport> | null | undefined) {
   const o = orientationOf(project);
@@ -116,7 +115,7 @@ export function orientationNotes(project: unknown, viewports: ReadonlyArray<View
   const names = against.map((v) => v.id).join(', ');
   const other = o === 'landscape' ? 'portrait' : 'landscape';
   const what = against.length === 1 ? `a ${other} phone size` : `${other} phone sizes`;
-  return [`${names}: ${what}, but pixelriver/project.json orientation is ${o}: the game's rotate card covers the page there, so input steps fail behind it. Use --sizes auto (${phoneSizesFor(project).map((v) => v.id).join(', ')}) and keep ${names} only to check that the rotate card shows`];
+  return [`${names}: ${what}, but pixelriver/project.json orientation is ${o}. Check whether a rotate card blocks input. Use --sizes auto (${phoneSizesFor(project).map((v) => v.id).join(', ')}) for the declared orientation or set orientation to any if the game supports both.`];
 }
 
 /** The names `parseSizes` accepts, for help and error text. */

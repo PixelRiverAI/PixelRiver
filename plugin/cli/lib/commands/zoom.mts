@@ -6,7 +6,9 @@
 // when enlarging). --match <capture.png> takes --rect in that image's pixels and crops the same region of this one at
 // the size that image's crop gets: the short sides fitted, the long side centred (the scaffolds' scale.ts and pixelriver
 // compare's one height), so a 1536-wide target crop lines up with a 1280- or 1920-wide capture crop. The default output
-// goes to .pixelriver/zoom/<name>-<x>-<y>-<w>x<h>-<N>x[-match-<other>].png (git-ignored).
+// goes to .pixelriver/zoom/<name>-<x>-<y>-<w>x<h>-<N>x[-match-<other>].png (git-ignored). A file written with --out in a
+// project, from a file with a provenance record, gets a record made from it (derivedFrom: the source, its hash, the zoom),
+// so a resized or cropped asset still leads back to the call that made its first bytes.
 // A --rect on a locked lead (zoomed, or as the --match image) ends with the `pixelriver scene regions --add` line that keeps
 // the crop as a named region, in the lead's pixels.
 // The pixel-art sentences (one pixel size everywhere, pixel-art.md section 8) are said only where the game is pixel art
@@ -15,8 +17,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fitMap, resampleRect, zoomFrame } from '../compare.mts';
+import { field } from '../guards.mts';
 import { CliError, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
+import { nearestProjectRoot } from '../project-root.mts';
+import { deriveAssetMeta } from '../services/provenance.mts';
 import { heldChromium, openChromium, readPicture } from '../picture.mts';
 import { pixelArtGame } from '../pixel-tools.mts';
 import type { PixelArtGame } from '../pixel-tools.mts';
@@ -168,8 +173,17 @@ export async function run({ argv, flags, cwd, env, deps }: Ctx) {
   const shown = toPosix(path.relative(cwd, out)) || toPosix(out);
   const data = { out: shown, from: [frame.width, frame.height], rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, scale, size };
   const clip = rect.clipped ? ' (clipped to the image)' : '';
+  // a file written where it was asked (--out) records the file it was made from, so what made its first bytes stays known
+  const derived = typeof flags.out === 'string'
+    ? recordSource(cwd, abs, out, `pixelriver zoom${flags.rect !== undefined ? ` --rect ${rect.x},${rect.y},${rect.width},${rect.height}` : ''} --scale ${fmt(scale)}${other ? ` --match ${toPosix(String(flags.match))}` : ''}: ${rect.width}x${rect.height} at ${rect.x},${rect.y} of the ${frame.width}x${frame.height} image to ${size[0]}x${size[1]}, ${resampled ? 'resampled' : 'nearest-neighbour'}`)
+    : null;
   // a crop of a locked lead (zoomed, or the --match image): offer to keep it as a named region, in the lead's pixels
-  const keep = flags.rect === undefined ? (r: Zoomed) => r : keepPointer(cwd, abs, matchAbs, fit ? source : null, rect);
+  const pointer = flags.rect === undefined ? (r: Zoomed) => r : keepPointer(cwd, abs, matchAbs, fit ? source : null, rect);
+  const keep = (r: Zoomed): Zoomed => {
+    const res = pointer(r);
+    if (!derived) return res;
+    return { data: { ...res.data, ...(derived.record ? { record: derived.record } : {}) }, text: `${res.text}\n${derived.line}` };
+  };
   const art = pixelArtGame(cwd);
   if (!resampled) {
     return keep({
@@ -219,6 +233,26 @@ export async function run({ argv, flags, cwd, env, deps }: Ctx) {
       `taken from this ${frame.width}x${frame.height} image at ${fmt(fit.s)}x (${shape}) and resampled to ${size[0]}x${size[1]}${pair}. ` +
       `Compare regions, shapes and colours with that crop; ${edges}. HUD panels anchored to the window's corners move with its shape: crop them with their own rects.`,
   });
+}
+
+/**
+ * The provenance record of a file zoom wrote with --out inside a project, made from its source's (provenance.mts
+ * deriveAssetMeta: the source's record with `derivedFrom` naming it, its hash and `processing`), and the line that says
+ * so. Null outside a project, for a file outside it, and for a source with no record (a zoom of a capture to look at:
+ * the audit names an asset no record covers); a record that could not be written is a line naming why.
+ */
+function recordSource(cwd: string, abs: string, out: string, processing: string): { record: string | null; line: string } | null {
+  const root = nearestProjectRoot(cwd);
+  const rel = (p: string) => (root ? toPosix(path.relative(root, p)) : '');
+  const inside = (p: string) => root !== null && rel(p) !== '' && !rel(p).startsWith('../') && !path.isAbsolute(rel(p));
+  if (!root || !inside(abs) || !inside(out)) return null;
+  try {
+    const r = deriveAssetMeta(root, abs, out, { processing });
+    return { record: toPosix(path.relative(root, r.record)), line: `provenance: ${toPosix(path.relative(root, r.record))} (made from ${r.from})` };
+  } catch (err) {
+    if (field(field(field(err, 'details'), 'error'), 'code') === 'provenance-missing') return null;
+    return { record: null, line: `no provenance record written for ${rel(out)}: ${String(field(err, 'message') ?? err).split('\n')[0]}` };
+  }
 }
 
 /**

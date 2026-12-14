@@ -165,7 +165,8 @@ editor to draw and store its Settings or a level builder in the production game 
   game), every access in try/catch.
 - `core/testhook.ts` — dev-only deep links (`?screen=`).
 - `playtest/` — the playtest kit (copied by `pixelriver scaffold` / `pixelriver kit add`; do not edit), with the three.js helpers
-  `three-warmup.js` (warm-up, light pool), `three-hold.js` (holds) and `three-pose.js` (twist limits, IK, clips by speed).
+  `three-warmup.js` (warm-up, light pool), `three-hold.js` (holds), `three-pose.js` (twist limits, IK, clips by speed)
+  and `three-anim.js` (a character's animation states).
 
 ## Load-bearing rules
 
@@ -223,7 +224,11 @@ editor to draw and store its Settings or a level builder in the production game 
   `playtest/three-pose.js` keeps IK and aim layers from candy-wrapping limbs (`twoBoneIK`, `limitTwist`,
   `keepClipTwist`), spreads a lean over the spine (`spreadLean`) and picks locomotion clips by speed band
   (`pickClip`; a clip's own speed from the model check, or `clipGroundSpeed(clip, { root: model })`) instead of
-  time-scaling one clip across every speed.
+  time-scaling one clip across every speed. `playtest/three-anim.js` plays a character's states file
+  (`<model>.anim.json` beside the model): `createAnimator({ mixer, clips: gltf.animations, states })` throws at once,
+  naming the clip, when the file and the model disagree; `anim.update(dt, { speed })` in the fixed-step update is the
+  only `mixer.update` for that character, `anim.fire('attack')` says whether the state took it, and
+  `anim.state()` goes into `definePlaytest`'s state as `anim: { <name>: anim.state() }`.
 - **End screens and cards opened during play take an input grace.** `flow.gameOver()` and `flow.victory()` call
   `input.grace()`: for `CARD_GRACE_MS` (0.8 s of game time) every press is dropped and the key-up of a key pressed
   meanwhile is swallowed, so Space mashed as the card appears never skips it or clicks its focused button. Call

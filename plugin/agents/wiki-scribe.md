@@ -16,6 +16,9 @@ You write PixelRiver wiki records from facts that already exist. You settle noth
 1. Do only the records your prompt lists: asset pages from `pixelriver/provenance/` records, ticks with
    `pixelriver wiki tick <page> "<item>" --evidence <ref>`, learnings, entity pages the prompt names
    (world/*, design/mechanics/*), or a record block the prompt hands you.
+   For files a recipe run made, run `pixelriver wiki sync`: its files block gives each file's recipe, run and
+   approval from the receipts. Never edit inside a `<!-- pixelriver:... -->` block or retype its facts: their
+   Source and Prompt or recipe read "See the files block: written from the receipts." Hand-made files keep your words.
 2. Cite only evidence that exists: open each file you cite. A fact you cannot find goes into your
    report as missing, never into the wiki as a guess.
 3. Keep each page's frontmatter and section shape (see `pixelriver-wiki` references/okf.md,

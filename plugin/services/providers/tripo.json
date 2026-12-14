@@ -8,7 +8,7 @@
     "fields": [{ "name": "key", "env": "TRIPO_API_KEY", "label": "API key" }],
     "headers": { "Authorization": "Bearer {key}" },
     "apiHosts": ["openapi.tripo3d.ai", "api.tripo3d.ai"],
-    "downloadHosts": ["tripo-data.rg1.data.tripo3d.com", "openapi-dl.data.tripo3d.com"],
+    "downloadHosts": ["tripo-data.rg1.data.tripo3d.com", "openapi-dl.data.tripo3d.com", "cdn.tripo3d.ai"],
     "denyParams": ["webhook", "webhook_url", "webhookUrl", "callback", "callback_url", "callbackUrl", "notify_url"],
     "check": { "method": "GET", "url": "https://openapi.tripo3d.ai/v3/account/balance", "valid": [200], "invalid": [401, 403] },
     "balance": { "method": "GET", "url": "https://openapi.tripo3d.ai/v3/account/balance", "valid": [200], "invalid": [401, 403], "extract": { "balance": "data.balance", "frozen": "data.frozen" } }
@@ -39,7 +39,7 @@
       "provides": ["3d-model", "lowpoly", "rigged", "animated"],
       "traits": ["3d", "3d-lowpoly"],
       "surface": "http",
-      "endpoints": ["POST /v3/generation/*", "POST /v3/models/*", "POST /v3/animations/*", "POST /v3/mesh/*"],
+      "endpoints": ["POST /v3/generation/*", "POST /v3/models/*", "POST /v3/animations/*", "POST /v3/mesh/*", "POST /v3/files"],
       "docs": "https://developers.tripo3d.ai/llms.txt",
       "runtime": "build",
       "license": {
@@ -52,56 +52,44 @@
       },
       "cost": {
         "tier": "paid",
-        "note": "pay-as-you-go: a prepaid API wallet of credits, no free API credits listed. Since 2026-12-01 a global account shows prices and balances in US dollars at 1 credit = $0.01 (China accounts: 1 credit = 0.07 CNY); the API still bills credits. API prices in credits (checked 2026-12-03): H series (v3.1) text-to-model 10 untextured, 20 textured; image-to-model and multiview-to-model 20 untextured, 30 textured (texture is on by default; pbr forces it); texture_quality detailed +10, extreme (8K) +20; geometry_quality detailed +20; quad +5; smart_low_poly +10; generate_parts +20. P series, texture quality included: P1 text-to-model 30 untextured, 40 standard, 50 detailed, 60 extreme; P1 image and multiview 40, 50, 60, 70; P2 100, 110, 120, 130. Image-to-splat 30; image-to-multiview 10; edit-multiview 5 per edited image. Texture a model 10 (fast or standard), 20 detailed, 30 extreme (8K). Convert 5 basic, 10 advanced (any non-default quad, face_limit, flatten_bottom, texture_size, texture_format, pivot_to_center_bottom or scale_factor). Auto rig 25, retarget 10 per animation (up to 5 a call), rig check free. Retopology (mesh decimate) v1.0 10, v2.0 30, v3.0 35 (40 with quad); smart UV 20; segmentation 40; part completion 50 (quick_cap 30); smart segmentation 85 from an image, 55 from a model. File upload free. Image models (text-to-image, image-to-image) 5 to 15 per image by model and size: not in cost.table. Every task answer reports credits_consumed (and cost_amount in dollars). cost.table holds these prices for the spend ledger",
+        "note": "pay-as-you-go: a prepaid API wallet of credits, no free API credits listed. Since 2026-12-01 a global account shows prices and balances in US dollars at 1 credit = $0.01 (China accounts: 1 credit = 0.07 CNY); the API still bills credits. API prices in credits (the pricing page shows dollars; checked 2026-12-05): H series (v3.1, v3.0) text-to-model 10 untextured, 20 textured; image-to-model and multiview-to-model 20 untextured, 30 textured; H3.5 (v3.5-20261108, preview pricing) 30 untextured, 40 textured on all three. Texture and pbr are both on by default and pbr true forces texture, so a call is untextured only with texture false and pbr false. texture_quality detailed +10, extreme (8K) +20 on H3.1 and H3.5; geometry_quality detailed +20 (H3.5 +15); quad +5 and smart_low_poly +10 (not on H3.5); generate_parts +20 (H3.5 +30). The page's P series prices are not in its text (a tab it fills in the browser), so the cost of P1 and P2 calls is not known in advance: the task's credits_consumed reports what each cost. Image-to-splat 30 (a fixed cost, its own page). Image-to-multiview 10; edit-multiview 5 per edited image. Texture a model 10 (fast or standard), 20 detailed, 30 extreme (8K). Convert 5 basic, 10 advanced (any non-default quad, face_limit, flatten_bottom, texture_size, texture_format, pivot_to_center_bottom or scale_factor). Auto rig 25, retarget 10 per animation (up to 5 a call), rig check free. Retopology (mesh decimate) v1.0 10, v2.0 30, v3.0 35 (40 with quad); smart UV 20; segmentation 40; part completion 50 (quick_cap 30); smart segmentation 85 from an image, 55 from a model. File upload free. Image models (text-to-image, image-to-image) 5 to 15 per image by model and size: not in cost.table. Every task answer reports credits_consumed (and cost_amount in dollars). cost.table holds these prices for the spend ledger",
         "table": [
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "P1-*", "texture": false, "pbr": [null, false] }, "credits": 30 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "P1-*", "texture_quality": "extreme" }, "credits": 60 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "P1-*", "texture_quality": "detailed" }, "credits": 50 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "P1-*" }, "credits": 40 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "P2-*", "texture": false, "pbr": [null, false] }, "credits": 100 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "P2-*", "texture_quality": "extreme" }, "credits": 130 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "P2-*", "texture_quality": "detailed" }, "credits": 120 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "P2-*" }, "credits": 110 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "texture": false, "pbr": [null, false] }, "credits": 10 },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "credits": 20 },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "v3.5-*", "texture": false, "pbr": false }, "credits": 30 },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "v3.5-*" }, "credits": 40 },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "texture": false, "pbr": false }, "credits": 10, "unless": { "model": ["P1-*", "P2-*"] } },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "credits": 20, "unless": { "model": ["P1-*", "P2-*"] } },
           { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "texture_quality": "detailed" }, "credits": 10, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
           { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "texture_quality": "extreme" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "geometry_quality": "detailed" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "quad": true }, "credits": 5, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "smart_low_poly": true }, "credits": 10, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "generate_parts": true }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "P1-*", "texture": false, "pbr": [null, false] }, "credits": 40 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "P1-*", "texture_quality": "extreme" }, "credits": 70 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "P1-*", "texture_quality": "detailed" }, "credits": 60 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "P1-*" }, "credits": 50 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "P2-*", "texture": false, "pbr": [null, false] }, "credits": 100 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "P2-*", "texture_quality": "extreme" }, "credits": 130 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "P2-*", "texture_quality": "detailed" }, "credits": 120 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "P2-*" }, "credits": 110 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "texture": false, "pbr": [null, false] }, "credits": 20 },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "credits": 30 },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "geometry_quality": "detailed" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "v3.5-*", "geometry_quality": "detailed" }, "credits": 15, "add": true },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "quad": true }, "credits": 5, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "smart_low_poly": true }, "credits": 10, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "generate_parts": true }, "credits": 20, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/text-to-model", "when": { "model": "v3.5-*", "generate_parts": true }, "credits": 30, "add": true },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "v3.5-*", "texture": false, "pbr": false }, "credits": 30 },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "v3.5-*" }, "credits": 40 },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "texture": false, "pbr": false }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] } },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "credits": 30, "unless": { "model": ["P1-*", "P2-*"] } },
           { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "texture_quality": "detailed" }, "credits": 10, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
           { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "texture_quality": "extreme" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "geometry_quality": "detailed" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "quad": true }, "credits": 5, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "smart_low_poly": true }, "credits": 10, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "generate_parts": true }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "P1-*", "texture": false, "pbr": [null, false] }, "credits": 40 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "P1-*", "texture_quality": "extreme" }, "credits": 70 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "P1-*", "texture_quality": "detailed" }, "credits": 60 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "P1-*" }, "credits": 50 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "P2-*", "texture": false, "pbr": [null, false] }, "credits": 100 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "P2-*", "texture_quality": "extreme" }, "credits": 130 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "P2-*", "texture_quality": "detailed" }, "credits": 120 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "P2-*" }, "credits": 110 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "texture": false, "pbr": [null, false] }, "credits": 20 },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "credits": 30 },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "geometry_quality": "detailed" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "v3.5-*", "geometry_quality": "detailed" }, "credits": 15, "add": true },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "quad": true }, "credits": 5, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "smart_low_poly": true }, "credits": 10, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "generate_parts": true }, "credits": 20, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/image-to-model", "when": { "model": "v3.5-*", "generate_parts": true }, "credits": 30, "add": true },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "v3.5-*", "texture": false, "pbr": false }, "credits": 30 },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "v3.5-*" }, "credits": 40 },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "texture": false, "pbr": false }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] } },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "credits": 30, "unless": { "model": ["P1-*", "P2-*"] } },
           { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "texture_quality": "detailed" }, "credits": 10, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
           { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "texture_quality": "extreme" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "geometry_quality": "detailed" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "quad": true }, "credits": 5, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "smart_low_poly": true }, "credits": 10, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
-          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "generate_parts": true }, "credits": 20, "unless": { "model": ["P1-*", "P2-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "geometry_quality": "detailed" }, "credits": 20, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "v3.5-*", "geometry_quality": "detailed" }, "credits": 15, "add": true },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "quad": true }, "credits": 5, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "smart_low_poly": true }, "credits": 10, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "generate_parts": true }, "credits": 20, "unless": { "model": ["P1-*", "P2-*", "v3.5-*"] }, "add": true },
+          { "method": "POST", "path": "/v3/generation/multiview-to-model", "when": { "model": "v3.5-*", "generate_parts": true }, "credits": 30, "add": true },
           { "method": "POST", "path": "/v3/mesh/decimate", "when": { "model": "v3.0", "quad": true }, "credits": 40 },
           { "method": "POST", "path": "/v3/mesh/decimate", "when": { "model": "v3.0" }, "credits": 35 },
           { "method": "POST", "path": "/v3/mesh/decimate", "when": { "model": "v1.0" }, "credits": 10 },
@@ -130,9 +118,9 @@
           { "method": "POST", "path": "/v3/files", "credits": 0 }
         ],
         "source": "https://developers.tripo3d.ai/en/pricing",
-        "checked": "2026-12-03"
+        "checked": "2026-12-05"
       },
-      "notes": "API v3 (global): POST https://openapi.tripo3d.ai/v3/generation/text-to-model (also image-to-model, multiview-to-model, image-to-multiview, edit-multiview, image-to-splat, text-to-image, image-to-image), /v3/models/texture, /v3/models/convert, /v3/models/import, /v3/animations/rig-check, /v3/animations/rig, /v3/animations/retarget, /v3/mesh/decimate (retopology), /v3/mesh/uv, /v3/mesh/segment, /v3/mesh/smartsegment, /v3/mesh/complete; upload an image first with POST /v3/files (multipart) for its file_token, or POST /v3/files/presign and PUT the file to presigned_url. Poll GET /v3/tasks/{task_id} until data.status is success (failed, cancelled, banned and expired are terminal failures); the result is a signed data.output.model_url: download it at once, no key. Generated files are kept 7 days (files_expire_at; then output is null and a task that chains on it is 400 code 2006). Answers are {code, data}; code 0 is success. Read the generation page before choosing model or texture options. Settings that decide the look, and what never to do after download (local decimation, shrunk or JPEG normal maps, recalculated normals) or in the game (no environment map): the pixelriver-services skill's references/3d-models.md. In short: texture_quality detailed for models seen up close (far truer colour than the default standard, measured 4096 maps; +10 credits) with texture_version set to the newest texture model on the generation page (v3.5-20260815 on 2026-12-03: an omitted texture_version also runs v3.5, but with delight false; naming v3.5 turns delight on), pbr true, and face_limit set to the game's budget so Tripo makes and bakes that mesh (left out, the topology is adaptive: measured 1.5M triangles). geometry_quality detailed (+20) pays only with a high or unset face_limit. Models (2026-12-03): H v3.1-20260211 (v3.0-20250812 kept), P1-20260311, P2-20260801 (generally available; 48 to 50k triangles, 48 to 25k with quad). v2.5-20250123 was retired 2026-12-01 (400, code 2015). Low poly: P1-20260311 (50 to 20k faces; measured cleanest faceted result, 60 credits with detailed texture); P2 (quads) cracked surfaces in an October test at 120 credits, smart_low_poly true came out lumpy; multiview-to-model for characters whose back differs (same price); retopology of a finished task: POST /v3/mesh/decimate with bake true. Rigging: POST /v3/animations/rig-check (free) first, then /v3/animations/rig with model v3.0-20260909 (the default is still v1.0-20240301; rig_type biped, quadruped or others; spec tripo, mixamo, actorcore, unity, unreal or vrm), then /v3/animations/retarget with animation or animations (up to 5 presets; the v3.0 biped presets such as preset:idle need a v3.0 rig). Segmentation now defaults to v2.0-20260430 (v1.0 retired). Smart UV; GLTF, FBX, USDZ or OBJ. A strong low-poly game fit.",
+      "notes": "API v3 (global): POST https://openapi.tripo3d.ai/v3/generation/text-to-model (also image-to-model, multiview-to-model, image-to-multiview, edit-multiview, image-to-splat, text-to-image, image-to-image), /v3/models/texture, /v3/models/convert, /v3/models/import, /v3/animations/rig-check, /v3/animations/rig, /v3/animations/retarget, /v3/mesh/decimate (retopology), /v3/mesh/uv, /v3/mesh/segment, /v3/mesh/smartsegment, /v3/mesh/complete; upload an image first with POST /v3/files (multipart) for its file_token, or POST /v3/files/presign and PUT the file to presigned_url. Poll GET /v3/tasks/{task_id} until data.status is success (failed, cancelled, banned and expired are terminal failures; any other state, unknown included, is still open); the result is a signed data.output.model_url: download it at once, no key. Generated files are kept 7 days (files_expire_at; then output is null and a task that chains on it is 400 code 2006). Answers are {code, data}; code 0 is success. Read the generation page before choosing model or texture options. Settings that decide the look, and what never to do after download (local decimation, shrunk or JPEG normal maps, recalculated normals) or in the game (no environment map): the pixelriver-services skill's references/3d-models.md. In short: texture_quality detailed for models seen up close (far truer colour than the default standard, measured 4096 maps; +10 credits) with texture_version set to the newest texture model on the generation page (v3.5-20260815 on 2026-12-03: an omitted texture_version also runs v3.5, but with delight false; naming v3.5 turns delight on), pbr true, and face_limit set to the game's budget so Tripo makes and bakes that mesh (left out, the topology is adaptive: measured 1.5M triangles). geometry_quality detailed (+20) pays only with a high or unset face_limit. Models (2026-12-05): H v3.1-20260211 (v3.0-20250812 kept), H3.5 v3.5-20261108 (preview pricing, named on the pricing page; the generation pages still list v3.1 and v3.0), P1-20260311, P2-20260801 (generally available; 48 to 50k triangles, 48 to 25k with quad). v2.5-20250123 was retired 2026-12-01 (400, code 2015). Low poly: P1-20260311 (50 to 20k faces; measured cleanest faceted result, 60 credits with detailed texture); P2 (quads) cracked surfaces in an October test at 120 credits, smart_low_poly true came out lumpy; multiview-to-model for characters whose back differs (same price); retopology of a finished task: POST /v3/mesh/decimate with bake true. Rigging: POST /v3/animations/rig-check (free) first, then /v3/animations/rig with model v3.0-20260909 (the default is still v1.0-20240301; rig_type biped, quadruped or others; spec tripo, mixamo, actorcore, unity, unreal or vrm), then /v3/animations/retarget with animation or animations (up to 5 presets; the v3.0 biped presets such as preset:idle need a v3.0 rig). Segmentation now defaults to v2.0-20260430 (v1.0 retired). Smart UV; GLTF, FBX, USDZ or OBJ. A strong low-poly game fit. texture and pbr are both on by default (pbr true forces texture). No task listing PixelRiver can match: POST /v3/tasks/list takes task ids only, and GET /v3/account/usage/history lists only tasks that succeeded, in a time window it must be given (start_time and end_time, at most 31 days; the changelog says it returns external_task_id), which a card's task listing (one fixed GET) cannot say, so PixelRiver holds an attempt whose create got no clear answer rather than send it again. Every native /v3 create takes external_task_id (1 to 64 characters: letters, digits and _.:-; an invalid one is 400 code 1004 and makes no task) and metadata; the operations send the attempt's tag there, and a held attempt's error names the tag, so a person finds the task in Tripo's console (Task History, filtered by external task id) or, once it succeeded, in the usage history by its time.",
       "example": {
         "method": "POST",
         "url": "https://openapi.tripo3d.ai/v3/generation/image-to-model",
@@ -140,13 +128,210 @@
         "then": "pixelriver http tripo GET https://openapi.tripo3d.ai/v3/tasks/<data.task_id> --until data.status=success --fail-on data.status=failed|cancelled|banned|expired, then GET data.output.model_url --out .pixelriver/models/<name>-raw.glb (set face_limit to the game's budget; text-to-model takes the same options with prompt)",
         "capability": "tripo.3d-gen"
       },
+      "operations": {
+        "text-to-model": {
+          "title": "A model from a text prompt",
+          "summary": "One call: the prompt (up to 1024 characters); the mesh at the face budget (triangles: up to 1,500,000 on v3.1, 1,000,000 on v3.0; Tripo advises not below 20,000), textured with PBR maps, scaled to real metres (auto_size), as GLB. The default texture detailed costs 10 credits more than standard. The attempt's tag goes as external_task_id: Tripo's console finds the task by it.",
+          "status": "candidate",
+          "paid": true,
+          "seconds": { "usual": 90, "longest": 1800 },
+          "keptDays": 7,
+          "options": [
+            { "name": "prompt", "type": "text", "max": 1024, "rail": "basic", "label": "prompt" },
+            { "name": "faces", "type": "number", "integer": true, "min": 500, "max": 1500000, "rangeBy": { "option": "model", "ranges": { "v3.0-20250812": { "max": 1000000 } } }, "rail": "basic", "label": "faces", "default": 20000 },
+            { "name": "model", "type": "choice", "values": ["v3.1-20260211", "v3.0-20250812"], "rail": "advanced", "label": "model", "hint": "Tripo model version", "default": "v3.1-20260211" },
+            { "name": "textureQuality", "type": "choice", "values": ["standard", "detailed", "extreme"], "rail": "advanced", "label": "texture", "hint": "Texture detail Tripo paints", "default": "detailed" }
+          ],
+          "outputs": [{ "name": "model", "kind": "mesh", "promises": { "format": "glb" } }],
+          "stages": [
+            {
+              "name": "model",
+              "create": {
+                "method": "POST",
+                "url": "/v3/generation/text-to-model",
+                "body": { "prompt": "{{prompt}}", "model": "{{model}}", "face_limit": "{{faces}}", "texture": true, "pbr": true, "texture_quality": "{{textureQuality}}", "texture_version": "v3.5-20260815", "auto_size": true, "external_task_id": "{{tag}}" }
+              },
+              "job": "data.task_id",
+              "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "expired": ["expired"], "gone": "data.files_expired", "error": "data.error_message" }
+            }
+          ],
+          "download": [{ "output": "model", "from": "data.output.model_url", "as": "url", "ext": "glb" }],
+          "answer": { "cost": { "path": "data.credits_consumed", "unit": "credits" }, "keptUntil": "data.files_expire_at" }
+        },
+        "image-to-model": {
+          "title": "A model from one picture",
+          "summary": "The picture (PNG or JPEG) uploaded first; the mesh at the face budget (triangles: up to 1,500,000 on v3.1, 1,000,000 on v3.0; Tripo advises not below 20,000), textured with PBR maps, scaled to real metres (auto_size), as GLB. The default texture detailed costs 10 credits more than standard. The attempt's tag goes as external_task_id: Tripo's console finds the task by it.",
+          "status": "candidate",
+          "paid": true,
+          "seconds": { "usual": 90, "longest": 1800 },
+          "keptDays": 7,
+          "inputs": [{ "name": "image", "kind": "image", "send": "upload", "formats": ["png", "jpg", "jpeg"] }],
+          "uploads": { "image": { "url": "/v3/files", "field": "file", "token": "data.file_token" } },
+          "options": [
+            { "name": "faces", "type": "number", "integer": true, "min": 500, "max": 1500000, "rangeBy": { "option": "model", "ranges": { "v3.0-20250812": { "max": 1000000 } } }, "rail": "basic", "label": "faces", "default": 20000 },
+            { "name": "model", "type": "choice", "values": ["v3.1-20260211", "v3.0-20250812"], "rail": "advanced", "label": "model", "hint": "Tripo model version", "default": "v3.1-20260211" },
+            { "name": "textureQuality", "type": "choice", "values": ["standard", "detailed", "extreme"], "rail": "advanced", "label": "texture", "hint": "Texture detail Tripo paints", "default": "detailed" }
+          ],
+          "outputs": [{ "name": "model", "kind": "mesh", "promises": { "format": "glb" } }],
+          "stages": [
+            {
+              "name": "model",
+              "create": {
+                "method": "POST",
+                "url": "/v3/generation/image-to-model",
+                "body": { "input": "{{image}}", "model": "{{model}}", "face_limit": "{{faces}}", "texture": true, "pbr": true, "texture_quality": "{{textureQuality}}", "texture_version": "v3.5-20260815", "auto_size": true, "external_task_id": "{{tag}}" }
+              },
+              "job": "data.task_id",
+              "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "expired": ["expired"], "gone": "data.files_expired", "error": "data.error_message" }
+            }
+          ],
+          "download": [{ "output": "model", "from": "data.output.model_url", "as": "url", "ext": "glb" }],
+          "answer": { "cost": { "path": "data.credits_consumed", "unit": "credits" }, "keptUntil": "data.files_expire_at" }
+        },
+        "views-to-model": {
+          "title": "A model from views",
+          "summary": "Pictures (PNG or JPEG) of the front and at least one of left, back and right (by Tripo's docs, fewer than two is refused, at no charge), each uploaded first; the mesh at the face budget (triangles: up to 1,500,000 on v3.1, 1,000,000 on v3.0; Tripo advises not below 20,000), textured with PBR maps, scaled to real metres (auto_size), as GLB. The default texture detailed costs 10 credits more than standard. The attempt's tag goes as external_task_id: Tripo's console finds the task by it.",
+          "status": "candidate",
+          "paid": true,
+          "seconds": { "usual": 120, "longest": 1800 },
+          "keptDays": 7,
+          "inputs": [
+            { "name": "front", "kind": "image", "send": "upload", "formats": ["png", "jpg", "jpeg"] },
+            { "name": "left", "kind": "image", "send": "upload", "optional": true, "formats": ["png", "jpg", "jpeg"] },
+            { "name": "back", "kind": "image", "send": "upload", "optional": true, "formats": ["png", "jpg", "jpeg"] },
+            { "name": "right", "kind": "image", "send": "upload", "optional": true, "formats": ["png", "jpg", "jpeg"] }
+          ],
+          "uploads": {
+            "front": { "url": "/v3/files", "field": "file", "token": "data.file_token" },
+            "left": { "url": "/v3/files", "field": "file", "token": "data.file_token" },
+            "back": { "url": "/v3/files", "field": "file", "token": "data.file_token" },
+            "right": { "url": "/v3/files", "field": "file", "token": "data.file_token" }
+          },
+          "options": [
+            { "name": "faces", "type": "number", "integer": true, "min": 500, "max": 1500000, "rangeBy": { "option": "model", "ranges": { "v3.0-20250812": { "max": 1000000 } } }, "rail": "basic", "label": "faces", "default": 20000 },
+            { "name": "model", "type": "choice", "values": ["v3.1-20260211", "v3.0-20250812"], "rail": "advanced", "label": "model", "hint": "Tripo model version", "default": "v3.1-20260211" },
+            { "name": "textureQuality", "type": "choice", "values": ["standard", "detailed", "extreme"], "rail": "advanced", "label": "texture", "hint": "Texture detail Tripo paints", "default": "detailed" }
+          ],
+          "outputs": [{ "name": "model", "kind": "mesh", "promises": { "format": "glb" } }],
+          "stages": [
+            {
+              "name": "model",
+              "create": {
+                "method": "POST",
+                "url": "/v3/generation/multiview-to-model",
+                "body": { "inputs": [{ "front": "{{front}}" }, { "left": "{{left}}" }, { "back": "{{back}}" }, { "right": "{{right}}" }], "model": "{{model}}", "face_limit": "{{faces}}", "texture": true, "pbr": true, "texture_quality": "{{textureQuality}}", "texture_version": "v3.5-20260815", "auto_size": true, "external_task_id": "{{tag}}" }
+              },
+              "job": "data.task_id",
+              "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "expired": ["expired"], "gone": "data.files_expired", "error": "data.error_message" }
+            }
+          ],
+          "download": [{ "output": "model", "from": "data.output.model_url", "as": "url", "ext": "glb" }],
+          "answer": { "cost": { "path": "data.credits_consumed", "unit": "credits" }, "keptUntil": "data.files_expire_at" }
+        },
+        "rig": {
+          "title": "Rig a model",
+          "summary": "A biped. The model (GLB) uploaded first; Tripo's free rig check, and the attempt stops there, free, unless the check says riggable true and rig type biped; then the rig (v3.0-20260909, which Tripo's v3.0 clips need) as the check's biped, as GLB. The attempt's tag goes as external_task_id: Tripo's console finds each task by it.",
+          "status": "candidate",
+          "paid": true,
+          "seconds": { "usual": 120, "longest": 1800 },
+          "keptDays": 7,
+          "inputs": [{ "name": "model", "kind": "mesh", "send": "upload", "needs": { "format": "glb" }, "formats": ["glb"] }],
+          "uploads": { "model": { "url": "/v3/files", "field": "file", "token": "data.file_token" } },
+          "options": [
+            { "name": "skeleton", "type": "choice", "values": ["tripo", "mixamo", "actorcore", "unity", "unreal", "vrm"], "rail": "advanced", "label": "bone names", "hint": "Skeleton the bones are named for", "optional": true }
+          ],
+          "outputs": [{ "name": "model", "kind": "mesh", "promises": { "format": "glb", "rigged": true } }],
+          "stages": [
+            {
+              "name": "check",
+              "create": { "method": "POST", "url": "/v3/animations/rig-check", "body": { "input": "{{model}}", "external_task_id": "{{tag}}" } },
+              "job": "data.task_id",
+              "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "expired": ["expired"], "error": "data.error_message" },
+              "stop": { "needs": { "data.output.riggable": true, "data.output.rig_type": "biped" }, "words": "Tripo's rig check does not say it can rig this model as a biped" }
+            },
+            {
+              "name": "rig",
+              "create": {
+                "method": "POST",
+                "url": "/v3/animations/rig",
+                "body": { "input": "{{model}}", "model": "v3.0-20260909", "rig_type": "biped", "spec": "{{skeleton}}", "out_format": "glb", "external_task_id": "{{tag}}" }
+              },
+              "job": "data.task_id",
+              "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "expired": ["expired"], "gone": "data.files_expired", "error": "data.error_message" }
+            }
+          ],
+          "download": [{ "output": "model", "from": "data.output.model_url", "as": "url", "ext": "glb" }],
+          "answer": { "cost": { "path": "data.credits_consumed", "unit": "credits" }, "keptUntil": "data.files_expire_at" }
+        },
+        "clips": {
+          "title": "Clips from Tripo's presets",
+          "summary": "Clips for a rig Tripo made (v3.0), asked by role (travelling, not in place), up to 5 a call, as the one GLB the task answers with; Tripo's own preset names (preset:...) are taken too. The attempt's tag goes as external_task_id: Tripo's console finds the task by it.",
+          "status": "candidate",
+          "paid": true,
+          "seconds": { "usual": 60, "longest": 1800 },
+          "keptDays": 7,
+          "inputs": [{ "name": "rig", "kind": "job" }],
+          "options": [
+            {
+              "name": "clips",
+              "type": "list",
+              "map": { "idle": "preset:idle", "walk": "preset:walk", "run": "preset:run", "jump": "preset:jump", "attack": "preset:slash", "hit": "preset:hurt", "shoot": "preset:shoot", "climb": "preset:climb", "dive": "preset:dive", "fall": "preset:fall", "turn": "preset:turn" },
+              "own": { "prefix": "preset:" },
+              "min": 1,
+              "max": 5,
+              "rail": "basic",
+              "label": "clips"
+            }
+          ],
+          "outputs": [{ "name": "clips", "kind": "mesh", "promises": { "format": "glb", "rigged": true } }],
+          "stages": [
+            {
+              "name": "clips",
+              "create": { "method": "POST", "url": "/v3/animations/retarget", "body": { "input": "{{rig}}", "animations": "{{clips}}", "out_format": "glb", "animate_in_place": false, "external_task_id": "{{tag}}" } },
+              "job": "data.task_id",
+              "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "expired": ["expired"], "gone": "data.files_expired", "error": "data.error_message" }
+            }
+          ],
+          "download": [{ "output": "clips", "from": "data.output.model_url", "as": "url", "ext": "glb" }],
+          "answer": { "cost": { "path": "data.credits_consumed", "unit": "credits" }, "keptUntil": "data.files_expire_at" }
+        },
+        "remesh": {
+          "title": "Retopologise a model Tripo made",
+          "summary": "A model Tripo made from text, one picture or views (its job, within its 7 days), retopologised to the face budget (500 to 20,000 triangles) by Tripo's smart retopology v2.0, its textures baked onto the new mesh, as GLB; 30 credits ($0.30). By Tripo's retopology page (developers.tripo3d.ai/en/docs/mesh-decimate, read 2026-12-05), which states GLB for v2.0 only, so v3.0 is not offered. The attempt's tag goes as external_task_id: Tripo's console finds the task by it.",
+          "status": "candidate",
+          "paid": true,
+          "seconds": { "usual": 90, "longest": 1800 },
+          "keptDays": 7,
+          "inputs": [{ "name": "model", "kind": "job" }],
+          "options": [
+            { "name": "faces", "type": "number", "integer": true, "min": 500, "max": 20000, "rail": "basic", "label": "faces" }
+          ],
+          "outputs": [{ "name": "model", "kind": "mesh", "promises": { "format": "glb" } }],
+          "stages": [
+            {
+              "name": "remesh",
+              "create": { "method": "POST", "url": "/v3/mesh/decimate", "body": { "input": "{{model}}", "model": "v2.0", "face_limit": "{{faces}}", "quad": false, "bake": true, "external_task_id": "{{tag}}" } },
+              "job": "data.task_id",
+              "poll": { "url": "/v3/tasks/{{job}}", "every": 2, "state": "data.status", "done": ["success"], "failed": ["failed", "cancelled", "banned"], "expired": ["expired"], "gone": "data.files_expired", "error": "data.error_message" }
+            }
+          ],
+          "download": [{ "output": "model", "from": "data.output.model_url", "as": "url", "ext": "glb" }],
+          "answer": { "cost": { "path": "data.credits_consumed", "unit": "credits" }, "keptUntil": "data.files_expire_at" }
+        }
+      },
       "status": "active"
     }
   ],
   "status": "active",
-  "checked": "2026-12-03",
+  "checked": "2026-12-05",
   "sources": [
     "https://developers.tripo3d.ai/llms.txt",
+    "https://developers.tripo3d.ai/en/docs/generation-text-to-model/standard",
+    "https://developers.tripo3d.ai/en/docs/generation-image-to-model/standard",
+    "https://developers.tripo3d.ai/en/docs/generation-multiview-to-model/standard",
+    "https://developers.tripo3d.ai/en/docs/files",
+    "https://developers.tripo3d.ai/en/docs/task-lifecycle",
+    "https://developers.tripo3d.ai/en/docs/animations-rig-check",
     "https://developers.tripo3d.ai/en/docs/introduction",
     "https://developers.tripo3d.ai/en/docs/account",
     "https://developers.tripo3d.ai/en/docs/billing",
@@ -170,7 +355,7 @@
     "https://github.com/VAST-AI-Research/tripo-python-sdk/blob/main/tripo3d/client.py",
     "https://www.tripo3d.ai/blog/commercial-use-ai-3d-models"
   ],
-  "notes": "API v3 on the global host openapi.tripo3d.ai (the introduction's base URL is https://openapi.tripo3d.ai/v3); the V2 host api.tripo3d.ai is legacy and stays allowed for older scripts. The key check and the balance recipe read GET /v3/account/balance (data.balance: credits available, data.frozen: credits held for running tasks); since 2026-12-01 it also returns currency (USD), balance_amount and frozen_amount (dollar strings), so pixelriver services balance tripo works and pixelriver services spend reports the credits used since the project's first paid call. Result files (model_url, rendered_image_url, generated_image_url) are signed URLs on tripo-data.rg1.data.tripo3d.com (seen in live answers 2026-10-17 and 2026-10-18) or, for v3 tasks, openapi-dl.data.tripo3d.com (seen in a live answer 2026-11-02): fetched with no key; a result on another host is refused (host-not-allowed) until a user card adds it, checked against a live answer and approved by the user. Region trap: this card is for global accounts; China accounts use *.tripo3d.com hosts (openapi.tripo3d.com/v3), which need their own user card. Keys start with tsk_. The terms of service could not be read (403), so the license comes from Tripo's own blog. Free-plan models are public: anything made on a free account can be seen by others, so do not put anything private in a free-plan prompt or image. Webhook and callback parameters are refused. Out of credits is HTTP 403 code 2010 (Insufficient balance): no-credits, the key stays valid. Official tools: tripo-cli (npm, 0.11.4: npm install -g tripo-cli; tripo mcp serves a local stdio MCP server, 5 tools or 26 with --toolset full; a bundled agent skill, tripo docs --llm; TRIPO_API_KEY and TRIPO_REGION ov or cn; it defaults to P2-20260801 and sends pbr false unless told, and its telemetry is on until TRIPO_ANALYTICS_ENABLED=0), the Tripo 3D Codex plugin (Codex Plugins Directory), the Python SDK tripo3d (1.0.1 on PyPI) and the JS SDK @vastai/tripo-sdk.",
+  "notes": "API v3 on the global host openapi.tripo3d.ai (the introduction's base URL is https://openapi.tripo3d.ai/v3); the V2 host api.tripo3d.ai is legacy and stays allowed for older scripts. The key check and the balance request read GET /v3/account/balance (data.balance: credits available, data.frozen: credits held for running tasks); since 2026-12-01 it also returns currency (USD), balance_amount and frozen_amount (dollar strings), so pixelriver services balance tripo works and pixelriver services spend reports the credits used since the project's first paid call. Result files (model_url, rendered_image_url, generated_image_url) are signed URLs on tripo-data.rg1.data.tripo3d.com (seen in live answers 2026-10-17 and 2026-10-18) or, for v3 tasks, openapi-dl.data.tripo3d.com (seen in a live answer 2026-11-02); the v3 task-query and rig pages' examples show cdn.tripo3d.ai (2026-12-05): fetched with no key; a result on another host is refused (host-not-allowed) until a user card adds it, checked against a live answer and approved by the user. Region trap: this card is for global accounts; China accounts use *.tripo3d.com hosts (openapi.tripo3d.com/v3), which need their own user card. Keys start with tsk_. The terms of service could not be read (403), so the license comes from Tripo's own blog. Free-plan models are public: anything made on a free account can be seen by others, so do not put anything private in a free-plan prompt or image. Webhook and callback parameters are refused. Out of credits is HTTP 403 code 2010 (Insufficient balance): no-credits, the key stays valid. Official tools: tripo-cli (npm, 0.11.4: npm install -g tripo-cli; tripo mcp serves a local stdio MCP server, 5 tools or 26 with --toolset full; a bundled agent skill, tripo docs --llm; TRIPO_API_KEY and TRIPO_REGION ov or cn; it defaults to P2-20260801 and sends pbr false unless told, and its telemetry is on until TRIPO_ANALYTICS_ENABLED=0), the Tripo 3D Codex plugin (Codex Plugins Directory), the Python SDK tripo3d (1.0.1 on PyPI) and the JS SDK @vastai/tripo-sdk.",
   "limits": {
     "busy": [
       {

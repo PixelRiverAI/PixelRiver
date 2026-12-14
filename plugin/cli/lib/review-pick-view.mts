@@ -208,6 +208,9 @@ a.fchip:hover{border-color:var(--accent-line);color:var(--accent-text)}
 .pk-reason b{color:var(--muted);font-weight:600}
 .pk-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-3) var(--sp-4);margin-top:var(--sp-5)}
 .pk-tally{flex:1 1 240px;min-width:0;color:var(--muted);font-size:var(--fs-read)}
+.pk-run{display:inline-flex;align-items:center;white-space:nowrap}
+.closing-icon.is-word{width:fit-content;min-width:56px;max-width:100%;padding:0 var(--sp-4);overflow-wrap:anywhere}
+.cv img.px,.fi-img img.px,.mthumb img.px,.cf-hero img.px,img.pk-thumb.px{image-rendering:pixelated}
 @keyframes pk-in{from{opacity:0;transform:translateY(8px)}}
 @media (max-width:1199px){
 .pk-tools .hint{display:none}

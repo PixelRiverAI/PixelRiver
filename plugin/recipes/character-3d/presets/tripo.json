@@ -1,0 +1,7 @@
+{
+  "name": "tripo",
+  "title": "Tripo",
+  "summary": "Tripo makes the model, rigs it and makes its clips (up to 5 roles, no die); the states drafted from the clips' roles",
+  "variants": { "model": "tripo", "rig": "tripo", "clips": "tripo", "states": "drafted" },
+  "set": {}
+}

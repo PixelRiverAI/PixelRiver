@@ -42,7 +42,8 @@ and the measurements, and a style's recipe ([style-recipes.md](style-recipes.md)
 5. **Draw once, reuse:** render to textures at load, not every frame. Draw once per version, not
    once per game: a look gap found later (a critic round, a target check, a scene review) on an asset
    is fixed in the script that draws it, never by a tint, overlay or extra layer at runtime: an
-   exported texture is redrawn and re-exported; a texture drawn at load (section 2) is redrawn in its
+   exported texture is redrawn and re-exported through a run (a fork of the run that shipped it, or a `custom` run
+   to its path, approved with `--replace`); a texture drawn at load (section 2) is redrawn in its
    draw function (pixelriver-build references/critic-round.md section 4).
 6. **Bring it alive in code:** squash and stretch, bob, lean, blink, flash, glow and particles do
    more for perceived quality than extra detail.

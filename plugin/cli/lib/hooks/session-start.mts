@@ -34,6 +34,7 @@ import { hookStage } from './stop.mts';
 import { isRecord } from '../guards.mts';
 import { damagedEdits, editsCounts, editsDamagedLine, editsSessionLine, waitingEdits } from './edit-requests.mts';
 import type { DamagedEdit } from './edit-requests.mts';
+import { runRequestsCounts, runRequestsSessionLine, unansweredLine, unansweredRunRequests, waitingRunRequests } from './run-requests.mts';
 import { loadCards } from '../services/cards.mts';
 import { BRIEF_MAX, SESSION_START_MAX, renderBrief, servicesStatus, untrustedRoots } from '../services/detect.mts';
 import { homePaths, pixelriverHome } from '../services/home.mts';
@@ -432,10 +433,10 @@ export function orientationLines(root: string, o: Parameters<typeof orientation>
  * session hears before anything else. `rest`: the lines after the services brief. `model`: the model the hook payload
  * names (shown on the host line); `tip`: a once-per-project line after it.
  */
-export function orientation(root: string, { host = 'claude', source = null, now = new Date(), env = process.env, deps = {}, model = null, tip = null, session = null, turns = [], edits = 0, takenBack = 0, damaged = [] }: {
+export function orientation(root: string, { host = 'claude', source = null, now = new Date(), env = process.env, deps = {}, model = null, tip = null, session = null, turns = [], edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0 }: {
   host?: string; source?: string | null; now?: Date; env?: Record<string, string | undefined>;
   deps?: Record<string, any>; model?: string | null; tip?: string | null; session?: string | null;
-  turns?: readonly Row[]; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[];
+  turns?: readonly Row[]; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number;
 } = {}): { head: string[]; rest: string[] } {
   const compact = source === 'compact';
   const safe = <T,>(f: () => T): T | null => {
@@ -458,6 +459,8 @@ export function orientation(root: string, { host = 'claude', source = null, now 
   if (waits) head.push(waits);
   if (edits > 0 || takenBack > 0) head.push(editsSessionLine(edits, takenBack));
   if (damaged.length) head.push(editsDamagedLine(damaged));
+  if (requests > 0 || requestsBack > 0) head.push(runRequestsSessionLine(requests, requestsBack));
+  if (unanswered > 0) head.push(unansweredLine(unanswered));
   if (p?.lanes) head.push(lanesHookLine(p.lanes));
   // the rest of the progress line: the plan count, the clock, the critic round, open review ids, how the checks ran
   const facts = p ? progressParts(p).facts : [];
@@ -583,7 +586,10 @@ export async function handle(ctx: {
       // no longer read
       const { asked, back } = editsCounts(await waitingEdits(ctx.root));
       const damaged = await damagedEdits(ctx.root);
-      const o = orientation(ctx.root, { host: ctx.host, source, now, env, deps, model: modelOf(ctx.payload), tip, session: payloadSession(ctx.payload), turns, edits: asked, takenBack: back, damaged });
+      // and the run requests the owner sent from the Workshop, take-backs apart
+      const runs = runRequestsCounts(await waitingRunRequests(ctx.root));
+      const unanswered = await unansweredRunRequests(ctx.root);
+      const o = orientation(ctx.root, { host: ctx.host, source, now, env, deps, model: modelOf(ctx.payload), tip, session: payloadSession(ctx.payload), turns, edits: asked, takenBack: back, damaged, requests: runs.asked, requestsBack: runs.back, unanswered });
       head = fitLines(o.head, room);
       rest = fitLines(o.rest, room - head.length - (head ? 1 : 0));
       if (tip && rest.includes(tip)) markSaidOnce(ctx.root, 'copilotEffort', now);

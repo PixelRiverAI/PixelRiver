@@ -556,12 +556,16 @@ export const servesFiles = (target: { kind?: string } | null | undefined) => tar
  * The run could not start or the kit is not there: a scenario that hits this is skipped, never passed.
  * `category`: 'game' (the game's page failed to load, answered an HTTP error, or has no usable kit:
  * fix the game) unless created as 'environment' (the machine: fix it, may be committed over).
+ * `ranOut`: the wait ended on its time with no answer (no kit yet, a kit not ready yet, a page load past its time),
+ * not on what the page said; when the scenario's own time bounded that wait, the scenario ran out of time (runScenario).
  */
 export class KitUnavailable extends Error {
   category: string;
-  constructor(message: string, category = 'game') {
+  ranOut: boolean;
+  constructor(message: string, category = 'game', { ranOut = false }: { ranOut?: boolean } = {}) {
     super(message);
     this.category = category;
+    this.ranOut = ranOut;
   }
 }
 export class KitTimeout extends Error {}
@@ -939,7 +943,8 @@ export async function openKitPage(browser: Browser, url: string, { timeoutMs = 3
   } catch (err) {
     await context.close().catch(() => {});
     if (err instanceof KitUnavailable) throw err;
-    throw new KitUnavailable(`the page did not load (${errorText(err).split('\n')[0]})`, 'game');
+    // Playwright's TimeoutError: the load ran out of its time, no answer from the page
+    throw new KitUnavailable(`the page did not load (${errorText(err).split('\n')[0]})`, 'game', { ranOut: fields(err).name === 'TimeoutError' });
   }
   return { context, page, loads, ...watch, ...(cov ? { coverage: cov } : {}) };
 }
@@ -1308,8 +1313,8 @@ export async function waitForKit(page: Page, timeoutMs = CALL_TIMEOUT_MS, { sign
     } else if (s?.legacy) legacy = true;
     await wallSleep({ signal }, 100);
   }
-  const secs = Math.round(timeoutMs / 1000);
-  if (seen) throw new KitUnavailable(`the kit never became ready within ${secs} s (no game loop attached: startLoop()/startPhaser() not called; or the engine did not boot; or the game called setReady(false) and never setReady(true))`, 'game');
+  const within = waitText(timeoutMs);
+  if (seen) throw new KitUnavailable(`the kit never became ready within ${within} (no game loop attached: startLoop()/startPhaser() not called; or the engine did not boot; or the game called setReady(false) and never setReady(true))`, 'game', { ranOut: true });
   if (legacy) {
     throw new KitUnavailable(
       'the page has the Babylon Lite starter\'s window.__pixelriver test hook, not the playtest kit: a Babylon Lite game has no kit binding yet ("playtest kit: n/a (no binding yet)"): verify it with pixelriver playtest instead.',
@@ -1317,10 +1322,18 @@ export async function waitForKit(page: Page, timeoutMs = CALL_TIMEOUT_MS, { sign
     );
   }
   throw new KitUnavailable(
-    `the playtest kit is absent: no window.__playtest within ${secs} s. A production build or "vite preview" has no kit; ` +
+    `the playtest kit is absent: no window.__playtest within ${within}. A production build or "vite preview" has no kit; ` +
       'use the dev server (default), or --preview for a playtest-mode build. Not installed yet? "pixelriver kit add", then wire startLoop()/startPhaser().',
     'game',
+    { ranOut: true },
   );
+}
+
+/** A wait's length in a message: whole seconds from 10 s, tenths from 1 s, milliseconds below (never "0 s"). */
+function waitText(ms: number) {
+  if (ms >= 10_000) return `${Math.round(ms / 1000)} s`;
+  if (ms >= 1000) return `${Number((ms / 1000).toFixed(1))} s`;
+  return `${Math.max(1, Math.round(ms))} ms`;
 }
 
 /** What waitForKit reads of the page's kit each time (kitReadyInPage). */
@@ -3088,6 +3101,10 @@ export async function runScenario(browser: Browser, baseUrl: string, spec: Scena
       // its category only when it is a string (KitUnavailable and gameFault's CliError set one)
       const err = { message: thrown.message, category: typeof thrown.category === 'string' ? thrown.category : null };
       const broken = /kit is absent|never became ready/.test(String(err?.message ?? '')) ? moduleLoadFailures(session?.failedRequests) : [];
+      // the page's load or the kit's start ran into the scenario's own deadline (a wait it bounded ended with no answer,
+      // and no module failed): the scenario ran out of time, in the words a step past the cap gives, never a skip that
+      // names a cut wait as the page's
+      if (!broken.length && caught instanceof KitUnavailable && caught.ranOut && timeLeft() <= 0) return done('fail', { reason: `timed out: ${capText}` });
       return done('skipped', { skipCategory: err?.category ?? 'game', reason: `could not run: ${broken.length ? `${moduleFailureText(broken)}; so ` : ''}${errorText(caught)}` });
     }
     const { page } = session;

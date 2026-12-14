@@ -119,7 +119,9 @@ export const reviews = function reviews(K, P, env) {
       fold.setAttribute('aria-expanded', String(!K.isNarrow()));
     };
     K.narrowQuery().addEventListener('change', onNarrow);
-    const homeBtn = h('button', { class: 'btn btn-ghost btn-sm rv-home', type: 'button', 'data-fk': 'home', 'aria-label': 'Back to Home', on: { click: () => env.home() } }, ic('left', 14), h('span', { class: 'lbl', text: 'Home' }));
+    // back to where the review was opened from: the Workshop when it was opened there, else Home
+    const backTo = env.backLabel ? env.backLabel() : 'Home';
+    const homeBtn = h('button', { class: 'btn btn-ghost btn-sm rv-home', type: 'button', 'data-fk': 'home', 'aria-label': 'Back to ' + backTo, on: { click: () => env.home() } }, ic('left', 14), h('span', { class: 'lbl', text: backTo }));
     const helpBtn = K.iconBtn('kbd', 'Keyboard shortcuts', () => el.help.showModal(), 'rv-help');
     const top = h('header', { class: 'shell-top rv-top' },
       h('div', { class: 'shell-id' }, env.mark(), h('h1', { class: 'shell-title', text: env.title() }), homeBtn, el.where),
@@ -720,6 +722,8 @@ export const reviews = function reviews(K, P, env) {
         K, S, el, id, toast, say, post, send, draw, show, images, imageAt, curImage, notesOn, caption, imageName, isPicture, frozen, locked, focusStage,
         addSheet(d) { el.shell.append(d); K.modals([d]); return d; },
         noteOpen: () => N.snap.open,
+        modelAt: (src) => media.modelAt(src),
+        clipMost: media.clipMost,
       });
       /** @param {KitHelpRow} row */
       const keyRow = ([keys, text]) => [h('dt', null, keys.map((x) => (x === '–' || x === '/' ? h('span', { text: x }) : h('span', { class: 'kbd', text: x })))), h('dd', { text })];

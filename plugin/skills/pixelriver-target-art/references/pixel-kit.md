@@ -238,7 +238,10 @@ anchor on the same spot, and `json.frames.run_3 = { x, y, w, h, ox, oy }`. Attac
 frame): `{ frames, points: [{ flame: [dx, dy] }, ...] }`, one per frame from its anchor, land in
 `json.frames.run_3.points`. An empty frame throws (`allowEmpty: true` packs one on purpose). `K.frameDiff(a, b)`
 returns `{ added, removed, silhouette, recoloured, union, share }`: `share` = silhouette / union (a held pose: 0; a run
-step: 0.1-0.4).
+step: 0.1-0.4). A strip of frames in one row (a recipe's drawn clip): `K.createImage(n * W, H)`, then
+`K.blit(strip, frames[i], i * W + frames[i].ox, frames[i].oy)` for each pose, which writes its pixels solid. Never
+`K.addImage` for it: that adds colour for the light pass and keeps the strip's alpha, 0 on a new image, so the strip
+comes out empty.
 
 **Checks** (each sprite, at 8-10x with `pixelriver zoom`, and the set with `pixelriver sheet`): silhouette readable as
 a solid shape; outline unbroken; light from the same side as the scene; no clipped edge; contrast against the real
@@ -522,8 +525,12 @@ same grid (pixel-art.md section 3).
 style) cut out of sprites; audits clean; the dither verdict of a full frame on target where the style has a band (`pixelriver pixel stats`), and
 for moody-pixel the rim zone and the light dots on target; the loop free of hitches; the dither map beside the target's; the
 three-weakest-areas notes and the zoomed captures saved next to the art (the asset's `assets/<slug>.md` page links
-them); a provenance record for every PNG the script ships (`pixelriver provenance add <file…> --source agent.code-2d
---how "drawn in code with the pixel kit: tools/art-<name>.mts"`). `sprite check` still names kit sprites as recording
+them); every PNG the script makes ships through a recipe run, never written into the game by the script: a sprite
+by the Sprite recipe's `drawn` preset, anything else (a layer, a sheet, a tile set) by a `custom` run with `--input
+tool=agent.code-2d`, the script writing into `.pixelriver/drafts/` and the step handing the file in with `--how
+"drawn in code with the pixel kit: tools/art-<name>.mts"` (`pixelriver guide asset-recipes`); a PNG already in the
+game that a script wrote outside a run: `pixelriver made <file…> --tool agent.code-2d --what "<the same>"`. `sprite
+check` still names kit sprites as recording
 no palette snap: the kit draws on the palette, so its 0 off-palette pixels with `--palette` are the evidence.
 
 ## 8. The kit in brief

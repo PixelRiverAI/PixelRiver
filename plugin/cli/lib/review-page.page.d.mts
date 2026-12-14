@@ -3,7 +3,7 @@
 // into the page check.
 import type { KitChild, KitHelpRow, KitToast, KitToaster, ReviewKit } from './review-kit.page.mjs';
 import type { NoteKitFn } from './note-kit.page.mjs';
-import type { ModelKitFn, ReviewMediaFn } from './review-media.page.mjs';
+import type { ModelKitFn, ReviewMediaFn, ReviewView } from './review-media.page.mjs';
 
 /** The note namer as the page gets it (play.mts autoNameText, sent as source text; review-page.mts pins the two). */
 export type AutoNameTextFn = (text: string) => string;
@@ -78,6 +78,10 @@ export interface ReviewShellParts<D = unknown> {
   focusStage(): void;
   addSheet(d: HTMLDialogElement): HTMLDialogElement;
   noteOpen(): boolean;
+  /** A lean 3D view of the .glb at `src` (reviewMedia's modelAt): three.js loads when the first is made. */
+  modelAt(src: string): ReviewView;
+  /** How many of a model's clips a page offers (reviewMedia's clipMost). */
+  clipMost: number;
 }
 /** What a kind's render function gives the shell: what it asks of the kind on every draw, key and poll; `D` is its data. */
 export interface ReviewKindView<D = unknown> {
@@ -108,6 +112,8 @@ export interface ReviewEnv {
   title(): string;
   mark(): Node | null;
   home(sent?: KitToast): void;
+  /** The word of the back link: where the review was opened from (`Home`, else `Workshop`). */
+  backLabel?(): string;
   off(): string;
 }
 /**

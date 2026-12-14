@@ -151,14 +151,38 @@ export const LOCK_WAIT_MS = 12_000;
 /** Lock-file create errors that mean the lock file can never be made here (a read-only or foreign-owned folder). */
 const LOCK_IMPOSSIBLE_CODES: ReadonlySet<unknown> = new Set(['EPERM', 'EACCES', 'EROFS']);
 
-/** How old a lock file is by its modification time; null when it is gone, unreadable or not a regular file (never judged stale). */
+/**
+ * How far ahead of this clock a lock's time may be and still be a live lock (a share whose clock runs ahead, a clock
+ * stepped back): a holder keeps a lock for seconds, and no clock steps back minutes while it does.
+ */
+const LOCK_FUTURE_SLACK_MS = 120_000;
+
+/**
+ * How old a lock file is by its modification time; null when it is gone, unreadable or not a regular file (never judged
+ * stale: a lock that is not a file is damage, lockDamage). A time ahead of the clock is a lock made now (age 0), waited
+ * for as any other, until it is more than LOCK_FUTURE_SLACK_MS ahead: that one is stale, so it never holds for ever.
+ */
 function fileAge(file: string) {
   try {
     const st = statSync(file);
-    return st.isFile() ? Date.now() - st.mtimeMs : null;
+    if (!st.isFile()) return null;
+    const age = Date.now() - st.mtimeMs;
+    return age < -LOCK_FUTURE_SLACK_MS ? Number.POSITIVE_INFINITY : Math.max(0, age);
   } catch {
     return null;
   }
+}
+
+/** What is at a lock's path when it is no lock file (a folder, a link, another kind of file), or null. */
+function lockDamage(file: string): string | null {
+  let st;
+  try {
+    st = lstatSync(file);
+  } catch {
+    return null; // gone meanwhile, or cannot be looked at: the next attempt decides
+  }
+  if (st.isFile()) return null;
+  return st.isDirectory() ? 'a folder' : st.isSymbolicLink() ? 'a link' : 'not a file';
 }
 
 /**
@@ -228,8 +252,8 @@ export interface FileLockOpts {
   age?: (file: string) => number|null;
   /** the ms to sleep before the next attempt, from how many waits there were and the time left (default: 10-29 ms, random) */
   pause?: (waits: number, leftMs: number) => number;
-  /** called when the lock is not had: in time (`timeout`, with the last attempt's create error: EEXIST for a held lock, EPERM or EACCES where those count as held), or because the lock file cannot be made at all (`impossible`, with the create error). Throw to refuse; return and `fn` runs without the lock (the default) */
-  unlocked?: (why: 'timeout'|'impossible', err?: unknown) => void;
+  /** called when the lock is not had: in time (`timeout`, with the last attempt's create error: EEXIST for a held lock, EPERM or EACCES where those count as held), because the lock file cannot be made at all (`impossible`, with the create error), or at once because something that is no file (a folder, a link) is in its place (`damaged`: it never frees, so it is not waited for). Throw to refuse; return and `fn` runs without the lock (the default) */
+  unlocked?: (why: 'timeout'|'impossible'|'damaged', err?: unknown) => void;
   /** EPERM and EACCES at create mean "held", not "impossible" (default: on Windows only, where a delete still pending answers so) */
   permissionIsBusy?: boolean;
   /** test hook */
@@ -246,7 +270,8 @@ export interface FileLockOpts {
  * Run `fn` (synchronous) holding an exclusive lock file, made with `wx`. The one implementation behind the state lock
  * (ledger.mts withLock), the wiki locks (wiki-learn.mts withLock), the bake-off lock (bakeoff-state.mts
  * withBakeoffLock) and the credit-hold lock (credit-hold.mts), which differ only in their options.
- *   - A lock older than `staleMs` is taken over by an atomic rename (stealStaleLock).
+ *   - A lock older than `staleMs` is taken over by an atomic rename (stealStaleLock); one dated more than two minutes
+ *     ahead of the clock is stale too (fileAge). Something that is no file in its place is `damaged`: `unlocked` is told at once.
  *   - Every failed attempt checks the deadline and sleeps unless it just freed the slot, so a lock that can never be
  *     made or never stolen ends after `waitMs`, not in a spin. An attempt that freed the slot gets one more try past
  *     the deadline.
@@ -273,6 +298,11 @@ export function withFileLock<T>(lockFile: string, fn: () => T, opts: FileLockOpt
     }
     if (made.got === 'impossible') {
       unlocked?.('impossible', made.err);
+      break;
+    }
+    // a lock that is no file never frees: it is damage, said at once and never moved
+    if (lockDamage(lockFile) !== null) {
+      unlocked?.('damaged', made.err);
       break;
     }
     const old = age(lockFile); // a lock that cannot be inspected (or just vanished) is not judged stale

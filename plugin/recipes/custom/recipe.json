@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "custom",
+  "revision": 1,
+  "title": "Custom asset",
+  "makes": { "kind": "any", "what": "one asset file no other recipe makes, made with whatever tool fits it" },
+  "summary": "For an asset no other recipe fits: your agent makes it with any tool it has and says how, it is approved by your rule, and it ships. Spends nothing itself; capture it to make the next one a recipe.",
+  "from": null,
+  "inputs": [
+    { "name": "brief", "type": "text", "summary": "what the asset is and shows, and what must read in the game" },
+    { "name": "kind", "type": "text", "example": "a tiling ground texture", "summary": "what kind of thing it is, in a few words: a background, a tiling texture, a UI icon, a sound, a font, a 3D prop" },
+    { "name": "tool", "type": "text", "example": "blender.mcp", "summary": "the tool that makes it: a capability id when one fits (pixelriver services list names them: blender.mcp, agent.code-2d), whose licence the record takes; else words, and the licence is not known" }
+  ],
+  "steps": [
+    {
+      "id": "make",
+      "stage": "make",
+      "title": "Make it with the tool named, and say how",
+      "kind": "agent",
+      "instructions": "prompts/make.md",
+      "outputs": [{ "name": "file", "kind": "any" }]
+    }
+  ],
+  "results": [{ "name": "asset", "from": "$step.make.file" }],
+  "stageTitles": { "make": "Make" }
+}

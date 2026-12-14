@@ -18,7 +18,11 @@ requests), before your first reply.
      services (what a key would add goes in the final report). Paste the request word for word into
      `pixelriver/sources/brief.md`. Record
      `pixelriver project set sourcing.default=decide sourcing.reviewer=agent`
-     (no tie waits on a pick in Home nobody answers), plus `handsOff=true`,
+     (no tie waits on a pick in Home nobody answers), plus `handsOff=true --user-approved "<the request's words that
+     refuse questions>"` (refused without their words), and leave `art.approval` unset
+     (they were not asked: in the hands-off build you approve the art as their stand-in, and
+     `pixelriver recipe status --stand-ins` lists what you approved for their return; `art.approval.mode=none`
+     would make each approval your own, listed nowhere),
      plus `services.paid=approved` when the request approves paid services. Set the budget: the
      hours and playtime the request states (`budget.by=brief`), else what
      `pixelriver budget suggest --genre <closest> --shape <shape>` gives (`--polish` for a polished
@@ -49,3 +53,7 @@ requests), before your first reply.
   Then `pixelriver project set stage=building` and follow `pixelriver-build` (load it now if you have not): M1 starts
   after that commit. A step you hand to a helper (the design pages, the plan) delays neither: the skill and the stage
   come before your first line of M1 code.
+
+- **An unattended run** (`PIXELRIVER_UNATTENDED=1` or `CI=true`: nobody can answer): the no-questions order above, with
+  `handsOff=true` only when the request's own words refuse questions. `pixelriver project set stage=building` starts it
+  with no words and records the start as unattended.

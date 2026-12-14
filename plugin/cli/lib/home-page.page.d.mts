@@ -3,6 +3,8 @@
 import type { ReviewKit } from './review-kit.page.mjs';
 import type { ReviewScriptParts, ReviewsApi, ReviewsFn } from './review-page.page.mjs';
 import type { WikiParts, WikiViewApi } from './wiki-view.page.mjs';
+import type { WorkshopApi, WorkshopParts } from './workshop.page.mjs';
+import type { StudioParts } from './studio.page.mjs';
 
 declare global {
   interface Window {
@@ -11,12 +13,18 @@ declare global {
      * the reviews' `hooks()` returns: null on the page itself), the wiki's (what its viewer's `hooks()` returns), a
      * move to another of the page's places, and a poll for news now. Absent until then.
      */
-    __pixelriverHome?: Readonly<{ review: () => ReturnType<ReviewsApi['hooks']>; wiki: () => ReturnType<WikiViewApi['hooks']>; go: (to: string) => void; poll: () => Promise<void> }>;
+    __pixelriverHome?: Readonly<{ review: () => ReturnType<ReviewsApi['hooks']>; wiki: () => ReturnType<WikiViewApi['hooks']>; workshop: () => ReturnType<WorkshopApi['hooks']>; go: (to: string) => void; poll: () => Promise<void> }>;
   }
 }
 
-/** The page's app (homeApp): the review kit, the reviews and the parts they build with, and the wiki viewer's three modules. */
-export type HomeAppFn = (K: ReviewKit, reviews: ReviewsFn, reviewParts: ReviewScriptParts, wikiParts: WikiParts) => void;
+/**
+ * The theme the address needs, run from the page's head before anything is drawn: the Style Browser's address puts
+ * the kit's forced dark theme on the root element; homeApp takes it off once its router shows the address.
+ */
+export declare const homeFirstTheme: () => void;
+
+/** The page's app (homeApp):the review kit, the reviews and the parts they build with, the wiki viewer's three modules and the Workshop's. */
+export type HomeAppFn = (K: ReviewKit, reviews: ReviewsFn, reviewParts: ReviewScriptParts, wikiParts: WikiParts, workshopParts: WorkshopParts, parts: StudioParts) => void;
 
 /**
  * The page's app, sent as source text and run with the review kit, the reviews (./review-page.mts `reviews`), the

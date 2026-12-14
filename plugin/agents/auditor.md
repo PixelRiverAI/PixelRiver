@@ -27,8 +27,12 @@ You audit a PixelRiver game for done. You did not build it; assume nothing.
    yourself only for what they miss. The tools: `pixelriver playtest script pixelriver/audit/behaviour.json --prod --sizes auto --audio-coverage`
    (desktop plus the phone size of the recorded orientation) when that file exists and no run was
    handed to you (add the game's end screens and modes), `pixelriver playtest . --sizes auto`, `pixelriver audio levels`, `pixelriver ship-check`,
-   `pixelriver scan`, `pixelriver services licenses`, `pixelriver wiki lint --finishing` and `pixelriver review status`. Do
-   not repeat the correctness review: check its open findings. Where the checks are easy to misread:
+   `pixelriver scan`, `pixelriver services licenses`, `pixelriver audit receipts --json`, `pixelriver wiki lint --finishing`
+   and `pixelriver review status`. Do not repeat the correctness review: check its open findings. `pixelriver audit
+   receipts --json` is the record of how each shipped file was made (it reads the committed receipts, so it answers on
+   a clone): read it, never a page about it. Its `match`: `result` and `derived` pass; `receipt damaged`, `run open`,
+   `record owed` and `changed` fail check 8, and so does a row with `setAsideAfter` (set aside after its approval); `by hand`, `no receipt` and `not on this machine` are listed as such, never a fail by itself (12 below); an
+   approval `by` `stand-in` is listed as not judged by the owner, never a fail. Where the checks are easy to misread:
    - 2: every shipped sound started (cite `tech/verification.md` `## Audio coverage`) and
      `pixelriver audio levels` flags no file (sound made in code: no file to level; its mix at the
      speakers has no peak flag, and every named sound started);
@@ -50,12 +54,18 @@ You audit a PixelRiver game for done. You did not build it; assume nothing.
      being driven) and its `kit-edited` warnings (a kit file changed by hand), and list every `ship.*`
      waiver with its reason from the waiver list it ends with (only waivers that silence an error are
      counted, `ship.credit` among them, all `ship.inputCoverage.*` keys as one; more than five is a known gap, not a blocker);
+   - 10: the line under each file of an asset page's files block is written by `pixelriver wiki sync` from that file's
+     row of `pixelriver audit receipts --json`: compare its recipe, revision, run, approver and match with the row; one
+     that differs fails, with the fix `pixelriver wiki sync`;
    - 12: `## Target match` was re-measured after each change on the gradeable axes, scale included;
      a gap above about 30% on density or composition is an open item or a known gap the user
      accepted, and flat shapes with no counterpart in the target are gaps; with Game Targets (a lock in
      `pixelriver/targets/game-targets.json`) `pixelriver targets check` complete replaces it (the section then only
      links to /targets/game-targets.md): re-check three low important scores against their evidence and record the
-     weighted score, the aim and any decision; with no target frame in `art/targets/`, "n/a: no target frame" passes it;
+     weighted score, the aim and any decision; with no target frame in `art/targets/`, "n/a: no target frame" passes it.
+     An aspect whose Decision or `pixelriver/project.json` `aspects.<aspect>.recipe` names a recipe: each shipped file
+     of the aspect (rows with that `recipe.aspect`, and the game paths its asset page lists) has that `recipe.id`; a file
+     made another way fails, and the fix is the honest record, never new candidates after the build;
    - 13: list every `code-path-missing` and `tuning-drift` finding;
    - 14: game files changed since the last covered review are a record failure; once `pixelriver review status`
      says the review cap is reached, they are a known gap by design and 14 passes with them named, while no kept or

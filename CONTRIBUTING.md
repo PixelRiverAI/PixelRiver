@@ -11,7 +11,8 @@ Open an issue with the bug report or the feature request form. For a bug, includ
   and `node --version` (PixelRiver needs Node.js 24 or newer);
 - what you ran (the command or the prompt), what you expected and what happened, with the output or the error, and a
   screenshot when the problem is visual;
-- the steps that reproduce it.
+- the steps that reproduce it. For navigation or viewer issues, include the mode (Studio, Editor or
+  Workshop), the kind of object and the selected view. Omit local session links.
 
 Your agent can run `pixelriver feedback export`, which writes a bundle of how the session went with paths and names
 replaced. Read it first, then attach it if you want; it sends nothing. Leave keys, personal names and private paths

@@ -22,9 +22,12 @@ import {
   projectObjectMenu, readNote, readPlayPrefs, readSession, SESSION_ID_RE, sessionDir, startRebuild, updateNote, updateSession, windowVerdicts, writeAnswer, writeDeviceCheck, writeEditorFiles, writeJsonAtomic, writeNote, writePlayPref, writeWindowVerdict,
 } from './play.mts';
 import { homeAlive } from './home-link.mts';
+import { gameCatalog } from './game-objects.mts';
+import { MODE_BAR_CSS, modeBar } from './mode-bar.mts';
 import { parseRecordingField } from './play-recording.mts';
 import { listensFor } from './listening.mts';
 import { NIGHT, NOTE_CSS, noteKit, noteSummary } from './note-kit.mts';
+import { NOTES_PANEL_CSS, notesPanel } from './notes-panel.mts';
 import { isReviewSession, MARK_INK } from './play-review.mts';
 import { modelKit } from './review-media.mts';
 import { EDITOR_CSS, GIZMO_SCRIPT, MENU_GEO_SCRIPT, editorApp } from './play-editor.mts';
@@ -170,7 +173,7 @@ const HOME_CHECK_MS = 10_000;
 /** Per game folder: `{ at, port, asking }`, what the last ask of `homeAlive` said. */
 const homeSeen = new Map();
 /**
- * The plain address of the game's Home page while its server runs, else null: what the window's Home link opens. It
+ * The plain address of the game's Home page while its server runs, else null: the base for Studio and Workshop. It
  * holds no token (the page opens only in a browser that already has Home's session). The answer is the last ask's;
  * a new one is made in the background at most every HOME_CHECK_MS, so a poll never waits on it.
  */
@@ -179,10 +182,13 @@ function homeAddress(ctx: PlayCtx, root: string) {
   homeSeen.set(root, hit);
   if (!hit.asking && Date.now() - hit.at >= HOME_CHECK_MS) {
     hit.asking = true;
-    const ask = ctx.deps?.homeAlive ?? homeAlive;
+    const ask = typeof ctx.deps?.homeAlive === 'function' ? ctx.deps.homeAlive : homeAlive;
     Promise.resolve()
       .then(() => ask(ctx.home, root))
-      .then((a) => { hit.port = a && a.running ? a.port : null; }, () => { hit.port = null; })
+      .then((a: unknown) => {
+        const port = field(a, 'port');
+        hit.port = field(a, 'running') === true && typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+      }, () => { hit.port = null; })
       .finally(() => {
         hit.at = Date.now();
         hit.asking = false;
@@ -212,6 +218,10 @@ const live = (view: PlayView, ctx: PageKindCtx<PlayState> | null) => ({
   notes: listNotes(view.root, view.session.id).map(windowNote),
   verdicts: view.session.checkpoint ? windowVerdicts(view.root, view.session.id).map(windowVerdict) : [],
   home: ctx?.home ? homeAddress(ctx, view.root) : null,
+  // Read only the catalog index. No game asset, path or markup travels to the editor through this link.
+  objects: gameCatalog(view.root, { media: false }).objects.map(({ id, name, type, entity, instances, views }) => ({
+    id, name, type, entity: entity ?? id, instances, views: views.map((view) => ({ id: view.id, kind: view.kind })),
+  })),
   // a pixelriver play wait or turn wait runs (listening.mts): a note reaches the agent as it is sent
   listening: listensFor(view.root, 'play'),
 });
@@ -220,8 +230,12 @@ const live = (view: PlayView, ctx: PageKindCtx<PlayState> | null) => ({
 const windowVerdict = (x: Record<string, unknown>) => ({ n: x.n, verdict: x.verdict, words: x.words, at: x.at, area: x.area, build: x.build ?? null, reply: typeof field(x.reply, 'say') === 'string' ? field(x.reply, 'say') : null });
 
 function pageData(view: PlayView, ctx: PageKindCtx<PlayState> | null) {
+  const data = live(view, ctx);
+  const requested = ctx?.env?.PIXELRIVER_EDITOR_OBJECT;
   return {
-    ...live(view, ctx),
+    ...data,
+    // A launch from Workshop requests a selection. Only the catalog can map it to a game entity.
+    inspect: data.objects.find((object) => object.id === requested)?.id ?? null,
     game: view.session.title ?? null,
     sizes: [{ id: 'fit', label: 'Fit', short: 'Fit' }, ...VIEWPORTS.filter((v) => v.id !== 'small').map((v) => ({ id: v.id, label: v.label, short: v.id === 'desktop' ? 'Desktop' : v.orientation === 'portrait' ? 'Portrait' : 'Landscape', w: v.width, h: v.height }))],
     tags: NOTE_TAGS,
@@ -235,16 +249,29 @@ function pageData(view: PlayView, ctx: PageKindCtx<PlayState> | null) {
 const PAGE_CSS = `<style>
 /* the window is the kit's shell: the top bar, the tools row, a row for a build that failed, the stage, and the side
    panel (no strip, no action row) */
-.app.play{position:relative;--strip-w:0px;grid-template-rows:var(--top-h) var(--tools-h) auto minmax(0,1fr) auto;grid-template-areas:"top top top" "strip tools panel" "strip err panel" "strip stage panel" "strip act panel";background:var(--chrome);color:var(--text);font-size:var(--fs-ui);line-height:1.45}
+.app.play{position:relative;--strip-w:0px;--session-h:44px;--top-h:calc(var(--pr-top,0px) + var(--session-h));height:calc(100dvh - var(--pr-bottom,0px));grid-template-rows:var(--top-h) var(--tools-h) auto minmax(0,1fr) auto;grid-template-areas:"top top top" "strip tools panel" "strip err panel" "strip stage panel" "strip act panel";background:var(--chrome);color:var(--text);font-size:var(--fs-ui);line-height:1.45}
 .stage-wrap{display:contents}
-.app.play .insp{grid-area:panel}
+.app.play .insp{grid-area:panel;border-left:0;box-shadow:inset 1px 0 0 var(--line)}
 .top{color-scheme:dark;${NIGHT}}
-.brand h1{margin:0}
+/* Keep the shared mode bar's stacking order inside this row so the full-window note can cover it. */
+.app.play .top{display:block;padding:0;isolation:isolate}
+.app.play .top::after{display:none}
+.app.play .session-head{display:flex;align-items:center;justify-content:space-between;justify-self:stretch;gap:8px;height:var(--session-h);padding:0 14px 2px 18px}
+.session-trail,.session-trail button{display:flex;align-items:center;gap:5px;min-width:0}
+.session-trail[hidden]{display:none}
+.session-trail{max-width:38%;font-size:var(--fs-small)}
+.session-trail button{height:34px;padding:0 7px;border-radius:var(--r-md);color:inherit;cursor:pointer}
+.session-trail button:hover{background:var(--bar-fill)}
+.session-trail .session-object{font-weight:600;color:var(--bar-strong)}
+.session-trail .session-object span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.session-trail .ic,.session-trail .session-scene{flex:none}
+.session-trail .session-object .ic{color:var(--bar-live)}
+.session-head .btn,.session-head .icon-btn{height:32px;min-height:32px}
 .pr-bar .pr-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* the title face is set a little tighter, as the kit sets its own headings */
 .app.play .shead h2{letter-spacing:-.01em;word-spacing:-.2em}
-.top .stamp{flex:none}
-.top-mid{display:flex;align-items:center;justify-content:center;gap:var(--sp-2);min-width:0}
+.top-mid{display:flex;align-items:center;gap:var(--sp-2);min-width:0;overflow-x:auto;scrollbar-width:none}
+.top-mid .pill{flex:none}
 /* A tint under a rounded border builds up when the same thing is drawn again in its place (the window redraws its
    pills and cards as the session changes), so here the edge of a tinted pill or card is an inset shadow. */
 .app.play .pill.k-acc,.app.play .pill.k-warn,.app.play .pill.k-rej,.app.play .pill.k-info,.app.play .pill.k-tgt{border:0;padding:0 10px}
@@ -260,8 +287,7 @@ const PAGE_CSS = `<style>
 .btn .count{min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-pill);background:rgba(255,255,255,.22);font-size:var(--fs-micro);display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
 .btn:not(.btn-primary) .count{background:var(--surface-3)}
 .lbl-narrow{display:none}
-/* the top bar's links and chips: Home (while its page runs) and Controller (while one is connected) */
-.top .home-link{gap:6px}
+/* Controller appears in the session tools only while one is connected. */
 .top .pad-chip{gap:6px;border-color:var(--bar-line)}
 .top .pad-chip[aria-expanded="true"]{background:var(--bar-fill);color:var(--bar-strong)}
 .top .pad-chip .ic{color:var(--bar-live)}
@@ -311,7 +337,7 @@ const PAGE_CSS = `<style>
 .errbar-raw{color:var(--muted);font:var(--fs-small)/1.4 var(--font-code);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .errbar .btn{flex:none}
 /* full screen: the stage alone, a floating bar that hides when the mouse rests */
-.app.play.fs{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"stage"}
+.app.play.fs{height:100dvh;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"stage"}
 .app.play.fs .top,.app.play.fs .insp,.app.play.fs .stage-wrap>.tools,.app.play.fs .errbar,.app.play.fs .padpop{display:none}
 .fsbar{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:4px;padding:5px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--glass);box-shadow:var(--pop);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);transition:opacity var(--t-base) var(--ease),transform var(--t-base) var(--ease)}
 .app:not(.fs) .fsbar{display:none}
@@ -327,35 +353,17 @@ const PAGE_CSS = `<style>
 .ended-said b{color:var(--text);font-weight:600}
 .ended-tip{margin:var(--sp-3) 0 0;color:var(--muted);font-size:var(--fs-ui)}
 body.doc .closing-actions button{cursor:pointer}
-/* the side panel: its tabs, the open tab's pane (the one part that scrolls), and Note at its foot */
-.app.play .insp{display:flex;flex-direction:column;overflow:hidden}
-.insp>.itabs,.insp>.insp-foot{flex:none}
-.ipane{flex:1 1 auto;min-height:0;overflow:auto}
-.insp-foot{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-3);border-top:1px solid var(--line);background:var(--chrome)}
-.insp-foot[hidden]{display:none}
-.insp-foot .btn{flex:1 1 auto}
 /* a field's label, in the small capitals of every label of the family */
 .app.play .field-label{font:600 var(--fs-micro)/1.2 var(--font-ui);letter-spacing:.08em;text-transform:uppercase}
 .app.play .field-label .hint{font-size:var(--fs-small);letter-spacing:0;text-transform:none}
-/* the panel's tabs: Notes, Tweaks (while the game shares something to tune) and Files as one segmented row; under
-   Tweaks, its own tabs. Badges: accent = replies not read yet, amber = changes not kept, red = problems. */
-.itabs{display:flex;flex-direction:column;background:var(--chrome);border-bottom:1px solid var(--line)}
-.ptabs{display:flex;gap:2px;margin:calc((var(--tools-h) - 33px) / 2) var(--sp-3);padding:2px;border-radius:var(--r-md);background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
-.ptab{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;height:28px;padding:0 8px;border-radius:var(--r-sm);color:var(--muted);font-size:var(--fs-ui);font-weight:600;white-space:nowrap;transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease)}
-.ptab:hover{color:var(--text)}
-.ptab[aria-selected="true"]{background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--surface-1);color:var(--text);box-shadow:inset 0 0 0 1px var(--accent-line)}
-.ptab-n{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+/* the side panel is the notes panel's (NOTES_PANEL_CSS): its tabs Notes, Tweaks (while the game shares something to
+   tune) and Files, the panes and Note at its foot. Under Tweaks, its own tabs as a second row. */
 .stabs{display:flex;align-items:stretch;gap:2px;height:34px;padding:0 8px;overflow:hidden}
 .stabs[hidden]{display:none}
 .stab{position:relative;display:inline-flex;align-items:center;gap:6px;flex:none;padding:0 9px;color:var(--muted);font-size:var(--fs-ui);font-weight:600;white-space:nowrap;border-bottom:2px solid transparent;transition:color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease)}
 .stab:hover{color:var(--text);border-bottom-color:var(--line-strong)}
 .stab[aria-selected="true"]{color:var(--text);border-bottom-color:var(--accent-line)}
 .stab[aria-selected="true"]>.ic{color:var(--accent-text)}
-.sbadge{display:inline-block;min-width:15px;height:15px;padding:0 4px;border-radius:var(--r-pill);background:var(--accent);color:var(--accent-ink);font:600 var(--fs-micro)/15px var(--font);font-variant-numeric:tabular-nums;text-align:center;pointer-events:none}
-.sbadge.edt{background:var(--edt);color:var(--edt-ink)}
-.sbadge.rej{background:var(--rej-fill);color:var(--rej-ink)}
-.sbadge.dot{min-width:0;width:7px;height:7px;padding:0;background:var(--accent-text)}
-.ptab .sbadge+.sbadge{margin-left:-3px}
 /* the sizes as icons (their tooltips name them) */
 .tsizes .seg-btn{padding:0 8px}
 .stage-wrap>.tools{gap:var(--sp-3)}
@@ -372,22 +380,6 @@ body.doc .closing-actions button{cursor:pointer}
 @media (max-width:900px){.stage-wrap>.tools{gap:var(--sp-2);overflow-x:auto;scrollbar-width:none}.stage-wrap>.tools::-webkit-scrollbar{display:none}.stage-wrap>.tools .tgroup{flex:none}}
 /* a phone: the tools row keeps the sizes, Pause, Restart, Play and Edit; the focus pill is its icon */
 @media (max-width:560px){.tools .tfs,.tsizes+.tsep{display:none}.tsizes .seg-btn{padding:0 6px}.stage-wrap>.tools.editing{gap:6px;padding-left:6px;padding-right:6px}.tfocus{padding:0 8px}.tfocus .lbl{display:none}}
-/* the Notes tab: the checkpoint's question first, then the notes, newest first; before the first note, what F2 does */
-.nfirst{display:flex;flex-direction:column;gap:var(--sp-3);padding:var(--sp-4)}
-.nunheard{margin:12px 12px 0}
-.nunheard b{display:block;color:var(--text)}
-.nunheard p{margin:2px 0 0;text-wrap:pretty}
-.nfirst-say{color:var(--text);font-size:var(--fs-read);line-height:1.5;text-wrap:pretty}
-.nfirst-keys{display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--sp-3);color:var(--muted);font-size:var(--fs-small)}
-.nfirst-keys span{display:inline-flex;align-items:center;gap:6px}
-/* a note's own additions: the player's answers in its thread, and the field to answer the agent in */
-.reply.mine{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line)}
-.reply.mine .ic{color:var(--muted)}
-.nanswer{display:flex;align-items:flex-end;gap:6px}
-.nanswer .ta{min-height:var(--h-md);max-height:140px;padding:6px 10px}
-.nanswer .btn{flex:none}
-/* a narrow window shows the notes side by side instead of one very wide picture each */
-@media (max-width:900px){.app.play .nlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(264px,1fr));align-items:start}}
 .empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:34px 22px;text-align:center;color:var(--muted)}
 .empty .card-ico{width:44px;height:44px;border-radius:var(--r-lg)}
 .empty b{color:var(--text);font-size:var(--fs-read)}
@@ -444,7 +436,7 @@ body.doc .closing-actions button{cursor:pointer}
 .atime{color:var(--muted);font-size:var(--fs-small);font-variant-numeric:tabular-nums;white-space:nowrap}
 /* the checkpoint: your agent's question as a card at the top of the Notes tab; one line once it is answered and a
    newer build has loaded */
-.vbox{margin:12px 12px 0;padding:13px;border-radius:var(--r-md);background:linear-gradient(var(--tgt-soft),var(--tgt-soft)),var(--surface-1);box-shadow:inset 0 0 0 1px var(--tgt-line);display:flex;flex-direction:column;gap:9px}
+.vbox{margin:12px 12px 0;padding:12px;border-radius:var(--r-lg);background:linear-gradient(var(--tgt-soft),var(--tgt-soft)),var(--surface-1);box-shadow:inset 0 0 0 1px var(--tgt-line);display:flex;flex-direction:column;gap:10px}
 .vbox .eyebrow{color:var(--tgt)}
 .vbox[hidden]{display:none}
 .vb-q{font:700 var(--fs-read)/1.3 var(--font-brand);letter-spacing:-.01em;word-spacing:-.2em}
@@ -457,7 +449,7 @@ body.doc .closing-actions button{cursor:pointer}
 .vb-sent b,.vb-reply b{font-weight:600}
 .vb-reply{padding-top:9px;border-top:1px solid var(--tgt-line)}
 .vbox.folded{padding:0}
-.vb-fold{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:0 13px;border-radius:var(--r-md);text-align:left}
+.vb-fold{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:0 12px;border-radius:var(--r-lg);text-align:left}
 .vb-fold:hover{background:var(--hover)}
 .vb-fold .vb-short{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:var(--fs-small)}
 .vb-fold .ic{flex:none;color:var(--muted)}
@@ -488,13 +480,7 @@ body.doc .closing-actions button{cursor:pointer}
 /* one column: the tools, the stage, then the panel as a block that folds. The rules the layout needs are all here,
    so it holds at every width this block covers. */
 .app.play{--tools-h:46px;grid-template-columns:minmax(0,1fr);grid-template-rows:auto var(--tools-h) auto minmax(0,1fr) auto auto auto;grid-template-areas:"top" "tools" "err" "stage" "strip" "act" "panel"}
-/* the top bar is two rows: the name and the buttons, and the pills under the name */
-.app.play .top{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:var(--top-h) auto;gap:0 var(--sp-2);padding:0 var(--sp-3)}
-.app.play .top .brand{grid-column:1;grid-row:1}
-.app.play .top .top-actions{grid-column:2;grid-row:1}
-.app.play .top-mid{grid-column:1/-1;grid-row:2;justify-content:flex-start;align-items:flex-start;height:32px;margin-top:-4px;overflow:hidden}
-.app.play .top-mid:empty{display:none}
-.app.play .top-mid .pill{flex:none}
+.app.play .session-head{padding:0 8px 2px 12px}
 .app.play .wide-only{display:none}
 .app.play .insp{position:static;z-index:auto;height:45dvh;border-left:0;border-top:1px solid var(--line);box-shadow:none}
 /* folded: its bar and Note stay */
@@ -506,13 +492,26 @@ body.doc .closing-actions button{cursor:pointer}
 .insp.min .insp-toggle .ic.chev{transform:rotate(180deg)}
 .tools .hint{display:none}
 .padpop{left:8px;right:8px;width:auto}
-/* under both rows of the top bar while the pills' row shows */
-.app.play:has(.top-mid:not(:empty)) .padpop{top:calc(var(--top-h) + 28px + 6px);max-height:calc(100% - var(--top-h) - 28px - 16px)}
 /* a short question (delete, end, reload, the keys) stays a sheet of its own size: it does not fill the window */
 .app.play .sheet-sm{width:min(520px,calc(100vw - 24px));height:fit-content;max-height:calc(100dvh - 24px);margin:auto;border:1px solid var(--line-strong);border-radius:var(--r-lg)}
 }
-/* a phone: the top bar keeps the mark, the name and its buttons, each as an icon or a short word */
-@media (max-width:520px){.top .lbl-wide,.top .stamp{display:none}.top .lbl-narrow{display:inline}.top .btn-ghost{padding:0 8px}.top .reload{padding:0 10px}.app.play .top-actions{gap:2px}.top-actions:has(.pad-chip:not([hidden])) [data-fk="help"]{display:none}}
+@media (max-width:680px){.top .lbl-wide{display:none}.top .lbl-narrow{display:inline}.top .btn-ghost{padding:0 8px}.top .reload{padding:0 10px}.app.play .top-actions{gap:2px}.app.play .insp{height:min(42dvh,calc(100dvh - var(--top-h) - var(--pr-bottom,0px) - var(--tools-h) - 124px))}.app.play .top-mid{gap:4px}.app.play .top .pill{padding:0 7px}}
+@media(max-width:680px){.session-trail{max-width:none}.top-mid:has(+ .session-trail:not([hidden])):not(:has([data-building])),.top-mid:has([data-building])+.session-trail{display:none}}
+/* A short landscape viewport has room for an inspector beside the scene. Folding brings the full width back. */
+@media (min-width:760px) and (max-width:900px) and (max-height:520px){
+ .app.play:not(.fs):has(.insp:not(.min)){grid-template-columns:minmax(0,1fr) 296px;grid-template-rows:var(--top-h) var(--tools-h) auto minmax(0,1fr);grid-template-areas:"top top" "tools panel" "err panel" "stage panel"}
+ .app.play .insp:not(.min){height:auto;border-top:0;border-left:1px solid var(--line)}
+}
+/* Keep both Play and Edit reachable beside the tools, even at 320 px. */
+@media (max-width:440px){
+ .app.play .stage-wrap>.tools{gap:3px;padding:0 4px}
+ .app.play .tgroup-row,.app.play .egbar{gap:2px}
+ .app.play .egsep,.app.play .om-placebtn .chev,.app.play .emodes .seg-btn>.ic,.app.play .emode-dot{display:none}
+ .app.play .egseg{gap:0}
+ .app.play .egbtn,.app.play .emodes .seg-btn{padding:0 5px}
+ .app.play .tsizes .seg-btn{padding:0 4px}
+ .app.play .tools .tfocus{padding:0 5px}
+}
 /* a phone: the error bar is two rows, what happened with Try again, then the compiler's line */
 @media (max-width:560px){.app.play .errbar{flex-wrap:wrap}.app.play .errbar-text{flex-basis:calc(100% - 140px)}}
 </style>`;
@@ -522,9 +521,11 @@ export function renderPlayPage({ view, token, nonce, ctx = null }: { view: PlayV
   const data = pageData(view, ctx);
   const body = [
     KIT_CSS,
+    `<style>${MODE_BAR_CSS}</style>`,
     PAGE_CSS,
     EDITOR_CSS,
     NOTE_CSS,
+    NOTES_PANEL_CSS,
     '<div id="app" class="app play shell"></div>',
     // the mark of the top bar: the app copies it in (it builds its DOM from text, never from markup)
     `<template id="pr-mark">${MARK_SVG(28)}</template>`,
@@ -537,11 +538,11 @@ export function renderPlayPage({ view, token, nonce, ctx = null }: { view: PlayV
     '<div id="plain" class="plain"><p>The playtest window could not start: reload the page, or tell your agent (the browser console says why).</p></div>',
     `<script type="application/json" id="pixelriver-data">${jsonForScript(data)}</script>`,
     // the app gets the review kit, the page snapshot (./play-capture.mts), the live editor (./play-editor.mts), the namer
-    // of unnamed notes (./play.mts), the note kit, the 3D viewer's parts and the object menu's geometry, all as source
+    // of unnamed notes (./play.mts), the note kit, the notes panel, the 3D viewer's parts and the object menu's geometry, all as source
     // text, under the nonce
-    nonce ? `<script nonce="${escapeHtml(nonce)}">try { (${playApp.toString()})(${KIT_SCRIPT}, ${captureGamePage.toString()}, ${editorApp.toString()}, ${GIZMO_SCRIPT}, ${autoNameText.toString()}, ${noteKit.toString()}, ${modelKit.toString()}, ${MENU_GEO_SCRIPT}); } catch (err) { document.getElementById('plain').classList.add('show'); console.error('The playtest window could not start.', err); }</script>` : '',
+    nonce ? `<script nonce="${escapeHtml(nonce)}">try { (${playApp.toString()})(${KIT_SCRIPT}, ${captureGamePage.toString()}, ${editorApp.toString()}, ${GIZMO_SCRIPT}, ${autoNameText.toString()}, ${noteKit.toString()}, ${notesPanel.toString()}, ${modelKit.toString()}, ${MENU_GEO_SCRIPT}, ${modeBar.toString()}); } catch (err) { document.getElementById('plain').classList.add('show'); console.error('The playtest window could not start.', err); }</script>` : '',
   ];
-  return htmlPage({ title: `PixelRiver: playtest${view.session.title ? ` · ${view.session.title}` : ''}`, layout: 'app', body: body.filter(Boolean).join('\n') });
+  return htmlPage({ title: `PixelRiver: playtest${view.session.title ? ` · ${view.session.title}` : ''} · Editor`, layout: 'app', body: body.filter(Boolean).join('\n') });
 }
 
 const closedPage = () => renderMessagePage({ title: 'This playtest window is closed', message: 'This playtest session ended, or a newer window replaced it. Ask your agent to open the playtest window again.' });
@@ -562,7 +563,8 @@ export const playPageKind = Object.freeze({
     const v = pageView(ctx);
     if (!v) throw Object.assign(new Error('this playtest session no longer exists'), { code: 'play-session-missing' });
     if (!currentBuildDir(v.root, v.session)) throw Object.assign(new Error('this playtest session has no build to serve'), { code: 'play-build-missing' });
-    ctx.state.stopBeat = startBeat({ home: ctx.home, name: ctx.name, root: v.root, id: v.session.id, ms: ctx.deps?.beatMs });
+    const ms = ctx.deps?.beatMs;
+    ctx.state.stopBeat = startBeat({ home: ctx.home, name: ctx.name, root: v.root, id: v.session.id, ms: typeof ms === 'number' ? ms : undefined });
     // asked now, so the first page already knows whether Home runs
     homeAddress(ctx, v.root);
   },

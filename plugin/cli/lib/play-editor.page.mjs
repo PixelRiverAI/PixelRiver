@@ -1872,6 +1872,8 @@ export const editorApp = function editorApp(K, host) {
     }
     refreshProblem(r);
     if (inspector && inspector.id === id && r.entity) inspector.update(r.entity);
+    // The inspector's focused field holds off polling. Mirror the game's actual value in the card during the edit.
+    if (r.entity) updateCardProps(r.entity);
     if (commit) {
       const start = entityStart.get(id);
       entityStart.delete(id);
@@ -3352,6 +3354,7 @@ export const editorApp = function editorApp(K, host) {
   }
   function renderEditBar() {
     egbar.hidden = !E.edit;
+    host.workshop?.selected(E.edit ? E.sel : null);
     if (!E.edit) {
       closeSnap(false);
       closePlacePop(false);
@@ -4129,6 +4132,7 @@ export const editorApp = function editorApp(K, host) {
     const changed = Boolean(c) || E.ran.some((r) => resolve(r.id) === rec.id);
     const locked = rec.locked ? 'Locked' : null;
     return [
+      host.workshop?.linked(rec.id) ? { id: 'workshop', icon: 'grid', label: 'Open in Workshop', wide: true, title: 'Inspect this object in another tab. The game stays here.', off: null } : null,
       host.noteAbout ? { id: 'note', icon: 'chat', label: 'Note about this', key: host.noteKey || 'F2', wide: true, title: 'Snap the frame and write a note about this object', off: null } : null,
       t.duplicate ? { id: 'duplicate', icon: 'frames', label: 'Duplicate', title: `Duplicate (${modKey('D')})`, off: locked } : null,
       { id: 'reset', icon: 'undo', label: 'Reset', title: 'Put it back as this build loaded it', off: locked || (added ? 'Added in this session: delete it instead' : changed ? null : 'Nothing changed') },
@@ -4284,6 +4288,7 @@ export const editorApp = function editorApp(K, host) {
     return { el, paint };
   }
   function runStd(id, what, btn) {
+    if (what === 'workshop') return host.workshop?.open(id);
     if (what === 'note') return noteAbout(id);
     if (what === 'reset') return resetObject(id);
     if (what === 'copy') return copyObject(id, btn);
@@ -4315,14 +4320,12 @@ export const editorApp = function editorApp(K, host) {
     const rows = menuRows(rec, t);
     const std = stdBlock(rec, t);
     const propRow = (pr) => {
-      // `last`: what the row shows (refreshMenu sets the row only when the object's value differs from it)
-      const one = { p: pr, r: null, last: clone(rec.props[pr.path]) };
-      one.r = row(pr, rec.props[pr.path], {
-        live: (v) => { one.last = clone(v); entityOp(rec.id, { props: { [pr.path]: v } }, false); },
-        commit: (v) => { one.last = clone(v); entityOp(rec.id, { props: { [pr.path]: v } }, true); },
+      const r = row(pr, rec.props[pr.path], {
+        live: (v) => entityOp(rec.id, { props: { [pr.path]: v } }, false),
+        commit: (v) => entityOp(rec.id, { props: { [pr.path]: v } }, true),
       }, { key: `menu:${rec.id}:${pr.path}`, owner: own.controls });
-      own.props.push(one);
-      return one.r.el;
+      own.props.push({ p: pr, r, last: clone(rec.props[pr.path]) });
+      return r.el;
     };
     const items = itemsBlock(rec, t, rows, itemsLegalOf(rec.id));
     let mid = [];
@@ -4541,6 +4544,16 @@ export const editorApp = function editorApp(K, host) {
     stageWatched = true;
     menuWatch.observe(host.gbox.parentElement);
   }
+  /** A slider and its number field share a row. Only mark it current once both controls have received the value. */
+  function updateCardProps(rec) {
+    if (!stageUi || stageUi.id !== rec.id) return;
+    for (const one of stageUi.own.props) {
+      const v = rec.props[one.p.path];
+      if (same(v, one.last)) continue;
+      one.r.c.set(v);
+      one.last = clone(v);
+    }
+  }
   /** The menu's rows follow the object (an undo, a change in the game), on the stage and in the panel. */
   function refreshMenu() {
     syncMenu();
@@ -4548,12 +4561,7 @@ export const editorApp = function editorApp(K, host) {
     if (stageUi && e) {
       const rec = call(() => e.entity(stageUi.id));
       if (rec) {
-        for (const one of stageUi.own.props) {
-          const v = rec.props[one.p.path];
-          if (same(v, one.last)) continue;
-          one.last = clone(v);
-          one.r.c.set(v);
-        }
+        updateCardProps(rec);
         if (stageUi.std) stageUi.std.paint();
       }
     }
@@ -4993,6 +5001,18 @@ export const editorApp = function editorApp(K, host) {
     refreshBar: renderBar,
     /** The selected object's id in Edit mode, or null: F2 then starts a note about it (noteAbout). */
     selected: () => (E.edit ? E.sel : null),
+    // Resolve the live entity again when the owner acts. A search result or a Workshop link can
+    // outlive the scene it described. A missing object must never pause the game or run a menu action.
+    sceneObjects: () => sceneOrder().map(({ id, type, label }) => ({ id, type, label })),
+    viewProps: (id) => call(() => ed().entity(id)?.props),
+    inspect: (id) => {
+      if (!hasEntities() || !call(() => ed().entity(id))) return false;
+      setEdit(true);
+      if (!E.edit) return false;
+      host.unfoldPanel?.();
+      select(id, true);
+      return true;
+    },
     noteAbout: () => noteAbout(),
     /** Where a click shows an object's menu now: { setting, place }; null while the game has nothing to edit on the stage. */
     menuPlace: () => (hasEntities() ? { setting: settingNow(), place: placeNow().place } : null),

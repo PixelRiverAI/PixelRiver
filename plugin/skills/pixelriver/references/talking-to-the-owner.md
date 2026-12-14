@@ -30,10 +30,15 @@ next: pixelriver turn wait (in the background)
 
 `pixelriver turn wait` blocks until the owner answers anything and prints `answered: <row>`, then what
 that kind's own wait prints (`targets wait`, `bakeoff wait`, `play wait`, `keys wait`, `services wait`,
-and `wiki edits wait` for a wiki edit request the owner sent), then what still waits. Run it in the
+`wiki edits wait` for a wiki edit request the owner sent, and `recipe requests wait` for a run request from the
+Workshop: the pixelriver-build skill's asset-recipes reference says how to answer one), then what still waits. Run it in the
 background where your host wakes you on its end, act on the answer, and run it again. `pixelriver
 status` says `owner's turn:` on its third line while something waits, and the status line leads with
 `your turn: N`.
+
+To show the owner what was made, name the **Workshop** in Home (`#/workshop`): every thing made with its runs, their
+takes and results, side by side, and the recipes; there they can ask you for another run, a re-roll or a fork (a run
+request, above). A pick or an approval still opens its own page in Home, by its link line.
 
 When a row has a place in Home, `pixelriver turn` ends with the link line itself:
 
@@ -112,7 +117,8 @@ image view, give the file's path in place of the picture.
 ## The shapes
 
 **The first message of a new game:** what PixelRiver wrote, how this goes, then at most three questions,
-each with a default (through your host's question tool where there is one).
+each with a default (through your host's question tool where there is one; how each kind of question waits:
+question-handoff.md).
 
 ```
 PixelRiver is set up in this folder. The game's notes live in pixelriver/, and nothing leaves

@@ -1,6 +1,7 @@
-# The design round: pages, plan and read-back
+# The design round: pages, plan, read-back and the start of the build
 
-Read when the interview's design round starts (`pixelriver-new-game`, The interview flow, step 4), every time. The
+Read when the interview's design round starts (`pixelriver-new-game`, The interview flow, step 4), every time, and
+§4 on the owner's reply to the read-back (step 5). The
 skill keeps the order and each step's must-do lines; this page holds their detail. How many pages to write follows
 the game's size: the skill's Write it down.
 
@@ -40,7 +41,7 @@ the game's size: the skill's Write it down.
   questions with defaults: "Does this match? Yes, or tell me what to change." and, numbered
   frames only, the frame pick if still open. While the round is unsent, ask no frame
   question in chat: below "Does this match?", the read-back's last line repeats its link line
-  (`**[Your turn: mark …](<url>)**`) alone, nothing after it. End your turn.
+  (`**[Your turn: mark …](<url>)**`) alone, nothing after it. End your turn. Their yes starts the build (§4).
 
 ## 2. Write it down
 
@@ -122,3 +123,33 @@ the game's size: the skill's Write it down.
   M1 the whole loop playable end to end (`pixelriver-build`, Ship first).
 - **Under a budget**, milestones carry their target times; size the content milestones
   to fit, the polish milestone is one pass.
+
+## 4. On their reply to the read-back: the start of the build
+
+The build starts on the owner's yes to the read-back, once the look is settled. A marked round settles only the look;
+a choice they handed you ("you decide") settles that choice. Messages they type while you work reach some hosts inside
+your running turn: read each against what is open, and take no build step on one that is not their go-ahead.
+`pixelriver status` has a `start:` line with what is still owed.
+
+- **The look first.** The build waits for the lock (`pixelriver-target-art`): every round they send gets its summary,
+  then new versions with their notes applied and the screens not shown yet, or the lock of what they picked, with its
+  Game Targets linked to `plan.md` tasks. A round they have not sent: end your message with its link line and wait.
+  They answered in chat: lock what they picked. An SVG lead (no image key) locks after the M1 scaffold: its round
+  summary, after their send or their answer in chat, is enough to start. They want
+  no target images ("no images, just build it"): `pixelriver project set look=waived --user-approved "<their words>"`,
+  never because generation is not set up or an answer is slow.
+- Once locked, read `pixelriver-target-art` references/matching-the-look.md, fill the `## Look breakdown` (each
+  Decision names the asset recipe and preset that make the aspect, `pixelriver recipe list --makes <kind>`, or
+  `custom` where none does) and put the bake-offs it calls for as the first tasks of the art-trial milestone in `plan.md` (add it
+  if missing, for paid or generated art). Each aspect's name is one string in the breakdown, the bake-off, the runs'
+  `--aspect` and the plan's batch tasks.
+- Apply requested changes (ask again only if a change reopens what the game is); add
+  `verified: { by: "human:project-owner", at: "<ISO 8601 with offset>" }` to the pages they approved, never to anything
+  they did not; save again (§1).
+- `pixelriver project set stage=building --user-approved "<their reply, word for word>"`, in a command of its own;
+  then build. It is refused, saying which, while a design page still holds `TODO(pixelriver)`, the look is neither
+  locked nor waived, or their go-ahead is missing; `pixelriver scaffold <stack>` and every later stage are refused
+  until it has run. Never
+  your own words, a default or an acknowledgement: `pixelriver status` shows the owner the words the build started on.
+- A hands-off build they asked for (`handsOff=true --user-approved "<their words>"`, its own command, before the
+  stage) and an unattended run start with plain `pixelriver project set stage=building`.

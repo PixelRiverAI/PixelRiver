@@ -4,10 +4,12 @@
 // notes (./note-kit.mts), the item views by kind (./review-media.mts) and the send plumbing. A kind (a round of items to
 // mark: ./review-round.mts) registers what differs:
 //
-//   registerReviewKind(name, { data, files, render, onSubmit })
+//   registerReviewKind(name, { data, files, render, uses, onSubmit })
 //     data(root, id, ctx)      the review `id` as data for the page, or null when this kind has no such review
 //     files(root, ctx)         the files the page may show, at the indices the data names (`f/<n>`); a sparse list
 //     render                   the kind's part of the page: browser code, sent as source text, run with the shell's parts
+//     uses                     functions the render calls, by name (optional): sent as source text beside it and given
+//                              to it as its second argument, so they can be tested in Node as they are
 //     onSubmit(form, root, ctx) a send of the page for a review of this kind: `{ json }`
 //     css                      the kind's own styles (optional)
 //
@@ -26,11 +28,14 @@ export const REVIEW_MAX_BODY = 16 * 1024 * 1024;
 /** The indices below this one are the Home page's own pictures; a review's files start here. */
 export const REVIEW_FILES_FROM = 2;
 
+/** The functions a kind's render is given by name, their text sent with it. */
+type KindUses = Readonly<Record<string, (...args: never[]) => unknown>>;
 /** What a kind registers: see the comment at the top of this file. */
 type ReviewKindSpec = {
   data(root: string, id: string, ctx: object): object | null | Promise<object | null>;
   files?(root: string, ctx: object): unknown[];
-  render(X: ReviewShellParts): ReviewKindView;
+  render(X: ReviewShellParts, uses: KindUses): ReviewKindView;
+  uses?: KindUses;
   onSubmit?(form: URLSearchParams, root: string, ctx: object): { readonly json: unknown };
   css?: string;
 };
@@ -45,6 +50,7 @@ export function registerReviewKind(name: string, spec: ReviewKindSpec) {
   if (typeof spec?.data !== 'function' || typeof spec?.render !== 'function') throw new TypeError(`review kind "${name}": data and render must be functions`);
   for (const k of ['files', 'onSubmit'] as const) if (spec[k] !== undefined && typeof spec[k] !== 'function') throw new TypeError(`review kind "${name}": ${k} must be a function`);
   if (spec.css !== undefined && typeof spec.css !== 'string') throw new TypeError(`review kind "${name}": css must be a string`);
+  for (const [k, f] of Object.entries(spec.uses ?? {})) if (!/^[a-zA-Z][a-zA-Z0-9]{0,40}$/.test(k) || typeof f !== 'function') throw new TypeError(`review kind "${name}": uses.${k} must be a function under a plain name`);
   kinds.set(name, Object.freeze({ ...spec }));
 }
 
@@ -246,7 +252,9 @@ type _AutoName = Pin<typeof autoNameText extends AutoNameTextFn ? true : false>;
  * builds with (`{ noteKit, modelKit, reviewMedia, autoName, kinds }`). The app calls `reviews(K, parts, env)`.
  */
 export function reviewScriptArgs() {
-  const kindSource = [...kinds].map(([name, kind]) => `${JSON.stringify(name)}: ${kind.render.toString()}`).join(',\n');
+  // a kind's uses go to its render as its second argument, each by its own source text
+  const usesOf = (kind: ReviewKindSpec) => `{ ${Object.entries(kind.uses ?? {}).map(([k, f]) => `${k}: ${f.toString()}`).join(', ')} }`;
+  const kindSource = [...kinds].map(([name, kind]) => `${JSON.stringify(name)}: ${kind.uses ? `(X) => (${kind.render.toString()})(X, ${usesOf(kind)})` : kind.render.toString()}`).join(',\n');
   return `${reviews.toString()}, { noteKit: ${noteKit.toString()}, modelKit: ${modelKit.toString()}, reviewMedia: ${reviewMedia.toString()}, autoName: ${autoNameText.toString()}, kinds: {\n${kindSource}\n} }`;
 }
 

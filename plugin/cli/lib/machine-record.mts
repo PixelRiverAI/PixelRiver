@@ -247,5 +247,5 @@ export function madeHere(root: string, opts: RecordOpts = {}): boolean {
 export function unconfirmedLine(keys: readonly string[]): string | null {
   if (!keys.length) return null;
   const shown = keys.slice(0, 5).join(', ') + (keys.length > 5 ? ` and ${keys.length - 5} more` : '');
-  return `not confirmed on this machine: pixelriver/project.json names ${shown}, a yes a copied or cloned project can carry, so ${keys.length === 1 ? 'it grants' : 'they grant'} nothing here; ask the user, and record each yes with pixelriver project set <key>=<value>`;
+  return `not confirmed on this machine: pixelriver/project.json names ${shown}, a yes a copied or cloned project can carry, so ${keys.length === 1 ? 'it grants' : 'they grant'} nothing here; ask the user, and record each yes with pixelriver project set <key>=<value> (a hands-off build: handsOff=true --user-approved "<their words>")`;
 }

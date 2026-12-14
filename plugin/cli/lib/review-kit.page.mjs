@@ -689,7 +689,8 @@ export const reviewKit = function reviewKit(ICON) {
    * A hash router. `routes` maps a pattern (`/`, `/review/:id`, `/wiki/*path`) to a view: `view(params, path)` shows
    * it, and returns false when it has nothing to show for those params. A `:name` part takes one segment; a last
    * `*name` part takes every segment left, none included, as the decoded segments joined with `/`. The address
-   * `#/review/night-orchard` runs the view of the pattern it fits (in the table's order); an address that fits none,
+   * `#/review/night-orchard` runs the view of the pattern it fits (in the table's order; a `?query` at its end is left to
+   * the view, which gets the whole path); an address that fits none,
    * or whose view returned false, becomes `fallback` (in place: no history entry). `start()` shows the address the
    * page was opened with, `go(path)` moves to another, `current()` is the path shown.
    */
@@ -707,7 +708,8 @@ export const reviewKit = function reviewKit(ICON) {
     const find = (path) => {
       let segs;
       try {
-        segs = path.split('/').filter(Boolean).map(decodeURIComponent);
+        // a query at the end (`#/workshop?recipe=sprite`) is the view's to read: the path matches without it
+        segs = path.split('?')[0].split('/').filter(Boolean).map(decodeURIComponent);
       } catch {
         return null;
       }

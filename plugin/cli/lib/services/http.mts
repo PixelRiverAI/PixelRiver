@@ -25,21 +25,26 @@ import { AUDIO_KINDS } from '../aspect-names.mts';
 import { isoDateTime } from '../dates.mts';
 import { errorCode, errorMessage, field, isRecord } from '../guards.mts';
 import { CliError, count as countOf } from '../output.mts';
-import { hostAllowed, isLoopbackUrl, pathAllowed } from './cards.mts';
+import { isInsideRel, toPosix } from '../paths.mts';
+import { ANSWER_FORM_HEADERS, RESERVED_HEADERS, hostAllowed, isLoopbackUrl, pathAllowed } from './cards.mts';
 import type { CardCapability, LoadedCard } from './cards.mts';
 import { credentialForProvider, readCredentials, resolveCredentialWithReason, setCredentialMeta } from './credentials.mts';
 import type { Backends, CredentialMeta, ResolvedCredential } from './credentials.mts';
 import { renameWithRetry } from './fsutil.mts';
 import { NO_CREDITS_HOLD_MS, clearNoCredits, holdNoCredits, invalidKeyFix, isOutOfCredits, noCreditsFix, noCreditsHold, outOfCreditsSetting, showsCredit } from './credit-hold.mts';
 import { pixelriverHome } from './home.mts';
-import { appendSpend, assertNoLinkInChain, firstUse } from './ledger.mts';
+import { appendSpend, assertNoLinkInChain, firstUse, readSpend } from './ledger.mts';
 import { parseDuration, visibleText } from './pages.mts';
 import { testKeystoreFile } from './keystore.mts';
 import { balanceCard, noteKeyUse, snapshotBalanceOnce } from './balances.mts';
 import { acquireSlots, matchRule, rangeProblems, slotPools, vendorConcurrency } from './limits.mts';
-import { priceCall, usageFields } from './pricing.mts';
-import { modelOf, readAssetMeta, recallTask, rememberTask, taskCandidates, taskForRecord, taskIdOf, writeAssetMeta } from './provenance.mts';
-import { extractPath, readCapped, renderHeaders, runCheck, safeRequestUrl, staticHeaders } from './recipes.mts';
+import { priceCall, tablePrice, usageFields } from './pricing.mts';
+import { modelOf, readAssetMeta, recallTask, rememberTask, taskCandidates, taskCost, taskForRecord, taskIdOf, taskUploads, writeAssetMeta } from './provenance.mts';
+import type { TaskUpload } from './provenance.mts';
+import { hashBytes } from '../recipes/hash.mts';
+import { commandReceipt } from '../recipes/receipts.mts';
+import type { CostRef, StepFile } from '../recipes/receipts.mts';
+import { extractPath, readCapped, renderHeaders, runCheck, safeRequestUrl, staticHeaders } from './card-requests.mts';
 import { MIN_SECRET_LEN, encodings, makeRedactor } from './redact.mts';
 import { RELAY_WHERE, approveRelay, keysAddRelay, ownerApproves, ownerPastesKey, relayOr } from './relay.mts';
 import type { RelayContext } from './relay.mts';
@@ -71,13 +76,8 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const METHOD_RE = /^[A-Z]{1,16}$/;
 /** An HTTP header name (RFC 9110 token). */
 const TOKEN_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-/** Header names fetch itself must own (framing and routing). */
-const RESERVED_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection']);
-/**
- * Header names that change the form of a keyed answer: a coding fetch does not decode, another charset, or a part of
- * the body. An echoed key would then reach --out in a form the scan does not know, so they are refused on keyed requests.
- */
-const ANSWER_FORM_HEADERS = new Set(['accept-encoding', 'te', 'accept-charset', 'range', 'if-range']);
+/** The path segments a gateway write never lands in (a VCS or a host's config folder); an operation's runner holds its writes to them too. */
+export const GATEWAY_DENY_OUT_SEGMENTS = Object.freeze(['.git', '.codex', '.agents', '.claude', '.vscode', '.husky']);
 /** Content codings fetch decodes; any other coding arrives as the vendor sent it, and is refused on a keyed answer. */
 const DECODED_CODINGS = new Set(['identity', 'gzip', 'x-gzip', 'deflate', 'br']);
 /** In a header value: any control character except horizontal tab. */
@@ -234,17 +234,20 @@ function mimeFor(file: string) {
   return MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 }
 
-/** The card and the credential name a target means: a provider id (the project's choice of credential) or a credential name. */
+/**
+ * The card and the credential name a target means: a provider id (the project's choice of credential) or a credential
+ * name; `target` is the target as checked (a receipt names it).
+ */
 function resolveTarget({ target, cards, home, projectRoot }: { target: unknown; cards: { providers: Map<string, LoadedCard> }; home: string; projectRoot: string | null | undefined }) {
   if (typeof target !== 'string' || !NAME_RE.test(target)) {
     throw usageError('target-invalid', 'the target is a provider id or a credential name (lowercase letters, digits and dashes)', 'for example `pixelriver http <provider> GET https://<api host>/<path>`');
   }
   const providers = cards?.providers instanceof Map ? cards.providers : new Map();
-  if (providers.has(target)) return { card: providers.get(target), credential: credentialForProvider(projectRoot, target) };
+  if (providers.has(target)) return { card: providers.get(target), credential: credentialForProvider(projectRoot, target), target };
   const all = readCredentials(home);
   if (Object.hasOwn(all, target)) {
     const provider = isNonEmpty(all[target].provider) ? all[target].provider : target;
-    if (providers.has(provider)) return { card: providers.get(provider), credential: target };
+    if (providers.has(provider)) return { card: providers.get(provider), credential: target, target };
     throw brokerError('unknown-provider', `credential "${target}" belongs to provider "${oneLine(provider)}", which has no card here`, {
       fix: 'add the provider card (pixelriver services add) or remove the credential (pixelriver keys rm)',
     });
@@ -277,16 +280,16 @@ function unreviewed(card: LoadedCard, relay: RelayContext | undefined) {
   });
 }
 
-/** Is this request the card's own key check or balance recipe (never held: it is how credit is seen again)? */
-function recipeEndpoint(card: LoadedCard, method: string, url: URL) {
-  return [card.auth?.check, card.auth?.balance].some((recipe) => recipeMatches(recipe, method, url));
+/** Is this request the card's own key check or balance request (never held: it is how credit is seen again)? */
+function cardRequestEndpoint(card: LoadedCard, method: string, url: URL) {
+  return [card.auth?.check, card.auth?.balance].some((request) => cardRequestMatches(request, method, url));
 }
 
-/** Does `method url` hit this recipe's endpoint (same method, origin and path)? */
-function recipeMatches(recipe: unknown, method: string, url: URL) {
-  if (!isRecord(recipe) || !isNonEmpty(recipe.url) || (isNonEmpty(recipe.method) ? recipe.method : 'GET') !== method) return false;
+/** Does `method url` hit this request's endpoint (same method, origin and path)? */
+function cardRequestMatches(request: unknown, method: string, url: URL) {
+  if (!isRecord(request) || !isNonEmpty(request.url) || (isNonEmpty(request.method) ? request.method : 'GET') !== method) return false;
   try {
-    const r = new URL(recipe.url);
+    const r = new URL(request.url);
     return r.origin === url.origin && r.pathname === url.pathname;
   } catch {
     return false;
@@ -300,7 +303,7 @@ function recipeMatches(recipe: unknown, method: string, url: URL) {
  */
 function creditEvidence({ home, card, cred, method, url, json, now }: { home: string; card: LoadedCard; cred: ResolvedCredential; method: string; url: URL; json: unknown; now: () => number }) {
   const balance = card.auth?.balance;
-  if (!recipeMatches(balance, method, url) || !isRecord(balance.extract) || json === undefined) return;
+  if (!cardRequestMatches(balance, method, url) || !isRecord(balance.extract) || json === undefined) return;
   if (!noCreditsHold(home, card.id, cred.name, now())) return;
   const extract: Record<string, unknown> = {};
   for (const [name, dotPath] of Object.entries(balance.extract)) if (typeof dotPath === 'string') extract[name] = extractPath(json, dotPath);
@@ -483,7 +486,7 @@ function requestUrl(card: LoadedCard, raw: unknown, query: unknown) {
   try {
     url = safeRequestUrl(href, 'the request URL');
   } catch (err) {
-    // safeRequestUrl throws only its CliError refusals (recipes.mts:142)
+    // safeRequestUrl throws only its CliError refusals (card-requests.mts:142)
     if (field(field(err, 'details'), 'rule') === 'https') throw brokerError('host-not-allowed', (err as Error).message, { fix: 'use the https URL of a host on the card' });
     throw usageError('url-invalid', (err as Error).message, 'pass a path (/<path>) or a full https URL with no credentials in it');
   }
@@ -589,7 +592,7 @@ type FormPart = { name: string; filename?: string; value?: string; bytes?: Buffe
  * The request body: `body` (JSON text, or a value to serialize), `dataFile` (raw bytes) or `form` (multipart;
  * `k=@path` uploads a file). At most one; never with GET or HEAD.
  */
-function requestBody({ method, body, dataFile, contentType, form, cwd, maxBytes, maxUploadBytes = maxBytes, guard, userHeaderNames, readFile }: { method: string; body: unknown; dataFile: unknown; contentType: unknown; form: unknown; cwd: string; maxBytes: number; maxUploadBytes?: number; guard: PathGuard; userHeaderNames: ReadonlySet<string>; readFile: typeof readFileSync }): { body?: any; contentType?: string; json?: any; summary?: any; model?: string; formParts?: FormPart[]; fingerprint?: unknown } {
+function requestBody({ method, body, bodyFiles = null, dataFile, contentType, form, cwd, maxBytes, maxUploadBytes = maxBytes, guard, userHeaderNames, readFile }: { method: string; body: unknown; bodyFiles?: BodyFile[] | null; dataFile: unknown; contentType: unknown; form: unknown; cwd: string; maxBytes: number; maxUploadBytes?: number; guard: PathGuard; userHeaderNames: ReadonlySet<string>; readFile: typeof readFileSync }): { body?: any; contentType?: string; json?: any; summary?: any; model?: string; formParts?: FormPart[]; fingerprint?: unknown; uploads?: Upload[] } {
   let uploaded = 0;
   // Each file is capped at maxBytes and the sum of all uploads in one call at maxUploadBytes (the gateway sets a
   // tight per-call limit and keeps a budget across concurrent calls). Each read is bounded by what is LEFT of the
@@ -602,6 +605,11 @@ function requestBody({ method, body, dataFile, contentType, form, cwd, maxBytes,
   };
   const hasBody = body !== undefined && body !== null;
   const hasFile = isNonEmpty(dataFile);
+  if (bodyFiles !== undefined && bodyFiles !== null) {
+    const ok = Array.isArray(bodyFiles) && bodyFiles.every((bf) => isRecord(bf) && Array.isArray(bf.at) && isNonEmpty(bf.file) && (bf.as === 'base64' || bf.as === 'data-uri'));
+    if (!ok) throw usageError('body-invalid', 'each body file is { at, file, as: base64 or data-uri }');
+    if (bodyFiles.length && (!hasBody || typeof body === 'string')) throw usageError('body-invalid', 'files inside a body need the body as a JSON value');
+  }
   const formPairs = pairs(form, '--form');
   const given = [hasBody, hasFile, formPairs.length > 0].filter(Boolean).length;
   if (given === 0) {
@@ -628,13 +636,34 @@ function requestBody({ method, body, dataFile, contentType, form, cwd, maxBytes,
         throw usageError('body-invalid', '--body must be JSON', 'send other content with --data-file <file> --content-type <type>');
       }
     } else {
+      // files inside the body (bodyFiles): each read like an upload (inside the project, within the upload cap), put at
+      // its place as base64 or a data URI, and recorded as an upload by its hash
+      const sent: Upload[] = [];
+      let value = body;
+      if (bodyFiles?.length) {
+        try {
+          value = structuredClone(body);
+        } catch {
+          throw usageError('body-invalid', 'the body must be JSON-serializable');
+        }
+        for (const bf of bodyFiles) {
+          const file = path.resolve(cwd, bf.file);
+          const bytes = upload(file);
+          const encoded = bytes.toString('base64');
+          placeBodyFile(value, bf.at, bf.as === 'data-uri' ? `data:${mimeFor(file)};base64,${encoded}` : encoded);
+          sent.push({ name: 'upload', file, hash: hashBytes(bytes, file), bytes: bytes.length });
+        }
+      }
       try {
-        text = JSON.stringify(body);
+        text = JSON.stringify(value);
       } catch {
         text = undefined;
       }
       if (typeof text !== 'string') throw usageError('body-invalid', 'the body must be JSON-serializable');
-      json = body;
+      json = value;
+      // the whole body goes to the provenance record, which makes it safe to commit (provenance.mts recordSummary keeps
+      // a base64 or data: field as its size and sha256)
+      if (sent.length) return { body: text, contentType: contentType || 'application/json', json, model: modelOf(json), summary: { body: json }, uploads: sent };
     }
     // the whole body goes to the provenance record, which makes it safe to commit (provenance.mts recordSummary)
     return { body: text, contentType: contentType || 'application/json', json, model: modelOf(json), summary: { body: json } };
@@ -651,8 +680,10 @@ function requestBody({ method, body, dataFile, contentType, form, cwd, maxBytes,
     // the retry fingerprint also has the upload's sha256 (another file of the same name and size is another request);
     // the summary the ledger and the provenance record keep does not
     const fingerprint = { ...summary, sha256: sha256Of(bytes) };
-    if (json !== undefined) return { body: bytes, contentType: type, json, model: modelOf(json), summary: { ...summary, body: json }, fingerprint: { ...fingerprint, body: json } };
-    return { body: bytes, contentType: type, summary, fingerprint };
+    // the file a receipt lists as the call's input, hashed from the bytes sent
+    const uploads: Upload[] = [{ name: 'dataFile', file, hash: hashBytes(bytes, file), bytes: bytes.length }];
+    if (json !== undefined) return { body: bytes, contentType: type, json, model: modelOf(json), summary: { ...summary, body: json }, fingerprint: { ...fingerprint, body: json }, uploads };
+    return { body: bytes, contentType: type, summary, fingerprint, uploads };
   }
 
   if (contentType || userHeaderNames.has('content-type')) throw usageError('body-invalid', '--form sets its own multipart content type', 'drop --content-type / the content-type header');
@@ -660,6 +691,7 @@ function requestBody({ method, body, dataFile, contentType, form, cwd, maxBytes,
   const fields: Record<string, string> = {};
   const texts: Record<string, string> = {};
   const formParts = []; // every part in order: its field name and, for an upload, its file name
+  const sent: Upload[] = []; // the files a receipt lists as the call's inputs, in order
   for (const [k, v] of formPairs) {
     if (v.startsWith('@')) {
       const file = path.resolve(cwd, v.slice(1));
@@ -667,6 +699,7 @@ function requestBody({ method, body, dataFile, contentType, form, cwd, maxBytes,
       fd.append(k, new Blob([bytes], { type: mimeFor(file) }), path.basename(file));
       fields[k] = `@${path.basename(file)}`;
       formParts.push({ name: k, filename: path.basename(file), bytes });
+      sent.push({ name: 'upload', file, hash: hashBytes(bytes, file), bytes: bytes.length });
     } else {
       fd.append(k, v);
       // every text field whole (the prompt is what makes an asset again); the record makes it safe to commit
@@ -676,9 +709,31 @@ function requestBody({ method, body, dataFile, contentType, form, cwd, maxBytes,
     }
   }
   const uploads = formParts.filter((p) => p.bytes).map((p) => ({ name: p.name, file: p.filename, bytes: p.bytes!.length, sha256: sha256Of(p.bytes!) })); // the filter keeps parts with bytes
-  return { body: fd, summary: { form: fields }, model: modelOf(texts), formParts, fingerprint: { form: fields, uploads } };
+  return { body: fd, summary: { form: fields }, model: modelOf(texts), formParts, fingerprint: { form: fields, uploads }, uploads: sent };
 }
 
+/** A file a call uploaded (`--data-file`, `--form k=@file`, a body file): the receipt's input name, its path, content hash and raw size. */
+type Upload = { name: 'dataFile' | 'upload'; file: string; hash: string; bytes: number };
+/**
+ * A file inside a JSON body (an operation's image as base64 or a data URI): its place in the body (object keys and
+ * array indexes; the place holds null until the file is read), the file, and how its bytes are written there.
+ */
+export type BodyFile = { at: Array<string | number>; file: string; as: 'base64' | 'data-uri' };
+
+/** Put a body file's text at its place: the place must exist in the body and hold null (the caller's placeholder). */
+function placeBodyFile(body: unknown, at: Array<string | number>, text: string) {
+  const bad = () => usageError('body-invalid', 'a body file\'s place is not a null value in the body');
+  if (!at.length) throw bad();
+  let cur: unknown = body;
+  for (const key of at.slice(0, -1)) {
+    cur = Array.isArray(cur) && typeof key === 'number' ? cur[key] : isRecord(cur) && typeof key === 'string' && Object.hasOwn(cur, key) ? cur[key] : undefined;
+    if (cur === undefined) throw bad();
+  }
+  const last = at[at.length - 1];
+  if (Array.isArray(cur) && typeof last === 'number' && last >= 0 && last < cur.length && cur[last] === null) cur[last] = text;
+  else if (isRecord(cur) && typeof last === 'string' && Object.hasOwn(cur, last) && cur[last] === null) cur[last] = text;
+  else throw bad();
+}
 type Payload = ReturnType<typeof requestBody>;
 type PathGuard = ReturnType<typeof pathGuard>;
 type OutFile = { file: string; real: string; inside: boolean };
@@ -2437,7 +2492,8 @@ function settleImageOut({ file, staged, json, ct, bytes, guard, needles, redact,
  * The task a call's file comes from: the id the answer names (provenance.mts TASK_ID_PATHS), else a remembered task
  * (rememberTask) whose id is a segment of the request path (a result download such as `…/tasks/<id>/output/model.glb`).
  * A GET or HEAD (a poll or a download) also gets the remembered request that created the task (`task`), so its record
- * carries that prompt and model. Bookkeeping: never throws.
+ * carries that prompt and model, and for its receipt the files the remembered chain uploaded (`uploads`) and what the
+ * creating call cost (`cost`). Bookkeeping: never throws.
  */
 function taskOrigin({ json, url, card, projectRoot, method }: { json: unknown; url: URL; card: LoadedCard; projectRoot: string | null | undefined; method: string }) {
   const answered = taskIdOf(json);
@@ -2449,17 +2505,29 @@ function taskOrigin({ json, url, card, projectRoot, method }: { json: unknown; u
       task = null;
     }
   }
-  return { taskId: answered ?? task?.id, task: task ? taskForRecord(task) : null };
+  return { taskId: answered ?? task?.id, task: task ? taskForRecord(task) : null, uploads: taskUploads(task), cost: taskCost(task) };
+}
+
+/**
+ * The uploads of a task-creating call as its remembered task keeps them (TaskUpload): a project path, or the base name
+ * of a file outside the project, with the hash and size of the bytes sent.
+ */
+function uploadsForTask(projectRoot: string, uploads: Upload[] | undefined): TaskUpload[] {
+  const root = path.resolve(projectRoot);
+  return (uploads ?? []).map((u) => {
+    const rel = path.relative(root, u.file);
+    return isInsideRel(rel) ? { name: u.name, path: toPosix(rel), hash: u.hash, bytes: u.bytes } : { name: u.name, path: null, outside: true, file: path.basename(u.file), hash: u.hash, bytes: u.bytes };
+  });
 }
 
 /**
  * Remember a task-creating call (a body sent to an apiHost, answered with a task id) in `.pixelriver/tasks/`, so the
  * download of its result is recorded with its prompt and model. Bookkeeping: a failure is a warning.
  */
-function noteTask({ json, payload, method, url, card, cap, purpose, projectRoot, redact, now, scratchNoLinks, warnings }: { json: unknown; payload: Payload; method: string; url: URL; card: LoadedCard; cap: CardCapability | null; purpose: unknown; projectRoot: string | null | undefined; redact: Redact; now: () => number; scratchNoLinks: boolean; warnings: string[] }) {
+function noteTask({ json, payload, method, url, card, cap, purpose, projectRoot, redact, now, scratchNoLinks, warnings, cost, id: named }: { json: unknown; payload: Payload; method: string; url: URL; card: LoadedCard; cap: CardCapability | null; purpose: unknown; projectRoot: string | null | undefined; redact: Redact; now: () => number; scratchNoLinks: boolean; warnings: string[]; cost: CostRef | null; id?: string }) {
   if (!isNonEmpty(projectRoot) || json === undefined || !payload.summary || method === 'GET' || method === 'HEAD') return;
   if (!hostAllowed(url, card.auth?.apiHosts)) return;
-  const id = taskIdOf(json);
+  const id = named ?? taskIdOf(json);
   if (!id) return;
   try {
     rememberTask(projectRoot, card.id, {
@@ -2469,6 +2537,8 @@ function noteTask({ json, payload, method, url, card, cap, purpose, projectRoot,
       method,
       url: url.href,
       summary: { ...(isNonEmpty(purpose) ? { purpose: purpose.slice(0, MAX_PURPOSE) } : {}), ...payload.summary },
+      inputs: uploadsForTask(projectRoot, payload.uploads),
+      cost,
     }, { redact, now: new Date(now()), noLinks: scratchNoLinks });
   } catch (err) {
     warnings.push(`the task was not remembered for the provenance of its download (${field(field(field(err, 'details'), 'error'), 'code') ?? errorCode(err) ?? 'error'})`);
@@ -2561,7 +2631,7 @@ async function unclearGuard({ earlier, card, cap, method, url, payload, purpose,
   }
   for (const job of usable) {
     try {
-      rememberTask(projectRoot, card.id, { id: job.id, capability: cap?.id, model: payload.model, method, url: url.href, summary: { ...(isNonEmpty(purpose) ? { purpose: purpose.slice(0, MAX_PURPOSE) } : {}), ...(payload.summary ?? {}) } }, { redact, now: new Date(now()), noLinks: scratchNoLinks });
+      rememberTask(projectRoot, card.id, { id: job.id, capability: cap?.id, model: payload.model, method, url: url.href, summary: { ...(isNonEmpty(purpose) ? { purpose: purpose.slice(0, MAX_PURPOSE) } : {}), ...(payload.summary ?? {}) }, inputs: uploadsForTask(projectRoot, payload.uploads) }, { redact, now: new Date(now()), noLinks: scratchNoLinks });
     } catch {
       // bookkeeping: the refusal still names the job
     }
@@ -2571,6 +2641,18 @@ async function unclearGuard({ earlier, card, cap, method, url, payload, purpose,
     unclearAt: earlier.at,
     fix: `poll that task and download its result (the card's ${oneLine(cap?.id ?? card.id)} notes say how; its download is recorded with this request's prompt); to make a second job anyway, send it again with --resend`,
   });
+}
+
+/**
+ * A call's cost as its spend line records it (the `record` of brokerCall), for its receipt: the vendor's own figures
+ * when it reported any, else PixelRiver's estimate (marked estimated), each with the usage; null when there is none.
+ */
+function spendCost(usage: Record<string, unknown> | undefined, estimate: Estimate): CostRef | null {
+  const figures = (v: { usd?: unknown; credits?: unknown }) => ({ ...(typeof v.usd === 'number' ? { usd: v.usd } : {}), ...(typeof v.credits === 'number' ? { credits: v.credits } : {}) });
+  const used = usage ? { usage } : {};
+  if (usage && (typeof usage.usd === 'number' || typeof usage.credits === 'number')) return { ...figures(usage), ...used };
+  if (estimate && (typeof estimate.usd === 'number' || typeof estimate.credits === 'number')) return { ...figures(estimate), estimated: true, ...used };
+  return usage ? used : null;
 }
 
 /** Values named by the card's `auth.usage.extract` (name to dot path): numbers, booleans and short redacted strings. */
@@ -2648,6 +2730,57 @@ export function licenseNotice(card: LoadedCard, license: ReturnType<typeof licen
 
 // ------------------------------------------------------------------------------------------ the broker
 
+/** The job id at a dot path of an answer: text, or a whole number a JSON number holds exactly; else undefined. */
+function jobIdAt(json: unknown, at: string): string | undefined {
+  const v: unknown = extractPath(json, at);
+  const text = typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? String(v) : v;
+  return typeof text === 'string' && TASK_REF_RE.test(text) ? text : undefined;
+}
+
+/** Is a job already on this project's spend ledger (a line of this provider naming it)? Bookkeeping: false on doubt. */
+function onLedger(projectRoot: string, provider: string, taskId: string) {
+  try {
+    return readSpend(projectRoot).some((l) => l.provider === provider && l.taskId === taskId);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Keep a refused answer's own JSON on the failure, redacted and non-enumerable (`answer`), so a caller can read its
+ * error field (an operation's rules match their word there) while no output shows it.
+ */
+function withAnswer(failure: CliError, text: string | null, redact: Redact) {
+  let json: unknown;
+  try {
+    json = text ? JSON.parse(text) : undefined;
+  } catch {
+    json = undefined;
+  }
+  if (json !== undefined) Object.defineProperty(failure, 'answer', { value: redactJson(json, redact), enumerable: false, configurable: true });
+}
+
+/**
+ * For a caller that reads what a provider answered itself (an operation's runner reads an answer file and decodes
+ * inline images): the broker's own key checks for that provider's credential, never the key itself. `holdsKey` is
+ * true when bytes or text hold any form of the key (the scan `--out` makes); `redact` takes them out of text. A card
+ * without a key holds none (`redact` still takes out what looks like a key). The credential is resolved as a call
+ * resolves it (`credentialFailure` when it cannot be).
+ */
+export async function answerGuard({ target, cards, home, env = process.env, backends = {}, projectRoot = null }: { target: string; cards: BrokerOptions['cards']; home: string; env?: Env; backends?: Backends; projectRoot?: string | null }): Promise<{ holdsKey: (bytes: Buffer | string) => boolean; redact: Redact }> {
+  const { card, credential } = resolveTarget({ target, cards, home, projectRoot });
+  const auth = isRecord(card.auth) ? card.auth : {};
+  if (auth.kind !== 'api-key') return { holdsKey: () => false, redact: makeRedactor([]).redact };
+  const res = await resolveCredentialWithReason({ name: credential, cards, home, env, backends, expectProvider: card.id });
+  if (!res.resolved) throw credentialFailure(card, credential, res, Object.hasOwn(readCredentials(home), credential), { home, env, projectRoot });
+  const cred = res.resolved;
+  const rendered = renderHeaders(auth.headers, cred.values);
+  const staticNames = new Set(Object.keys(staticHeaders(auth.headers)));
+  const secrets = secretsFor(cred, Object.entries(rendered).filter(([n]) => !staticNames.has(n)).map(([, v]) => v));
+  const needles = needlesFor(secrets);
+  return { holdsKey: (b) => findNeedle(Buffer.isBuffer(b) ? b : Buffer.from(b, 'utf8'), needles) !== null, redact: makeRedactor(secrets).redact };
+}
+
 /**
  * Call a provider's HTTP API with a stored credential that is kept out of the caller's output, files and logs.
  *
@@ -2673,6 +2806,14 @@ export function licenseNotice(card: LoadedCard, license: ReturnType<typeof licen
  * (`http-error` carrying `state`) or the deadline passes (`timeout`); `failOn` alone checks the one response.
  * `timeout` is the whole call: every hop, poll and body read shares one deadline. `sleep(ms)` and `now()` are
  * injectable.
+ *
+ * For callers in code (an operation's runner, services/operations.mts): `bodyFiles` puts files inside a JSON `body`
+ * (each read like an upload: inside the project, within the upload cap, recorded by its hash), at a place that holds
+ * null, as base64 or a data URI. `callerRecords` leaves the one-step receipt and the provenance record of an `out` file
+ * to the caller (the ledger line, the task note, redaction and the size and key guards stay) and returns `uploads`
+ * with their hashes. `look` (with `until`) makes one look of a job poll: an answer that does not meet `until` comes
+ * back at once as `{ status, open: true, json, retryAfter? }` and writes no ledger line; the answer that meets it is
+ * handled as any other, so a job's poll writes one line however many looks it took.
  *
  * Returns `{ status, json?, text?, file?, files?, bytes?, meta?, metas?, decoded?, contentType?, notice?, usage?, credits?,
  * polled?, warning? }` (`meta` is the provenance sidecar path; `files`, `metas` and `decoded` when a JSON image answer was
@@ -2716,9 +2857,25 @@ type BrokerOptions = {
   maxBytes?: number; maxUploadBytes?: number; allowOutside?: boolean; requireApproved?: boolean; denyOutSegments?: readonly string[];
   scratchNoLinks?: boolean; signal?: unknown; readFile?: typeof readFileSync; relayOptions?: Partial<RelayContext>;
   snapshotBalance?: boolean; resend?: boolean; replaces?: unknown;
+  bodyFiles?: BodyFile[] | null; callerRecords?: boolean; look?: boolean; ledger?: LedgerHint | null; retry?: RetryHint | null;
 };
+/**
+ * What an operation's runner knows of a create for the retry guard: `tag`, the attempt and stage it belongs to (the
+ * guard remembers the create by it, not by its body, so an upload's new token cannot hide a repeat, and holds the same
+ * attempt again as unclear: nothing is sent, unless `resend`); `nothingRan`, the operation's own word on a failure (any
+ * other failure after it was sent, a 5xx included, is remembered whether or not the card has a task listing).
+ */
+export type RetryHint = { tag?: string | null; nothingRan: (err: unknown) => boolean };
+/**
+ * What the caller knows of a call's ledger line (an operation's runner): the job it is about (`taskId`, or `taskAt`,
+ * where its answer names the job), so a job's create, polls and downloads are one task and it is counted once;
+ * `deduped`, a create the vendor dedupes by its idempotency header, so a resend of a job already on the ledger carries
+ * no second estimate and is marked `resent`; `upload`, a file upload: never a paid call (no hold, no slot, no unclear
+ * mark), priced only by the card's price table.
+ */
+export type LedgerHint = { taskId?: string; taskAt?: string; deduped?: boolean; upload?: boolean };
 type Estimate = ReturnType<typeof priceCall>;
-type SpendExtra = { taskId?: string; replaces?: { taskId?: string; at?: string; why?: string } | null; unclear?: string; refused?: string };
+type SpendExtra = { taskId?: string; replaces?: { taskId?: string; at?: string; why?: string } | null; unclear?: string; refused?: string; resent?: boolean };
 type SpendRecorder = (status: number | null | undefined, usage?: Record<string, unknown>, estimate?: Estimate, extra?: SpendExtra) => void;
 type Condition = { path: string; values: string[] } | null;
 type CallState = { status: number | null; flipped: boolean };
@@ -2730,7 +2887,10 @@ async function brokerCall({
   backends = {}, fetch: fetchImpl = globalThis.fetch, sleep = defaultSleep, now = Date.now, cwd, maxBytes = MAX_BYTES, maxUploadBytes = MAX_BYTES,
   allowOutside = false, requireApproved = false, denyOutSegments = [], scratchNoLinks = false, signal: extSignal = null,
   readFile = readFileSync, relayOptions = {}, snapshotBalance = false, resend = false, replaces = null,
+  bodyFiles = null, callerRecords = false, look = false, ledger: hint = null, retry = null,
 }: BrokerOptions, stage: { sending: boolean } = { sending: false }) {
+  // a receipt's start time: when this call's work starts
+  const startedAt = new Date();
   const injectedSleep = sleep !== defaultSleep;
   // the caller's own signal (the gateway aborts it on notifications/cancelled), told apart from the deadline
   const cancel = extSignal instanceof AbortSignal ? extSignal : null;
@@ -2739,7 +2899,7 @@ async function brokerCall({
   // 1. Provider and card gate: nothing about the key is read for an unreviewed card, and the gateway
   //    (`requireApproved`) refuses ANY card the user has not approved, whatever its auth kind — a keyless
   //    card the agent planted in the project layer must not reach the network.
-  const { card, credential: credentialName } = resolveTarget({ target, cards, home, projectRoot });
+  const { card, credential: credentialName, target: targetName } = resolveTarget({ target, cards, home, projectRoot });
   const auth = isRecord(card.auth) ? card.auth : {};
   const keyed = auth.kind === 'api-key';
   // what a command relayed to the user is built from (the gateway adds its wording, workspaces and refusal)
@@ -2754,7 +2914,7 @@ async function brokerCall({
   const role = hostRole(card, url, method);
   const extra = userHeaders(headers, auth.headers, keyed && role === 'api');
   const guard = pathGuard({ projectRoot, home, env, allowOutside: allowOutside === true, denyOutSegments });
-  const payload = requestBody({ method, body, dataFile, contentType, form, cwd: baseDir, maxBytes, maxUploadBytes, guard, userHeaderNames: new Set(extra.map(([n]) => n.toLowerCase())), readFile });
+  const payload = requestBody({ method, body, bodyFiles, dataFile, contentType, form, cwd: baseDir, maxBytes, maxUploadBytes, guard, userHeaderNames: new Set(extra.map(([n]) => n.toLowerCase())), readFile });
   // what the call is logged, priced and licensed as: its endpoint (and body) decide over a --capability that does not
   // name this endpoint
   const chosen = chooseCapability(card, capability, { method, url, json: payload.json });
@@ -2776,11 +2936,35 @@ async function brokerCall({
   }
   const untilCond = parseConditions(until, '--until');
   const failCond = parseConditions(failOn, '--fail-on');
+  if (look === true && (!untilCond || method !== 'GET')) throw usageError('argument-invalid', 'one look of a poll is a GET with the states that end it (until)');
+  if (hint !== null && !(isRecord(hint) && (hint.taskId === undefined || (typeof hint.taskId === 'string' && TASK_REF_RE.test(hint.taskId))) && (hint.taskAt === undefined || isNonEmpty(hint.taskAt)))) {
+    throw usageError('argument-invalid', 'the ledger hint takes a task id (letters, digits and ._:-) or the path of one');
+  }
   endpointGate(card, { method, url, role, extra, payload, polls: Boolean(untilCond || failCond) });
   // the gateway is the agent's only way out of its sandbox: no vendor may be sent to fetch an outside address
   if (requireApproved === true) outsideUrlGate(card, { url, extra, payload });
   const everyMs = clampMs(every, MIN_EVERY_MS, MAX_EVERY_MS, DEFAULT_EVERY_MS);
   const timeoutMs = clampMs(timeout, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
+  // what a receipt of a file this call writes holds beside the request: the target as given, the names of the query
+  // fields and extra headers (never their values: a provenance record holds none of them, and a token may be one), and
+  // the run controls (how the call was made or awaited, never what it makes)
+  // what the caller gave (the CLI's flags, a gateway call's fields): the target, method and URL always; a body (or a data
+  // file), a form, query fields (the URL's own or --query's), extra headers and a content type when given. A task is
+  // found, never given.
+  const given = (v: unknown) => v !== undefined && v !== null && v !== '';
+  const step: StepCtx = {
+    asked: ['target', 'method', 'url', ...(given(body) || given(dataFile) ? ['body'] : []), ...(given(form) ? ['form'] : []), ...(url.searchParams.size ? ['query'] : []), ...(extra.length ? ['header'] : []), ...(given(contentType) ? ['contentType'] : [])],
+    target: targetName,
+    // the names of the URL's own query fields and of --query's (appended to it), each once
+    query: [...new Set(url.searchParams.keys())],
+    headers: extra.map(([n]) => n),
+    // --capability names what the call is logged and priced as (the provider's capability is the one it was logged as)
+    controls: {
+      capability: isNonEmpty(capability) ? capability : null, purpose: isNonEmpty(purpose) ? purpose.slice(0, MAX_PURPOSE) : null, replaces: isNonEmpty(replaces) ? replaces : null, resend: resend === true,
+      allowOutside: allowOutside === true, every: everyMs, timeout: timeoutMs, until: until ?? null, failOn: failOn ?? null,
+    },
+    startedAt,
+  };
   if (outPath !== undefined && outPath !== null && !isNonEmpty(outPath)) throw usageError('argument-invalid', '--out takes a file path');
   let out: OutFile | null = null;
   if (isNonEmpty(outPath)) {
@@ -2892,6 +3076,7 @@ async function brokerCall({
           replaces: extra.replaces ?? link ?? undefined,
           unclear: extra.unclear,
           refused: extra.refused,
+          ...(extra.resent ? { resent: true } : {}),
           at: loggedAt,
         },
         { redact, noLinks: scratchNoLinks === true },
@@ -2910,9 +3095,10 @@ async function brokerCall({
     }
   };
 
-  // The card's balance recipe (or the shipped card's, borrowed by a user card that replaced it: balances.mts).
+  // The card's balance request (or the shipped card's, borrowed by a user card that replaced it: balances.mts).
   const bcard = balanceCard(card, cards) ?? card;
-  const paid = cred && role === 'api' && method !== 'GET' && method !== 'HEAD' && !recipeEndpoint(bcard, method, url);
+  // an upload the caller marks (`ledger.upload`) is free: no hold, no slot and no unclear mark
+  const paid = cred && role === 'api' && method !== 'GET' && method !== 'HEAD' && !cardRequestEndpoint(bcard, method, url) && hint?.upload !== true;
   // A credit provider's balance before the project's first paid call (`pixelriver services spend` reports the difference).
   // It runs before the call's own deadline starts, so it never eats into --timeout, and never while a hold is on.
   // paid is true only with a cred (it starts with `cred &&`)
@@ -2956,7 +3142,7 @@ async function brokerCall({
       exchange({ fetchImpl, url, method: m, body: b, role, headersFor, downloadHosts: auth.downloadHosts, signal, cancel, timeoutMs, env, redact, onStatus: (s) => void (state.status = s) });
     // After a keyed 403 from another endpoint: the card's own key check (a free GET) tells a refused key from a request
     // the key may not make (a model, feature or region the account lacks). Its state, or null when it could not run.
-    const checkKey = cred && isRecord(auth.check) && !recipeMatches(auth.check, method, url)
+    const checkKey = cred && isRecord(auth.check) && !cardRequestMatches(auth.check, method, url)
       ? async () => {
           try {
             const left = Math.max(MIN_TIMEOUT_MS, Math.min(LIST_TIMEOUT_MS, deadline - now()));
@@ -2991,7 +3177,7 @@ async function brokerCall({
     // a call answered busy is not sent again on a key that died meanwhile: another call started the no-credits
     // hold (for a paid call), or got the key refused (the stored credential turned invalid after this call read it).
     // Null: send again.
-    const deadKey = cred && role === 'api' && !recipeEndpoint(bcard, method, url)
+    const deadKey = cred && role === 'api' && !cardRequestEndpoint(bcard, method, url)
       ? () => {
           const hold = paid ? noCreditsHold(home, card.id, cred.name, now()) : null;
           if (hold) {
@@ -3012,21 +3198,34 @@ async function brokerCall({
       : null;
     // No blind paid retries: this request repeats a paid call that ended without a clear answer (it may have been run
     // and charged). Look for its job before sending again; refuse when unsure (retry-guard.mts). --resend is the
-    // explicit "checked: send it again".
-    const fp = paid && isNonEmpty(projectRoot) ? requestFingerprint({ provider: card.id, method, url, summary: payload.fingerprint ?? payload.summary ?? null }) : null;
+    // explicit "checked: send it again". An operation's create is remembered by its attempt's tag instead of its body.
+    const tag = isNonEmpty(retry?.tag) ? retry.tag : null;
+    const fp = paid && isNonEmpty(projectRoot) ? requestFingerprint({ provider: card.id, method, url, summary: tag !== null ? { attempt: tag } : payload.fingerprint ?? payload.summary ?? null }) : null;
     // fp is set only when projectRoot is a non-empty string (isNonEmpty above), and earlier only when fp is
     const earlier = fp ? unclearMark(projectRoot!, card.id, fp, now()) : null;
     if (earlier) {
       if (resend === true) warnings.push(`sent again on --resend: an identical call (${earlier.code} at ${earlier.at}) may also have been charged`);
-      else await unclearGuard({ earlier, card, cap, method, url, payload, purpose, projectRoot: projectRoot!, headersFor, fetchImpl, env, redact, now, scratchNoLinks: scratchNoLinks === true, warnings });
+      else if (tag !== null) {
+        // the same attempt again: its job may exist and be billed, and the vendor does not dedupe it
+        const when = `${earlier.code === 'http-5xx' && typeof earlier.status === 'number' ? `HTTP ${earlier.status}` : earlier.code} at ${earlier.at}`;
+        throw brokerError('unclear-retry', `the create of attempt ${tag} to ${card.id} was sent and got no clear answer (${when}), so the provider may have made the job and charged for it; it is held, and nothing was sent`, {
+          unclearAt: earlier.at, tag,
+          fix: `ask the user to look in the ${card.id} dashboard or history for a job tagged ${tag} made after ${earlier.sentAt ?? earlier.at}: if one is there, poll or download it; if none is, start a new attempt`,
+        });
+      } else await unclearGuard({ earlier, card, cap, method, url, payload, purpose, projectRoot: projectRoot!, headersFor, fetchImpl, env, redact, now, scratchNoLinks: scratchNoLinks === true, warnings });
       clearUnclear(projectRoot!, card.id, fp!, { noLinks: scratchNoLinks === true });
       link = link ?? { at: earlier.at, why: 'retry' };
     }
     // which failures leave it open whether the vendor ran (and charged) this paid call
-    const unclearFor = fp ? (err: unknown, status: number | null) => unclearOutcome({ code: field(field(field(err, 'details'), 'error'), 'code'), status, errno: field(field(field(err, 'details'), 'error'), 'errno'), message: errorMessage(err), notRun: notRunRules(cap, method, url.pathname), jobs: taskListing(cap, method, url.pathname) !== null }) : null;
+    // (an operation's create: every failure but the ones its card says ran nothing, a 5xx with or without a task listing)
+    const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    const unclearFor = fp ? (err: unknown, status: number | null) => (retry && retry.nothingRan(err) ? null : unclearOutcome({
+      code: text(field(field(field(err, 'details'), 'error'), 'code')), status, errno: text(field(field(field(err, 'details'), 'error'), 'errno')), message: text(errorMessage(err)),
+      notRun: notRunRules(cap, method, url.pathname), jobs: retry !== null || taskListing(cap, method, url.pathname) !== null,
+    })) : null;
     stage.sending = true;
     try {
-      const done = flag(await respond({ unclearFor, relay, onNoCredits, onKeyedSuccess, deadKey, checkKey, send, state, method, payload, untilCond, failCond, everyMs, timeoutMs, deadline, now, sleep, out, guard, maxBytes, card, cap, cred, purpose, projectRoot, url, record, markState, redactor, secrets, warnings, env, scratchNoLinks: scratchNoLinks === true, signal, cancel, injectedSleep, slotLimit: pools.length ? Math.min(...pools.map((p) => p.limit)) : null }));
+      const done = flag(await respond({ look: look === true, callerRecords: callerRecords === true, hint, step, unclearFor, relay, onNoCredits, onKeyedSuccess, deadKey, checkKey, send, state, method, payload, untilCond, failCond, everyMs, timeoutMs, deadline, now, sleep, out, guard, maxBytes, card, cap, cred, purpose, projectRoot, url, record, markState, redactor, secrets, warnings, env, scratchNoLinks: scratchNoLinks === true, signal, cancel, injectedSleep, slotLimit: pools.length ? Math.min(...pools.map((p) => p.limit)) : null }));
       return done;
     } catch (err) {
       const code = field(field(field(err, 'details'), 'error'), 'code');
@@ -3036,11 +3235,11 @@ async function brokerCall({
       if (unclear) {
         // the ledger line first (a no-op when `respond` already logged the call; `fp` is set only with a project, so
         // a line was written or tried either way): the mark takes that line's time
-        record(state.status, { outcome: unclear, durationMs: Math.max(0, now() - sentAt) }, null, { unclear });
+        record(state.status, { outcome: unclear, durationMs: Math.max(0, now() - sentAt) }, null, { unclear, ...(hint?.taskId ? { taskId: hint.taskId } : {}) });
         // unclear is set only by unclearFor, which exists only with fp: projectRoot and fp are set
         // record (http.mts:2613) sets loggedAt whenever projectRoot is set, as it is here
         markUnclear(projectRoot!, card.id, fp!, { at: loggedAt!, sentAt, code: unclear, capability: cap?.id, method, path: pathOnly, status: state.status }, { noLinks: scratchNoLinks === true });
-      } else if (state.status !== null) record(state.status);
+      } else if (state.status !== null) record(state.status, undefined, null, hint?.taskId ? { taskId: hint.taskId } : {});
       // nothing left the machine when no response ever came and the failure was a sandbox refusing the connection
       // (EACCES/EPERM before any byte was sent) or a header that could not be built
       if (state.status === null && (code === 'network-blocked' || code === 'header-invalid')) stage.sending = false;
@@ -3051,7 +3250,12 @@ async function brokerCall({
   }
 }
 
+/** The files an --out call wrote and the root their records are named under (inside the project), or the project root. */
+type Wrote = { inside: true; root: string; files: string[] } | { inside: false; root: string | null; files: string[] };
+/** What a receipt of a call's file takes from the broker's arguments (brokerCall). */
+type StepCtx = { target: string; query: string[]; headers: string[]; controls: Record<string, unknown>; startedAt: Date; asked: string[] };
 type RespondCtx = {
+  step: StepCtx;
   send: (method: string, body: BodyInit | undefined) => ReturnType<typeof exchange>;
   state: CallState; method: string; payload: Payload; untilCond: Condition; failCond: Condition; everyMs: number; timeoutMs: number;
   deadline: number; now: () => number; sleep: (ms: number) => void | Promise<void>; out: OutFile | null; guard: PathGuard; maxBytes: number;
@@ -3061,11 +3265,12 @@ type RespondCtx = {
   onNoCredits: ((status: number) => void) | null; onKeyedSuccess: ((json: unknown) => void) | null; deadKey?: (() => CliError | null) | null;
   checkKey?: (() => Promise<string | null>) | null; relay: RelayContext | undefined; slotLimit?: number | null;
   unclearFor?: ((err: unknown, status: number | null) => string | null) | null;
+  look?: boolean; callerRecords?: boolean; hint?: LedgerHint | null;
 };
 
 /** Steps 6-8 of brokerHttp: send (and poll), produce the output, do the bookkeeping. */
 async function respond(ctx: RespondCtx) {
-  const { send, state, method, payload, untilCond, failCond, everyMs, timeoutMs, deadline, now, sleep, out, guard, maxBytes, card, cap, cred, purpose, projectRoot, url, record, markState, redactor, secrets, warnings, env, scratchNoLinks, signal, cancel = null, injectedSleep, onNoCredits, onKeyedSuccess, deadKey = null, checkKey = null, relay, slotLimit = null, unclearFor = null } = ctx;
+  const { step, send, state, method, payload, untilCond, failCond, everyMs, timeoutMs, deadline, now, sleep, out, guard, maxBytes, card, cap, cred, purpose, projectRoot, url, record, markState, redactor, secrets, warnings, env, scratchNoLinks, signal, cancel = null, injectedSleep, onNoCredits, onKeyedSuccess, deadKey = null, checkKey = null, relay, slotLimit = null, unclearFor = null, look = false, callerRecords = false, hint = null } = ctx;
   const redact = redactor.redact;
   const io = { env, redact, ms: timeoutMs, cancel };
   // called only after the poll loop's `if (!untilCond || …) break` (http.mts:2898), so untilCond is set there
@@ -3116,11 +3321,13 @@ async function respond(ctx: RespondCtx) {
         // hold further paid calls at once, before the body is read (concurrent calls check right before they send);
         // an out-of-credit 429/400 is known only from its body
         if (res.status === 402 && sentKey && onNoCredits) onNoCredits(402);
+        errorText = errorText ?? (await readErrorText(res));
         failure = await statusFailure(res, { card, cred, sentKey, redact, now, markState, relay, projectRoot, text: errorText, busy, slotLimit, cap, checkKey });
+        withAnswer(failure, errorText, redact);
       } finally {
         // logged with the outcome: a 5xx that leaves open whether the job was made is marked unclear
         const unclear = failure && unclearFor ? unclearFor(failure, res.status) : null;
-        record(res.status, undefined, null, unclear ? { unclear } : {});
+        record(res.status, undefined, null, { ...(unclear ? { unclear } : {}), ...(hint?.taskId ? { taskId: hint.taskId } : {}) });
       }
       if (res.status !== 402 && failure.details?.error?.code === 'no-credits' && sentKey && onNoCredits) onNoCredits(res.status);
       // a busy answer on a key that died meanwhile is that death, never "wait and retry"
@@ -3151,6 +3358,7 @@ async function respond(ctx: RespondCtx) {
     const refused = errorAt !== null && checkBody ? bodyErrorOf(json, errorAt) : null;
     if (errorAt !== null && refused !== null) {
       const failure = await statusFailure(res, { card, cred, sentKey, redact, now, markState, relay, projectRoot, text, slotLimit, cap, checkKey, bodyError: { path: errorAt, value: refused } });
+      withAnswer(failure, text, redact);
       record(res.status, extractUsage(card, json, redact), null, { refused: REFUSED_CODE_RE.test(refused) ? refused : 'body-error' });
       if (failure.details?.error?.code === 'no-credits' && sentKey && onNoCredits) onNoCredits(res.status);
       throw failure;
@@ -3167,6 +3375,15 @@ async function respond(ctx: RespondCtx) {
       });
     }
     if (!untilCond || conditionHit(untilCond, json) !== undefined) break;
+    if (look) {
+      // one look of a job poll (`look`): the job is still open, so the answer comes back as it is, with the wait the
+      // vendor asks for, and no ledger line (the look that ends the job writes the poll's one line)
+      const open: Record<string, unknown> = { status: res.status, open: true, json: redactJson(json, redact) };
+      const retryAfter = retryAfterSeconds(res.headers.get('retry-after'), now());
+      if (retryAfter !== null) open.retryAfter = retryAfter;
+      if (warnings.length) open.warning = warnings.join('; ');
+      return open;
+    }
     if (now() >= deadline) {
       record(res.status, extractUsage(card, json, redact));
       throw pollTimeout(json);
@@ -3202,6 +3419,8 @@ async function respond(ctx: RespondCtx) {
   let regenerates: { taskId?: string; why?: string } | null = null;
   // set when an image --out got no image (`settleImageOut`): thrown after the bookkeeping below
   let refusal: CliError | null = null;
+  // the files an --out call wrote (its receipt's outputs), with the root their records are named under: set in step 7
+  let wrote: Wrote | null = null;
   const ct = contentTypeOf(res);
   const result: Record<string, unknown> = { status: res.status };
   if (untilCond) result.polled = polled;
@@ -3258,9 +3477,20 @@ async function respond(ctx: RespondCtx) {
       if (files.length > 1) result.files = files;
       if (settled.decoded) result.decoded = settled.decoded;
     }
-    // a refused answer wrote no image: nothing to record
+    // a refused answer wrote no image: nothing to record; the receipt and the records are written in step 8, once the
+    // call's cost is known (the receipt first, then the records that name it)
+    result.receipt = null;
+    if (!refusal && files.length) {
+      // Name the record by the paths as given when they agree (8.3 short names, /var vs /private/var), else by real path;
+      // outside the project the files as written
+      const realRoot = out.inside ? guard.rootReal : null;
+      const lexicalRoot = isNonEmpty(projectRoot) && within(out.file, path.resolve(projectRoot)) ? projectRoot : null;
+      const real = out.real;
+      if (realRoot === null) wrote = { inside: false, root: projectRoot, files };
+      else if (lexicalRoot !== null) wrote = { inside: true, root: lexicalRoot, files };
+      else wrote = { inside: true, root: realRoot, files: files.map((f) => path.join(path.dirname(real), path.basename(f))) };
+    }
     if (!refusal && out.inside) {
-      const license = licenseFor(cap, cred?.plan ?? null);
       // a file another task made before: this call regenerates it (the ledger links the two, for the final asset's cost)
       try {
         const before = isNonEmpty(projectRoot) ? readAssetMeta(projectRoot, files[0]) : null;
@@ -3269,37 +3499,6 @@ async function respond(ctx: RespondCtx) {
       } catch {
         regenerates = null; // bookkeeping only
       }
-      // Name the record by the paths as given when they agree (8.3 short names, /var vs /private/var), else by real path.
-      const lexical = isNonEmpty(projectRoot) && within(out.file, path.resolve(projectRoot));
-      // the task this file comes from (the answer's task id, or a remembered task its URL names): its id, and for a
-      // poll or a download the request that created it (prompt, model)
-      const origin = taskOrigin({ json, url, card, projectRoot, method });
-      const metas = files.map((f) =>
-        writeAssetMeta(
-          lexical ? projectRoot! : guard.rootReal!, // lexical: a non-empty projectRoot; out.inside (above): guard.rootReal is set
-          lexical ? f : path.join(path.dirname(out.real), path.basename(f)),
-          {
-            provider: card.id,
-            capability: cap?.id,
-            credential: cred?.name,
-            plan: cred?.plan ?? undefined,
-            license: license ? { commercial: license.commercial, summary: license.summary, obligations: license.obligations, source: license.source, checked: license.checked, plan: license.plan, planKnown: license.planKnown } : undefined,
-            // a remembered task's model is the text rememberTask writes (provenance.mts:461); recallTask checks only id and provider
-            model: modelOf(json) ?? payload.model ?? (origin.task?.model as string | undefined) ?? undefined,
-            taskId: origin.taskId,
-            request: {
-              method,
-              url: url.href,
-              // the whole body and prompt: writeAssetMeta makes them safe to commit (provenance.mts recordSummary)
-              summary: { ...(isNonEmpty(purpose) ? { purpose: purpose.slice(0, MAX_PURPOSE) } : {}), ...(payload.summary ?? {}), ...(origin.task ? { task: origin.task } : {}) },
-            },
-            createdAt: isoDateTime(new Date(now())),
-          },
-          { redact, noLinks: scratchNoLinks === true },
-        ),
-      );
-      result.meta = metas[0];
-      if (metas.length > 1) result.metas = metas;
     } else if (!refusal) {
       warnings.push('the file is outside the project, so no provenance record was written');
     }
@@ -3353,19 +3552,92 @@ async function respond(ctx: RespondCtx) {
     try {
       const counted = usageFields({ json, payload, capability: cap });
       if (Object.keys(counted).length) usage = { ...(usage ?? {}), ...counted };
-      estimate = priceCall({ capability: cap, json, payload, method, path: url.pathname });
+      // an upload (the caller's ledger hint) is priced only where the card's table names it
+      const table = field(field(cap, 'cost'), 'table');
+      estimate = hint?.upload === true ? tablePrice(table, { method, path: url.pathname, json: payload.json }) : priceCall({ capability: cap, json, payload, method, path: url.pathname });
     } catch {
       estimate = null; // a price is bookkeeping: the call's result stands
     }
   }
   const traced = taskOrigin({ json, url, card, projectRoot, method });
-  record(res.status, usage, estimate, { taskId: traced.taskId, ...(regenerates ? { replaces: regenerates } : {}) });
-  noteTask({ json, payload, method, url, card, cap, purpose, projectRoot, redact, now, scratchNoLinks, warnings });
+  // the job the caller names (its id, or where the answer holds it) wins over the broker's guess at a task id
+  const hinted = hint?.taskId ?? (hint?.taskAt ? jobIdAt(json, hint.taskAt) : undefined);
+  const taskId = hinted ?? traced.taskId;
+  // a resend the vendor dedupes (the same idempotency value) of a job already on the ledger: no second estimate
+  const resent = hint?.deduped === true && isNonEmpty(taskId) && isNonEmpty(projectRoot) && onLedger(projectRoot, card.id, taskId);
+  record(res.status, usage, resent ? null : estimate, { taskId, ...(resent ? { resent: true } : {}), ...(regenerates ? { replaces: regenerates } : {}) });
+  noteTask({ json, payload, method, url, card, cap, purpose, projectRoot, redact, now, scratchNoLinks, warnings, cost: spendCost(usage, estimate), id: hinted });
   if (sentKey && onKeyedSuccess) {
     try {
       onKeyedSuccess(json); // positive credit evidence may end a no-credits hold (credit-hold.mts)
     } catch {
       // bookkeeping only
+    }
+  }
+  // `callerRecords`: the caller writes the receipt and the provenance of what it makes (a recipe step's runner), and
+  // gets the uploads' hashes for them
+  if (callerRecords) result.uploads = (payload.uploads ?? []).map((u) => ({ name: u.name, file: u.file, hash: u.hash, bytes: u.bytes }));
+  // the receipt after the spend line (written above, once: a record write that throws below finds the call logged, and
+  // brokerCall's catch writes no second line), then the provenance records that name it
+  if (wrote && !callerRecords) {
+    // the task this file comes from (the answer's task id, or a remembered task its URL names): its id, and for a
+    // poll or a download the request that created it (prompt, model) and the files that request uploaded
+    const origin = taskOrigin({ json, url, card, projectRoot, method });
+    // a remembered task's model is the text rememberTask writes (provenance.mts rememberTask); recallTask checks only id and provider
+    const taskModel = origin.task?.model;
+    const model = modelOf(json) ?? payload.model ?? (typeof taskModel === 'string' ? taskModel : undefined);
+    const files = wrote.files;
+    // the call's own cost; a download of a job paid for by the call that created it shows that call's cost (from: task)
+    const own = spendCost(usage, estimate);
+    const receipt = commandReceipt(wrote.root, {
+      type: 'http',
+      asked: step.asked,
+      inputs: [
+        ...(payload.uploads ?? []).map((u): StepFile => ({ name: u.name, file: u.file, hash: u.hash, bytes: u.bytes })),
+        ...origin.uploads.map((u): StepFile => (u.path === null ? { name: 'taskUpload', file: u.file, outside: true, hash: u.hash, bytes: u.bytes } : { name: 'taskUpload', file: u.path, hash: u.hash, bytes: u.bytes })),
+      ],
+      options: {
+        target: step.target, method, url: url.href, body: payload.json ?? null, form: isRecord(payload.summary) && isRecord(payload.summary.form) ? payload.summary.form : null,
+        task: origin.task ?? null, query: step.query.length ? step.query : null, header: step.headers.length ? step.headers : null,
+        contentType: payload.contentType ?? null,
+      },
+      outputs: files.map((f) => ({ name: 'file', file: f })),
+      provider: { id: card.id, capability: cap?.id ?? null, model: model ?? null, taskId: origin.taskId ?? null, credential: cred?.name ?? null, plan: cred?.plan ?? null },
+      cost: own && (own.usd !== undefined || own.credits !== undefined) ? own : origin.cost ? { ...origin.cost, from: 'task' } : own,
+      details: { ...step.controls, status: res.status, ...(untilCond ? { polled } : {}), ...(result.decoded ? { decoded: result.decoded } : {}) },
+      startedAt: step.startedAt,
+    }, { redact, noLinks: scratchNoLinks === true });
+    result.receipt = receipt.run;
+    if (receipt.note) warnings.push(receipt.note);
+    if (wrote.inside) {
+      const license = licenseFor(cap, cred?.plan ?? null);
+      const root = wrote.root;
+      const metas = files.map((f) =>
+        writeAssetMeta(
+          root,
+          f,
+          {
+            provider: card.id,
+            capability: cap?.id,
+            credential: cred?.name,
+            plan: cred?.plan ?? undefined,
+            license: license ? { commercial: license.commercial, summary: license.summary, obligations: license.obligations, source: license.source, checked: license.checked, plan: license.plan, planKnown: license.planKnown } : undefined,
+            model,
+            taskId: origin.taskId,
+            request: {
+              method,
+              url: url.href,
+              // the whole body and prompt: writeAssetMeta makes them safe to commit (provenance.mts recordSummary)
+              summary: { ...(isNonEmpty(purpose) ? { purpose: purpose.slice(0, MAX_PURPOSE) } : {}), ...(payload.summary ?? {}), ...(origin.task ? { task: origin.task } : {}) },
+            },
+            createdAt: isoDateTime(new Date(now())),
+            receipt: receipt.linkFor(f),
+          },
+          { redact, noLinks: scratchNoLinks === true },
+        ),
+      );
+      result.meta = metas[0];
+      if (metas.length > 1) result.metas = metas;
     }
   }
   // an image --out the answer held no image for: refused now that the call is in the ledger (and its task remembered)

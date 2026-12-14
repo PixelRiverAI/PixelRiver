@@ -1,0 +1,7 @@
+{
+  "name": "blender",
+  "title": "Blender",
+  "summary": "your agent builds the model in Blender through the Blender MCP from your pick: nothing spent on the model (the concept pictures still use an image model)",
+  "variants": { "model": "blender" },
+  "set": {}
+}

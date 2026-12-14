@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { collectRepeated } from '../args.mts';
 import { CliError, usage } from '../output.mts';
-import { isInsideRel } from '../paths.mts';
+import { isInsideRel, outsideRunNext } from '../paths.mts';
 import { PROJECT_FILE, findProjectRoot } from '../project.mts';
 import { loadCards } from '../services/cards.mts';
 import { pixelriverHome } from '../services/home.mts';
@@ -85,13 +85,17 @@ export function httpNotes(r: HttpResult) {
  * The text form of a broker result. With `notes: false` (the CLI) the `warning:` / `note:` lines are left out:
  * `pixelriver http` writes them to stderr, so stdout stays the answer alone (`| jq` works on a first use too).
  */
-export function renderHttp(r: HttpResult, cwd = process.cwd(), { notes = true } = {}) {
+export function renderHttp(r: HttpResult, cwd = process.cwd(), { notes = true, root = cwd }: { notes?: boolean; root?: string } = {}) {
   const lines = [];
   if (Array.isArray(r.files) && r.files.length > 1) lines.push(`decoded ${r.files.length} images from the JSON answer: ${r.files.map((f) => shown(cwd, f)).join(', ')}${r.metas ? ` · provenance ${r.metas.map((m) => shown(cwd, m)).join(', ')}` : ''}`);
   else if (r.file) lines.push(`wrote ${shown(cwd, r.file)} (${formatBytes(r.bytes ?? 0)})${r.decoded ? ', decoded from the JSON answer' : ''}${r.meta ? ` · provenance ${shown(cwd, r.meta)}` : ''}`);
   else if (r.json !== undefined) lines.push(prettyJson(r.json));
   else if (r.text !== undefined) lines.push(forTerminal(r.text));
   else lines.push(`HTTP ${r.status} (no body)`);
+  if (typeof r.receipt === 'string') lines.push(`receipt: ${r.receipt}`);
+  // a file written into the game outside a recipe run: the line that points at the tracked way
+  const next = typeof r.receipt === 'string' ? outsideRunNext(root, Array.isArray(r.files) && r.files.length ? r.files : r.file ? [r.file] : []) : null;
+  if (next) lines.push(next);
   if (notes) lines.push(...httpNotes(r));
   return lines.join('\n');
 }
@@ -173,5 +177,5 @@ export async function run(ctx: CommandContext & { env?: Record<string, string | 
   });
   // stdout carries the answer only; the license note and warnings go to stderr (with --json they stay in the envelope)
   if (!ctx.json) for (const line of httpNotes(result)) ctx.stderr?.write?.(`${line}\n`);
-  return { data: result, text: renderHttp(result, ctx.cwd, { notes: false }) };
+  return { data: result, text: renderHttp(result, ctx.cwd, { notes: false, ...(projectRoot ? { root: projectRoot } : {}) }) };
 }

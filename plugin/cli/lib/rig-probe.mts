@@ -9,11 +9,15 @@
 // writes .pixelriver/rig/<time>/report.json with the close-ups.
 import path from 'node:path';
 import type { Page } from 'playwright';
-import { errorMessage } from './guards.mts';
+import { errorMessage, isRecord } from './guards.mts';
 import { capped, slugOf, writeDataUrl } from './three-probe.mts';
 import type { RigCloseupShot, RigEntry, RigJoint, RigSummary, RigWorstAt } from './three-probe.mts';
 import { count as countOf } from './output.mts';
-import { rigCloseupProbe } from './rig-probe.page.mjs';
+import { animEndProbe, animWatchInstall, rigCloseupProbe } from './rig-probe.page.mjs';
+import type { AnimWatch } from './rig-probe.page.mjs';
+
+export { animEndProbe };
+export type { AnimWatch };
 
 /**
  * Warn limits (degrees, m/s, playback rate). Calibrated on a twisted arm at 147 against a sound one at <= 49,
@@ -39,7 +43,7 @@ type RigAt = { frame?: unknown; t?: unknown } | null | undefined;
 /** How many samples went over the limit, of how many. */
 type RigSamples = { over?: unknown; n?: unknown };
 /** One finding of a rig. */
-export type RigFinding = { level: 'warning'; code: string; bone?: string; clip?: string | null; value: number | null; limit: number | number[]; short: string; message: string };
+export type RigFinding = { level: 'warning'; code: string; bone?: string; clip?: string | null; state?: string; value: number | null; limit: number | number[]; short: string; message: string };
 /** The close-up files of a rig and how they were framed. */
 export type RigCloseup = { files: string[]; share: number | null; at: RigWorstAt | null; error?: string; greyError?: string };
 /** A rig with its findings and, once taken, its close-up. */
@@ -305,4 +309,79 @@ export async function takeRigCloseups(page: Pick<Page, 'evaluate'>, report: RigR
   }
   report.line = formatRigLine(report);
   return written;
+}
+
+/**
+ * The init script of `rig check --anim <id>` (animWatchInstall): installed after the three probe, it counts which state
+ * of the character `id` played which clip, from the playtest state's game.anim[id] after each mixer update.
+ */
+export const animWatchScript = (id: string) => `(${animWatchInstall.toString()})(window, ${JSON.stringify(id)});`;
+
+/** The animator's report at the end of a check (game.anim[id]), as far as the judge reads it. */
+export type AnimEnd = { state: string; clip: string; ended: boolean; entered: Record<string, number> };
+/** One reason `rig check --anim` fails: its code, the state it is about, and the sentence. */
+export type AnimFailure = { code: string; state?: string; message: string };
+/** What judgeAnim gives: the animator as read, each state's clips as seen, and why it fails. */
+export type AnimJudgement = { id: string; end: AnimEnd | null; states: Record<string, string[]>; unseen: string[]; down: string[]; failed: AnimFailure[] };
+
+/** The animator's report as the game wrote it, read only as far as its state, clip, ended flag and entered counts. */
+function animEnd(value: unknown): AnimEnd | null {
+  if (!isRecord(value) || typeof value.state !== 'string' || typeof value.clip !== 'string') return null;
+  const entered: Record<string, number> = {};
+  if (isRecord(value.entered)) for (const [k, n] of Object.entries(value.entered)) if (typeof n === 'number' && Number.isFinite(n)) entered[k] = n;
+  return { state: value.state, clip: value.clip, ended: value.ended === true, entered };
+}
+
+/**
+ * Judge the character `id` of `rig check --anim` from its report at the end (`end`, game.anim[id] as the page gave it),
+ * the watch's record of which state played which clip, and the page's errors. It fails when the game reports no such
+ * character (anim-missing), for each state of its file never entered (anim-state-unseen: the entered counts at the end)
+ * and for each anim-* error the runtime threw in the page (`pageErrors`: the page's uncaught errors and those the kit
+ * caught from the game's steps). It changes `report` in place: each finding on a clip names
+ * the state that played it, and a rig that plays this character's clips while its state has ended (a one-shot that
+ * stays: knocked out, dead) is down, so its feet are not graded.
+ */
+export function judgeAnim(id: string, end: unknown, watch: AnimWatch | null, pageErrors: readonly unknown[], report: RigReport | null): AnimJudgement {
+  const a = animEnd(end);
+  const failed: AnimFailure[] = [];
+  if (!a) failed.push({ code: 'anim-missing', message: `the game reports no animated character "${id}": its playtest state() has no game.anim.${id} with a state and a clip (report the animator's state() there: anim: { ${id}: animator.state() })` });
+  const unseen = a ? Object.keys(a.entered).filter((k) => !(a.entered[k] > 0)) : [];
+  for (const s of unseen) failed.push({ code: 'anim-state-unseen', state: s, message: `the state "${s}" of "${id}" was never entered during the check: add the steps that reach it to --script, or drop the state` });
+  const thrown = new Set<string>();
+  for (const e of pageErrors) {
+    const text = String(isRecord(e) && typeof e.message === 'string' ? e.message : e);
+    const code = /\b(anim-[a-z]+(?:-[a-z]+)*)\b/.exec(text)?.[1];
+    if (!code || thrown.has(code)) continue;
+    thrown.add(code);
+    failed.push({ code, message: `the animation runtime threw in the page: ${text.split('\n').slice(0, 2).join(' ').slice(0, 300)}` });
+  }
+  // the states each clip played in, as the watch saw them
+  const pairs = watch?.pairs ?? {};
+  const states: Record<string, string[]> = {};
+  for (const [clip, by] of Object.entries(pairs)) states[clip] = Object.keys(by).sort((x, y) => by[y] - by[x]);
+  const own = new Set(Object.keys(states));
+  const down: string[] = [];
+  if (report) {
+    const mine = report.rigs.filter((r) => r.rig.clip !== null && own.has(String(r.rig.clip)));
+    const rigs = mine.length ? mine : report.rigs.length === 1 ? report.rigs : [];
+    for (const r of report.rigs) {
+      for (const f of r.findings) {
+        const played = f.clip ? states[f.clip] : undefined;
+        if (!played?.length) continue;
+        f.state = played.join('/');
+        f.short = `${f.short} in state ${f.state}`;
+        f.message = `${f.message} (state "${f.state}" of "${id}")`;
+      }
+    }
+    if (a?.ended) {
+      for (const r of rigs) {
+        r.findings = r.findings.filter((f) => f.code !== 'rig-foot-slide');
+        r.rig.down ??= `the state "${a.state}" of "${id}" has ended`;
+        down.push(r.id);
+      }
+    }
+    report.warnings = report.rigs.reduce((n, r) => n + r.findings.length, 0);
+    report.line = formatRigLine(report);
+  }
+  return { id, end: a, states, unseen, down, failed };
 }

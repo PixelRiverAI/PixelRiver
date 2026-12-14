@@ -245,7 +245,8 @@ sprite or a detail of a capture with hard pixels (a PNG; a JPEG, WebP or GIF thr
 - **Set**: the same light direction and ramps everywhere, and sizes that agree (the player fits
   the door).
 - **Later gaps**: a look flaw a critic round, a target check or a scene review names on an asset
-  goes back to the script or file that draws it: redraw, re-export (a sprite drawn at load: redraw
+  goes back to the script or file that draws it: redraw, re-export through a run (a fork of the run that shipped
+  it, or a `custom` run to its path, approved with `--replace`; a sprite drawn at load: redraw
   it in its draw function), run this self-check again. A runtime tint, overlay or second layer over
   the sprite is no fix (it changes the ramps and hides the drawing); the next critic packet lists
   the art and source files changed, and the next round checks it.
@@ -267,8 +268,8 @@ and clean the result.
   screen and generate again. The prompt rules in SKILL.md and prompts.md still apply (no
   "cinematic", "8k" and the like), except that for pixel art the background's "low detail and low
   contrast" applies only to the band behind the player.
-- **Assets are cleaned before they ship**:
-  `pixelriver sprite clean <in.png> --out <sprite.png> --size <WxH> --palette <the set's ramps>` (a
+- **Assets are cleaned before they ship**, by the Sprite recipe's clean step (its options as `clean.*`), or as a step
+  of a `custom` run: `pixelriver sprite clean <in.png> --out <sprite.png> --size <WxH> --palette <the set's ramps>` (a
   palette file, or `pixelriver/wiki/art/direction.md`) trims model output to its subject, finds the
   model's pixel grid (exact for a clean upscale, approximate for a model's soft, uneven grid; an
   estimate with cells more than 1.5x apart between the axes is rejected), takes one colour per cell
@@ -282,16 +283,24 @@ and clean the result.
   `--size` (a soft grid within 3% is fitted to it), it writes nothing (`native-size-mismatch`,
   "subject WxH on a canvas WxH"): regenerate, or use `--fit <WxH>` (the smallest whole-number
   cell at which the subject fits, the most common colour per cell, bottom-aligned; the factor is
-  recorded). Never rescale any other way. If it misreads the grid (look with `pixelriver zoom`), pass `--cell N --offset X,Y`; a forced cell
+  recorded); a subject smaller than `--size`: `--anchor bottom` (bottom centre) or `centre` places
+  it pixel for pixel on a transparent canvas of that size. A model's subject a little larger (an eighth at most per
+  side) is fitted by default: whole rows and columns of art pixels, the ones most like their neighbours, are left out
+  and nothing is blended; a larger one is resampled at a whole-number cell, as `--fit`, and the clean says so (`--near
+  refuse` refuses both); one a quarter of the size or less is refused. Never rescale any other way. If it misreads the grid (look with `pixelriver zoom`), pass `--cell N --offset X,Y`; a forced cell
   on an image with no grid of its own is a downsample, and the clean says so: check it at 1x. With
   ImageMagick, use `-sample`, never `-resize` (it blends). Record the command under Integration on
   the asset page, and check the set with section 8.
 - **Animation**: the current image model keeps a character consistent across a one-row strip or an
-  animated `.gif` (`pixelriver-services` references/images.md), but on a soft grid: cut the strip (or the
-  sheet `pixelriver sprite frames` writes from a `.gif`, its cells in the JSON beside it) into one file per frame in
-  code, `pixelriver sprite clean` each frame with the same `--size` and `--palette`, repack them, and check them
-  side by side up close (`pixelriver zoom`). When frames drift, clean one
-  key pose and draw the other frames in code from it, or use a pixel-art service that animates.
+  animated `.gif` (`pixelriver-services` references/images.md), but on a soft grid. The `animated-sprite` recipe
+  does it all (`pixelriver guide asset-recipes`); as a `custom` run's step, `pixelriver sprite frames <strip.png> --count N --size WxH
+  --palette <the master or the palette> --out <sheet.png>` (or a `.gif`, or several PNG frames) cuts the poses at the
+  empty columns between them, cleans them on one art-pixel size, registers them on one ground (`--anchor bottom`,
+  `ground` for a jump) and packs the sheet with its frame data; never cut or pack frames in code. `pixelriver sprite
+  check <sheet.png> --frames <sheet.json> --count N --size WxH` checks the clip (count, size, empty or cut frames, the
+  body's drift across, the loop seam), and `pixelriver sprite scale <in.png> --out <out.png> --at-least 512` enlarges a
+  sprite exactly (the master the model is shown). When frames drift, draw them in code from one cleaned key pose
+  (the recipe's `drawn` preset), or use a pixel-art service that animates.
 - **Many small sprites** (a cast of 16-48 px characters and props): prefer a pixel-art service that
   draws on a true grid (`pixelriver services suggest --need pixel-art`). Image models draw on soft 2-10 px
   grids: one game's raws gave native sizes from 32x21 to 759x501 for 18-176 px targets.

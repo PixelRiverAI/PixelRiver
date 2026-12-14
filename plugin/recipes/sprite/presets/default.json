@@ -1,0 +1,7 @@
+{
+  "name": "default",
+  "title": "Painted",
+  "summary": "an image model paints three takes with pixelriver image; you pick one to finish",
+  "variants": { "paint": "image" },
+  "set": {}
+}

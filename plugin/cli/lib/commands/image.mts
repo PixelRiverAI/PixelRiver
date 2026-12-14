@@ -15,15 +15,16 @@ import type { ImageWarning } from '../image.mts';
 import { errorCode, errorMessage, field } from '../guards.mts';
 import { findProjectRoot } from '../project.mts';
 import { CliError, count as countOf, usage } from '../output.mts';
-import { toPosix } from '../paths.mts';
+import { outsideRunNext, toPosix } from '../paths.mts';
 import { ensureScratch } from '../services/ledger.mts';
+import { askedFrom } from '../recipes/recorder.mts';
 import { pixelriverHome } from '../services/home.mts';
 import { pathGuard } from '../services/http.mts';
 import type { CommandContext } from './index.mts';
 
 type ImageContext = CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> };
 /** One item of a batch as the summary records it. */
-type BatchResult = { name: string; out: string; status: string; files: string[]; provider?: string; model?: string; warnings?: ImageWarning[]; seconds?: number; log?: string; error?: { message: string; code?: string; fix?: string; exit?: number } };
+type BatchResult = { name: string; out: string; status: string; files: string[]; provider?: string; model?: string; receipt?: string | null; warnings?: ImageWarning[]; seconds?: number; log?: string; error?: { message: string; code?: string; fix?: string; exit?: number } };
 
 const USAGE = 'Usage: pixelriver image "<prompt>" --out <file.png|.webp|.jpg|.gif|.svg> [--prompt-file <file.txt> instead of the prompt] [--ref <image> …] [--markup <layer.png>] [--size WxH] [--format png|webp|jpeg|gif|svg] [--transparent] [--quality Q] [--complexity C] [--frames N] [--frame-ms N] [--svg-model M] [--provider openai|codex] [--n N] [--purpose target|asset] [--model M] [--fast]\n       pixelriver image --batch <manifest.json> [--jobs N] [--force]';
 const SIZE_RE = /^(\d{2,5}x\d{2,5}|auto)$/;
@@ -94,21 +95,31 @@ export async function run({ argv, rawArgv, flags, cwd, env, deps }: ImageContext
   if (!out) usage('--out <file.png> is required (.webp, .jpg, .gif or .svg pick those formats)');
   const opts = { ...commonOptions(str, flags), format: str('format') };
   const markup = str('markup');
+  // what the person gave: the prompt (as text or a file), each option flag, and the format an --out extension names
+  const asked = ['prompt', ...askedFrom(flags, { ...OPTION_FLAGS, format: 'format' }), ...(outputFormat(out) !== 'png' ? ['format'] : [])];
 
-  const r = await generateImage({ prompt, out: path.resolve(cwd, out), ...opts, refs: refs.map((x) => path.resolve(cwd, x)), ...(markup ? { markup: path.resolve(cwd, markup) } : {}), ...sharedOptions(root, env, deps) });
+  const r = await generateImage({ prompt, out: path.resolve(cwd, out), ...opts, refs: refs.map((x) => path.resolve(cwd, x)), ...(markup ? { markup: path.resolve(cwd, markup) } : {}), ...sharedOptions(root, env, deps), asked });
   const rel = (f: string) => toPosix(path.relative(cwd, f)) || f;
   const lines = [
     `generated ${countOf(r.files.length, 'image')} with ${r.provider}/${r.model} (purpose: ${opts.purpose}${refs.length ? `; from ${countOf(refs.length, 'reference image')}${markup ? ' and a markup layer' : ''}, images edits endpoint` : ''}):`,
     ...r.files.map((f) => `  ${rel(f)}`),
     `provenance: ${[...r.provenance, r.meta].map(rel).join(', ')}`,
+    ...(r.receipt ? [`receipt: ${r.receipt}`] : []),
     ...r.notes.map((x) => `note: ${x}`),
     ...r.warnings.map(warningLine),
   ];
+  const next = r.receipt ? outsideRunNext(root, r.files) : null;
+  if (next) lines.push(next);
   return { data: { ...r, purpose: opts.purpose }, text: lines.join('\n') };
 }
 
 /** A warning on what was delivered (not-transparent), as the text output and a batch item's log print it. */
 const warningLine = (w: ImageWarning) => `warning: ${w.code}: ${w.message} Fix: ${w.fix}`;
+
+/** The flags of the image step's options (also a batch's defaults), by option. */
+const OPTION_FLAGS: Readonly<Record<string, string>> = Object.freeze({ size: 'size', n: 'n', transparent: 'transparent', purpose: 'purpose', provider: 'provider', model: 'model', fast: 'fast', quality: 'quality', complexity: 'complexity', frames: 'frames', 'frame-ms': 'frameMs', 'svg-model': 'svgModel' });
+/** The fields of a batch item (and its defaults) that give an option of the image step, by option. */
+const ITEM_OPTIONS: Readonly<Record<string, string>> = Object.freeze({ prompt: 'prompt', promptFile: 'prompt', size: 'size', n: 'n', transparent: 'transparent', purpose: 'purpose', provider: 'provider', model: 'model', fast: 'fast', quality: 'quality', complexity: 'complexity', frames: 'frames', frameMs: 'frameMs', svgModel: 'svgModel' });
 
 /** The generation options from flags (also a batch's defaults), checked. */
 function commonOptions(str: (k: string) => string | undefined, flags: CommandContext['flags']) {
@@ -143,7 +154,7 @@ function commonOptions(str: (k: string) => string | undefined, flags: CommandCon
  * the PixelRiver home `home` (a manifest from a cloned repository must not send another file's text to the API). An
  * item's fields win over `defaults`, which win over the command's flags. `ownModel` says the item itself named its model.
  */
-export function batchItems(manifest: unknown, { cwd, root, base, shown, home = pixelriverHome(process.env), env = process.env }: { cwd: string; root: string; base: ReturnType<typeof commonOptions>; shown: string; home?: string; env?: Record<string, string | undefined> }): Array<{ name: string; out: string; prompt: string; from: string; opts: object; refs: string[]; files: string[]; ownModel: boolean }> {
+export function batchItems(manifest: unknown, { cwd, root, base, shown, home = pixelriverHome(process.env), env = process.env, baseAsked = [] }: { cwd: string; root: string; base: ReturnType<typeof commonOptions>; shown: string; home?: string; env?: Record<string, string | undefined>; baseAsked?: string[] }): Array<{ name: string; out: string; prompt: string; from: string; opts: object; refs: string[]; files: string[]; ownModel: boolean; asked: string[] }> {
   const list = Array.isArray(manifest) ? manifest : field(manifest, 'items');
   const defaults = Array.isArray(manifest) ? {} : field(manifest, 'defaults') ?? {};
   if (!Array.isArray(list) || !list.length) usage(`${shown}: expected a JSON array of items, or { "defaults": {…}, "items": [ … ] }, each { "out": "file.png", "prompt": "…" } or { "out": …, "promptFile": "…" }`);
@@ -203,7 +214,9 @@ export function batchItems(manifest: unknown, { cwd, root, base, shown, home = p
     // names are log file names: unique ignoring case (Windows file names)
     for (let k = 2, n0 = name; names.has(name.toLowerCase()); k++) name = `${n0}-${k}`;
     names.add(name.toLowerCase());
-    return { name, out, prompt, from: typeof item.promptFile === 'string' ? toPosix(item.promptFile) : 'inline', opts, refs: refs.map((r) => path.resolve(cwd, r)), files, ownModel: typeof raw.model === 'string' };
+    // what was given: the command's flags, then the keys of the defaults and the item, and the format its out names
+    const asked = [...new Set([...baseAsked, ...askedFrom(item, ITEM_OPTIONS), ...(fmt !== 'png' ? ['format'] : [])])];
+    return { name, out, prompt, from: typeof item.promptFile === 'string' ? toPosix(item.promptFile) : 'inline', opts, refs: refs.map((r) => path.resolve(cwd, r)), files, ownModel: typeof raw.model === 'string', asked };
   });
 }
 
@@ -254,7 +267,7 @@ async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }:
   } catch (err) {
     usage(errorCode(err) === 'ENOENT' ? `--batch: no such file: ${shown}` : `--batch: ${shown} is not valid JSON (${errorMessage(err)})`);
   }
-  const items = batchItems(manifest, { cwd, root, base: commonOptions(str, flags), shown, home, env });
+  const items = batchItems(manifest, { cwd, root, base: commonOptions(str, flags), shown, home, env, baseAsked: askedFrom(flags, OPTION_FLAGS) });
 
   ensureScratch(root);
   const stamp = isoDateTime(now ?? new Date()).replace(/:/g, '-');
@@ -275,9 +288,9 @@ async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }:
     const log = [`pixelriver image batch item ${it.name} (${i + 1} of ${items.length}) from ${shown}`, `out: ${rel(it.out)}`, `prompt (${it.from}, ${it.prompt.length} characters):`, it.prompt,
       `options: ${Object.entries(it.opts).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`).join(' ')}${it.refs.length ? ` refs=${it.refs.map(rel).join(',')}` : ''}`, `started: ${new Date(started).toISOString()}`];
     try {
-      const r = await generateImage({ prompt: it.prompt, out: it.out, ...it.opts, refs: it.refs, ...shared });
-      Object.assign(results[i], { status: 'ok', files: r.files.map(rel), provider: r.provider, model: r.model, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
-      log.push(`result: ok: ${countOf(r.files.length, 'image')} with ${r.provider}/${r.model}: ${r.files.map(rel).join(', ')}`, `provenance: ${[...r.provenance, r.meta].map(rel).join(', ')}`, ...r.notes.map((x) => `note: ${x}`), ...r.warnings.map(warningLine));
+      const r = await generateImage({ prompt: it.prompt, out: it.out, ...it.opts, refs: it.refs, ...shared, asked: it.asked });
+      Object.assign(results[i], { status: 'ok', files: r.files.map(rel), provider: r.provider, model: r.model, receipt: r.receipt, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
+      log.push(`result: ok: ${countOf(r.files.length, 'image')} with ${r.provider}/${r.model}: ${r.files.map(rel).join(', ')}`, `provenance: ${[...r.provenance, r.meta].map(rel).join(', ')}`, ...(r.receipt ? [`receipt: ${r.receipt}`] : []), ...r.notes.map((x) => `note: ${x}`), ...r.warnings.map(warningLine));
     } catch (err) {
       const error = { message: String(errorMessage(err) ?? err), ...(field(field(field(err, 'details'), 'error'), 'code') ? { code: field(field(field(err, 'details'), 'error'), 'code') } : {}), ...(field(field(field(err, 'details'), 'error'), 'fix') ? { fix: field(field(field(err, 'details'), 'error'), 'fix') } : {}), ...(Number.isInteger(field(field(field(err, 'details'), 'error'), 'exit')) ? { exit: field(field(field(err, 'details'), 'error'), 'exit') } : {}) };
       Object.assign(results[i], { status: 'failed', error });
@@ -325,5 +338,7 @@ async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }:
     `summary: ${rel(summaryFile)}: ${summary.ok} ok${summary.warned ? ` (${summary.warned} with a warning)` : ''}, ${summary.skipped} skipped, ${summary.failed} failed, ${summary.notRun} not run`,
     ...(bad ? [`Fix what the failed item's log says, then run the same command again: items whose files exist are skipped.`] : []),
   ];
+  const next = outsideRunNext(root, items.flatMap((it, i) => (results[i].status === 'ok' && results[i].receipt ? it.files : [])));
+  if (next) lines.push(next);
   return { data: { ...summary, dir: rel(dir), summary: rel(summaryFile) }, text: lines.join('\n'), exitCode: bad ? 1 : 0 };
 }

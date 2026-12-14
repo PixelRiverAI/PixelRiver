@@ -215,6 +215,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
   const KIND_WORD = { image: 'Image', animation: 'Animation', model: 'Model', audio: 'Audio', video: 'Video', font: 'Font', text: 'Text', palette: 'Palette' };
   const KIND_ICON = { image: 'image', animation: 'frames', model: 'cube', audio: 'wave', video: 'film', font: 'file', text: 'file', palette: 'grid' };
   const kindOf = (im) => (im && im.kind) || 'image';
+  /** How many of a model's clips any page offers (the viewer's list and a page's own clip buttons alike): the first ones. */
+  const CLIP_MOST = 40;
   const clock = K.clock;
   /**
    * The times of a sound `d` seconds long, said one way wherever they are named (its view's time, range and ruler, its
@@ -255,7 +257,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
   };
   const ctlBtn = (icon, label, run, cls = 'tbtn') => h('button', { class: cls, type: 'button', title: label, 'aria-label': label, on: { click: run } }, ic(icon, 16));
   function ctlToggle(icon, label, on, run) {
-    const b = h('button', { class: 'tbtn', type: 'button', 'aria-pressed': String(on), title: label }, ic(icon, 15), h('span', { class: 'lbl', text: label }));
+    // named for assistive tech and the tip both: where the word folds away, the button keeps its name
+    const b = h('button', { class: 'tbtn', type: 'button', 'aria-pressed': String(on), 'aria-label': label, title: label }, ic(icon, 15), h('span', { class: 'lbl', text: label }));
     b.addEventListener('click', () => b.setAttribute('aria-pressed', String(Boolean(run()))));
     return b;
   }
@@ -712,28 +715,169 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     };
   }
 
+  // The renderer has already updated world matrices for this pose. Project the skin's actual
+  // joints over the canvas so a limb behind the mesh remains visible and pickable.
+  function skeletonView(T, gltf, camera, el, canvas, pause) {
+    const bones = new Set();
+    gltf.scene.traverse((node) => {
+      if (node.isSkinnedMesh) for (const bone of node.skeleton.bones) bones.add(bone);
+    });
+    if (!bones.size) return null;
+    const svg = K.sv('svg', { class: 'v3d-bones', 'aria-hidden': 'true' });
+    const outline = K.sv('path', { class: 'v3d-outline' });
+    const edges = K.sv('path', { class: 'v3d-links' });
+    const leader = K.sv('path', { class: 'v3d-leader' });
+    svg.append(outline, edges, leader);
+    const points = new Map();
+    const joints = [...bones].map((bone, i) => {
+      // The loader may have removed punctuation from the name used in the source file.
+      const node = gltf.parser.associations.get(bone)?.nodes;
+      const original = gltf.parser.json.nodes[node]?.name;
+      const name = typeof original === 'string' && original.trim() ? original : bone.name || 'Joint ' + (i + 1);
+      const dot = K.sv('circle', { r: 4 });
+      const pos = new T.Vector3();
+      points.set(bone, pos);
+      svg.append(dot);
+      // Some rigs have unweighted transform nodes between two skin joints.
+      let parent = bone.parent;
+      while (parent && !bones.has(parent)) parent = parent.parent;
+      return { bone, parent, pos, dot, name, value: String(i) };
+    });
+    const label = h('span', { class: 'v3d-joint-name', hidden: true });
+    const pick = h('select', { class: 'rv-sel v3d-joint', 'aria-label': 'Selected joint', title: 'Choose a joint or tap it on the model' },
+      h('option', { value: '', text: joints.length + ' ' + plural(joints.length, 'joint') }),
+      joints.map(({ name, value }) => h('option', { value, text: name })));
+    const overlay = h('div', { class: 'v3d-rig', hidden: true }, svg, label, pick);
+    el.setAttribute('role', 'group');
+    el.append(overlay);
+    let hovered = null, down = null, active = null;
+    const selected = () => pick.value ? joints[Number(pick.value)] : null;
+    const toggle = h('button', { type: 'button', class: 'btn btn-sm', 'aria-label': 'Skeleton', 'aria-pressed': 'false',
+      title: 'Show joints and bones. Select a joint to inspect it.', on: { click: () => {
+        overlay.hidden = !overlay.hidden;
+        toggle.setAttribute('aria-pressed', String(!overlay.hidden));
+        hovered = down = null;
+        pick.value = '';
+      } } }, ic('person', 14), h('span', null, 'Skeleton'));
+    const hit = (e) => {
+      const box = canvas.getBoundingClientRect();
+      let distance = e.pointerType === 'touch' ? 20 : 10;
+      let best = null;
+      for (const joint of joints) {
+        const p = joint.pos;
+        if (Math.abs(p.z) > 1) continue;
+        const d = Math.hypot(e.clientX - box.left - p.x, e.clientY - box.top - p.y);
+        if (d < distance) { distance = d; best = joint; }
+      }
+      return best;
+    };
+    canvas.addEventListener('pointermove', (e) => {
+      if (!overlay.hidden) hovered = e.buttons || e.pointerType === 'touch' ? null : hit(e);
+    });
+    canvas.addEventListener('pointerleave', () => { hovered = null; });
+    canvas.addEventListener('pointerdown', (e) => {
+      down = !overlay.hidden && e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, joint: hit(e) } : null;
+    });
+    canvas.addEventListener('pointercancel', () => { down = null; });
+    canvas.addEventListener('pointerup', (e) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) {
+        pick.value = down.joint && selected() !== down.joint ? down.joint.value : '';
+        if (pick.value) pause();
+      }
+      down = null;
+    });
+    pick.addEventListener('change', () => { if (pick.value) pause(); });
+    let labelWidth = 0, lastWidth = 0;
+    const draw = () => {
+      if (overlay.hidden) return;
+      const w = canvas.clientWidth, height = canvas.clientHeight;
+      for (const { bone, pos, dot } of joints) {
+        pos.setFromMatrixPosition(bone.matrixWorld).project(camera);
+        pos.x = (pos.x + 1) * w / 2;
+        pos.y = (1 - pos.y) * height / 2;
+        dot.style.display = Math.abs(pos.z) <= 1 ? '' : 'none';
+        dot.setAttribute('cx', pos.x.toFixed(1));
+        dot.setAttribute('cy', pos.y.toFixed(1));
+      }
+      let path = '';
+      for (const { pos, parent } of joints) {
+        const to = points.get(parent);
+        if (to && Math.abs(pos.z) <= 1 && Math.abs(to.z) <= 1) path += 'M' + pos.x + ' ' + pos.y + 'L' + to.x + ' ' + to.y;
+      }
+      edges.setAttribute('d', path);
+      outline.setAttribute('d', path);
+      const focus = hovered || selected();
+      const changed = active !== focus;
+      if (changed) {
+        active?.dot.classList.remove('is-picked');
+        active = focus;
+        active?.dot.classList.add('is-picked');
+        label.textContent = focus?.name || '';
+      }
+      const p = focus?.pos;
+      const wasHidden = label.hidden;
+      label.hidden = !(p && Math.abs(p.z) <= 1 && p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= height);
+      if (label.hidden) leader.removeAttribute('d');
+      else {
+        if (changed || wasHidden || w !== lastWidth) labelWidth = label.offsetWidth;
+        lastWidth = w;
+        const space = Math.min(70, w * 0.13);
+        const right = p.x < space + labelWidth || (p.x > w / 2 && p.x + space + labelWidth < w);
+        const x = clamp(p.x + (right ? space : -space - labelWidth), 4, w - labelWidth - 4);
+        const y = clamp(p.y - 32, 4, height - 32);
+        leader.setAttribute('d', 'M' + p.x + ' ' + p.y + 'L' + (right ? x : x + labelWidth) + ' ' + (y + 14));
+        label.style.left = x + 'px';
+        label.style.top = y + 'px';
+      }
+    };
+    return { toggle, draw, count: joints.length, name: () => selected()?.name };
+  }
+
   /** A 3D model in the vendored viewer: orbit, zoom, pinch; turntable; light presets; wireframe; its clips. */
   function modelView(im) {
-    const el = h('div', { class: 'rv-view-in rv-3d', 'data-noswipe': '' }, h('div', { class: 'empty' }, h('span', { class: 'spin' }), 'Opening the model…'));
-    const ctl = h('div', { class: 'rv-ctl-in' }, h('span', { class: 'rv-time', text: 'Opening…' }));
+    // lean (modelAt): a viewer for a page that is no review: marks without words (each named in its tip), no light
+    // presets, no facts line, no hint; turned by the arrow keys too; it stops itself once its page drops it
+    const lean = Boolean(im.lean);
+    let review = null;
+    const el = lean
+      ? h('div', { class: 'rv-view-in rv-3d v3d-lean', 'data-noswipe': '', tabindex: '0', role: 'img', 'aria-label': 'The model: drag or use the arrow keys to turn it' }, h('div', { class: 'empty' }, h('span', { class: 'spin', 'aria-label': 'Opening the model' })))
+      : h('div', { class: 'rv-view-in rv-3d', 'data-noswipe': '' }, h('div', { class: 'empty' }, h('span', { class: 'spin' }), 'Opening the model…'));
+    const ctl = lean ? h('div', { class: 'rv-ctl-in v3d-lean' }) : h('div', { class: 'rv-ctl-in' }, h('span', { class: 'rv-time', text: 'Opening…' }));
     // failed: the viewer or the model could not be opened (state() says so, so a caller waiting for it stops waiting)
-    const st = { alive: true, failed: false, renderer: null, scene: null, camera: null, controls: null, obj: null, mixer: null, action: null, clip: null, raf: 0, ro: null, stats: null, envs: [], home: null };
+    const st = { alive: true, failed: false, renderer: null, scene: null, camera: null, controls: null, obj: null, mixer: null, action: null, clip: null, raf: 0, ro: null, stats: null, envs: [], home: null, wait: 0 };
     const r1 = (v) => Math.round(v * 10) / 10;
     function viewNow() {
       const off = st.camera.position.clone().sub(st.controls.target);
       const dist = off.length() || 1;
       return { yaw: r1((Math.atan2(off.x, off.z) * 180) / Math.PI), pitch: r1((Math.asin(clamp(off.y / dist, -1, 1)) * 180) / Math.PI), dist: Number(dist.toPrecision(4)) };
     }
+    // it cannot open: said once in place of the stage, its controls gone, and state() says so (a caller waiting for it
+    // stops waiting). A lean view says "Cannot open", the reason in its tip, and tells its page (a "viewfail" event); the
+    // notes viewer says the reason and that it can still be noted. Neither prints an address: the reason drops it.
+    const fail = (why, note = null) => {
+      if (st.failed) return;
+      st.failed = true;
+      clearTimeout(st.wait);
+      if (!st.alive) return;
+      const reason = String(why || 'unknown error').replace(/\s*(?:for\s+)?"?https?:\/\/[^\s"]+"?/gi, '').replace(/\.$/, '');
+      if (lean) {
+        el.dataset.failed = '1';
+        fill(el, h('div', { class: 'callout c-warn rv-fail', title: reason }, ic('alert', 16), h('div', { text: 'Cannot open' })));
+        el.dispatchEvent(new Event('viewfail'));
+      } else fill(el, failNote(note || `The viewer could not open this model (${reason}). You can still note it.`));
+      fill(ctl);
+    };
+    // a model that does not answer in 20 s is said as one that cannot open (one that comes later is put away)
+    st.wait = setTimeout(() => fail('no answer in 20 s'), 20000);
     (async () => {
       let T;
       try {
         T = await loadThree();
       } catch (err) {
-        st.failed = true;
-        if (st.alive) fill(el, failNote(err.message));
+        fail(err.message, err.message);
         return;
       }
-      if (!st.alive) return;
+      if (!st.alive || st.failed) return;
       const renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.outputColorSpace = T.SRGBColorSpace;
@@ -757,7 +901,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         scene.environment = l.env;
         scene.environmentIntensity = l.k;
         scene.background = new T.Color(l.bg());
-        for (const b of lightSeg.querySelectorAll('[data-light]')) b.setAttribute('aria-pressed', String(b.getAttribute('data-light') === id));
+        if (lightSeg) for (const b of lightSeg.querySelectorAll('[data-light]')) b.setAttribute('aria-pressed', String(b.getAttribute('data-light') === id));
       };
       const camera = new T.PerspectiveCamera(35, 1, 0.01, 1000);
       const controls = new T.OrbitControls(camera, renderer.domElement);
@@ -769,19 +913,17 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       try {
         const loader = new T.GLTFLoader();
         loader.setMeshoptDecoder(T.MeshoptDecoder);
-        gltf = await loader.loadAsync(imageUrl(im.n));
+        gltf = await loader.loadAsync(im.src || imageUrl(im.n));
       } catch (err) {
-        st.failed = true;
-        if (!st.alive) return;
         const draco = /draco/i.test(String(err && err.message));
-        fill(el, failNote(draco ? 'This model uses Draco compression, which the viewer cannot open yet. You can still note it.' : `The viewer could not open this model (${err && err.message ? err.message : 'unknown error'}). You can still note it.`));
-        fill(ctl);
+        fail(draco ? 'Draco compression' : err && err.message, draco ? 'This model uses Draco compression, which the viewer cannot open yet. You can still note it.' : null);
         return;
       }
-      if (!st.alive) {
+      if (!st.alive || st.failed) {
         disposeModel(gltf.scene);
         return;
       }
+      clearTimeout(st.wait);
       st.obj = gltf.scene;
       scene.add(gltf.scene);
       renderer.domElement.className = 'v3d-canvas';
@@ -789,13 +931,19 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       // ratio) as its own unless told otherwise, and on a HiDPI screen it would show the model too large and cut off
       Object.assign(renderer.domElement.style, { display: 'block', width: '100%', height: '100%' });
       const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-      fill(el, renderer.domElement, h('div', { class: 'v3d-hint' }, touch ? 'Drag to turn · pinch to zoom · two fingers to pan' : 'Drag to turn · scroll to zoom · right-drag to pan'));
+      fill(el, renderer.domElement, lean ? null : h('div', { class: 'v3d-hint' }, touch ? 'Drag to turn · pinch to zoom · two fingers to pan' : 'Drag to turn · scroll to zoom · right-drag to pan'));
       const size = () => {
         const w = Math.max(1, el.clientWidth);
         const hh = Math.max(1, el.clientHeight);
         renderer.setSize(w, hh, false);
         camera.aspect = w / hh;
         camera.updateProjectionMatrix();
+        // A note expanding below the preview resizes the WebGL buffer after the last animation
+        // frame. Paint it again before the browser presents the cleared canvas.
+        if (st.alive && st.stats) {
+          renderer.render(scene, camera);
+          st.rig?.draw();
+        }
       };
       st.ro = new ResizeObserver(size);
       st.ro.observe(el);
@@ -809,27 +957,99 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       st.home = { pos: camera.position.clone(), target: controls.target.clone() };
       st.stats = modelStats(gltf.scene, gltf, dims);
       const clips = gltf.animations || [];
+      const first = review && clips.slice(0, CLIP_MOST).find((c) => Number.isFinite(c.duration) && c.duration > 0);
+      const rate = first ? h('select', { class: 'rv-sel v3d-rate', 'aria-label': 'Playback speed', title: 'Playback speed' },
+        [0.25, 0.5, 1, 1.5, 2].map((n) => h('option', { value: String(n), text: n + '×', selected: n === 1 }))) : null;
+      const clock = first ? h('span', { class: 'rv-time v3d-clock' }) : null;
+      const marks = first ? h('div', { class: 'v3d-marks', 'aria-hidden': 'true' }) : null;
+      const tracks = first ? h('span', { class: 'rv-time v3d-tracks', title: 'Animated property tracks in this clip' }) : null;
+      const seconds = (t) => (Math.round(t * 1000) / 1000).toFixed(3);
+      const showTime = (at) => {
+        scrub.value = String(at);
+        if (clock) {
+          const text = st.clip ? seconds(at) + ' / ' + seconds(st.clip.duration) + ' s' : '—';
+          if (clock.textContent !== text) clock.textContent = text;
+        }
+      };
       if (clips.length) st.mixer = new T.AnimationMixer(gltf.scene);
       let last = performance.now();
       const loop = () => {
         if (!st.alive) return;
+        // a lean view its page dropped (shown once, now out of the document) gives its renderer back
+        if (lean && el.isConnected) st.seen = true;
+        else if (lean && st.seen) {
+          stop();
+          return;
+        }
         st.raf = requestAnimationFrame(loop);
+        // a lean view says what it shows on its element, for its page and its checks: drawn, the clip, playing
+        if (lean) {
+          const clipName = st.clip ? st.clip.name || 'unnamed' : '';
+          const playing = String(Boolean(st.action && !st.action.paused));
+          if (el.dataset.clip !== clipName) el.dataset.clip = clipName;
+          if (el.dataset.playing !== playing) el.dataset.playing = playing;
+        }
         const now = performance.now();
         const dt = Math.min(0.1, (now - last) / 1000);
         last = now;
         if (st.mixer && st.action && !st.action.paused) {
-          st.mixer.update(dt);
-          if (scrub && st.clip) scrub.value = String(st.action.time % (st.clip.duration || 1));
+          st.mixer.update(rate ? dt * Number(rate.value) : dt);
+          if (scrub && st.clip) showTime(st.action.time % (st.clip.duration || 1));
         }
         controls.update();
         renderer.render(scene, camera);
+        st.rig?.draw();
+        if (lean && !el.dataset.drawn) el.dataset.drawn = '1';
       };
       let wire = false;
-      const lightSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Light' }, [['studio', 'Studio'], ['flat', 'Flat'], ['low', 'Low light']].map(([id, label]) => h('button', { class: 'seg-btn', type: 'button', 'data-light': id, 'aria-pressed': 'false', title: `Light: ${label}`, on: { click: () => setLight(id) } }, label)));
+      const lightSeg = lean ? null : h('div', { class: 'seg', role: 'group', 'aria-label': 'Light' }, [['studio', 'Studio'], ['flat', 'Flat'], ['low', 'Low light']].map(([id, label]) => h('button', { class: 'seg-btn', type: 'button', 'data-light': id, 'aria-pressed': 'false', title: `Light: ${label}`, on: { click: () => setLight(id) } }, label)));
       setLight('studio');
       let scrub = null;
       let clipPlay = null;
-      const clipSel = clips.length ? h('select', { class: 'rv-sel', 'aria-label': 'Animation clip', title: 'Animation clip' }, h('option', { value: '', text: 'Rest pose' }), clips.slice(0, 40).map((c, i) => h('option', { value: String(i), text: c.name || `clip ${i + 1}` }))) : null;
+      const buttons = [];
+      const syncPlay = () => {
+        const playing = st.action && !st.action.paused;
+        fill(clipPlay, ic(playing ? 'pause' : 'play', 16));
+        if (first) clipPlay.setAttribute('aria-label', playing ? 'Pause animation' : 'Play animation');
+        for (const [i, button] of buttons.entries()) {
+          const active = clips[i] === st.clip;
+          button.setAttribute('aria-pressed', String(active));
+          const verb = active && playing ? 'Pause' : 'Play';
+          button.setAttribute('aria-label', verb + ' ' + names[i]);
+          fill(button.firstElementChild, ic(verb === 'Pause' ? 'pause' : 'play', 13));
+        }
+      };
+      const seek = (at) => {
+        if (!st.action) return;
+        st.action.paused = true;
+        st.action.time = Math.min(st.clip.duration, Math.max(0, at));
+        st.mixer.update(0);
+        showTime(st.action.time);
+        syncPlay();
+      };
+      st.pausePose = () => {
+        if (!st.action) return {};
+        seek(st.action.time);
+        // The loader invents names for unnamed actions. Only send a name the source file actually contains.
+        const name = gltf.parser.json.animations[clips.indexOf(st.clip)]?.name;
+        return { modelTimeMs: Math.round(st.action.time * 1000), ...(typeof name === 'string' && name.trim() ? { modelClip: name } : {}) };
+      };
+      // GLB clips have continuous time and may have unevenly spaced keys. Step by a fixed interval.
+      const back = first ? ctlBtn('step', 'Back 1/30 s', () => seek(st.action.time - 1 / 30), 'tbtn flip') : null;
+      const forward = first ? ctlBtn('step', 'Forward 1/30 s', () => seek(st.action.time + 1 / 30)) : null;
+      // a clip's name as words, not as its file has it (`Casual_Walk`: "Casual walk"); the name itself in its tooltip
+      const clipWords = (n) => {
+        const s = String(n || '').split('|').pop().replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+        return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+      };
+      const names = clips.slice(0, CLIP_MOST).map((c, i) => clipWords(c.name) || `Clip ${i + 1}`);
+      const clipSel = clips.length ? h('select', { class: 'rv-sel', 'aria-label': 'Animation clip', title: 'Animation clip' },
+        h('option', { value: '', text: 'Rest pose' }), names.map((name, i) => {
+          // Different actions can share a suffix such as “Layer 0”. Keep their full names in that case.
+          const full = clips[i].name;
+          const text = first && names.indexOf(name) !== names.lastIndexOf(name) ? `${i + 1}. ${full || name}` : name;
+          return h('option', { value: String(i), title: full || null, text });
+        })) : null;
       const setClip = (c, time = null) => {
         st.mixer.stopAllAction();
         st.clip = c || null;
@@ -847,25 +1067,27 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         scrub.disabled = !c;
         clipPlay.disabled = !c;
         scrub.max = String(c ? c.duration || 1 : 1);
-        scrub.value = String(time || 0);
-        fill(clipPlay, ic(c && !st.action.paused ? 'pause' : 'play', 16));
+        for (const control of [back, forward, rate]) if (control) control.disabled = !c;
+        if (first) {
+          tracks.textContent = c ? c.tracks.length + ' ' + plural(c.tracks.length, 'track') : '';
+          fill(marks, c ? [0, 1, 2, 3, 4].map((i) => {
+            const ms = Math.round(c.duration * 250 * i);
+            return h('span', { text: c.duration < 1 ? ms + ' ms' : ms / 1000 + ' s' });
+          }) : null);
+        }
+        showTime(time || 0);
+        syncPlay();
       };
       if (clipSel) {
-        scrub = h('input', { type: 'range', class: 'rv-range', min: '0', max: '1', step: '0.01', value: '0', 'aria-label': 'Clip time', disabled: true });
+        scrub = h('input', { type: 'range', class: 'rv-range', min: '0', max: '1', step: first ? '0.001' : '0.01', value: '0', 'aria-label': 'Clip time', disabled: true });
         clipPlay = ctlBtn('play', 'Play or pause the clip (Space)', () => {
           if (!st.action) return;
           st.action.paused = !st.action.paused;
-          fill(clipPlay, ic(st.action.paused ? 'play' : 'pause', 16));
+          syncPlay();
         });
         clipPlay.disabled = true;
         clipSel.addEventListener('change', () => setClip(clipSel.value === '' ? null : clips[Number(clipSel.value)]));
-        scrub.addEventListener('input', () => {
-          if (!st.action) return;
-          st.action.paused = true;
-          st.action.time = Number(scrub.value);
-          st.mixer.update(0);
-          fill(clipPlay, ic('play', 16));
-        });
+        scrub.addEventListener('input', () => seek(Number(scrub.value)));
       }
       st.setClip = clipSel ? setClip : null;
       st.applyView = (at) => {
@@ -881,18 +1103,102 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       st.clips = clips;
       st.clipPlay = () => clipPlay && clipPlay.click();
       const s = st.stats;
-      fill(ctl,
-        ctlBtn('refresh', 'Back to the first view', () => { camera.position.copy(st.home.pos); controls.target.copy(st.home.target); controls.update(); }),
+      const cameraTools = [
+        ctlBtn('refresh', 'Reset view', () => { camera.position.copy(st.home.pos); controls.target.copy(st.home.target); controls.update(); }),
         ctlToggle('rotate', 'Turntable', false, () => (controls.autoRotate = !controls.autoRotate)),
         ctlToggle('box', 'Wireframe', false, () => {
           wire = !wire;
           gltf.scene.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material || [])) m.wireframe = wire; });
           return wire;
         }),
-        ctlSep(), lightSeg,
+      ];
+      if (first) {
+        const rig = skeletonView(T, gltf, camera, el, renderer.domElement, () => { if (st.action) seek(st.action.time); });
+        st.rig = rig;
+        for (const [i, name] of names.entries()) {
+          const clip = clips[i];
+          const label = names.indexOf(name) === i ? name : clip.name;
+          buttons.push(h('button', { type: 'button', title: clip.name || name, on: { click: () => {
+            if (st.clip === clip) clipPlay.click();
+            else setClip(clip);
+          } } }, h('span'), h('b', { text: label }), h('span', { text: clip.duration.toFixed(2) + ' s' })));
+        }
+        fill(review.actions, h('div', { class: 'bn-acts-head' }, h('b', { text: 'Actions · ' + buttons.length }),
+          h('span', { text: rig ? rig.count + ' ' + plural(rig.count, 'joint') : 'Node animation' })),
+          h('div', { class: 'bn-acts-list', role: 'group', 'aria-label': 'Character actions' }, buttons));
+        st.showPose = (name, ms) => {
+          const i = gltf.parser.json.animations.findIndex((a) => a.name === name);
+          if (i >= 0 && clips[i]) setClip(clips[i], Math.min(ms / 1000, clips[i].duration));
+        };
+        // The horizontal grid is fixed at model-space y=0 so sliding and floating feet stay visible.
+        const extent = Math.max(dims?.y || 0, dims?.x || 0, dims?.z || 0) || 1;
+        const grid = new T.GridHelper(extent * 3, 24, cssVar('--accent-text'), cssVar('--muted'));
+        grid.material.transparent = true;
+        grid.material.opacity = 0.24;
+        grid.material.depthWrite = false;
+        scene.add(grid);
+        st.grid = grid;
+        const floor = h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': 'Floor', 'aria-pressed': 'true', title: 'Show the ground plane at Y = 0', on: { click: () => {
+          grid.visible = !grid.visible;
+          floor.setAttribute('aria-pressed', String(grid.visible));
+        } } }, ic('grid', 14), h('span', null, 'Floor'));
+        const angles = h('select', { 'aria-label': 'Camera angle', title: 'Inspect the silhouette from a fixed angle', class: 'rv-sel' },
+          ['Orbit', 'Front', 'Side', 'Back'].map((name) => h('option', { value: name, text: name })));
+        const resetTurn = () => {
+          if (controls.autoRotate) cameraTools[1].click();
+          angles.value = 'Orbit';
+        };
+        // A joint tap also starts an OrbitControls gesture. Keep the angle until the camera moves.
+        controls.addEventListener('start', () => { if (controls.autoRotate) resetTurn(); });
+        controls.addEventListener('change', () => { if (angles.value !== 'Orbit') angles.value = 'Orbit'; });
+        cameraTools[0].addEventListener('click', resetTurn);
+        cameraTools[1].addEventListener('click', () => { angles.value = 'Orbit'; });
+        angles.addEventListener('change', () => {
+          const angle = angles.value;
+          if (controls.autoRotate) cameraTools[1].click();
+          if (angle === 'Orbit') return cameraTools[0].click();
+          const dir = angle === 'Side' ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 0, angle === 'Front' ? 1 : -1);
+          const dist = controls.getDistance();
+          controls.target.copy(st.home.target);
+          camera.position.copy(controls.target).addScaledVector(dir, dist);
+          controls.update();
+          angles.value = angle;
+        });
+        fill(review.tools, angles, floor, rig?.toggle, review.note ? h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'bench-pose-note', 'aria-label': 'Note on pose', title: 'Mark this pose for your agent (F2)', on: { click: review.note } }, ic('pen', 14), h('span', null, 'Note on pose')) : null);
+        ctl.classList.add('v3d-review');
+        el.classList.add('v3d-character');
+        fill(ctl, h('label', { class: 'v3d-action' }, h('span', { text: 'Action' }), clipSel),
+          h('div', { class: 'v3d-steps' }, back, clipPlay, forward), clock, tracks, rate, h('div', { class: 'v3d-camera' }, cameraTools),
+          h('div', { class: 'v3d-timeline' }, scrub, marks));
+        setClip(first, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : null);
+        if (st.pose) st.showPose(st.pose.name, st.pose.ms);
+      } else fill(ctl, cameraTools, lightSeg ? [ctlSep(), lightSeg] : null,
         clipSel ? [ctlSep(), clipSel, clipPlay, scrub] : null,
-        h('span', { class: 'grow' }),
-        h('span', { class: 'rv-time rv-facts', title: `${s.meshes} ${plural(s.meshes, 'mesh', 'meshes')} · ${s.materials} ${plural(s.materials, 'material')} · ${s.textures} ${plural(s.textures, 'texture')}`, text: `${s.triangles.toLocaleString()} triangles${s.size ? ` · ${s.size.map((v) => +v.toFixed(2)).join(' × ')}` : ''}` }));
+        lean ? null : h('span', { class: 'grow' }),
+        lean ? null : h('span', { class: 'rv-time rv-facts', title: `${s.meshes} ${plural(s.meshes, 'mesh', 'meshes')} · ${s.materials} ${plural(s.materials, 'material')} · ${s.textures} ${plural(s.textures, 'texture')}`, text: `${s.triangles.toLocaleString()} triangles${s.size ? ` · ${s.size.map((v) => +v.toFixed(2)).join(' × ')}` : ''}` }));
+      if (lean) {
+        // the arrow keys turn it a step about its middle (left and right) and tilt it (up and down); Space plays or pauses its clip
+        el.addEventListener('keydown', (ev) => {
+          if (ev.target !== el) return;
+          const turn = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+          if (ev.key === ' ' && st.action) st.clipPlay();
+          else if (first && st.action && (ev.key === ',' || ev.key === '.')) seek(st.action.time + (ev.key === ',' ? -1 : 1) / 30);
+          else if (!turn) return;
+          else {
+            controls.dispatchEvent({ type: 'start' });
+            const off = camera.position.clone().sub(controls.target);
+            if (turn[0]) off.applyAxisAngle(new T.Vector3(0, 1, 0), (turn[0] * Math.PI) / 12);
+            else {
+              const side = new T.Vector3(0, 1, 0).cross(off).normalize();
+              const tilted = off.clone().applyAxisAngle(side, (turn[1] * Math.PI) / 18);
+              if (Math.abs(tilted.clone().normalize().y) < 0.97) off.copy(tilted);
+            }
+            camera.position.copy(controls.target).add(off);
+            controls.update();
+          }
+          ev.preventDefault();
+        });
+      }
       loop();
       // a note's view asked for while the model opened
       if (st.pending) {
@@ -902,26 +1208,43 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     })().catch((err) => {
       // anything else that stops it opening (no WebGL here: the renderer cannot be made) is said in its place, as a
       // model that does not load is, and state() says it failed, so a caller waiting for it stops waiting
-      st.failed = true;
-      if (!st.alive) return;
-      fill(el, failNote(`The viewer could not open this model (${err && err.message ? String(err.message).replace(/\.$/, '') : 'unknown error'}). You can still note it.`));
-      fill(ctl);
+      fail(err && err.message);
     });
     function stop() {
       st.alive = false;
+      clearTimeout(st.wait);
       cancelAnimationFrame(st.raf);
       if (st.ro) st.ro.disconnect();
       if (st.scheme) st.scheme.removeEventListener('change', st.onScheme);
       if (st.controls) st.controls.dispose();
       if (st.obj) disposeModel(st.obj);
+      if (st.grid) st.grid.dispose();
       for (const e of st.envs) e.dispose();
       if (st.renderer) {
         st.renderer.dispose();
         st.renderer.forceContextLoss();
       }
     }
+    function renderFrame() {
+      st.renderer.render(st.scene, st.camera);
+      const canvas = st.renderer.domElement;
+      return { url: pngOf(canvas), w: canvas.width, h: canvas.height };
+    }
     return {
       n: im.n, kind: 'model', el, ctl, swipe: false, stop,
+      enableClipReview(tools, note, actions) { if (lean) review = { tools, note, actions }; },
+      showPose(name, ms) {
+        if (!st.showPose) st.pose = { name, ms };
+        else st.showPose(name, ms);
+      },
+      freezePose() {
+        if (!st.alive || st.failed || !st.pausePose || st.renderer.getContext().isContextLost()) return null;
+        const pose = st.pausePose();
+        // Keep the displayed camera angle. A controls update here would advance the turntable.
+        const { url, w, h } = renderFrame();
+        const joint = st.rig?.name();
+        return url?.startsWith('data:image/png;') ? { url, w, h, ...pose, ...(joint ? { modelJoint: joint } : {}) } : null;
+      },
       key(k) {
         if (k !== ' ' || !st.action) return false;
         st.clipPlay();
@@ -935,15 +1258,14 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         }
         st.applyView(at);
       },
-      state: () => (st.stats ? { view: viewNow(), loaded: true, triangles: st.stats.triangles, clip: st.clip ? st.clip.name : null } : { loaded: false, failed: st.failed }),
+      state: () => (st.stats ? { view: viewNow(), loaded: true, triangles: st.stats.triangles, clip: st.clip ? st.clip.name : null, playing: Boolean(st.action && !st.action.paused), stopped: !st.alive } : { loaded: false, failed: st.failed, stopped: !st.alive }),
       snap() {
         if (!st.renderer || !st.obj) return null;
         st.controls.update();
-        st.renderer.render(st.scene, st.camera);
-        const url = pngOf(st.renderer.domElement);
+        const frame = renderFrame();
         const r3 = (v) => Math.round(v * 1000) / 1000;
         const model = { camera: { position: st.camera.position.toArray().map(r3), target: st.controls.target.toArray().map(r3), fov: st.camera.fov }, ...st.stats };
-        return { url, w: st.renderer.domElement.width, h: st.renderer.domElement.height, at: { view: viewNow(), ...(st.clip ? { clip: st.clip.name || 'unnamed', time: Math.round(st.action.time * 1000) / 1000 } : {}) }, context: { model } };
+        return { ...frame, at: { view: viewNow(), ...(st.clip ? { clip: st.clip.name || 'unnamed', time: Math.round(st.action.time * 1000) / 1000 } : {}) }, context: { model } };
       },
     };
   }
@@ -1588,5 +1910,5 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     if (k === 'palette') return h('span', { class: 'rthumb-pal' }, (im.palette || []).slice(0, 24).map((c) => h('i', { style: `background:${c.hex}` })));
     return h('span', { class: 'rthumb-ico' }, ic('file', 22));
   }
-  return { VIEWS, KIND_WORD, KIND_ICON, kindOf, pngOf, thumbEl, paintWaveThumb, hasWave: (n) => Boolean(waves[n]), soundTimes };
+  return { VIEWS, KIND_WORD, KIND_ICON, kindOf, pngOf, thumbEl, paintWaveThumb, hasWave: (n) => Boolean(waves[n]), soundTimes, clipMost: CLIP_MOST, modelAt: (src) => modelView({ n: -1, kind: 'model', src, lean: true }) };
 };

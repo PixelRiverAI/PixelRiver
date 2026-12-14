@@ -37,6 +37,8 @@ import { licenseNote } from './suggest.mts';
 import { audioKindOf } from '../aspect-names.mts';
 import { unattendedReason } from '../unattended.mts';
 import { errorCode, errorMessage, field, isRecord } from '../guards.mts';
+import { aspectRecipe, pickRuns, winnerSource, writePickChoices } from './bakeoff-runs.mts';
+import type { CandidateRun, PickRuns, RunMade } from './bakeoff-runs.mts';
 
 type Env = Record<string, string | undefined>;
 type Project = ReturnType<typeof readProject>;
@@ -45,9 +47,13 @@ export type FileRec = { path: string; from: string; bytes: number };
 /** A candidate's evidence file: a close-up (bakeoff-closeups.mts attachCloseups) also names the model it shows. */
 export type EvidenceRec = FileRec & { closeup?: true; model?: { path: string; bytes: number } | null };
 export type TargetRec = { path: string; from: string; by: string | null; why?: string };
+/**
+ * A candidate. A hand candidate's `source` is a capability id; a recipe run's is `recipe:<id>@<revision>[/<preset>]
+ * [+<step>=<variant>…]`, and it also has `run`, its link to the run and the takes it stands for (./bakeoff-runs.mts).
+ */
 export type Candidate = {
   label: string; source: unknown; provider: string; kind: string | null; files: FileRec[]; evidence: EvidenceRec[]; license: ReturnType<typeof rowLicense>;
-  licenseNote: ReturnType<typeof licenseNote>; commercialClear: boolean; addedAt: string;
+  licenseNote: ReturnType<typeof licenseNote>; commercialClear: boolean; addedAt: string; run?: CandidateRun;
 };
 export type AgentVerdict = Awaited<ReturnType<typeof runAgentJudge>>;
 /** A verdict some judge gave (not the one that records only failures). */
@@ -67,9 +73,14 @@ export type ReviewRecord = {
   runner?: { pid?: unknown; startedAt?: unknown }; packet?: ReturnType<typeof buildPacket>; agent?: AgentVerdict; human?: PickEntry; decide?: PickEntry; deferred?: PickEntry;
   type?: string; basedOn?: string | null;
 };
+/**
+ * A decision as bakeoff.json records it. `runs`, when a candidate is a recipe run: what the pick did to the runs (the
+ * approvals and cancels it wrote once the decision was saved, the results that wait for the person, the next commands);
+ * once it holds a choice, another pick is refused.
+ */
 export type Decision = {
   label: string; blind: string | null; source: unknown; mode: string; decidedBy: string; via: string; tie?: true; settled?: Settled; review: string | null; at: string;
-  page: string | null; assetPage: string | null; warning?: string;
+  page: string | null; assetPage: string | null; warning?: string; runs?: PickRuns;
 };
 /**
  * The bake-off's bakeoff.json, as this module writes it. A read (readBakeoff) checks only that it is an object for the
@@ -77,7 +88,7 @@ export type Decision = {
  */
 export type BakeoffData = {
   aspect: string; brief: string; criteria: string[]; target: TargetRec | null; kind: string | null; candidates: Candidate[]; reviews: ReviewRecord[]; status: string; createdAt: string;
-  closedPick?: { at: string }; reservations?: Reservation[]; decision?: Decision; dropped?: { at: string; why: string; was: string; candidates: string[]; userWords?: string };
+  closedPick?: { at: string; why?: string; fix?: string }; reservations?: Reservation[]; decision?: Decision; dropped?: { at: string; why: string; was: string; candidates: string[]; userWords?: string };
   /** The close-ups' settings and state (bakeoff-closeups.mts): read with a check. */
   closeups?: unknown;
 };
@@ -448,21 +459,31 @@ function planFor(root: string, home: string, providerId: string) {
  * holds `candidates/<label>`), bakeoff.json is saved naming them, and only then is the old folder removed (one that
  * cannot be removed is named in `warning`), so a failed move never loses the old candidate. `rename` and `remove` (of
  * the staging, leftover and replaced folders) are injectable (tests).
+ * With `run` (a recipe run as the candidate, in place of `source` and `files`: ./bakeoff-runs.mts addRunCandidate), the
+ * run is checked against the bake-off as read and gives the files, source, provider, kind and licence, and its link;
+ * under the lock, a run another label of this bake-off holds is refused.
  */
-export function addCandidate({ projectRoot, aspect, label, source, files = [], evidence = [], cards, home, env = process.env, cwd, now = new Date(), rename, remove = rmSync }: { projectRoot: string; aspect: string; label: unknown; source: unknown; files?: unknown; evidence?: unknown; cards: Parameters<typeof findCapability>[0]; home?: string | null; env?: Env; cwd?: string; now?: Date; rename?: typeof renameSync; remove?: typeof rmSync }) {
+export function addCandidate({ projectRoot, aspect, label, source, files = [], evidence = [], run, cards, home, env = process.env, cwd, now = new Date(), rename, remove = rmSync }: { projectRoot: string; aspect: string; label: unknown; source: unknown; files?: unknown; evidence?: unknown; run?: (data: BakeoffData, label: string) => RunMade; cards: Parameters<typeof findCapability>[0]; home?: string | null; env?: Env; cwd?: string; now?: Date; rename?: typeof renameSync; remove?: typeof rmSync }) {
   const root = requireProject(projectRoot);
   const seen = readNow(root, aspect);
   const decided = () => fail(`the bake-off for "${aspect}" is already decided`, 'bakeoff-decided', `start a new one: pixelriver bakeoff new ${aspect} --brief "<what is needed>"`);
   if (seen.data.status === 'decided') throw decided();
   if (typeof label !== 'string' || !LABEL_RE.test(label)) throw usageErr('--label is lowercase letters, digits and dashes (up to 32 characters), for example openai or code');
-  const found = typeof source === 'string' && source ? findCapability(cards, source) : null;
-  if (!found) throw fail(`no provider card has the capability "${clean(source, 80)}"`, 'bakeoff-unknown-source', 'pixelriver services suggest --need <kind> lists the sources (agent.* is your own code-made work)');
+  if (run && ((typeof source === 'string' && source) || list(files).length)) throw usageErr('--run takes the place of --source and --files: give one or the other');
+  // where the candidate comes from: a recipe run (what it gave), or the capability on a card that `source` names
+  let origin: { made: RunMade } | { found: NonNullable<ReturnType<typeof findCapability>> };
+  if (run) origin = { made: run(seen.data, label) };
+  else {
+    const found = typeof source === 'string' && source ? findCapability(cards, source) : null;
+    if (!found) throw fail(`no provider card has the capability "${clean(source, 80)}"`, 'bakeoff-unknown-source', 'pixelriver services suggest --need <kind> lists the sources (agent.* is your own code-made work)');
+    origin = { found };
+  }
   const [fileList, evList] = [list(files), list(evidence)];
-  if (fileList.length === 0) throw usageErr('a candidate needs --files <paths…>');
-  if (fileList.length + evList.length > MAX_FILES) throw usageErr(`at most ${MAX_FILES} files and screenshots per candidate`);
+  if (!('made' in origin) && fileList.length === 0) throw usageErr('a candidate needs --files <paths…> (or --run <run>: a recipe run)');
+  if (('made' in origin ? origin.made.files.length : fileList.length) + evList.length > MAX_FILES) throw usageErr(`at most ${MAX_FILES} files and screenshots per candidate`);
   const homeDir = home ?? pixelriverHome(env);
   const read = fileReader(root, homeDir, env, cwd);
-  const [picked, shots] = [fileList.map(read), evList.map(read)];
+  const [picked, shots] = ['made' in origin ? origin.made.files : fileList.map(read), evList.map(read)];
   const cands = ensureOwnDir(seen.dir, 'candidates');
   const stage = path.join(cands, `.add-${label}-${randomBytes(4).toString('hex')}`); // a label never starts with "."
   // widened from null: both are set inside the locked callback below
@@ -479,12 +500,17 @@ export function addCandidate({ projectRoot, aspect, label, source, files = [], e
       });
     mkdirSync(stage);
     const copied = { files: copy(picked, 'files'), evidence: copy(shots, 'evidence') };
-    const plan = planFor(root, homeDir, found.provider.id);
-    const license = rowLicense(found.capability, plan);
+    // a hand candidate's licence is its card's for the credential's plan; a run's comes with what the run gave
+    const license = 'made' in origin ? origin.made.license : rowLicense(origin.found.capability, planFor(root, homeDir, origin.found.provider.id));
     out = withBakeoffLock(seen.dir, () => {
       const b = readNow(root, aspect);
       if (b.dir !== seen.dir) throw fail(`a new bake-off for "${aspect}" was started while the candidate was copied`, 'bakeoff-changed', 'add the candidate again (pixelriver bakeoff add)');
       if (b.data.status === 'decided') throw decided();
+      if ('made' in origin) {
+        const runId = origin.made.run.id;
+        const holder = b.data.candidates.find((c) => c.run?.id === runId && c.label !== label);
+        if (holder) throw fail(`run ${runId} is a candidate already (${holder.label} in this bake-off)`, 'bakeoff-run-taken', `pixelriver bakeoff show ${aspect} names it; a run stands for one candidate`);
+      }
       const index = b.data.candidates.findIndex((c) => c.label === label);
       if (index < 0 && b.data.candidates.length >= BLIND.length) throw usageErr(`at most ${BLIND.length} candidates`);
       const waiting = waitingPick(b);
@@ -503,18 +529,20 @@ export function addCandidate({ projectRoot, aspect, label, source, files = [], e
       }
       moved = moveWithFallback(stage, path.join(cands, folder), { ...(rename ? { rename } : {}), remove });
       const place = (items: ReturnType<typeof copy>) => items.map(({ sub, name, from, bytes }) => ({ path: posix(path.join('candidates', folder, sub, name)), from, bytes }));
-      const candidate = {
-        label,
-        source,
-        provider: found.provider.id,
-        kind: typeof found.capability.kind === 'string' ? found.capability.kind : null,
-        files: place(copied.files),
-        evidence: place(copied.evidence),
-        license,
-        licenseNote: licenseNote(license),
-        commercialClear: license.commercial === true,
-        addedAt: isoDateTime(now),
-      };
+      const candidate: Candidate = 'made' in origin
+        ? { label, source: origin.made.source, provider: origin.made.provider, kind: origin.made.kind, files: place(copied.files), evidence: place(copied.evidence), license, licenseNote: origin.made.licenseNote, commercialClear: origin.made.commercialClear, addedAt: isoDateTime(now), run: origin.made.run }
+        : {
+          label,
+          source,
+          provider: origin.found.provider.id,
+          kind: typeof origin.found.capability.kind === 'string' ? origin.found.capability.kind : null,
+          files: place(copied.files),
+          evidence: place(copied.evidence),
+          license,
+          licenseNote: licenseNote(license),
+          commercialClear: license.commercial === true,
+          addedAt: isoDateTime(now),
+        };
       try {
         if (index >= 0) b.data.candidates[index] = candidate;
         else b.data.candidates.push(candidate);
@@ -974,7 +1002,7 @@ export async function reviewBakeoff(opts: {
           // the agent reviewer decides every time: a tie the re-judge did not settle goes to the higher-mean tie-break
           // (recorded as a tie), never to the user
           const settled = settledOf(verdict, tieBreakFrom({ env, reviewer: who }));
-          return { decision: recordDecision({ root, home, b: cur.b, review: cur.review, label: labels[verdict.pick], decidedBy: `agent:${verdict.judge.id}`, via: 'judge', tie: verdict.tie, settled, now }) };
+          return { decision: recordDecision({ root, home, b: cur.b, review: cur.review, label: labels[verdict.pick], decidedBy: `agent:${verdict.judge.id}`, via: 'judge', tie: verdict.tie, settled, env, now }) };
         }
         cur.review.status = 'pending';
         save(cur.b, home);
@@ -1121,7 +1149,13 @@ function quotedReason(reason: unknown, max = MAX_REASON) {
 /** A note the user left on one picture, as a list item of the decision page: whose picture, which one and its file, their words. */
 const noteLine = (n: PictureNote) => `- ${md(n.blind, 4)} (${md(n.label, 40)}), ${md(n.picture, 40)}, from ${md(n.from, 200)}: ${quotedReason(n.text, MAX_PICK_NOTE)}`;
 
-function decisionBody({ title, b, review, label, decidedBy, via, settled = null, date, assetRel = null }: { title: string; b: Live; review: Partial<ReviewRecord> | null | undefined; label: string; decidedBy: string; via: string; settled?: Settled; date: string; assetRel?: string | null }) {
+/** A run candidate's recipe in words for the decision page: id, revision and where it lives, preset, variants (steps sorted). */
+const recipeWords = (r: CandidateRun) => {
+  const variants = Object.keys(r.variants).sort().map((step) => `${step}=${r.variants[step]}`);
+  return md(`${r.recipe.id} revision ${r.recipe.revision} (${r.recipe.source}), ${r.preset !== null ? `preset ${r.preset}` : 'no preset'}${variants.length ? `, variants ${variants.join(' ')}` : ''}`, 300);
+};
+
+function decisionBody({ title, b, review, label, decidedBy, via, settled = null, date, assetRel = null, runs = null }: { title: string; b: Live; review: Partial<ReviewRecord> | null | undefined; label: string; decidedBy: string; via: string; settled?: Settled; date: string; assetRel?: string | null; runs?: PickRuns | null }) {
   const d = b.data;
   const cand = d.candidates.find((c) => c.label === label);
   const agent = review?.agent;
@@ -1132,14 +1166,22 @@ function decisionBody({ title, b, review, label, decidedBy, via, settled = null,
   L.push(`A bake-off for **${d.aspect}**${d.kind ? ` (${d.kind})` : ''}: every candidate made the same brief${blindly}.`, '');
   L.push(`- Brief: ${md(d.brief)}`, `- Criteria: ${d.criteria.map((c) => md(c, 200)).join('; ')}`, `- Target: ${d.target ? md(d.target.from, 200) : 'none'}`, `- Files: \`${b.rel}\` (local, not committed)`);
   // what every candidate shares is said once, above a table of what differs
+  // a recipe run's candidate also names its recipe, revision, preset and variants (a page of hand candidates has no such column)
+  // the licence cell leads with the flag unless the note as shown (cut to its length) says it in its own words
+  const licenseCell = (c: Candidate) => {
+    const shown = md(c.licenseNote, 300);
+    return `${c.commercialClear || /not cleared for commercial/i.test(shown) ? '' : '**not commercial-clear:** '}${shown}`;
+  };
   const candidates = tableLines(
-    ['Blind', 'Candidate', 'Source', 'License'],
-    d.candidates.map((c) => [blindOf(review, c.label) ?? '-', md(c.label, 40), md(c.source, 120), `${c.commercialClear || /not cleared for commercial/i.test(c.licenseNote ?? '') ? '' : '**not commercial-clear:** '}${md(c.licenseNote, 300)}`]),
-    { once: ['Source', 'License'] },
+    ['Blind', 'Candidate', 'Source', 'Recipe', 'License'],
+    d.candidates.map((c) => [blindOf(review, c.label) ?? '-', md(c.label, 40), md(c.source, 120), c.run ? recipeWords(c.run) : '', licenseCell(c)]),
+    { once: ['Source', 'Recipe', 'License'] },
   );
   const listed = candidates.headers.length < 2;
   if (listed) L.push(`- Candidates: ${d.candidates.map((c) => md(c.label, 40)).join(', ')}`);
-  if (candidates.same.Source !== undefined) L.push(`- Source of every candidate: ${candidates.same.Source}`);
+  // runs of one recipe share one source, which the Recipe line says in full: the labels tell them apart
+  if (candidates.same.Source !== undefined && !d.candidates.every((c) => c.run)) L.push(`- Source of every candidate: ${candidates.same.Source}`);
+  if (candidates.same.Recipe !== undefined) L.push(`- Recipe of every candidate: ${candidates.same.Recipe}`);
   if (candidates.same.License !== undefined) L.push(`- License of every candidate: ${candidates.same.License}`);
   if (!listed) L.push('', ...candidates.lines);
   // the winner first, then who chose it; the user's reason is quoted here and nowhere else on the page (their notes on
@@ -1174,7 +1216,25 @@ function decisionBody({ title, b, review, label, decidedBy, via, settled = null,
     const blind = blindOf(review, c.label);
     L.push(`- ${c.label} (${md(c.source, 120)})${agent?.pick && blind ? `: agent mean ${shown10(agent.means[blind])} of 10` : ''}`);
   }
-  L.push('', '## Consequences', '', `Later assets for **${d.aspect}** use \`${md(cand!.source, 120)}\` (recorded in \`pixelriver/project.json\` under \`aspects.${d.aspect}\`) unless the user changes it.${cand!.commercialClear ? '' : ' This source is not cleared for commercial use on the current plan: check its license before shipping.'}`);
+  // a recipe run's win: later assets run its recipe; the pick's approval (or the wait for the person's) and the
+  // command that ships it; the losing runs cancelled
+  const won = cand!.run;
+  L.push('', '## Consequences', '', won
+    ? `Later assets for **${d.aspect}** run recipe ${recipeWords(won)} (recorded in \`pixelriver/project.json\` under \`aspects.${d.aspect}.recipe\`, with the capability that made the winning result as its source) unless the user changes it.${cand!.commercialClear ? '' : ' A capability the winning run used is not cleared for commercial use, or its license is not known: check it before shipping.'}`
+    : `Later assets for **${d.aspect}** use \`${md(cand!.source, 120)}\` (recorded in \`pixelriver/project.json\` under \`aspects.${d.aspect}\`) unless the user changes it.${cand!.commercialClear ? '' : ' This source is not cleared for commercial use on the current plan: check its license before shipping.'}`);
+  if (runs) {
+    const approvals = runs.choices.filter((x) => x.kind === 'approve');
+    const cancels = runs.choices.filter((x) => x.kind === 'cancel');
+    const by = (x: { by: string }) => (x.by === 'person' ? 'the user' : x.by === 'stand-in' ? 'a stand-in for the user' : 'the agent, under the approval rule');
+    // the advance the pick's next line gives (with `--out <result>=<path in the game>` for a result with no path yet)
+    const advance = `pixelriver recipe advance ${approvals[0]?.run}`;
+    const ships = runs.next.find((n) => n === advance || n.startsWith(`${advance} `)) ?? advance;
+    if (approvals.length) L.push('', `The pick approved ${approvals.map((x) => `result ${md(x.result, 40)}`).join(', ')} of run \`${md(approvals[0].run, 40)}\` (by ${by(approvals[0])}); \`${clean(ships, 400).replace(/`/g, '')}\` ships it. The recipe counts as proven in this game once it has shipped.`);
+    if (runs.waits.length) L.push('', `${runs.waits.map((x) => `Result ${md(x.result, 40)} of run \`${md(x.run, 40)}\``).join(', ')} waits for the user's approval (${md(runs.waits[0].why, 300)}): the pick wrote no approval for it.`);
+    if (cancels.length) L.push('', `The losing runs were cancelled (lost the bake-off): ${cancels.map((x) => `\`${md(x.run, 40)}\``).join(', ')}; their receipts stay, and a fork of one still works.`);
+    // a choice that could not be written is no choice made: what failed, and the command that writes it
+    for (const f of runs.failed ?? []) L.push('', `The pick's ${f.kind === 'approve' ? `approval of result ${md(f.result, 40)}` : 'cancel'} of run \`${md(f.run, 40)}\` could not be written (${md(f.why, 200)}): ${md(f.fix, 300)} writes it.`);
+  }
   if (assetRel) L.push('', `The shipped files, prompt, license and integration are on the asset page: [${assetRel}](/${assetRel}).`);
   if (decidedBy === 'both:overridden') L.push('', 'The user overrode the agent judge in the review; this is kept as evidence of how well agent judges match the user.');
   L.push('', '## Open questions', '', 'None.', '');
@@ -1188,18 +1248,22 @@ function nextDecisionRel(wikiRoot: string, date: string, aspect: string) {
   return rel;
 }
 
-/** The wiki decision page at `rel` (from `nextDecisionRel`); returns its project path. */
-function writeDecisionPage({ root, project, b, review, label, decidedBy, via, settled = null, now, rel, assetRel = null }: { root: string; project: Project; b: Live; review: Partial<ReviewRecord> | null | undefined; label: string; decidedBy: string; via: string; settled?: Settled; now: Date; rel: string; assetRel?: string | null }) {
+/**
+ * The wiki decision page at `rel` (from `nextDecisionRel`); returns its project path. `again`: the page this decision
+ * wrote is written once more (its body only: a pick whose choices did not all go into the runs).
+ */
+function writeDecisionPage({ root, project, b, review, label, decidedBy, via, settled = null, now, rel, assetRel = null, runs = null, again = false }: { root: string; project: Project; b: Live; review: Partial<ReviewRecord> | null | undefined; label: string; decidedBy: string; via: string; settled?: Settled; now: Date; rel: string; assetRel?: string | null; runs?: PickRuns | null; again?: boolean }) {
   const wikiRoot = wikiRootFor(root, project);
   const date = localDate(now);
   const aspect = b.data.aspect;
   const source = b.data.candidates.find((c) => c.label === label)!.source; // !: recordDecision, the only caller, throws when no candidate has this label
   const title = `${aspect.charAt(0).toUpperCase()}${aspect.slice(1).replace(/-/g, ' ')} source`;
-  newPage(wikiRoot, rel, { type: 'decision', title, description: `Source for ${aspect}: ${source} (bake-off, decided by ${whoDecided(decidedBy)})`, now });
+  if (!again) newPage(wikiRoot, rel, { type: 'decision', title, description: `Source for ${aspect}: ${source} (bake-off, decided by ${whoDecided(decidedBy)})`, now });
   const file = path.join(wikiRoot, rel);
   const parsed = parseFrontmatter(readFileSync(file, 'utf8'));
   const generated = { ...(isRecord(parsed.data.generated) ? parsed.data.generated : {}), by: BAKEOFF_GENERATED_BY };
-  writeFileSync(file, stringifyFrontmatter({ ...parsed.data, tags: ['decision', 'bake-off'], status: 'stable', generated }, decisionBody({ title, b, review, label, decidedBy, via, settled, date, assetRel })));
+  writeFileSync(file, stringifyFrontmatter({ ...parsed.data, tags: ['decision', 'bake-off'], status: 'stable', generated }, decisionBody({ title, b, review, label, decidedBy, via, settled, date, assetRel, runs })));
+  if (again) return posix(path.relative(root, file));
   try {
     buildIndexes(wikiRoot);
     appendLog(wikiRoot, `Bake-off ${aspect}: ${source}, decided by ${whoDecided(decidedBy)}. See [the decision](/${rel}).`, { kind: 'Decision', date });
@@ -1214,15 +1278,44 @@ function writeDecisionPage({ root, project, b, review, label, decidedBy, via, se
  * `view`, default `review`: the verdicts to list), then bakeoff.json (`review` and the bake-off become decided). A
  * judged decision whose first two runs tied carries `settled` (see `settledOf`: the re-judge, or the tie-break rule),
  * on the decision page and in bakeoff.json `decision.settled`.
+ *
+ * When a candidate is a recipe run (./bakeoff-runs.mts pickRuns), in this order: the checks, before anything is
+ * recorded (a pick after one that wrote choices to runs: `bakeoff-choices-written`; a winning result whose recorded take
+ * is no longer the run's current take or cannot take a verdict: `bakeoff-candidates-changed`); then the record, with
+ * bakeoff.json saved as decided (`decision.runs` says what the pick does to the runs); then the choices written into
+ * the runs: the winner's approvals (the person's for a pick by the person; otherwise as the game's approval rule says,
+ * and none where it sends the result to the person) and a cancel of each losing run. A run winner's `aspects.<aspect>`
+ * names, as its `source`, the capability that made the winning result, and beside it the recipe it ran (`recipe`).
  */
-export function recordDecision({ root, home, b, review, view = review, label, decidedBy, via, tie = false, settled = null, mode = 'bakeoff', now = new Date() }: { root: string; home: string | null | undefined; b: Live; review: ReviewRecord | null | undefined; view?: Partial<ReviewRecord> | null; label: string; decidedBy: string; via: string; tie?: boolean; settled?: Settled; mode?: string; now?: Date }) {
+export function recordDecision({ root, home, b, review, view = review, label, decidedBy, via, tie = false, settled = null, mode = 'bakeoff', env = process.env, now = new Date() }: { root: string; home: string | null | undefined; b: Live; review: ReviewRecord | null | undefined; view?: Partial<ReviewRecord> | null; label: string; decidedBy: string; via: string; tie?: boolean; settled?: Settled; mode?: string; env?: Env; now?: Date }) {
   const cand = b.data.candidates.find((c) => c.label === label);
   if (!cand) throw fail(`no candidate "${clean(label, 40)}"`, 'bakeoff-unknown-label', `pixelriver bakeoff show ${b.data.aspect} lists them`);
+  const aspect = b.data.aspect;
+  // a pick that wrote choices to runs stands: a choice is written once, and a folded cancel ends its run
+  // bakeoff.json as written (not validated on read): its list only when it is one, and of it the entries that name a run
+  const before: unknown = b.data.decision?.runs;
+  const listed: unknown[] = isRecord(before) && Array.isArray(before.choices) ? before.choices : [];
+  const wrote = listed.filter((x): x is PickRuns['choices'][number] => isRecord(x) && typeof x.run === 'string' && (x.kind === 'approve' || x.kind === 'cancel') && (x.by === 'person' || x.by === 'agent' || x.by === 'stand-in') && (x.result === undefined || typeof x.result === 'string'));
+  if (wrote.length) {
+    const approved = wrote.filter((x) => x.kind === 'approve').map((x) => x.run);
+    const cancelled = wrote.filter((x) => x.kind === 'cancel').map((x) => x.run);
+    const said = [approved.length ? `approved in run ${[...new Set(approved)].join(', ')}` : '', cancelled.length ? `cancelled run${cancelled.length === 1 ? '' : 's'} ${cancelled.join(', ')}` : ''].filter(Boolean).join('; ');
+    const wanted = cand.run ? cand.run.id : '<run>';
+    throw fail(
+      `the pick of ${clean(b.data.decision?.label, 40)} for "${aspect}" already wrote its choices to the candidates' runs (${said}), so another pick is refused`,
+      'bakeoff-choices-written',
+      `to make ${cand.run ? `${label}'s run` : 'another run'} the winner, fork it (pixelriver recipe fork ${wanted} --at <step> --trial --aspect ${aspect}), start a new bake-off (pixelriver bakeoff new ${aspect} --brief "<the brief>") and add the fork's run to it (pixelriver bakeoff add ${aspect} --label <name> --run <the fork's run>)`,
+    );
+  }
   readProjectStrict(root);
+  const reason = view?.human?.reason ?? view?.decide?.reason ?? review?.human?.reason ?? null;
+  const picked = pickRuns({ projectRoot: root, data: b.data, label, decidedBy, via, reason, env });
   // under the project lock, on the file as it is then: a `pixelriver project set` at the same time keeps its keys
   const project = updateProject(root, (p) => {
     p.aspects = isRecord(p.aspects) ? p.aspects : {};
-    p.aspects[b.data.aspect] = { source: cand.source, mode, decidedBy, via, bakeoff: b.rel, ...(tie ? { tie: true } : {}) };
+    const won = picked?.winner ?? null; // the winner's link as pickRuns checked it
+    const made = won ? { source: winnerSource({ kind: cand.kind, run: won }), recipe: aspectRecipe(won) } : { source: cand.source };
+    p.aspects[aspect] = { ...made, mode, decidedBy, via, bakeoff: b.rel, ...(tie ? { tie: true } : {}) };
   });
   let page = null;
   let asset = null;
@@ -1231,18 +1324,18 @@ export function recordDecision({ root, home, b, review, view = review, label, de
   const rel = nextDecisionRel(wikiRoot, localDate(now), b.data.aspect);
   // the asset page first (it links the decision page, which then links it back), so neither is an orphan
   try {
-    if (existsSync(wikiRoot)) asset = writeAssetPage({ root, wikiRoot, b, label, decidedBy, explainText: explain(decidedBy), via, decisionRel: rel, now });
+    if (existsSync(wikiRoot)) asset = writeAssetPage({ root, wikiRoot, b, label, decidedBy, explainText: explain(decidedBy), via, decisionRel: rel, now, env });
   } catch (err) {
     warnings.push(`the wiki asset page was not written (${clean(errorMessage(err), 160)})`);
   }
   try {
-    page = writeDecisionPage({ root, project, b, review: view, label, decidedBy, via, settled, now, rel, assetRel: asset?.rel ?? null });
+    page = writeDecisionPage({ root, project, b, review: view, label, decidedBy, via, settled, now, rel, assetRel: asset?.rel ?? null, runs: picked?.runs ?? null });
   } catch (err) {
     warnings.push(`the wiki decision page was not written (${clean(errorMessage(err), 160)})`);
     // the asset page must not link a decision page that does not exist (a broken link is a lint error)
     if (asset) {
       try {
-        writeAssetPage({ root, wikiRoot, b, label, decidedBy, explainText: explain(decidedBy), via, decisionRel: null, now });
+        writeAssetPage({ root, wikiRoot, b, label, decidedBy, explainText: explain(decidedBy), via, decisionRel: null, now, env });
       } catch {
         // the first write stands; lint names the broken link
       }
@@ -1250,10 +1343,34 @@ export function recordDecision({ root, home, b, review, view = review, label, de
   }
   const assetPath = asset ? posix(path.relative(root, asset.file)) : null;
   const warning = warnings.length ? warnings.join('; ') : undefined;
-  b.data.decision = { label, blind: blindOf(view, label), source: cand.source, mode, decidedBy, via, ...(tie ? { tie: true } : {}), ...(settled ? { settled } : {}), review: review?.id ?? null, at: isoDateTime(now), page, assetPage: assetPath, ...(warning ? { warning } : {}) };
+  b.data.decision = { label, blind: blindOf(view, label), source: cand.source, mode, decidedBy, via, ...(tie ? { tie: true } : {}), ...(settled ? { settled } : {}), review: review?.id ?? null, at: isoDateTime(now), page, assetPage: assetPath, ...(warning ? { warning } : {}), ...(picked ? { runs: picked.runs } : {}) };
   if (review) review.status = 'decided';
   b.data.status = 'decided';
   save(b, home);
+  // only now, with the bake-off saved as decided, do the choices go into the runs
+  const done = picked ? writePickChoices(root, picked.writes, env) : null;
+  // a losing run's cancel written and not folded (its run could not be advanced here): it folds at its next advance
+  if (done?.unfolded.length) {
+    const what = done.unfolded.map((f) => `the cancel of run ${f.run} was written and not folded (${f.why}): ${f.fix} folds it`).join('; ');
+    b.data.decision = { ...b.data.decision, warning: [b.data.decision.warning, what].filter(Boolean).join('; ') };
+    save(b, home);
+  }
+  if (done?.failed.length && picked) {
+    // the record says what was written: a choice that failed is listed with the command that writes it, not as written
+    const { failed } = done;
+    const runs: PickRuns = { ...picked.runs, choices: done.written, failed };
+    const what = failed.map((f) => `the ${f.kind} of run ${f.run} was not written (${f.why}): ${f.fix}`).join('; ');
+    let pageLeft: string | null = null;
+    if (page !== null) {
+      try {
+        writeDecisionPage({ root, project, b, review: view, label, decidedBy, via, settled, now, rel, assetRel: asset?.rel ?? null, runs, again: true });
+      } catch (err) {
+        pageLeft = `the wiki decision page could not be written again and still says the pick wrote every choice (${clean(errorMessage(err), 160)})`;
+      }
+    }
+    b.data.decision = { ...b.data.decision, runs, warning: [b.data.decision.warning, what, pageLeft].filter(Boolean).join('; ') };
+    save(b, home);
+  }
   return b.data.decision;
 }
 
@@ -1384,7 +1501,8 @@ function pictureNotes(raw: unknown, b: Live, review: ReviewRecord): { ok: true; 
  * and the bake-off become `tie`, and who made which stays hidden). A blind label records the decision (project.json,
  * the wiki decision page, bakeoff.json) as `human`, or `both:agreed` / `both:overridden` next to an agent verdict.
  * `notes`: the user's notes on pictures (see pictureNotes), kept with the pick or the tie as `human.notes`; a list
- * that does not check out records nothing.
+ * that does not check out records nothing. A winning recipe run made again since it was added records nothing either:
+ * the page is told "These candidates changed" (recordDecision's `bakeoff-candidates-changed`).
  */
 export function pickInHome({ projectRoot, aspect, review: id, pick, reason, notes, home, env = process.env, now = new Date() }: { projectRoot: string; aspect: string; review: string; pick: unknown; reason?: unknown; notes?: unknown; home?: string | null; env?: Env; now?: Date }): { ok: true; state: 'decided' | 'tie'; decision: object | null } | { ok: false; gone: boolean; error: string } {
   const root = requireProject(projectRoot);
@@ -1411,7 +1529,25 @@ export function pickInHome({ projectRoot, aspect, review: id, pick, reason, note
     if (typeof pick !== 'string' || !Object.hasOwn(review.blind!.labels, pick)) return { ok: false, gone: false, error: 'Pick a candidate first.' };
     review.human = { pick, label: review.blind!.labels[pick], reason: why, at, via: 'page', ...noted };
     const decidedBy = review.agent?.pick ? (review.agent.pick === pick ? 'both:agreed' : 'both:overridden') : 'human';
-    const decision = recordDecision({ root, home: homeDir, b, review, label: review.blind!.labels[pick], decidedBy, via: 'page', now });
+    let decision;
+    try {
+      decision = recordDecision({ root, home: homeDir, b, review, label: review.blind!.labels[pick], decidedBy, via: 'page', env, now });
+    } catch (err) {
+      // a candidate's run changed since it was added: nothing was recorded (the checks come first). The pick is closed
+      // as a new candidate closes it, so the agent's wait ends and the next review asks again; the owner is told
+      if (field(field(field(err, 'details'), 'error'), 'code') === 'bakeoff-candidates-changed') {
+        delete review.human;
+        review.status = 'replaced';
+        b.data.status = 'open';
+        // the refusal's why and fix, so the agent's wait says which run changed and what to do
+        const e = field(field(err, 'details'), 'error');
+        const fix = field(e, 'fix');
+        b.data.closedPick = { at, why: clean(err instanceof Error ? err.message : '', 600), ...(typeof fix === 'string' && fix ? { fix: clean(fix, 600) } : {}) };
+        save(b, homeDir);
+        return { ok: false, gone: true, error: 'These candidates changed. Your agent will ask again.' };
+      }
+      throw err;
+    }
     return { ok: true, state: 'decided', decision };
   });
 }
@@ -1421,14 +1557,19 @@ export function pickInHome({ projectRoot, aspect, review: id, pick, reason, note
  * as `human`), or the agent's own in decide mode (`by: 'agent'`: `agent:decide`, mode `decide`; refused under the
  * human and both reviewers unless `agentPickGate` allows it). Only a pick sent from the
  * Home page can say `both:agreed` / `both:overridden`. `label` is a candidate label or a blind label of the latest
- * review. A later pick replaces an earlier decision; each pick is kept in `reviews`. A review that still waited for
+ * review. A later pick replaces an earlier decision, unless that one wrote choices to recipe runs (refused:
+ * `bakeoff-choices-written`, see recordDecision); each pick is kept in `reviews`. A review that still waited for
  * the user takes the pick and is decided, so the Home page shows who made what and `pixelriver bakeoff wait` reports it;
  * the agent's own pick takes a waiting review only when nobody is there to pick or the user handed it over (an
  * unattended run, `project.handsOff`, or `--why` quoting the user), else it is `bakeoff-review-pending`.
+ * `by` left out is `human` in a bake-off of hand candidates; where a candidate is a recipe run (the pick approves the
+ * winning run's result, or cancels a losing run), a pick is the person's only with `by: 'human'` given and `why`, else it
+ * is a usage error (`bakeoff-usage`).
  */
-export function pickBakeoff({ projectRoot, aspect, label, why, by = 'human', home, env = process.env, now = new Date() }: { projectRoot: string; aspect: string; label: string; why?: unknown; by?: string; home?: string | null; env?: Env; now?: Date }) {
+export function pickBakeoff({ projectRoot, aspect, label, why, by: asked, home, env = process.env, now = new Date() }: { projectRoot: string; aspect: string; label: string; why?: unknown; by?: string; home?: string | null; env?: Env; now?: Date }) {
   const root = requireProject(projectRoot);
-  if (by !== 'human' && by !== 'agent') throw usageErr('--by takes human or agent');
+  if (asked !== undefined && asked !== 'human' && asked !== 'agent') throw usageErr('--by takes human or agent');
+  const by = asked ?? 'human';
   const homeDir = home ?? pixelriverHome(env);
   return lockCurrent(root, aspect, (b) => {
     let gate = null;
@@ -1449,6 +1590,14 @@ export function pickBakeoff({ projectRoot, aspect, label, why, by = 'human', hom
     const last = [...b.data.reviews].reverse().find((r) => isRecord(r.blind?.labels) && r.status !== 'replaced' && r.status !== 'failed') ?? null;
     const chosen = typeof label === 'string' && b.data.candidates.some((c) => c.label === label) ? label : last && Object.hasOwn(last.blind!.labels, label) ? last.blind!.labels[label] : null; // last.blind!: the find above
     if (!chosen) throw fail(`no candidate "${clean(label, 40)}" in the bake-off for "${aspect}"`, 'bakeoff-unknown-label', `pixelriver bakeoff show ${aspect} lists the labels`);
+    // a recipe run's candidate: the pick approves its result, or cancels its run when another wins, so it is the person's
+    // only when said so with their words
+    const run = b.data.candidates.find((c) => c.label === chosen)?.run;
+    const losing = b.data.candidates.filter((c) => c.label !== chosen && c.run).map((c) => c.label);
+    if ((run || losing.length) && by === 'human' && (asked !== 'human' || !clean(why))) {
+      const what = run ? `${chosen} is recipe run ${run.id}'s candidate: picking it approves the run's result` : `candidate${losing.length === 1 ? '' : 's'} ${losing.join(', ')} ${losing.length === 1 ? 'is a recipe run' : 'are recipe runs'}: picking ${chosen} cancels ${losing.length === 1 ? 'its run' : 'their runs'}`;
+      throw usageErr(`${what}, so it is the user's pick only with --by human and --why with their words: pixelriver bakeoff pick ${aspect} ${chosen} --by human --why "<their words>" (your own decide-mode pick is --by agent --why "<reason>")`);
+    }
     const field = by === 'agent' ? 'decide' : 'human';
     const entry = { pick: blindOf(last, chosen), label: chosen, reason: clean(why, MAX_REASON), at: isoDateTime(now), via: 'cli', ...(gate?.userWords ? { userWords: gate.userWords } : {}) };
     // A review still open takes the pick; otherwise the pick is its own record, based on the last judged review.
@@ -1458,7 +1607,7 @@ export function pickBakeoff({ projectRoot, aspect, label, why, by = 'human', hom
     review[field] = entry;
     const decidedBy = by === 'agent' ? 'agent:decide' : 'human';
     const view = { ...(last ?? {}), human: undefined, decide: undefined, [field]: entry };
-    const decision = recordDecision({ root, home: homeDir, b, review, view, label: chosen, decidedBy, via: 'cli', mode: by === 'agent' ? 'decide' : 'bakeoff', now });
+    const decision = recordDecision({ root, home: homeDir, b, review, view, label: chosen, decidedBy, via: 'cli', mode: by === 'agent' ? 'decide' : 'bakeoff', env, now });
     return { aspect, bakeoff: b.rel, decision };
   });
 }
@@ -1517,7 +1666,11 @@ function showView(b: Live) {
   const d = b.data;
   return {
     aspect: d.aspect, bakeoff: b.rel, status: d.status, kind: d.kind, brief: d.brief, criteria: d.criteria, target: d.target, createdAt: d.createdAt,
-    candidates: d.candidates.map((c) => ({ label: c.label, source: c.source, files: c.files.length, evidence: c.evidence.length, commercialClear: c.commercialClear, license: c.licenseNote })),
+    // a run candidate also names its recipe, revision, preset, variants and run
+    candidates: d.candidates.map((c) => ({
+      label: c.label, source: c.source, files: c.files.length, evidence: c.evidence.length, commercialClear: c.commercialClear, license: c.licenseNote,
+      ...(c.run ? { run: { id: c.run.id, recipe: c.run.recipe.id, revision: c.run.recipe.revision, preset: c.run.preset, variants: c.run.variants } } : {}),
+    })),
     // blind!: bakeoff.json as written (not validated on read): a review with an agent verdict was judged, so it has blind labels
     reviews: d.reviews.map((r) => ({ id: r.id, at: r.at, status: r.status, ...(r.status === 'judging' ? { running: reviewRunning(b, r), runner: r.runner ?? null } : {}), reviewer: r.reviewer, blind: r.blind?.labels, ...(r.agent ? { agent: agentSummary(r.agent, r.blind!.labels) } : {}), ...(r.human ? { human: r.human } : {}), ...(r.decide ? { decide: r.decide } : {}) })),
     decision: d.decision ?? null,

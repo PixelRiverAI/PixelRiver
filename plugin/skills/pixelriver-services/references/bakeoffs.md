@@ -16,7 +16,9 @@ A, B, C…), and the winner becomes that aspect's standing source. Read this whe
 ## 1. When to run one
 
 - An **aspect** is a named part of the game that must look or sound consistent: `player-sprite`,
-  `enemy-models`, `ui-icons`, `sfx-set`, `music` (lowercase letters, digits and dashes).
+  `enemy-models`, `ui-icons`, `sfx-set`, `music` (lowercase letters, digits and dashes). Its name is one string,
+  compared exactly: the bake-off's, `aspects.<aspect>`, the Look breakdown's `### <aspect>`, a recipe run's
+  `--aspect` and the asset batch's family.
 - The mode comes from `pixelriver/project.json`: `aspects.<aspect>.mode`, else `sourcing.default`
   (`ask`, `decide` or `bakeoff`). You may *offer* a bake-off for a major aspect when two or more
   methods can credibly reach its look, stating the extra cost. Unattended runs use `decide`.
@@ -27,7 +29,15 @@ A, B, C…), and the winner becomes that aspect's standing source. Read this whe
   `pixelriver services suggest --need <kind>`, which lists every source with its state: enter only
   `ready`, `free` and `unverified` ones, plus your own code-made work (`agent.code-2d`,
   `agent.procedural-3d`, `agent.procedural-sfx`, `agent.procedural-music`) when it can reach the
-  target. Two or more candidates are needed; at most 26.
+  target. Two or more candidates are needed; at most 26. Usually they are asset recipes: several recipes that
+  make the aspect, or one recipe under two presets or provider variants, each a trial run on the bake-off's brief
+  (bakeoff-candidates.md); a method no recipe makes enters by hand. Candidates before the pick are outside the rule
+  that every shipped asset is a recipe run: `bakeoff add` copies them into `.pixelriver/bakeoffs/`. **Once the
+  bake-off is decided, none stays in the game unrecorded:** `bakeoff retire` moves the losers you put in the game for
+  its screenshots out of it, a winning run ships by its `recipe advance`, and a winner made outside a run ships
+  through a `custom` run whose step hands in its file (bakeoff-candidates.md section 4), so `pixelriver audit
+  receipts` lists none of them. The aspect's later assets are recipe runs: its recipe, or the one `pixelriver recipe
+  capture` drafts from that `custom` run.
 - **Cost first.** Before generating, tell the user the bake-off's total cost (every candidate's
   generation plus the judge): it counts against each service's allowance.
 - **Bake-off mode covers audio.** With `sourcing.default` bakeoff, run at least one audio bake-off
@@ -40,7 +50,9 @@ A, B, C…), and the winner becomes that aspect's standing source. Read this whe
   `pixelriver image --ref`, plus front, side and back views where the service takes several), both at their best settings
   (3d-models.md), placed in the scene at gameplay size under its light and judged blind against the target crop
   (silhouette, proportions, surface and texture quality, topology for rigging, clean-up cost). The winner is per
-  class and is recorded on the asset page; the rest of that class uses it.
+  class and is recorded on the asset page; the rest of that class uses it. By recipe each is a trial run:
+  `character-3d --preset meshy` against `--preset tripo`, `object-3d --variant model=meshy` against
+  `--variant model=tripo` (3d-models.md).
 - **Make the candidates in parallel** where the host can (the orchestration ladder in `pixelriver-build`
   references/orchestration.md: one subagent per candidate, each owning its own files); judging
   stays with `pixelriver bakeoff review` (section 4).
@@ -48,10 +60,13 @@ A, B, C…), and the winner becomes that aspect's standing source. Read this whe
 ## 2. The flow
 
 ```bash
-pixelriver bakeoff new enemy-sprites --brief "A 64 px slime enemy, three-frame idle" [--criteria "c1; c2"] [--target <image|sound>] [--kind image-gen]
-# make each candidate from the SAME brief (pixelriver http, pixelriver image, pixelriver run, or your own code),
-# put it in the game, and capture in-game screenshots (pixelriver playtest script … screenshot)
-pixelriver bakeoff add enemy-sprites --label openai --source openai.image-gen --files public/assets/slime-openai.png --evidence .pixelriver/playtest/<ts>/slime-openai.png
+pixelriver bakeoff new enemy-sprites --brief "A 64 px slime enemy, front view" [--criteria "c1; c2"] [--target <image|sound>] [--kind image-gen]
+# make each candidate from the SAME brief: a trial run of a recipe (taken to its result), or by hand for a method
+# no recipe makes (section 1); put it in the game and capture in-game screenshots (pixelriver playtest script … screenshot)
+pixelriver recipe run sprite --preset default --input "brief=A 64 px slime enemy, front view" --input size=64x64 --aspect enemy-sprites --trial
+pixelriver recipe run sprite --preset drawn --input "brief=A 64 px slime enemy, front view" --input size=64x64 --aspect enemy-sprites --trial
+pixelriver bakeoff add enemy-sprites --label painted --run <run> --evidence .pixelriver/playtest/<ts>/slime-painted.png
+pixelriver bakeoff add enemy-sprites --label drawn --run <run> --evidence .pixelriver/playtest/<ts>/slime-drawn.png
 pixelriver bakeoff add enemy-sprites --label code --source agent.code-2d --files src/art/slime.ts --evidence .pixelriver/playtest/<ts>/slime-code.png
 pixelriver bakeoff review enemy-sprites            # [--reviewer auto|agent|human|both] [--agent-judge model|session|<capability-id>]
 pixelriver bakeoff wait enemy-sprites              # blocks until the judge or the user decided
@@ -82,6 +97,18 @@ pixelriver bakeoff show enemy-sprites              # the live record: candidates
 - `add` copies the files and screenshots (they must be inside the project) and shows the
   candidate's license note for the user's plan. A candidate that is not commercial-clear is
   **flagged, never dropped** (the user may upgrade). The same label again replaces the candidate.
+  With `--run`, the run's results' takes are the files, its source reads
+  `recipe:<id>@<revision>[/<preset>][+<step>=<variant>]`, its license note covers every capability its receipt used
+  (and what made a file brought into it), flagged unless every one is cleared for commercial use (a licence not known
+  or conditional is not), and nothing is written into the run. A run that cannot stand for a candidate is refused,
+  each with its own code and fix (section 6): another brief (white space aside) or aspect, not a trial, sealed,
+  cancelled, stopped early, judged or with a failed check (the `recipe run` line that makes one that fits); a result
+  not ready or a choice not folded yet (`pixelriver recipe advance <run>`); a take not on this machine; a candidate
+  already.
+- **Blind until the pick.** While the bake-off is undecided, every trial run of its aspect is blind: Home asks
+  no approval of it, and `recipe approve`, `set-aside`, `reroll`, `advance --resend` and `cancel` on a candidate
+  are refused with the pick's link. Do not approve a candidate yourself: the pick decides. To give the bake-off up,
+  `pixelriver bakeoff drop <aspect> --why "…"`.
 - **Judge in context:** the evidence is in-game screenshots, not loose files. A sprite that looks
   fine alone can vanish against the game's background.
 - `review` judging can take minutes (two fresh sessions, a third on a tie): run it in the
@@ -203,7 +230,9 @@ with an approved sandbox escalation, or use `--reviewer human`.
 - **`pixelriver bakeoff pick <aspect> <label> [--why "…"]`** (`--by human`, the default) records a pick
   the USER told you (recorded as `human`, via `cli`: relayed by you). Agreeing with or overriding
   the agent judge is recorded only from the pick in Home. The label is a candidate label or a blind
-  label (A, B…). A pick replaces an earlier decision and decides a pick that still waits in Home.
+  label (A, B…). A pick replaces an earlier decision (not one that wrote to recipe runs: below) and decides a pick
+  that still waits in Home. With a recipe run among the candidates, whichever wins, the user's pick needs both
+  flags, `--by human --why "<their words>"` (else a usage error).
 - **`--by agent`** is your own pick in `decide` mode (`agent:decide`). While a pick waits for the
   user in Home it is refused (`bakeoff-review-pending`) unless the run is unattended or hands-off,
   or `--why` quotes the user; it then decides the waiting pick. Under `sourcing.reviewer` `human` or
@@ -215,16 +244,32 @@ with an approved sandbox escalation, or use `--reviewer human`.
   make two closer candidates and review again. A pick the user made (`human`, `both:*`) is replaced only with their quoted words,
   even unattended or hands-off. A user who chose the bake-off is asked first:
   `pixelriver bakeoff review <aspect>`.
+- **Recipe runs among the candidates** (`add --run`): the pick approves the winning run's result and cancels each
+  losing run at once (their receipts stay; a fork of one still works; a cancel it could not fold is a warning naming
+  `pixelriver recipe advance <run>`). The approval is the user's for their pick (in Home, or relayed with `--by human
+  --why`); for any other pick it is yours or a stand-in's as the game's `art.approval` rule says, and none where that
+  rule keeps the result for the user: show it to them and relay their answer with `pixelriver recipe approve <run>
+  --by person --why "<their words>"`. The pick is refused, nothing recorded, when a candidate's run is not as it was
+  added (`bakeoff-candidates-changed`, section 6). A winning run's next line ships it: `pixelriver recipe advance
+  <run> [--out <result>=<path>]` (its record and receipt come with it). The recipe is proven in this game once that
+  result has shipped, not at the pick. Once a pick wrote to the runs, another pick is refused (`bakeoff-choices-written`): fork the run you want
+  (`pixelriver recipe fork <run> --at <step>`) and hold a new bake-off with it.
+- **A personal recipe that wins** (one from your PixelRiver home, `source: personal`): the pick's next line copies
+  it into the game, `pixelriver recipe copy <id>`, so a clone has it; then record the game's copy:
+  `pixelriver project set "aspects.<aspect>.recipe.source=game"`.
 - **The record:** `pixelriver/project.json` `aspects.<aspect> = { source, mode, decidedBy, via, bakeoff }`
   with `decidedBy` one of `agent:<judge>`, `human`, `both:agreed`, `both:overridden`,
-  `agent:decide`, plus a wiki page `decisions/<date>-<aspect>-source.md` with every verdict, the
+  `agent:decide`; a recipe run's win adds `recipe: { id, revision, source, preset, variants }` (`source`
+  `shipped`, `game` or `personal`; `preset` left out when the run used none), and its `source` is the capability of
+  the step that made the winning result (`agent.code-2d` for one drawn in code); plus a wiki page `decisions/<date>-<aspect>-source.md` with every verdict, the
   scores and the reasons (the index and log are updated), and the asset page `assets/<aspect>.md`
   (a draft: the winner's files, source, prompt from the provenance records, license, and an
   Integration section you fill from the running game; a later decision rewrites only its managed
   block). `pixelriver wiki lint` requires an asset page for every aspect (an error at Finishing).
   Overrides are kept as evidence of how well agent judges match the user.
-- **After:** later assets for that aspect use the winner unless the user changes it. Add its row
-  (or update it) on `tech/services.md`.
+- **After:** later assets for that aspect use the winner unless the user changes it: with a recipe, runs of that
+  recipe with that preset and variants, `--aspect <aspect>` (asset planning reads `aspects.<aspect>.recipe` first; a
+  run of another recipe for it says so on stderr). Add its row (or update it) on `tech/services.md`.
 
 ## 6. Refusals you will meet
 
@@ -234,7 +279,18 @@ with an approved sandbox escalation, or use `--reviewer human`.
 | `bakeoff-review-pending` | a pick waits for the user in Home: `pixelriver bakeoff wait <aspect>` (`review` prints its link line again; `add` closes it; `pick --by agent` decides it only unattended, hands-off or with the user's quoted words) |
 | `bakeoff-review-running` | a review is still judging: `pixelriver bakeoff show` / `wait` |
 | `bakeoff-user-picks` | `pick --by agent` under the `human` or `both` reviewer, or over the user's own pick: `pixelriver bakeoff review <aspect>` then `wait`; relay their choice with `--by human`; or quote their words in `--why` |
-| `bakeoff-decided` | already decided: change it with `pixelriver bakeoff pick`, or start again with `new` |
+| `bakeoff-decided` | already decided: change it with `pixelriver bakeoff pick` (not after a pick that wrote to runs: `bakeoff-choices-written`), or start again with `new` |
+| `bakeoff-choices-written` | a pick already wrote to the candidates' runs (approved the winner, cancelled the losers), so another pick is refused: fork the run you want (`pixelriver recipe fork <run> --at <step>`), start a new bake-off (`bakeoff new`) and add the fork's run |
+| `bakeoff-candidates-changed` | the pick found a candidate's run not as it was added; nothing is recorded, and the fix says which: a choice not folded yet in the winning or a losing run (`pixelriver recipe advance <run>` folds it); a take changed (`pixelriver recipe status <run>` says how; add the run again under its label); the winning run judged or over (fork it, add the fork's run under its label); a link in bakeoff.json that cannot be read (add the run again). Then ask the user to pick again (`bakeoff review <aspect> --reviewer human` starts no judge). A pick sent from Home is closed, and `bakeoff wait` prints why and the fix |
+| `bakeoff-run-not-found`, `bakeoff-run-not-recipe` | `add --run` names no recipe run of this game: `pixelriver recipe status` lists them |
+| `bakeoff-run-unreadable` | the run's log or header does not read as recorded: `pixelriver recipe status <run>` says what is wrong |
+| `bakeoff-brief-differs`, `bakeoff-run-other-aspect`, `-not-trial`, `-cancelled`, `-sealed`, `-stops-early`, `-has-verdict`, `-check-failed` | the run cannot stand for a candidate: the fix is the `pixelriver recipe run` line that makes one that fits (its recipe, preset, variants and other inputs, the bake-off's brief, `--aspect`, `--trial`), then its `bakeoff add` |
+| `bakeoff-run-choice-waiting` | an approval, set-aside, cancel, re-roll or resend written into the run (from Home or a command) is not folded yet: `pixelriver recipe advance <run>` folds it; `recipe status <run>` then says where the run stands |
+| `bakeoff-run-not-ready` | a result is not ready to be judged: `pixelriver recipe advance <run>`, then add it again |
+| `bakeoff-run-take-missing` | a take is not on this machine as the run recorded it: `pixelriver recipe status <run>` |
+| `bakeoff-run-taken` | the run is a candidate already: `pixelriver bakeoff show <aspect>` names it; a run stands for one candidate |
+| `bakeoff-file-too-large` | a file (or a run's take) is over the size limit: add a smaller file, or a screenshot of it in the game as a hand candidate |
+| `recipe-candidate-approve`, `-set-aside`, `-reroll`, `-resend`, `-cancel` | that verb on a candidate run while the bake-off is undecided: the pick decides (`pixelriver turn` gives Home's link; `bakeoff show <aspect>` lists the candidates); to take the run out, give the bake-off up first: `pixelriver bakeoff drop <aspect> --why "<why>"` |
 | `bakeoff-no-judge` | no agent judge could review: connect a decision or vision service, install a host CLI for a session judge, or (only when the user reviews) `--reviewer human`; for audio, an audio-understanding service with a key and clips it `accepts` (each failure says why), else under the agent reviewer or unattended `pick --by agent` |
 | `project-invalid` | `pixelriver/project.json` `sourcing.reviewer` is not one of its values (or `sourcing` is not an object): fix it with `pixelriver project set sourcing.reviewer=<value>` |
 | `bakeoff-unknown-source` | `--source` is not a capability on a loaded card (`pixelriver services suggest --need <kind>`) |

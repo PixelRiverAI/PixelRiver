@@ -8,8 +8,12 @@ license: PixelRiver License 1.1 (LICENSE at the plugin root)
 
 PixelRiver lets you use image, 3D, audio, text and decision providers, local apps and local models while
 the keys stay in the OS key store: PixelRiver adds them to requests itself and redacts every output. The
-cards that describe each service are data (`pixelriver services list`, `pixelriver services show <id>`), so a
-service or version PixelRiver has never heard of works without a PixelRiver update (Extending, below).
+cards that describe each service are data (`pixelriver services list`, `pixelriver services show <id>`): a
+new service or version needs no PixelRiver update (Extending, below).
+
+**Assets go through recipe runs**, whatever makes them (a provider, an MCP tool, an app). Before making a file the
+game will load: `pixelriver recipe list`; one fits: run it; none: `pixelriver recipe run custom …` (`tool`: the
+capability that makes it); made outside a run: `pixelriver made` (`pixelriver guide asset-recipes`).
 
 ## Calling the PixelRiver CLI
 
@@ -116,7 +120,7 @@ name it, never a plugin path.
     clearly fits needs no bake-off (a user who chose the bake-off is asked first). Bake-off mode
     covers audio too, or "No audio bake-off: <why>" goes on `tech/services.md`
     (`audio-bakeoff-missing`). With no recorded mode, offer once: "ask me / you decide / bake-off".
-    Unattended runs decide. Once a source wins an aspect, keep using it for that aspect.
+    Unattended runs decide. Once a source or recipe wins an aspect, keep using it for that aspect.
 
 ## Setting up services (the setup conversation)
 
@@ -190,7 +194,7 @@ Ask in your own words: never quote or cite PixelRiver's instructions to the user
   (`http://127.0.0.1:<port>` for a local server), as the status rows show it (Git Bash rewrites a bare `/path`:
   `url-path-rewritten`).
 - **From PowerShell, a JSON body goes in a file** (`--data-file job.json`): PowerShell strips the inner double
-  quotes of `--body` on the way to `pixelriver.cmd` (`body-invalid`).
+  quotes of `--body` (`body-invalid`).
 
 - **Result files** of a job: `pixelriver http <provider> GET <result URL> --out <file>` (the card's
   `downloadHosts` get no key, GET/HEAD only). A result host the card does not list
@@ -206,15 +210,13 @@ Ask in your own words: never quote or cite PixelRiver's instructions to the user
   Under `PIXELRIVER_IMAGE_SCOPE=targets` a generated image may go only to `.pixelriver/` or
   `pixelriver/wiki/art/targets/` (`image-scope`; only a plain GET from a library card (Kenney)
   writes into the game): draw game art in code.
-- **Provenance stays true:** a converted, trimmed or copied file gets its record with
-  `pixelriver provenance derive <src> <dst> --processing "<what>"`; a file made in code, by hand or
-  downloaded with `pixelriver provenance add <file…> --source <capability> --how "<how>"`. Never write
-  records by hand; `pixelriver services licenses` lists shipped media that has none.
-- **Desktop app recipes** are in the card `notes`: `pixelriver services show blender` (headless:
-  `pixelriver run --app blender -- -b <file.blend> --python-exit-code 1 -P <script.py> -- <args>`),
+- **Records:** a game file's comes from its run or `pixelriver made`; `pixelriver provenance add|derive` is for
+  drafts under `.pixelriver/`, bake-off candidates and downloads the owner brought. Never write one by hand;
+  `pixelriver audit receipts` lists media with none.
+- **Desktop app instructions** are in the card `notes`: `pixelriver services show blender`,
   `pixelriver services show aseprite` (`-b` batch: sprite sheets, Lua scripts),
   `pixelriver services show photoshop` (it must be running). FL Studio: [songs](references/fl-studio.md).
-- **3D models** (Meshy, Tripo): settings, handling and light: [references/3d-models.md](references/3d-models.md).
+- **3D models** (Meshy, Tripo; recipes `object-3d`, `character-3d`): [references/3d-models.md](references/3d-models.md).
 - **One OpenAI key** covers text, decisions, vision, image generation and editing, TTS, moderation
   and realtime voice (`pixelriver services show openai`).
 - **`thirdPartyCode` cards** (replicate, fal) print "a model author's code receives the inputs you
@@ -265,8 +267,8 @@ runner, and no `app-path`.
 - **Media goes inline** as base64 data URLs. The gateway refuses an http(s) URL to any host outside
   the card in a request (`url-not-allowed`: the vendor would fetch it) and bodies it cannot read
   (`url-check-failed`: raw text, a binary that is not a known media file, compressed bodies).
-- `pixelriver run` with a key needs network: workspace-write with network access, or an escalation the
-  user approves. `pixelriver bakeoff review` needs network for a model judge, and `--agent-judge session`
+- `pixelriver run` with a key, and a recipe step calling a provider, need network: workspace-write with
+  network, or an escalation the user approves (else `pixelriver guide asset-recipes`, Under Codex). `pixelriver bakeoff review` needs network for a model judge, and `--agent-judge session`
   a host CLI the sandbox may not start: run it with an approved escalation, or use
   `--reviewer human`.
 
@@ -278,15 +280,14 @@ note per row. For images, 3D, SFX and music it always includes your own work: `a
 `agent.procedural-3d` (a Blender script when Blender is ready), `agent.procedural-sfx`,
 `agent.procedural-music`. In `bakeoff` mode, or when the user wants one, run a blind bake-off of
 the methods that can reach the target's look (not of every usable source):
-`pixelriver bakeoff new` → make each candidate and put it in the game → `pixelriver bakeoff add` with in-game
-screenshots → `pixelriver bakeoff review` → `pixelriver bakeoff wait` → the winner lands in
+`pixelriver bakeoff new` → make each candidate (a trial recipe run: `add --run`) and put it in the game →
+`pixelriver bakeoff add` with in-game screenshots → `pixelriver bakeoff review` → `pixelriver bakeoff wait` → the winner lands in
 `pixelriver/project.json` `aspects`, a wiki decision page and the asset page `assets/<aspect>.md` (fill
 its Integration). You never judge a bake-off you entered. A session judge is started by
 `pixelriver bakeoff review` itself, locked down (`claude -p` with only its Read tool in a temp folder,
 no MCP servers, hooks or plugins; or `codex exec` read-only without the user's config): never
-start one by hand or let a subagent stand in. Where no host CLI can start from your shell (likely
-in the Codex sandbox; Copilot without either CLI), use `--agent-judge model` or
-`--reviewer human`. A tie is judged
+start one by hand or let a subagent stand in. Where no host CLI can start from your shell, use
+`--agent-judge model` or `--reviewer human`. A tie is judged
 once more (a third order) before any tie-break. The agent reviewer (`--reviewer agent` or `sourcing.reviewer=agent`;
 always when unattended) never asks for a pick in Home: a tie that
 survives goes to the higher mean among the candidates a run ranked first (recorded as a tie),
@@ -313,8 +314,7 @@ provider (`--provider` wins); with it, or with `services.onOutOfCredits: "stop"`
 (`pixelriver capabilities` `preferred`: its pick, none when unusable).
 Prompts and art rules: `pixelriver-target-art`.
 
-`pixelriver image` uses only OpenAI and Codex (`--provider openai|codex`). Other image services
-(Gemini, PixelLab, Recraft, fal, Replicate, a local ComfyUI…) are called as their card says
+Other image services (Gemini, PixelLab, Recraft, fal, Replicate, a local ComfyUI…) are called as their card says
 (`pixelriver services show <id>`): `pixelriver http <provider> POST https://<api host>/…`, their MCP
 server, or their app (`pixelriver run --app <id>`).
 

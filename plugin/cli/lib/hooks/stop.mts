@@ -1,5 +1,10 @@
 // The Stop hook (Claude Stop, Codex Stop, Copilot agentStop; the handler of `pixelriver hook Stop`). First, in every
-// project: while the owner has the game's Play window or a Home tab open and no `pixelriver play wait` or `turn wait`
+// project: while an asynchronous question tool (Codex request_user_input_async) only confirmed that its questions were
+// shown and the owner has not written since (question-wait.mts), it continues the turn once with one reason: the
+// answers are owed, so no final reply yet. Once per batch of questions, at any stage, with or without keep-going, also
+// on a stop the host already continues (on Codex every stop after an earlier continuation of the turn is one, and this
+// hold cannot repeat); never in an unattended run or past the loop cap below. Then, in every project:
+// while the owner has the game's Play window or a Home tab open and no `pixelriver play wait` or `turn wait`
 // listens (listening.mts), it continues the turn once with one reason: start the wait (in the background on Claude Code),
 // so what the owner sends there never goes unnoticed. Not in an unattended run (CI, PIXELRIVER_UNATTENDED, a print or SDK
 // session), nor when the host is already continuing from a stop hook. On Claude Code, in any build past the design round,
@@ -27,6 +32,8 @@
 // Claude Code marks a continued stop (stop_hook_active) and caps continuations itself; for a host with no
 // stop_hook_active and no verified cap (Copilot agentStop), the hook keeps its own: after MAX_BLOCKS continuations within
 // BLOCK_WINDOW_MIN it lets the stop through (.pixelriver/hooks/stop-blocks.json). Fast, no network.
+// A stop that goes through also names, once per session and never holding it, the media this session wrote into the game
+// that still have no record (post-tool.mts unrecordedAtStop), in the line the owner sees.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, fstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readAgentRuns } from '../agent-ledger.mts';
@@ -40,10 +47,12 @@ import { OPEN_OK_RE, budgetFactsAt, bulkOpenCover, checklistItems, wikiRootFor }
 import { linkBelowScratch } from '../paths.mts';
 import { ensureScratch } from '../services/ledger.mts';
 import { QUESTION_TOOL_RE } from '../owner-words.mts';
+import { holdQuestionStop } from '../question-wait.mts';
 import { gameHash } from '../game-hash.mts';
-import { homeTabOpen, listensFor } from '../listening.mts';
+import { homeTabOpen, listeners, listensFor } from '../listening.mts';
 import { pixelriverHome } from '../services/home.mts';
 import { unattendedReason } from '../unattended.mts';
+import { unrecordedAtStop } from './post-tool.mts';
 
 /** Minutes after an agent's time box during which its run still counts as live (5+ silent minutes is dead). */
 export const AGENT_GRACE_MIN = 5;
@@ -76,17 +85,43 @@ type StopProject = { stage?: unknown; paths?: { wiki?: unknown } };
  */
 export type StopResult = { decision: 'block'; reason: string; systemMessage?: undefined } | { systemMessage: string; decision?: undefined; reason?: undefined };
 
-export async function handle(ctx: {
-    event?: string; host?: string; payload?: Record<string, any>; root?: string | null; env?: Record<string, string | undefined>;
-    project?: Record<string, any> | null; now?: Date;
-  }): Promise<StopResult | null> {
+type StopContext = {
+  event?: string; host?: string; payload?: Record<string, any>; root?: string | null; env?: Record<string, string | undefined>;
+  project?: Record<string, any> | null; now?: Date;
+};
+
+export async function handle(ctx: StopContext): Promise<StopResult | null> {
+  const result = await held(ctx);
+  if (result?.decision === 'block' || !ctx?.root || !ctx.project) return result;
+  // the stop goes through: the files this session wrote into the game with no record, once per session, never held
+  let line: string | null = null;
+  try {
+    line = unrecordedAtStop(ctx.root, ctx.payload ?? {});
+  } catch {
+    // the hook never fails the stop: a record that cannot be read names nothing
+  }
+  if (line === null) return result;
+  return { systemMessage: result?.systemMessage ? `${result.systemMessage}\n${line}` : line };
+}
+
+/** Whether the stop is held (a continuation) or goes through, with the owner's line about background work. */
+async function held(ctx: StopContext): Promise<StopResult | null> {
   const { root = null, project = null, now = new Date() } = ctx ?? {};
   const payload = ctx?.payload && typeof ctx.payload === 'object' ? ctx.payload : {};
   if (!root || !project) return null;
   const host = ctx?.host ?? 'claude';
   const env = ctx?.env ?? process.env;
-  // the host already continues from a stop hook: this stop goes through, never held again; on Claude Code it still
-  // carries the owner's line about what runs in the background (below)
+  // an asynchronous question tool only confirmed its questions were shown, and the owner has not written since: the
+  // answers are owed, so the turn does not end on a final reply yet. Once per batch (question-wait.mts holdsStop), at
+  // any stage, whether or not the build keeps going, and on a stop the host already continues too (after any earlier
+  // continuation of a turn every stop is one; the batch's own "held" mark is the bound). With nobody at the chat there
+  // is no one to wait for, and at the loop cap the stop goes through: neither spends the hold
+  let capped = false;
+  const owed = holdQuestionStop(root, payload, { now, unless: () => nobodyThere(env, payload) || (capped = !recordBlock(root, now)) });
+  if (owed) return { decision: 'block', reason: owed };
+  if (capped) return null; // the loop cap let this stop through: no other hold starts the count again on it
+  // the host already continues from a stop hook: this stop goes through, never held again by what follows; on Claude
+  // Code it still carries the owner's line about what runs in the background (below)
   const continued = payload.stop_hook_active === true;
   if (continued && host !== 'claude') return null;
   // the owner has the Play window or Home open: a turn ends only while a wait listens for what they send there, in
@@ -187,11 +222,16 @@ export async function listenReason(root: string, { env = process.env, now = new 
     if (listensFor(root, homeOpen ? 'all' : 'play', now)) return null;
     const where = play && homeOpen ? 'the Play window and Home open' : play ? 'the Play window open' : 'Home open';
     const what = play ? 'their notes' : 'what they do there (Play, a review, a pick)';
+    // a wait for one kind alone (recipe requests wait, wiki edits wait, turn wait --only) is named: it misses the rest,
+    // and turn wait, which hands its kind over too, takes its place
+    const partial = [...new Set(listeners(root, now).flatMap((l) => (l.covers === 'all' ? [] : [l.command])))];
+    const heard = partial.length ? `only ${partial.slice(0, 2).map((c) => `pixelriver ${c}`).join(' and ')} ${partial.length === 1 ? 'listens' : 'listen'}, for one kind alone, so ${homeOpen ? 'the rest of what they do there (Play, a review, a pick)' : what}` : `nothing listens for ${what}, so it`;
     const waiting = play?.waiting ? ` ${count(play.waiting, 'thing')} they sent already ${play.waiting === 1 ? 'waits' : 'wait'}: it hands ${play.waiting === 1 ? 'it' : 'them'} over at once.` : '';
+    const instead = partial.length ? ' (it hands that kind over too: one wait is enough)' : '';
     const how = host === 'claude'
-      ? 'start pixelriver turn wait with run_in_background before you end this turn (its task notification brings you what they send; run it again after each answer), then end the turn.'
-      : 'run pixelriver turn wait now (it returns with the first thing they send), act on it, and run it again; end the turn only after it returns.';
-    return `PixelRiver: the owner has ${where} and nothing listens for ${what}, so it would go unnoticed: ${how}${waiting}`;
+      ? `start pixelriver turn wait with run_in_background before you end this turn${instead} (its task notification brings you what they send; run it again after each answer), then end the turn.`
+      : `run pixelriver turn wait now${instead} (it returns with the first thing they send), act on it, and run it again; end the turn only after it returns.`;
+    return `PixelRiver: the owner has ${where} and ${heard} would go unnoticed: ${how}${waiting}`;
   } catch {
     return null; // a store that does not read: nothing is known to wait
   }
@@ -229,7 +269,7 @@ const GATE_COMMAND = /pixelriver(?:\.mjs|\.cmd)?["']?\s(?:[^;&|\n]*\s)?scenario\
  * detached and end (so do `home stop` and `play stop`, `notes` and `reply`). Read in shellText: a word in a commit
  * message is no command.
  */
-const OWNER_WAIT_COMMAND = /pixelriver(?:\.mjs|\.cmd)?["']?\s+(?:(?:turn|styles|keys|services|bakeoff|targets|play|wiki\s+edits)\s+wait\b|(?:keys\s+add|services\s+approve)\b[^;&|\n]*\s--wait\b|watch\b(?![^;&|\n]*\s--once\b)|mcp\b)/i;
+const OWNER_WAIT_COMMAND = /pixelriver(?:\.mjs|\.cmd)?["']?\s+(?:(?:turn|styles|keys|services|bakeoff|targets|play|wiki\s+edits|recipe\s+requests)\s+wait\b|(?:keys\s+add|services\s+approve)\b[^;&|\n]*\s--wait\b|watch\b(?![^;&|\n]*\s--once\b)|mcp\b)/i;
 /** A quoted string in a shell command: double quotes (a backslash or PowerShell's backtick escapes) or single. */
 const QUOTED = /"(?:[^"\\`]|[\\`][\s\S])*"|'[^']*'/g;
 /** A quoted path to the CLI (`node "C:/Tools/plugin/cli/pixelriver.mjs" …`): part of the command, not data. */
@@ -583,7 +623,8 @@ export function lastAssistant(payload: Record<string, unknown> | null | undefine
 export function askedQuestion(payload: Record<string, unknown> | null | undefined) {
   const last = lastAssistant(payload);
   if (!last) return false;
-  // a question tool (owner-words.mts QUESTION_TOOL_RE): the turn ends to wait for the answer
+  // a question tool whose result is the answer (owner-words.mts QUESTION_TOOL_RE): the turn ends to wait for it. An
+  // asynchronous one is not among them: its turn has no answer to wait for by ending (question-wait.mts)
   if (last.tools.some((t) => QUESTION_TOOL_RE.test(t))) return true;
   const lines = last.text.split('\n').map((l) => l.replace(/[*_`)"'\]\s]+$/, '')).filter((l) => l.trim());
   return lines.slice(-4).some((l) => l.endsWith('?'));

@@ -141,7 +141,8 @@ streak layer stretched by velocity and brighten particles inside the light cone,
 - **Textures**: `pixelriver image` with the target's effect crop as --ref for spark or smoke sprites on a black
   (additive) or transparent background. Flipbooks up to 16 frames: `pixelriver image --out fx.gif --frames 16` (`--ref
   <still.png>` animates a still), then `pixelriver sprite frames fx.gif --out fx-sheet.png --cols 4` writes an
-  even-cell 4x4 sheet and `fx-sheet.json`; pack separately made stills in code or Blender. `pixelriver sheet` makes
+  even-cell 4x4 sheet and `fx-sheet.json` (separately made stills: `pixelriver sprite frames a.png b.png … --out
+  fx-sheet.png`, in order, `--frame-ms N`). `pixelriver sheet` makes
   labelled review sheets with gaps, never a game atlas. Simulate fluid smoke and explosions in Blender (Mantaflow) by
   script (`pixelriver run --app blender`) and render 8x8 flipbooks with a fixed orthographic camera. CC0 particle
   packs (Kenney) suit stylized games.
