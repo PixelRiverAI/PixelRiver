@@ -1,5 +1,6 @@
 // A game's declarations for Studio, Workshop and Editor. The checked objects are data, including the descriptions
 // of operations. No agent command or game code from this file runs here. A broken object leaves its siblings usable.
+import { createHash } from 'node:crypto';
 import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import path from 'node:path';
 import { parseGlb } from './glb.mts';
@@ -8,8 +9,9 @@ import { linkOnTheWay } from './paths.mts';
 import { fileHashNow, meshSrc, pictureSrc } from './recipe-home.mts';
 import { RUN_ID_RE } from './recipes/run-events.mts';
 import { workshopFileId } from './recipes/workshop-data.mts';
-import type { GameCatalog, GameObject, GameProperty, GameStage, GameView } from './game-object-data.d.mts';
-export type { GameCatalog, GameObject, GameProperty, GameStage, GameView } from './game-object-data.d.mts';
+import type { GameCatalog, GameObject, GameProperty, GameStage, GameUse, GameView } from './game-object-data.d.mts';
+export type { GameCatalog, GameImpact, GameObject, GameProperty, GameScope, GameStage, GameUse, GameView } from './game-object-data.d.mts';
+export { objectImpact } from './object-impact.page.mjs';
 
 export const GAME_OBJECTS_FILE = 'pixelriver/objects.json';
 const MIB = 1024 * 1024;
@@ -129,6 +131,11 @@ function readStage(entry: unknown): GameStage {
     stage.version = text(s.version, 'Tool version', 64);
   }
   if (s.replay !== undefined) stage.replay = text(s.replay, 'Replay guidance', 600);
+  if (s.estimate !== undefined) {
+    const { amount, unit } = record(s.estimate, 'Rerun estimate');
+    if (!isFiniteNumber(amount) || amount < 0 || amount > 1e9) throw new Invalid('Use an estimate from 0 to 1,000,000,000.');
+    stage.estimate = { amount, unit: text(unit, 'Estimate unit', 40) };
+  }
   if (s.run !== undefined) {
     if (typeof s.run !== 'string' || !RUN_ID_RE.test(s.run)) throw new Invalid('Use an existing recipe run id for run or omit it.');
     stage.run = s.run;
@@ -136,8 +143,7 @@ function readStage(entry: unknown): GameStage {
   return stage;
 }
 
-function readObject(entry: unknown): GameObject {
-  const o = record(entry, 'Each object');
+function readObject(o: Record<string, unknown>): GameObject {
   const result: GameObject = {
     id: id(o.id), name: text(o.name, 'Name'), type: text(o.type, 'Type', 64),
     related: unique(items(o.related, 'Related objects', 64).map(id), 'related id'),
@@ -149,9 +155,61 @@ function readObject(entry: unknown): GameObject {
   if (o.instances !== undefined) result.instances = items(o.instances, 'Additional instances', 512)
     .map((v) => text(v, 'Editor instance id', 120));
   if (o.description !== undefined) result.description = text(o.description, 'Description', 600);
+  if (o.comparison !== undefined) {
+    const pair = record(o.comparison, 'Comparison');
+    const property = text(pair.property, 'Comparison property', 120);
+    if (!property.split('.').every((part) => /^[a-zA-Z0-9_-]+$/.test(part) && !['constructor', 'prototype', '__proto__'].includes(part))) {
+      throw new Invalid('Choose a named Editor property for the comparison.');
+    }
+    const before = text(pair.before, 'Original choice', 100);
+    const after = text(pair.after, 'Proposed choice', 100);
+    if (before === after) throw new Invalid('Choose two different versions for the comparison.');
+    result.comparison = { name: text(pair.name, 'Comparison name'), property, before, after };
+  }
   unique(result.views.map((v) => v.id), 'view id');
   unique(result.properties.map((p) => p.id), 'property id');
   return result;
+}
+
+// Resolve links only after all objects and editor bindings are known. One bad link leaves its siblings usable.
+function readUses(obj: GameObject, declarations: Map<string, unknown>, owners: Map<string, string>, warn: (message: string) => void) {
+  const list = declarations.get(obj.id);
+  if (list === undefined) return;
+  if (!Array.isArray(list) || list.length > 64) {
+    warn(obj.id + ' · Use a list of up to 64 inputs in uses.');
+    return;
+  }
+  const uses: GameUse[] = [];
+  const seen = new Set<string>();
+  for (const [index, entry] of list.entries()) {
+    try {
+      const row = record(entry, 'Each input');
+      const object = id(row.object);
+      if (object === obj.id || !declarations.has(object)) throw new Invalid('Check the input object ' + object + '.');
+      if (seen.has(object)) throw new Invalid('Duplicate input object ' + object + '.');
+      const use: GameUse = { object };
+      if (row.role !== undefined) use.role = text(row.role, 'Input role', 64);
+      if (row.count !== undefined) use.count = count(row.count, 'Placement count', 2_147_483_647);
+      if (row.instances !== undefined) {
+        if (row.count !== undefined) throw new Invalid('Choose either instances or a placement count.');
+        use.instances = unique(items(row.instances, 'Placements', 513).map((v) => text(v, 'Editor instance id', 120)), 'placement');
+        if (!use.instances.length || use.instances.some((instance) => owners.get(instance) !== object)) {
+          throw new Invalid('Choose editor placements belonging to ' + object + '.');
+        }
+      }
+      if (row.steps !== undefined) {
+        if (!obj.stages.length) throw new Invalid('No steps are recorded for ' + obj.id + '.');
+        use.steps = unique(items(row.steps, 'Steps', 64).map((v) => count(v, 'Step', obj.stages.length)), 'step');
+        if (!use.steps.length) throw new Invalid('Choose at least one step.');
+      }
+      uses.push(use);
+      seen.add(object);
+    } catch (err) {
+      if (!(err instanceof Invalid)) throw err;
+      warn(obj.id + ' · Input ' + (index + 1) + ' · ' + err.message);
+    }
+  }
+  obj.uses = uses;
 }
 
 // The standard viewer loads GLB buffers and images. External sidecars are not part of a game object's media grant.
@@ -191,7 +249,7 @@ function embeddedModel(file: string, hash: string, size: number): boolean {
 
 /** Index strictly public media through the existing hash-bound Workshop registry. Its file route checks again on read. */
 function mediaResolver(root: string) {
-  type Media = { src: string; at: string; fileId: string };
+  type Media = { src: string; at: string; fileId: string; digest: string };
   const seen = new Map<string, Media | null>();
   let budget = 256 * MIB;
   function resolve(src: string, model: boolean): Media | null {
@@ -206,7 +264,7 @@ function mediaResolver(root: string) {
     if (!hash || (model && !embeddedModel(file, hash, st.size))) return null;
     const ref = { kind: 'shipped', path: relative, bytes: st.size, hash } as const;
     const url = model ? meshSrc(root, ref) : pictureSrc(root, ref);
-    return url ? { src: url, fileId: workshopFileId(relative), at: st.mtime.toISOString() } : null;
+    return url ? { src: url, fileId: workshopFileId(relative), at: st.mtime.toISOString(), digest: hash.slice('sha256:'.length) } : null;
   }
   return (view: GameView): Media | null => {
     const { src } = view;
@@ -227,7 +285,7 @@ function mediaResolver(root: string) {
 export function gameCatalog(root: string | null, { media = true }: { media?: boolean } = {}): GameCatalog {
   const objects: GameObject[] = [];
   const issues: string[] = [];
-  const result = { objects, issues };
+  const result: GameCatalog = { objects, issues };
   if (!root) return result;
   const warn = (message: string) => {
     if (issues.length < MAX_ISSUES) issues.push(message);
@@ -238,23 +296,26 @@ export function gameCatalog(root: string | null, { media = true }: { media?: boo
     if (linkOnTheWay(root, GAME_OBJECTS_FILE)) throw new Invalid('Use a local file without links.');
     const st = lstatSync(file);
     if (!st.isFile() || st.nlink !== 1 || st.size > MIB) throw new Invalid('Use a single regular file up to 1 MiB.');
-    const doc: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const bytes = readFileSync(file);
+    const doc: unknown = JSON.parse(bytes.toString('utf8'));
+    result.revision = createHash('sha256').update(bytes).digest('hex');
     if (!isRecord(doc) || doc.objects === undefined) throw new Invalid('Provide an objects array.');
     entries = items(doc.objects, 'Objects', 512);
   } catch (err) {
     if (errorCode(err) !== 'ENOENT') warn(GAME_OBJECTS_FILE + ' · ' + (err instanceof Invalid ? err.message : 'Cannot read this JSON file.'));
     return result;
   }
-  const ids = new Set<string>();
-  const entities = new Set<string>();
+  const declarations = new Map<string, unknown>();
+  const entities = new Map<string, string>();
   for (const [index, entry] of entries.entries()) {
     try {
-      const obj = readObject(entry);
-      if (ids.has(obj.id)) throw new Invalid('Duplicate object id.');
+      const data = record(entry, 'Each object');
+      const obj = readObject(data);
+      if (declarations.has(obj.id)) throw new Invalid('Duplicate object id.');
       const bindings = unique([obj.entity ?? obj.id, ...(obj.instances ?? [])], 'editor entity');
       if (bindings.some((value) => entities.has(value))) throw new Invalid('Duplicate editor entity.');
-      ids.add(obj.id);
-      for (const value of bindings) entities.add(value);
+      declarations.set(obj.id, data.uses);
+      for (const value of bindings) entities.set(value, obj.id);
       objects.push(obj);
     } catch (err) {
       if (!(err instanceof Invalid)) throw err;
@@ -263,8 +324,9 @@ export function gameCatalog(root: string | null, { media = true }: { media?: boo
   }
   const resolve = mediaResolver(root);
   for (const obj of objects) {
+    readUses(obj, declarations, entities, warn);
     obj.related = obj.related.filter((other) => {
-      if (other !== obj.id && ids.has(other)) return true;
+      if (other !== obj.id && declarations.has(other)) return true;
       warn(obj.id + ' · Check the related object ' + other + '.');
       return false;
     });
@@ -274,6 +336,7 @@ export function gameCatalog(root: string | null, { media = true }: { media?: boo
       if (found) {
         view.at = found.at;
         view.fileId = found.fileId;
+        view.digest = found.digest;
       }
       if (media && !view.src) warn(obj.id + ' · Check the public media for ' + view.id + '.');
     }

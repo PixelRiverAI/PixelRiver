@@ -240,6 +240,12 @@ export function madeHere(root: string, opts: RecordOpts = {}): boolean {
   return Boolean(readRecord(root, opts)?.madeHere);
 }
 
+/** The current game is already on the machine record when a first-time creator opens Studio. */
+export function madeAnotherGameHere(root: string, opts: RecordOpts = {}): boolean {
+  const current = projectKey(root);
+  return Object.entries(readStore(fileOf(opts)).projects).some(([key, entry]) => key !== current && entry.madeHere);
+}
+
 /**
  * The line that says which consents `project.json` names that this machine has not recorded, or null when there are
  * none: they grant nothing here until the user says yes and the agent records it.

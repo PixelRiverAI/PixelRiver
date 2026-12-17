@@ -4,7 +4,10 @@
 // print these rows, so they never disagree.
 //
 //   Row = { id, kind: 'mark'|'pick'|'styles'|'take'|'result'|'unclear'|'request'|'play'|'key'|'approve'|'decide'|'answer', title, detail, since, blocking,
-//           state: 'waiting'|'closed'|'building'|'failed', button, to, tell, stamp, subject, facts, window, reopen }
+//           state: 'waiting'|'closed'|'building'|'failed', button, to, tell, stamp, subject, facts, window, reopen, old }
+//
+// `old`: a row that does not block the agent and has waited longer than OLD_ROW_HOURS; the game may have moved past it,
+// so it sorts after the fresh rows and the agent is told to ask the owner whether it still stands.
 //
 // `title`, `detail` and `button` are the owner's words; `subject` and `facts` are the same row in the words an agent
 // reads in a terminal. `to` is the row's place in the Home page (`/`: the row itself, where the play row has its
@@ -65,12 +68,16 @@ export function clockTime(iso: unknown) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** "asked 14 min ago" for a row's `since` (empty when it is unknown). */
+/** "asked 14 min ago" for a row's `since` (empty when it is unknown); "asked 5 days ago" from two days on. */
 export function askedAgo(since: string | null | undefined, now = new Date()) {
   const t = Date.parse(since ?? '');
   if (!Number.isFinite(t)) return '';
-  return `asked ${durationText(Math.max(0, (now.getTime() - t) / 1000))} ago`;
+  const sec = Math.max(0, (now.getTime() - t) / 1000);
+  return sec >= 48 * 3600 ? `asked ${Math.floor(sec / 86400)} days ago` : `asked ${durationText(sec)} ago`;
 }
+
+/** A row that does not block the agent and has waited this long is old: the game may have moved past it. */
+export const OLD_ROW_HOURS = 24;
 
 /** Is a page ticket still open: pending and inside its deadline? A ticket that could not be read counts as open. */
 function ticketOpen(read: unknown, now: Date) {
@@ -97,8 +104,8 @@ function pendingNames(home: string) {
 }
 
 /** A row's own fields; the rest take their defaults. */
-type RowInput = Omit<Row, 'state' | 'blocking' | 'button' | 'to' | 'tell' | 'reopen' | 'window'> & Partial<Pick<Row, 'state' | 'blocking' | 'button' | 'to' | 'tell' | 'reopen' | 'window'>>;
-const base = (row: RowInput): Row => ({ state: 'waiting', blocking: false, button: null, to: null, tell: null, reopen: null, window: false, ...row });
+type RowInput = Omit<Row, 'state' | 'blocking' | 'button' | 'to' | 'tell' | 'reopen' | 'window' | 'old'> & Partial<Pick<Row, 'state' | 'blocking' | 'button' | 'to' | 'tell' | 'reopen' | 'window'>>;
+const base = (row: RowInput): Row => ({ state: 'waiting', blocking: false, button: null, to: null, tell: null, reopen: null, window: false, old: false, ...row });
 
 /** Does the game hold a look review nobody ended? Read from the session files alone, so no store module loads for a game with none. */
 function openReviewExists(root: string) {
@@ -395,7 +402,7 @@ async function decideRows(root: string) {
 
 export type Row = { id: string, kind: string, title: string, detail: string, since: string|null, blocking: boolean,
   state: 'waiting'|'closed'|'building'|'failed', button: string|null, to: string|null, tell: string|null,
-  stamp: string, subject: string, facts: string, window: boolean, reopen: string|null };
+  stamp: string, subject: string, facts: string, window: boolean, reopen: string|null, old: boolean };
 
 /**
  * The row for a prompt only a terminal shows, or null: this session's (activity `wait`), else another session's
@@ -487,7 +494,9 @@ export async function turnsWatch(root: string, { home, env = process.env, now = 
   if (prompt) rows.push(prompt);
   else if (activity && !rows.length && agentWaits) rows.push(answerRow(activity));
   const at = (r: Row) => (Number.isFinite(Date.parse(r.since ?? '')) ? Date.parse(r.since ?? '') : Number.MAX_SAFE_INTEGER);
-  rows.sort((a, b) => Number(b.blocking) - Number(a.blocking) || at(a) - at(b));
+  for (const r of rows) r.old = !r.blocking && r.state === 'waiting' && at(r) < now.getTime() - OLD_ROW_HOURS * 3600_000;
+  // what blocks the agent first, then the fresh rows, oldest first; the old rows last
+  rows.sort((a, b) => Number(b.blocking) - Number(a.blocking) || Number(a.old) - Number(b.old) || at(a) - at(b));
   // the gate this agent waits on: its own session's, never another session's run under this session's rows
   return { rows, play, ...(activity?.gate && activity.ownGate ? { gate: activity.gate } : {}) };
 }
@@ -506,6 +515,31 @@ export async function openPlayWindow(root: string, { home, env = process.env, no
     return null; // a store that does not read: no window is known
   }
 }
+
+/**
+ * The notes in the game's open Play window that a wait handed over and the agent never answered (play.mts
+ * unansweredNotes): `{ session, notes: [{ n, rev }] }`, or null with no window open. A closed window's notes are left
+ * out: the player sees no reply there. `at`: when the wait handed the note over. Never throws.
+ */
+export async function unansweredPlayNotes(root: string, { home, env = process.env, now = new Date() }: { home?: string; env?: Record<string, string | undefined>; now?: Date } = {}): Promise<{ session: string; notes: Array<{ n: number; rev: number; at: number }> } | null> {
+  const open = await openPlayWindow(root, { home, env, now });
+  if (!open) return null;
+  try {
+    const { owedSince, unansweredNotes } = await import('./play.mts');
+    return { session: open.session, notes: unansweredNotes(root, open.session, now).map((n) => ({ n: n.n, rev: n.rev ?? 1, at: owedSince(n) ?? 0 })) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What is unanswered, one word per note hand-over (session, note, revision, when): a note joins with a new word, a note
+ * the agent answers only leaves; '' when nothing is.
+ */
+export const unansweredNotesSignature = (u: Awaited<ReturnType<typeof unansweredPlayNotes>>) => (u?.notes ?? []).map((n) => `${u?.session}:${n.n}.${n.rev}@${n.at}`).join(' ');
+
+/** "play notes: 2 handed over and never answered: …": what SessionStart, `pixelriver turn` and the hooks say for them. */
+export const unansweredNotesLine = (n: number) => `play notes: ${n} handed over and never answered (the owner's Play window shows them as seen). Read them with pixelriver play notes --full and reply on each with pixelriver play reply <n> --say "<what you did>"`;
 
 /**
  * The rows that wait on the owner in this game, in Home's order (the blocking ones first, then the oldest first).

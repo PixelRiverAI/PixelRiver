@@ -39,6 +39,9 @@
   workflow, in small batches (orchestration.md).
 - **Spending:** before the first paid call of a task, tell the user the estimate (the card's cost
   note); within `services.<id>.allowance` go ahead, beyond it ask once and keep building meanwhile.
+  PixelRiver refuses a paid call past a `budget` (`allowance-used`): ask the user, and never switch to
+  another paid provider to get round it. One it has no way to price under a budget goes with a
+  warning: tell the user.
   Never retry on `invalid-key` or `no-credits`: report it, take the next rung and note the
   fallback. Repeat a license notice the first call prints.
 - **Out of credits or a refused key with `services.onOutOfCredits: "stop"`**
@@ -56,7 +59,7 @@
   with no record is recorded with provider `brought`, and `pixelriver provenance add <file> --source <capability>
   --how "..."` says where it came from, keeping the receipt named). Register each
   family on an `assets/<family>.md` page as you add it. Prompts: `pixelriver-target-art`.
-- **Generated 3D models** (Meshy, Tripo): by the `object-3d` or `character-3d` recipe where it makes the model, else
+- **Generated 3D models** (Meshy, Tripo): by the `object-3d`, `character-3d` or `animal-3d` recipe where it makes the model, else
   by `custom`: `pixelriver-services` references/3d-models.md (no local decimation; `pixelriver model optimize|check`).
 - **When `--purpose asset` is refused** (`PIXELRIVER_IMAGE_SCOPE=targets`) **or there is no image
   capability, draw the art in code** to the palette, silhouettes and sizes: that is finished art

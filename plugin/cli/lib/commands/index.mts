@@ -25,7 +25,7 @@ const BAKEOFF_BOOLEANS = Object.freeze(['browser']);
 /** `pixelriver targets` flags that never take a value (kept in step with TARGETS_BOOLEANS in ./targets.mts). */
 const TARGETS_BOOLEANS = Object.freeze(['browser', 'all']);
 /** `pixelriver home` flags that never take a value (kept in step with HOME_BOOLEANS in ./home.mts). */
-const HOME_BOOLEANS = Object.freeze(['browser', 'new-link']);
+const HOME_BOOLEANS = Object.freeze(['browser', 'new-link', 'interview']);
 /** `pixelriver play` flags that never take a value (kept in step with PLAY_BOOLEANS in ./play.mts). */
 const PLAY_BOOLEANS = Object.freeze(['browser', 'full', 'rebuild', 'new', 'current']);
 /** `pixelriver playtest` / `scenario` / `critic` / `sheet` flags that never take a value. */
@@ -161,9 +161,22 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: 'home',
-    usage: 'home [--no-browser] [--new-link]',
-    summary: 'Open this game\'s Home page for the owner: what waits on them, the game now, every review. One local page per game, in the owner\'s words: Your turn (the rows pixelriver turn lists), The game now (the look they picked beside the newest capture with a handle to compare them, the milestone in work with its tasks, what done means, and a button that starts Play) and So far (the looks they picked, the picks, the milestones done). Its header says what you are doing, from the hooks\' activity record. It starts Home when it does not run, opens it in the default browser (not with --no-browser) and prints the link line **[Open Home](…)** for the last line of your message. While a tab is open the link is the plain address http://127.0.0.1:<port>/ and nothing is opened again; otherwise it is a tokened link from a new server. --new-link always starts a new server: older tabs then say Home has a newer link. Home stops by itself after 8 hours with no request from a tab and no PixelRiver command for the game, and after 7 days in any case. It is no consent page: it shows no key field and approves nothing',
+    usage: 'home [--interview [--plan <file>]] [--no-browser] [--new-link] [--json] | home --wait-for <round> [--timeout <duration>] [--json] | home --reply-to <id> --response <file> [--json]',
+    summary: 'Open Studio or guide a new game interview. Studio is the local Home page for this project. It shows open reviews, current work and playable versions. Share the link line with the owner. A running tab uses a plain address. Otherwise the link includes a token from a new server. Use --no-browser to print the link without launching it, or --new-link to replace an old link. Home stops after 8 hours of inactivity or 7 days total. Keys and spending approvals always use separate pages.',
     boolean: HOME_BOOLEANS,
+    flags: ['plan', 'wait-for', 'timeout', 'reply-to', 'response'],
+    details: [
+      'home --interview --json opens the interview before the first build and returns round and linkLine. It resumes any pending round, even with Studio open.',
+      'Add --plan .pixelriver/plan.json for a fresh round. Use a regular JSON file up to 32 KiB directly under .pixelriver/ in this project. No secrets or file links.',
+      'A plan starts with {"pitch":"Deliver letters by glider","defaults":{"world":"2D"}}. Include three questions with two to five choices each, like {"prompt":"What changes each flight?","choices":["Wind","Cargo"],"recommended":"Wind"}. Studio fills any gaps.',
+      'Optional artSuggestions lists up to eight subjects to offer after the main target. Each has kind (character, menu, environment or other), label (60 characters) and prompt (400 characters). Suggestions never start generation.',
+      'After the brief is sent, a plan with just {"review":"Your design summary"} asks for a typed response. It changes no settings or permissions.',
+      'home --wait-for <round> --timeout 90s --json waits for that round alone. Durations include 30s or 5m. The default is 90s.',
+      'For chat, answer with home --reply-to <id> --response .pixelriver/reply.json and wait again. Use the same file rules as --plan. Chat never grants permission to build or spend.',
+      'For AI fill (a chat with "fill"), use current and the game context. Follow responseFormat and return only {"ideas":["…","…","…"]} with three distinct suggestions.',
+      'Send {"text":"Try a short run."} or, when editable, add "fields":{"length":"Custom","minutes":"3"} and "answers":{"0":"Wind"}. Use the choices in options and number answers from zero.',
+      'A sent result includes gameBrief and the replies. For pending, wait again. For superseded, check the current interview in status --json.',
+    ],
     load: () => import('./home.mts'),
   },
   {
@@ -522,7 +535,7 @@ export const COMMANDS: CommandSpec[] = [
     name: 'image',
     usage: 'image "<prompt>" --out f.png|f.webp|f.jpg|f.gif|f.svg [--prompt-file <file>] [--ref <image>]… [--markup <layer.png>] [--size WxH] [--format png|webp|jpeg|gif|svg] [--transparent] [--quality Q] [--complexity C] [--frames N] [--frame-ms N] [--svg-model M] [--provider openai|codex] [--n N] [--purpose target|asset] [--model M] [--fast]',
     summary:
-      'Generate an image, or several. The --out extension picks the format (--format, when given, must match it): .png (default), .webp, .jpg, .gif (animated: --frames N and --frame-ms N; then pixelriver sprite frames for a PNG sheet) or .svg (vector, written by a text model: --svg-model or PIXELRIVER_SVG_MODEL, else the newest general GPT model; no --ref, one per call). --quality and --complexity are passed to the API (levels such as low, medium, high). --markup <layer.png> (with --ref) is a transparent PNG the size of the first --ref whose marks show where the edit goes. These need OpenAI, never Codex. A transparent PNG whose opaque pixels the model capped below alpha 255 is raised to 255 (noted). With --transparent each file delivered is checked: its deliveredBackground (transparent, opaque, or not checked: a WebP with alpha, an SVG) goes in --json delivered, the sidecar outputs and its provenance record (never carried to a file derived from it); an opaque one is a not-transparent warning (a warning: line, --json warnings) whose fix gives the next step. The sidecar transparent and backgroundAsked fields are the request. --prompt-file <file> reads the prompt from a text file instead (no shell quoting). --ref (repeatable, up to 16 PNG/JPEG/WebP files) sends reference images to the OpenAI Images edits endpoint (match a character, a target frame, a style sheet) with the same sidecar, usd estimate (openai.image-edit, billed like generation) and PNG provenance (the refs listed in it) as a normal image; it needs OpenAI (never Codex). The OpenAI key comes from the vault (run `pixelriver keys add openai`: the user pastes the key on its page) or OPENAI_API_KEY, else Codex is used (found on PATH outside the project, or CODEX_BIN as an absolute path). The model is discovered from GET /v1/models (newest gpt-image-*, cached 24 h in .pixelriver/services-state.json; --fast prefers a -flare or -mini model); the default is never a -flare or -mini model. PIXELRIVER_IMAGE_MODEL pins one and wins over --model (an operator pin beats an agent flag). A key from the vault goes only to https://api.openai.com: OPENAI_BASE_URL naming any other host is refused (it still applies to a key in OPENAI_API_KEY). Each OpenAI call is logged to .pixelriver/spend.jsonl (a successful one with an estimated usd: the usage in the answer times the openai.image-gen cost note, marked estimated); provenance with the exact model goes to pixelriver/provenance/ and the sidecar .pixelriver/images-meta/. Out of credits (HTTP 402, or a 429 insufficient_quota or billing code from OpenAI) is no-credits and holds OpenAI calls with that credential for 10 minutes, shared with pixelriver http; a true 429 is rate-limited. pixelriver/project.json services.imageProvider (openai|codex) names the provider (--provider wins); with it, or with services.onOutOfCredits=stop (services.openai.onOutOfCredits wins), pixelriver image never switches to Codex by itself; with stop the no-credits and invalid-key (a refused key: 401/403) fixes say stop the build',
+      'Generate an image, or several. The --out extension picks the format (--format, when given, must match it): .png (default), .webp, .jpg, .gif (animated: --frames N and --frame-ms N; then pixelriver sprite frames for a PNG sheet) or .svg (vector, written by a text model: --svg-model or PIXELRIVER_SVG_MODEL, else the newest general GPT model; no --ref, one per call). --quality and --complexity are passed to the API (levels such as low, medium, high). --markup <layer.png> (with --ref) is a transparent PNG the size of the first --ref whose marks show where the edit goes. These need OpenAI, never Codex. A transparent PNG whose opaque pixels the model capped below alpha 255 is raised to 255 (noted). With --transparent each file delivered is checked: its deliveredBackground (transparent, opaque, or not checked: a WebP with alpha, an SVG) goes in --json delivered, the sidecar outputs and its provenance record (never carried to a file derived from it); an opaque one is a not-transparent warning (a warning: line, --json warnings) whose fix gives the next step. The sidecar transparent and backgroundAsked fields are the request. --prompt-file <file> reads the prompt from a text file instead (no shell quoting). --ref (repeatable, up to 16 PNG/JPEG/WebP files) sends reference images to the OpenAI Images edits endpoint (match a character, a target frame, a style sheet) with the same sidecar, usd estimate (openai.image-edit, billed like generation) and PNG provenance (the refs listed in it) as a normal image; it needs OpenAI (never Codex). The OpenAI key comes from the vault (run `pixelriver keys add openai`: the user pastes the key on its page) or OPENAI_API_KEY, else Codex is used (found on PATH outside the project, or CODEX_BIN as an absolute path). The model is discovered from GET /v1/models (newest gpt-image-*, cached 24 h in .pixelriver/services-state.json; --fast prefers a -flare or -mini model); the default is never a -flare or -mini model. PIXELRIVER_IMAGE_MODEL pins one and wins over --model (an operator pin beats an agent flag). A key from the vault goes only to https://api.openai.com: OPENAI_BASE_URL naming any other host is refused (it still applies to a key in OPENAI_API_KEY). Each OpenAI call is logged to .pixelriver/spend.jsonl (a successful one with an estimated usd: the usage in the answer times the openai.image-gen cost note, marked estimated); provenance with the exact model goes to pixelriver/provenance/ and the sidecar .pixelriver/images-meta/. Out of credits (HTTP 402, or a 429 insufficient_quota or billing code from OpenAI) is no-credits and holds OpenAI calls with that credential for 10 minutes, shared with pixelriver http; a true 429 is rate-limited. pixelriver/project.json services.imageProvider (openai|codex) names the provider (--provider wins); with it, or with services.onOutOfCredits=stop (services.openai.onOutOfCredits wins), pixelriver image never switches to Codex by itself; with neither, an OpenAI key and Codex both usable and a build that is not hands-off, nothing is sent until the user chooses (image-provider-unset); with stop the no-credits and invalid-key (a refused key: 401/403) fixes say stop the build',
     load: () => import('./image.mts'),
   },
   {
@@ -1019,6 +1032,13 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: 'editor',
+    usage: 'editor open <file.river.json> [--json]',
+    summary: 'Open a local phone project in Studio. Preview a trusted playable copy, tune its settings and download a version-bound edits file for review on the phone. Press Ctrl+C to stop the local server.',
+    flags: [],
+    load: () => import('./editor.mts'),
+  },
+  {
+    name: 'editor',
     usage: 'editor knobs <file> [--write] [--name <set>] [--saved <path>]',
     summary: 'Turn a tuning module of plain constants into live knobs: each top-level export const NAME = <number, boolean or string literal> (with or without as const, a number, boolean or string annotation, a trailing comment) becomes export let NAME with the same literal, so every import site keeps working (import { NAME } and import * as K read the live binding); one import of defineKnobs from the kit copy and one of the saved file go at the top (--saved <path>, project-relative; default tuning.json beside the module, created as {} when missing), and one defineKnobs block at the end: the knobs grouped by the module\'s section comments ($label from the comment), each with min, max and step guessed from its literal (first guesses: the report says so), a hint from its comment, its source line and an onChange that sets the binding; the set (--name, default tuning) with a file sink to the saved file and an agent sink; then the saved values laid over the bindings, so a kept change lands at the next start in dev and production. Without --write it prints the plan and a short preview; --write writes the module and its saved file, nothing else. Constants that are not plain literals (expressions, objects, arrays, hex numbers) stay and are listed; reads that copy a value once (a module-level variable built from one of the names, in the module or a file importing it, and class field initialisers) are listed as read once, to read the name where it is used. Refused: a game without the playtest kit, a file outside src/, a module that already names defineKnobs (so a second run refuses), nothing to convert, a set name another file declares',
     boolean: ['write'],
@@ -1067,8 +1087,8 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: 'keys',
-    usage: 'keys source <name> --provider <id> (--env VAR | --command <argv…>) [--field <name>] [--force]',
-    summary: 'Record where a key lives (an env var, or a secret manager command that prints it), then check it (reviewed cards only). Put -- before a command argv that has flags',
+    usage: 'keys source <name> --provider <id> (--env VAR | --command <argv…>) [--plan <id>] [--field <name>] [--force]',
+    summary: 'Record where a key lives (an env var, or a secret manager command that prints it) and, with --plan, the account\'s plan (its license terms), then check it (reviewed cards only). Put -- before a command argv that has flags',
     boolean: KEYS_BOOLEANS,
     load: () => import('./keys.mts'),
   },
@@ -1453,7 +1473,7 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: 'play',
-    usage: 'play reply <n>|checkpoint [--status working|fixed|wontfix|question] [--say "<words>"] [--item <point>] [--session <id>]',
+    usage: 'play reply <n>|checkpoint [--status working|fixed|wontfix|question] [--say "<words>"] [--propose <json>] [--item <point>] [--session <id>]',
     summary: 'Add to the thread of playtest note <n> in the window: a status (fixed lights its "Reload with fixes" button) and words for the player, on the whole note or one of its numbered points (--item); every reply stays. play reply checkpoint --say "<words>" puts your one line under the owner\'s answer to the checkpoint',
     boolean: PLAY_BOOLEANS,
     load: () => import('./play.mts'),
@@ -1475,7 +1495,7 @@ export const COMMANDS: CommandSpec[] = [
   {
     name: 'play',
     usage: 'play replay <n> [--session <id>] [--current]',
-    summary: "Replay a playtest note's recorded input on its own build. The note's input was recorded from the game's load; the game's declared observations are compared. The window records a fresh run's input through the game's input adapter (the note says whether its recording is available, else why not); the replay runs in a fresh browser context on the frozen build kept for the note, at the recorded size, seed and declared settings (never the player's storage), and compares the game's declared observations (its fingerprint) at every checkpoint and at the note's moment. Outcomes: verified (every checkpoint matched: those observations, not every pixel), diverged (the first checkpoint that differed, its fields and the inputs near it), incomplete, unsupported, source-missing (the build is gone or its files changed: never replaced by a newer one). --current builds the game as it is now (a playtest-mode build) and replays the same input on it: matched or changed, a change investigation, never verified. Writes .pixelriver/play/<session>/notes/<n>/replays/<run>/receipt.json with final.png (and mismatch.png and mismatch-state.json at the first mismatch). Exit 0 only when verified (--current: when it ran to the end); needs Playwright",
+    summary: "Replay a playtest note's recorded input on its own build. The note's input was recorded from the game's load; the game's declared observations are compared. The window records a fresh run's input through the game's input adapter (the note says whether its recording is available, else why not); the replay runs in a fresh browser context on the frozen build kept for the note, at the recorded size, seed and declared settings (never the player's storage), and compares the game's declared observations (its fingerprint) at every checkpoint and at the note's moment. Outcomes: verified (every checkpoint matched: those observations, not every pixel), diverged (the first checkpoint that differed, its fields and the inputs near it), incomplete, unsupported, source-missing (the build is gone or its files changed: never replaced by a newer one). --current builds the game as it is now (a playtest-mode build) and replays the same input on it: matched or changed, a change investigation, never verified. Writes .pixelriver/play/<session>/notes/<n>/replays/<run>/receipt.json. A build that refuses the recording reports why without a final frame. A completed replay saves final.png and the first mismatch saves mismatch.png and mismatch-state.json. Exit 0 only when verified (--current: when it ran to the end); needs Playwright",
     boolean: PLAY_BOOLEANS,
     load: () => import('./play.mts'),
   },
@@ -1816,7 +1836,7 @@ export const COMMAND_AREAS: readonly { title: string; names: readonly string[] }
  */
 export const COMMAND_ABOUT: Readonly<Record<string, string>> = Object.freeze({
   turn: 'What waits on the owner and the link line that ends your message; turn wait blocks until they answer',
-  home: "Open this game's Home page for the owner: what waits on them, the game now, every review; home stop",
+  home: 'Open Studio for reviews or a new game interview. Wait with home --wait-for or stop with home stop',
   styles: "The art styles: list, show one, guess one from a picture, use (record the game's style), browse in Home for the user's picks",
   detect: 'Classify this folder: blank, context-only, an existing project or a PixelRiver project',
   init: 'Create pixelriver/ (project.json, the wiki scaffold), .pixelriver/ and the agents block',

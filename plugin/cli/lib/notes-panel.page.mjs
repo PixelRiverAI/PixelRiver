@@ -156,10 +156,11 @@ export const notesPanel = function notesPanel(K) {
   let helpOpen = false;
   let uid = 0;
   /**
-   * The banner over the notes while no session of the agent listens: one line, its help (what to do) under it, opened
-   * from the line and closed at first.
+   * The banner over the notes while no session of the agent listens: one line, its help (why) under it, opened from the
+   * line and closed at first; then, always open, what to type in the agent's chat (`say`) with a Copy button (where the
+   * browser refuses the clipboard, the words are selected for a copy by hand).
    */
-  function banner({ words, help }) {
+  function banner({ words, help, say }) {
     const id = `np-help-${++uid}`;
     const more = h('p', { class: 'nunheard-help', id, hidden: !helpOpen }, help);
     const line = h('button', {
@@ -170,7 +171,25 @@ export const notesPanel = function notesPanel(K) {
         more.hidden = !helpOpen;
       } },
     }, ic('alert', 15), h('b', { text: words }), ic('chev', 14, 'chev'));
-    return h('div', { class: 'callout c-warn nunheard', role: 'status' }, line, more);
+    if (!say) return h('div', { class: 'callout c-warn nunheard', role: 'status' }, line, more);
+    const phrase = h('span', { text: say });
+    const copy = h('button', {
+      class: 'btn btn-sm nunheard-copy', type: 'button', 'data-fk': 'unheard-copy', title: 'Copy these words, then paste them in your agent\'s chat',
+      on: { click: async () => {
+        try {
+          await navigator.clipboard.writeText(say);
+          copy.textContent = 'Copied';
+          setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
+        } catch {
+          const pick = document.createRange();
+          pick.selectNodeContents(phrase);
+          getSelection()?.removeAllRanges();
+          getSelection()?.addRange(pick);
+        }
+      } },
+    }, 'Copy');
+    const tell = h('p', { class: 'nunheard-say' }, h('span', { text: 'Tell your agent in its chat:' }), h('b', { class: 'nunheard-phrase' }, '“', phrase, '”'), copy);
+    return h('div', { class: 'callout c-warn nunheard', role: 'status' }, line, more, tell);
   }
   /** Before the first note: a picture mark, what a note is (when the page says it) and the keys. */
   function empty({ say, keys }) {

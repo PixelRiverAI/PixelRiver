@@ -217,9 +217,9 @@ export const editorApp = function editorApp(K, host) {
     statusSticky = false;
     statusPill.classList.add('off');
   }
-  /** Keep the pill off the selection (and its gizmo): to the top of the stage when they meet at the bottom. */
+  /** Keep the pill off the selection, gizmo and floating card. */
   function placeStatus() {
-    statusPill.classList.remove('top');
+    statusPill.classList.remove('estatus-top');
     const o = E.edit && E.sel ? outlinesNow().find((x) => x.id === E.sel) : null;
     if (!o) return;
     const pts = o.corners.map(toOv);
@@ -229,7 +229,9 @@ export const editorApp = function editorApp(K, host) {
     const g = host.gbox.getBoundingClientRect();
     const r = statusPill.getBoundingClientRect();
     const p = { x0: r.left - g.left, x1: r.right - g.left, y0: r.top - g.top, y1: r.bottom - g.top };
-    if (p.x1 > box.x0 && p.x0 < box.x1 && p.y1 > box.y0 && p.y0 < box.y1) statusPill.classList.add('top');
+    const card = stageUi?.box.getBoundingClientRect();
+    if ((p.x1 > box.x0 && p.x0 < box.x1 && p.y1 > box.y0 && p.y0 < box.y1) ||
+      (card && r.left < card.right && r.right > card.left && r.top < card.bottom && r.bottom > card.top)) statusPill.classList.add('estatus-top');
   }
   // while a field of the pane has the focus, a declaration change waits (redrawing would drop the edit)
   // (a text field: buttons and sliders take the focus too, and never hold an edit open); keys typed in one are its own
@@ -240,8 +242,9 @@ export const editorApp = function editorApp(K, host) {
     E.focusField = null;
     if (E.pendingRefresh) setTimeout(() => !isBusy() && refresh(), 0);
   });
-  /** A drag in progress (E.busy counts them) or a text field with the focus: redraws wait. */
-  const isBusy = () => E.busy > 0 || Boolean(E.focusField && E.focusField.isConnected);
+  // While comparing, the scene is showing an uncommitted choice. Keep it out of the ordinary controls.
+  let comparing = null;
+  const isBusy = () => comparing !== null || E.busy > 0 || Boolean(E.focusField && E.focusField.isConnected);
   /**
    * A pointer drag on `el`, captured from the pointerdown `ev`: `move(ev)` for each move of that pointer, then `end(ev)`
    * once, on its pointerup or pointercancel, or when the capture is lost (the element was drawn again and left the page).
@@ -323,6 +326,7 @@ export const editorApp = function editorApp(K, host) {
     readTimer = setInterval(sampleReadouts, 100);
     clearInterval(inspTimer);
     inspTimer = setInterval(() => {
+      if (comparing && !comparing.valid()) comparing.cancel();
       if (isBusy() || drag) return;
       if (host.visible() && E.sub === 'scene' && E.sel) refreshInspector();
       // the object menu follows its object too (an undo, a change in the game, what its items may do now)
@@ -347,6 +351,8 @@ export const editorApp = function editorApp(K, host) {
   }
   /** Forget everything about the page: its declarations, edits, undo history and timers. */
   function reset() {
+    clearPad();
+    comparing?.cancel();
     clearInterval(revTimer);
     clearInterval(readTimer);
     clearInterval(inspTimer);
@@ -356,10 +362,12 @@ export const editorApp = function editorApp(K, host) {
     closeMenu();
     closePlacePop(false);
     press = null;
+    stack = null;
     for (const c of controls) c.destroy?.();
     controls.length = 0;
     knobStart.clear();
     entityStart.clear();
+    proposal = null;
     drag = null;
     openFold = null;
     Object.assign(E, { d: null, rev: -1, valueRev: -1, edit: false, pausedByUs: false, sel: null, hover: null, place: null, view: null, kept: null, applying: false, busy: 0, pendingRefresh: false, undo: [], redo: [], ents: new Map(), ran: [], menu: null, hist: new Map(), alias: new Map(), fold: null });
@@ -806,6 +814,11 @@ export const editorApp = function editorApp(K, host) {
     const b = h('button', { class: 'eswitch', type: 'button', role: 'switch', 'aria-checked': String(cur), 'aria-label': spec.label || spec.key, disabled: spec.readOnly || null, on: { click: () => io.commit(!cur) } });
     return { el: h('div', { class: 'ectl' }, b), set(v) { cur = Boolean(v); b.setAttribute('aria-checked', String(cur)); } };
   }
+  function palette(base, cur) {
+    const colors = [base, cur, ...knobs().filter((k) => k.type === 'color').map((k) => k.value),
+      ...E.d.types.flatMap((t) => t.props.filter((p) => p.type === 'color').map((p) => p.default))];
+    return [...new Set(colors.filter((c) => typeof c === 'string' && /^#[\da-f]{6}([\da-f]{2})?$/i.test(c)).map((c) => c.slice(0, 7).toLowerCase()))].slice(0, 8);
+  }
   function ctlColor(value, io, spec) {
     let cur = String(value);
     const rgb = (c) => c.slice(0, 7);
@@ -817,6 +830,11 @@ export const editorApp = function editorApp(K, host) {
     const alpha = h('input', { class: 'erng', type: 'range', min: 0, max: 255, step: 1, value: alphaOf(cur), 'aria-label': 'opacity', title: 'Opacity', hidden: !hasAlpha(), disabled: spec.readOnly || null });
     paintFill(alpha);
     const compose = () => rgb(pick.value) + (hasAlpha() ? Number(alpha.value).toString(16).padStart(2, '0') : '');
+    const samples = palette(spec.default, cur);
+    const swatches = !spec.readOnly && samples.length > 1 ? samples.map((color) => h('button', {
+      type: 'button', style: 'background-color:' + color, title: color, 'aria-label': `Use ${color}`, 'aria-pressed': String(rgb(cur).toLowerCase() === color),
+      on: { click: () => io.commit(color + cur.slice(7)) },
+    })) : [];
     pick.addEventListener('input', () => io.live(compose()));
     pick.addEventListener('change', () => io.commit(compose()));
     alpha.addEventListener('input', () => { paintFill(alpha); io.live(compose()); });
@@ -827,10 +845,12 @@ export const editorApp = function editorApp(K, host) {
       else text.value = cur;
     });
     return {
-      el: h('div', { class: 'ectl' }, pick, text, alpha),
+      el: h('div', { class: 'ectl ecolor-row' }, pick, text, alpha,
+        swatches.length ? h('div', { class: 'ecolors', role: 'group', 'aria-label': 'Project colors' }, swatches) : null),
       set(v) {
         cur = String(v);
         pick.value = rgb(cur);
+        swatches.forEach((b, i) => b.setAttribute('aria-pressed', String(samples[i] === rgb(cur).toLowerCase())));
         if (document.activeElement !== text) text.value = cur;
         alpha.hidden = !hasAlpha();
         alpha.value = alphaOf(cur);
@@ -1625,7 +1645,7 @@ export const editorApp = function editorApp(K, host) {
     if (d.entities && !d.view) kids.push(h('div', { class: 'callout c-warn', style: 'margin:10px 14px' }, ic('alert', 16), h('div', null, 'Things need a view to be picked on the stage: ask your agent for defineEditor({ view }).')));
     if (d.entities) {
       const palette = d.types.filter((t) => t.palette);
-      const redoBtn = h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: `Redo (${modKey('Z', true)})`, 'aria-label': 'Redo', disabled: E.redo.length ? null : true, on: { click: () => redo() } }, h('span', { style: 'display:inline-block;transform:scaleX(-1)' }, ic('undo', 15)));
+      const redoBtn = h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: `Redo (${modKey('Z', true)})`, 'aria-label': 'Redo', 'data-fk': 'e-redo', disabled: E.redo.length ? null : true, on: { click: () => redo() } }, h('span', { style: 'display:inline-block;transform:scaleX(-1)' }, ic('undo', 15)));
       const undoBtn = K.iconBtn('undo', `Undo (${modKey('Z')})`, () => undo(), 'e-undo');
       undoBtn.disabled = !E.undo.length;
       kids.push(h('div', { class: 'etoolbar' },
@@ -1736,30 +1756,46 @@ export const editorApp = function editorApp(K, host) {
   }
   /** An object's type as describe() gave it (a stand-in for one the game no longer declares). */
   const typeFor = (rec) => (E.d ? E.d.types.find((x) => x.type === rec.type) : null) || { type: rec.type, label: rec.type, props: [], transform: { move: false, rotate: false, resize: false } };
-  /**
-   * The selected object's section: its menu in the side panel. The head (the placement button, Deselect), the items
-   * its type declared, what it allows and X Y W H R, every prop, then what every object gets.
-   */
-  function renderInspector(rec) {
-    const t = typeFor(rec);
+  /** The same precise transforms in both places. The card shows only the active tool's fields. */
+  function transformInputs(rec, t, card = false) {
     const tf = t.transform || {};
     const rows = [];
+    const ground = E.d.view?.plane === 'xz';
     const xf = (key, label, cls, enabled, toWorld, fromWorld, title) => {
-      const spec = { type: 'number', label: title, key, step: tf.snap || undefined, short: true };
-      const cell = numField(spec, fromWorld(rec[key]), (n) => entityOp(rec.id, { [key]: toWorld(n) }, true));
+      const size = key === 'w' || key === 'h';
+      const mode = size ? 'scale' : key === 'rotation' ? 'rotate' : 'move';
+      const spec = { type: 'number', label: title, key, step: mode === 'move' ? tf.snap : mode === 'rotate' ? 1 : undefined, short: true };
+      const send = (n, commit) => {
+        const patch = { [key]: toWorld(n) };
+        if (size && tf.resize === 'uniform') {
+          const before = currentRec();
+          const other = key === 'w' ? 'h' : 'w';
+          if (before?.[key] > 0) patch[other] = before[other] * (n / before[key]);
+        }
+        entityOp(rec.id, patch, commit);
+      };
+      const cell = numField(spec, fromWorld(rec[key]), (n) => send(n, true), card ? 'om-number' : 'enum');
       cell.disabled = !enabled || !E.d.entities.set || rec.locked;
+      if (card && cell.disabled) return null;
       const lab = h('b', { class: cls, text: label });
-      if (!cell.disabled) scrub(lab, () => fromWorld(currentRec()?.[key] ?? 0), spec, { live: (n) => entityOp(rec.id, { [key]: toWorld(n) }, false), commit: (n) => entityOp(rec.id, { [key]: toWorld(n) }, true) });
+      if (!cell.disabled) scrub(lab, () => fromWorld(currentRec()?.[key] ?? 0), spec, { live: (n) => send(n, false), commit: (n) => send(n, true) });
       rows.push({ key, cell, fromWorld });
-      return h('div', { class: 'evec-cell', title: cell.disabled ? `${title}: this type does not allow it` : `${title}: type a value, or drag the letter` }, lab, cell);
+      return h('div', { class: 'evec-cell', 'data-axis-mode': mode, title: cell.disabled ? `${title}: this type does not allow it` : `${title}: type a value, or drag the letter` }, lab, cell);
     };
     const currentRec = () => (ed() ? call(() => ed().entity(rec.id)) : null);
     const id = (v) => v;
     // the transform on one row: X Y · W H · R
-    const xform = h('div', { class: 'exform' },
-      xf('x', 'X', 'ax-x', Boolean(tf.move) && tf.move !== 'y', id, id, 'X'), xf('y', 'Y', 'ax-y', Boolean(tf.move) && tf.move !== 'x', id, id, 'Y'),
+    const el = h('div', { class: card ? 'om-fields' : 'exform', 'data-tool': E.tool },
+      xf('x', 'X', 'ax-x', Boolean(tf.move) && tf.move !== 'y', id, id, 'X'), xf('y', ground ? 'Z' : 'Y', ground ? 'ax-z' : 'ax-y', Boolean(tf.move) && tf.move !== 'x', id, id, ground ? 'Z' : 'Y'),
       xf('w', 'W', '', Boolean(tf.resize) && tf.resize !== 'y', id, id, 'Width'), xf('h', 'H', '', Boolean(tf.resize) && tf.resize !== 'x', id, id, 'Height'),
-      xf('rotation', 'R', '', Boolean(tf.rotate), rad, (r) => Math.round(deg(r) * 10) / 10, 'Rotation in degrees'));
+      xf('rotation', card ? '°' : 'R', '', Boolean(tf.rotate), rad, (r) => Math.round(deg(r) * 10) / 10, 'Rotation in degrees'));
+    return { el, update(next) {
+      for (const x of rows) if (document.activeElement !== x.cell) x.cell.value = fmt(x.fromWorld(next[x.key]), { step: 0.001 });
+    } };
+  }
+  function renderInspector(rec) {
+    const t = typeFor(rec);
+    const xform = transformInputs(rec, t);
     const menu = menuRows(rec, t);
     // a type whose menu is a panel shows that panel in place of its props
     const props = menu.panel ? [] : (t.props || []).map((p) => {
@@ -1774,7 +1810,7 @@ export const editorApp = function editorApp(K, host) {
       id: rec.id,
       std,
       update(r2) {
-        for (const x of rows) if (document.activeElement !== x.cell) x.cell.value = fmt(x.fromWorld(r2[x.key]), { step: 0.001 });
+        xform.update(r2);
         for (const { p, r } of props) r.c.set(r2.props[p.path]);
       },
     };
@@ -1784,10 +1820,11 @@ export const editorApp = function editorApp(K, host) {
         rec.locked ? h('span', { title: 'Locked: select only' }, ic('lock', 14)) : null,
         placeIbtn(),
         K.iconBtn('x', 'Deselect (Esc)', () => select(null), 'e-desel')),
+      layerList(rec.id),
       items, items ? h('div', { class: 'om-rule' }) : null,
       capLine(rec, t),
       rec.error ? h('p', { class: 'eerr', text: rec.error }) : null,
-      xform,
+      xform.el,
       menu.panel ? menuPanel(menu.panel) : props.length ? h('div', { class: 'om-vals' }, props.map((x) => x.r.el)) : null,
       h('div', { class: 'om-rule' }),
       std.el);
@@ -1811,7 +1848,8 @@ export const editorApp = function editorApp(K, host) {
     const chip = (key, label) => {
       const cap = c[key];
       const sub = short[key].filter(Boolean).join(' · ');
-      return h('span', { class: 'ecap' + (cap.ok ? '' : ' no'), 'data-cap': key, title: cap.ok ? `${label}: ${cap.limits.length ? cap.limits.join(', ') : 'any way'}` : cap.why }, cap.ok ? label : CANT[key], cap.ok && sub ? h('span', { class: 'ecap-sub', text: sub }) : null);
+      const action = cap.ok && E.edit ? transformAction(key) : null;
+      return h(action ? 'button' : 'span', { class: 'ecap' + (cap.ok ? '' : ' no'), 'data-cap': key, title: cap.ok ? `${label}: ${cap.limits.length ? cap.limits.join(', ') : 'any way'}` : cap.why, ...action }, cap.ok ? label : CANT[key], cap.ok && sub ? h('span', { class: 'ecap-sub', text: sub }) : null);
     };
     return h('div', { class: 'ecaps', role: 'list', 'aria-label': 'What it allows' },
       c.locked ? h('span', { class: 'ecap lock', 'data-cap': 'locked', title: `${c.deny}: it can be selected, not changed` }, ic('lock', 11), 'Locked') : null,
@@ -1824,6 +1862,8 @@ export const editorApp = function editorApp(K, host) {
     if (rec) inspector.update(rec);
   }
   function select(id, fromList = false) {
+    stack = null;
+    if (id !== E.sel) comparing?.cancel();
     const prev = E.sel;
     E.sel = id;
     if (E.menu && E.menu.id !== id) closeMenu();
@@ -1878,14 +1918,170 @@ export const editorApp = function editorApp(K, host) {
       const start = entityStart.get(id);
       entityStart.delete(id);
       const after = r.entity;
-      if (start && after) {
-        const b = pickFields(start, patch);
-        const a = pickFields(after, patch);
-        if (!same(a, b)) pushUndo({ kind: 'entity', id, before: b, after: a, what: editWords(patch.props ? { ...patch, props: 1 } : patch, after.label) });
-      }
+      if (start && after) recordEdit(id, start, after, patch);
       counts();
     }
     return r.entity;
+  }
+  function recordEdit(id, start, after, patch) {
+    const b = pickFields(start, patch);
+    const a = pickFields(after, patch);
+    if (!same(a, b)) pushUndo({ kind: 'entity', id, before: b, after: a, what: editWords(patch.props ? { ...patch, props: 1 } : patch, after.label) });
+  }
+  // Only offer a live, bounded set of scalar properties. The kit also accepts text, paths, custom controls and
+  // coerced values, but a proposed change must match what the player saw in the review.
+  function proposalFields() {
+    const out = {};
+    const sel = E.edit && host.paused() && E.d?.entities?.set && selRec();
+    if (!sel || sel.rec.locked || sel.rec.error) return out;
+    const scalar = (v) => num(v) || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 128);
+    for (const p of sel.t.props || []) {
+      const value = sel.rec.props[p.path];
+      if (p.readOnly || p.whilePaused === false || !scalar(value) || !/^[\w.-]{1,128}$/.test(p.path) ||
+        p.path.split('.').some((s) => ['__proto__', 'prototype', 'constructor'].includes(s))) continue;
+      if (!['number', 'int', 'angle', 'boolean', 'color', 'select'].includes(p.type)) continue;
+      if (p.type === 'select' && (!p.options?.length || p.options.length > 64 || p.options.some((o) => !scalar(o.value)))) continue;
+      const field = { type: p.type, label: p.label, value };
+      for (const key of ['min', 'max', 'step', 'unit', 'options']) if (p[key] !== undefined) field[key] = clone(p[key]);
+      out[p.path] = field;
+      if (Object.keys(out).length >= 40) break;
+    }
+    return out;
+  }
+  function fitsProposal(field, v) {
+    if (field.type === 'boolean') return typeof v === 'boolean';
+    if (field.type === 'color') return typeof v === 'string' && /^#[\da-f]{6}([\da-f]{2})?$/i.test(v);
+    if (field.type === 'select') return field.options.some((o) => o.value === v);
+    if (!num(v) || (field.type === 'int' && !Number.isInteger(v)) || v < field.min || v > field.max) return false;
+    if (!(field.step > 0)) return true;
+    const steps = (v - (field.min ?? 0)) / field.step;
+    return Math.abs(steps - Math.round(steps)) < 1e-7;
+  }
+  let proposal = null;
+  /** One proposed edit, one call to the game's setter, one undo entry. A stale selection never edits its successor. */
+  function applyProposal(id, changes) {
+    if (id !== E.sel || comparing || drag || press || E.applying || entityStart.has(id) ||
+      !changes || typeof changes !== 'object' || Array.isArray(changes)) return false;
+    const rows = Object.entries(changes);
+    const fields = proposalFields();
+    if (!rows.length || rows.length > 8 || rows.some(([path, v]) => !Object.hasOwn(fields, path) || !fitsProposal(fields[path], v))) return false;
+    const prev = E.undo.at(-1);
+    const after = entityOp(id, { props: Object.fromEntries(rows) }, true);
+    const step = E.undo.at(-1);
+    refreshMenu();
+    if (!after || step === prev || step?.kind !== 'entity' || step.id !== id) return false;
+    proposal = { step, rev: ed()?.valueRev?.() };
+    if (rows.every(([path, v]) => after.props[path] === (fields[path].type === 'color' ? String(v).toLowerCase() : v))) return true;
+    // A game setter can reject part of a change or constrain it further. Never keep a partial preview silently.
+    if (!undoProposal()) status('The game adjusted the preview. Check the object before keeping changes.');
+    return false;
+  }
+  function undoProposal() {
+    if (!proposal || comparing || drag || press || E.applying || E.busy || entityStart.size || !host.paused()) return false;
+    const { step, rev } = proposal;
+    const e = ed();
+    if (E.undo.at(-1) !== step || !E.ents.has(step.id) || !e || rev !== e.valueRev?.()) return false;
+    const now = call(() => e.entity(step.id));
+    if (!now || !same(pickFields(now, step.after), step.after)) return false;
+    proposal = null;
+    undo();
+    const rec = call(() => e.entity(step.id));
+    return Boolean(rec && same(pickFields(rec, step.before), step.before));
+  }
+  // A catalog entry may only switch a live choice the game has already made editable.
+  function comparisonOf(rec) {
+    if (!E.edit || !host.paused() || !rec || E.sel !== rec.id || rec.locked || !E.d?.entities.set) return null;
+    const pair = host.workshop?.comparison(rec.id);
+    if (!pair) return null;
+    const { property, before, after } = pair;
+    const field = typeFor(rec).props.find((p) => p.path === property);
+    if (field?.type !== 'select' || field.readOnly || field.whilePaused === false) return null;
+    const a = field.options?.find((o) => o.value === before);
+    const b = field.options?.find((o) => o.value === after);
+    return a && b && [before, after].includes(rec.props[property]) ? { ...pair, a: a.label, b: b.label } : null;
+  }
+  /** Repaint the current frame in place. Keep records the preview as a single edit without reapplying it. */
+  function compareVersions(id) {
+    if (comparing || drag || E.applying || entityStart.has(id)) return;
+    const e = ed();
+    const current = () => e && ed() === e ? call(() => e.entity(id)) : null;
+    const start = current();
+    const pair = comparisonOf(start);
+    if (!pair) return status('This comparison is no longer available');
+    const { property, before, after } = pair;
+    const initial = start.props[property];
+    let shown = initial;
+    const patch = (value) => ({ props: { [property]: value } });
+    const valid = () => {
+      const rec = current();
+      return rec?.type === start.type && rec.props[property] === shown && same(comparisonOf(rec), pair);
+    };
+    const change = (value) => {
+      const r = call(() => e.setEntity(id, patch(value)));
+      if (r?.refreshError) refreshProblem(r);
+      return r?.ok && !r.refreshError && r.entity?.props[property] === value;
+    };
+    function finish(keep) {
+      if (comparing?.cancel !== cancel) return;
+      const rec = current();
+      const value = rec?.props[property];
+      const changed = rec?.type === start.type && value !== initial && (value === before || value === after);
+      const accept = keep && changed && valid();
+      comparing = null;
+      window.removeEventListener('pagehide', cancel);
+      dialog.close();
+      dialog.remove();
+      if (accept) {
+        touch(id, start);
+        recordEdit(id, start, rec, patch(value));
+        counts();
+        status(`Version selected · ${modKey('Z')} to undo`);
+      } else if (changed && value === shown && !change(initial)) {
+        host.toast.show({ text: 'The game could not restore the previous version', icon: 'alert' });
+      }
+      refreshInspector();
+      refreshMenu();
+    }
+    const cancel = () => finish(false);
+    function preview(value) {
+      if (!valid()) return cancel();
+      if (value !== shown && !change(value)) {
+        // A setter may have painted the new version before its refresh reported an error.
+        if (current()?.props[property] === value) shown = value;
+        cancel();
+        return status('The game could not preview this version');
+      }
+      shown = value;
+      a.setAttribute('aria-pressed', String(shown === before));
+      b.setAttribute('aria-pressed', String(shown === after));
+      keep.disabled = shown === initial;
+      refreshInspector();
+      (shown === before ? a : b).focus();
+    }
+    const choice = (key, label, value, title) => h('button', {
+      type: 'button', title, 'aria-keyshortcuts': key, 'aria-label': label + ' · ' + title, on: { click: () => preview(value) },
+    }, h('span', { class: 'kbd', text: key }), label);
+    const a = choice('A', 'Before', before, pair.a);
+    const b = choice('B', 'After', after, pair.b);
+    const keep = h('button', { type: 'button', class: 'btn btn-sm btn-primary', on: { click: () => finish(true) } },
+      initial === before ? 'Keep revision' : 'Use original');
+    const dialog = h('dialog', { class: 'ecmp', 'aria-label': 'Compare ' + pair.name },
+      h('b', { text: pair.name, title: start.label + ' · ' + pair.name }),
+      h('div', { class: 'eseg', role: 'group', 'aria-label': 'Preview version' }, a, b),
+      h('button', { type: 'button', class: 'btn btn-sm btn-ghost', on: { click: cancel } }, 'Cancel'), keep);
+    dialog.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const key = ev.key.toLowerCase();
+      if (key === 'a' || key === 'b') preview(key === 'a' ? before : after);
+    });
+    dialog.addEventListener('cancel', cancel);
+    dialog.addEventListener('close', cancel);
+    window.addEventListener('pagehide', cancel);
+    comparing = { id, start, valid, cancel };
+    (host.gbox.closest('.app') || document.body).append(dialog);
+    dialog.showModal();
+    preview(initial);
   }
   /** The keys of `patch` read from a record: { x, ..., props: { path } }. */
   function pickFields(rec, patch) {
@@ -2103,7 +2299,7 @@ export const editorApp = function editorApp(K, host) {
   function changeOf(id, info) {
     const e = ed();
     if (!e) return null;
-    const cur = call(() => e.entity(id));
+    const cur = comparing?.id === id ? comparing.start : call(() => e.entity(id));
     const base = info.base;
     if (!base && !cur) return null;
     const type = (cur || base).type;
@@ -2125,6 +2321,11 @@ export const editorApp = function editorApp(K, host) {
     return knobChanges().length + entityChanges().length + E.ran.length;
   }
   function counts() {
+    // Property edits and comparisons preserve the inspector, so these buttons cannot wait for a redraw.
+    const back = body.querySelector('[data-fk=e-undo]');
+    const next = body.querySelector('[data-fk=e-redo]');
+    if (back instanceof HTMLButtonElement) back.disabled = !E.undo.length;
+    if (next instanceof HTMLButtonElement) next.disabled = !E.redo.length;
     // something changed again: what was kept before is no longer the news
     if (E.kept && E.d && changeCount()) {
       E.kept = null;
@@ -3182,6 +3383,21 @@ export const editorApp = function editorApp(K, host) {
   // Snapping per kind (move: a grid step in world units, rotate: degrees, scale: a factor), each on or off, Shift
   // flips it while dragging; G shows the grid; ` switches the gizmo between world and local axes.
   const TOOLS = [['select', 'q', 'pointer', 'Select'], ['move', 'w', 'move', 'Move'], ['rotate', 'e', 'rotate', 'Rotate'], ['scale', 'r', 'resize', 'Scale'], ['box', 't', 'box', 'Box: corner and edge handles']];
+  function transformAction(id) {
+    return { type: 'button', 'data-transform': id, 'aria-pressed': String(id === E.tool), on: { click: () => {
+      setTool(id);
+      ov.focus({ preventScroll: true });
+    } } };
+  }
+  function transformStrip(rec, t) {
+    const caps = capsOf(rec, t);
+    if (!caps.move.ok && !caps.rotate.ok && !caps.scale.ok) return null;
+    return h('div', { class: 'om-transform', role: 'group', 'aria-label': 'Transform selection' }, TOOLS.slice(1, 4).map(([id, key, icon, label]) => {
+      const cap = caps[id];
+      const title = cap.ok ? [`${label} (${key.toUpperCase()})`, ...cap.limits].join(' · ') : cap.why;
+      return h('button', { ...transformAction(id), title, disabled: cap.ok ? null : true, 'aria-keyshortcuts': key.toUpperCase() }, ic(icon, 15), label);
+    }));
+  }
   const ROT_STEPS = [1, 5, 10, 15, 30, 45, 90];
   const SCALE_STEPS = [0.05, 0.1, 0.25, 0.5, 1];
   const saved = host.store ? host.store.get('pixelriver-play:editor-tools') : null;
@@ -3301,7 +3517,8 @@ export const editorApp = function editorApp(K, host) {
   document.addEventListener('pointerdown', (ev) => { if (!snapPop.hidden && !snapWrap.contains(ev.target)) closeSnap(false); }, true);
   // Menu: where a click on an object shows its menu (the object menu's section below draws the popover)
   const placeBtn = h('button', { class: 'egbtn om-placebtn', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-fk': 'om-place', on: { click: () => (placePop.hidden ? openPlacePop(placeBtn) : closePlacePop(true)) } });
-  const egbar = h('div', { class: 'egbar', hidden: true, role: 'toolbar', 'aria-label': 'Edit tools' }, egTools, h('span', { class: 'egsep' }), egSpace, egGrid, snapWrap, h('div', { class: 'om-place' }, placeBtn), egStep);
+  const cardToggle = h('button', { class: 'egbtn om-toggle', type: 'button', 'aria-label': 'Selection card', on: { click: toggleCard } });
+  const egbar = h('div', { class: 'egbar', hidden: true, role: 'toolbar', 'aria-label': 'Edit tools' }, egTools, h('span', { class: 'egsep' }), egSpace, egGrid, snapWrap, h('div', { class: 'om-place' }, cardToggle, placeBtn), egStep);
   // --------------------------------------------------------------------------- what the selected thing allows
   // A type's transform says what its things allow (move: true | 'x' | 'y' | false, rotate, resize: true | 'x' | 'y' |
   // 'uniform' | false, minSize, maxSize, rotateRange, bounds), and a thing may be locked. The Edit bar dims the tools a
@@ -3389,7 +3606,12 @@ export const editorApp = function editorApp(K, host) {
     E.tool = id;
     saveTools();
     renderEditBar();
-    const words = { select: 'Select', move: 'Move: drag an arrow, or the square to move freely', rotate: 'Rotate: drag the ring', scale: 'Scale: drag a handle, the centre scales evenly', box: 'Box: corner and edge handles, the knob turns' };
+    for (const root of [body, stageUi?.box]) {
+      for (const b of root?.querySelectorAll('[data-transform]') || []) b.setAttribute('aria-pressed', String(b.dataset.transform === id));
+    }
+    if (stageUi?.fields) stageUi.fields.el.dataset.tool = id;
+    placeStageUi();
+    const words = { select: 'Select', move: 'Move · Drag an arrow or use the arrow keys', rotate: 'Rotate · Drag the ring or use the arrow keys', scale: 'Scale · Drag a handle or use the arrow keys', box: 'Box: corner and edge handles, the knob turns' };
     // a tool the selected thing cannot use stays picked (it works for others): the stage says so, and what works
     status(toolHint(selCaps()) || words[id]);
     paintOverlay();
@@ -3432,7 +3654,10 @@ export const editorApp = function editorApp(K, host) {
   function setEdit(on) {
     if (on && !hasEntities()) return;
     if (on === E.edit) return;
+    if (!on) comparing?.cancel();
     E.edit = on;
+    clearPad();
+    stack = null;
     if (on) {
       E.editAt = performance.now();
       E.snap.move.auto = null;
@@ -3495,10 +3720,139 @@ export const editorApp = function editorApp(K, host) {
   function loop() {
     cancelAnimationFrame(raf);
     const tick = () => {
+      if (E.edit) readController();
       paintOverlay();
       if (E.edit) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
+  }
+  // This belongs to the paused editor only. Wait for neutral on both sides of a handoff to avoid applying
+  // a held jump to the editor or sending Start to the game. One action per press except held direction steps.
+  let controller = null;
+  function clearPad() {
+    if (!controller) return;
+    controller = null;
+    if (statusPill.classList.contains('epadbar')) {
+      unstick();
+      statusPill.classList.remove('epadbar');
+    }
+    stageUi?.box.querySelector('.pad-field')?.classList.remove('pad-field');
+  }
+  for (const event of ['pointerdown', 'pointermove', 'keydown']) document.addEventListener(event, clearPad, true);
+  // Use the same field eligibility and live values as an agent preview, in the order chosen by the game.
+  function padFields() {
+    const sel = selRec();
+    if (!sel) return [];
+    const fields = proposalFields();
+    const { values, rest } = menuRows(sel.rec, sel.t);
+    return [...values, ...rest].filter((p) => Object.hasOwn(fields, p.path) &&
+      (p.type !== 'color' || palette(p.default, fields[p.path].value).length > 1))
+      .map((p) => ({ ...p, value: fields[p.path].value }));
+  }
+  function padHint(c, action = '') {
+    const fields = padFields();
+    const p = fields.find((f) => f.path === c.field);
+    const value = p?.options?.find((o) => o.value === p.value)?.label ?? p?.value;
+    const info = p ? p.label + '  ' + value + (p.unit ? ' ' + p.unit : '') : '';
+    const caps = selCaps();
+    const tools = caps && (caps.move.ok || caps.rotate.ok || caps.scale.ok);
+    const hints = [['A', E.sel ? 'Next' : 'Select'], tools && ['LB/RB', 'Tool'], fields.length && ['LT/RT', 'Property'],
+      (p || tools) && ['D-pad', 'Adjust'], ['X/Y', 'Undo/redo'], E.sel && ['B', 'Clear'], ['Start', 'Play']].filter(Boolean);
+    status('', { sticky: true });
+    statusPill.classList.add('epadbar');
+    fill(statusPill, ic('gamepad', 16), action || info ? h('b', { text: [action, info].filter(Boolean).join(' · ') }) : null,
+      hints.map(([key, label]) => h('span', {}, h('strong', { text: key }), label)));
+    for (const row of stageUi?.own.props || []) row.r.el.classList.toggle('pad-field', row.p.path === p?.path);
+    placeStatus();
+  }
+  function adjustField(p, dir) {
+    const cycle = (list, v) => list[(list.indexOf(v) + dir + list.length) % list.length];
+    let v = p.value;
+    if (p.type === 'select') v = cycle(p.options.map((o) => o.value), v);
+    else if (p.type === 'boolean') v = dir > 0;
+    else if (p.type === 'color') v = cycle(controller.samples, v.slice(0, 7).toLowerCase()) + v.slice(7);
+    else {
+      const step = p.step > 0 ? p.step : p.type === 'int' ? 1 : p.max > p.min ? (p.max - p.min) / 100 : 0.1;
+      v = clampN(Number((v + dir * step).toPrecision(12)), p.min, p.max);
+    }
+    if (v !== p.value) entityOp(E.sel, { props: { [p.path]: v } }, true);
+  }
+  function readController() {
+    const pad = !drag && !press && !isBusy() && !E.place && !document.hidden && document.hasFocus() &&
+      !typing(document.activeElement) && snapPop.hidden && placePop.hidden && host.editorPad?.();
+    if (!pad) return clearPad();
+    const left = pad.axes[0] ?? 0;
+    const up = pad.axes[1] ?? 0;
+    const pressed = pad.buttons.map((b) => b.pressed || b.value > 0.5);
+    const clear = !pressed.some(Boolean) && !pad.axes.some((a) => Math.abs(a) > 0.3);
+    if (!controller || controller.index !== pad.index) {
+      clearPad();
+      controller = { index: pad.index, armed: clear, leaving: false, prev: pressed, direction: null, repeat: 0 };
+      return;
+    }
+    const c = controller;
+    if (c.leaving) {
+      if (clear) setEdit(false);
+      return;
+    }
+    if (!c.armed) { c.armed = clear; c.prev = pressed; return; }
+    const last = c.prev;
+    c.prev = pressed;
+    const hit = (i) => pressed[i] && !last[i];
+    if (hit(9)) {
+      c.leaving = true;
+      statusPill.classList.remove('epadbar');
+      return status('Release controls to play');
+    }
+    if (hit(2) || hit(3)) {
+      if (hit(2)) undo(); else redo();
+      return padHint(c, statusPill.textContent);
+    }
+    if (hit(1)) {
+      c.field = null;
+      select(null);
+      return padHint(c);
+    }
+    if (hit(6) || hit(7)) {
+      const fields = padFields();
+      if (!fields.length) return padHint(c);
+      const i = fields.findIndex((p) => p.path === c.field);
+      const p = fields[((i < 0 && hit(6) ? 0 : i) + (hit(6) ? -1 : 1) + fields.length) % fields.length];
+      c.field = p?.path;
+      if (p?.type === 'color') c.samples = palette(p.default, p.value);
+      return padHint(c);
+    }
+    if (hit(0) || hit(4) || hit(5)) {
+      c.field = null;
+      if (hit(0) || !E.sel) {
+        const ids = outlinesNow().filter((o) => o.center.x >= 0 && o.center.x <= host.frameEl.offsetWidth && o.center.y >= 0 && o.center.y <= host.frameEl.offsetHeight).map((o) => o.id);
+        if (!ids.length) return status('No objects in view');
+        stack = null;
+        openMenu(ids[(ids.indexOf(E.sel) + 1) % ids.length]);
+        const next = selCaps();
+        if (!next?.[E.tool]?.ok) setTool(['move', 'rotate', 'scale'].find((k) => next?.[k].ok) || 'select');
+        return padHint(c);
+      }
+      const caps = selCaps();
+      const tools = ['move', 'rotate', 'scale'].filter((id) => caps?.[id].ok);
+      if (!tools.length) return padHint(c, caps?.deny || 'Select only');
+      const j = tools.indexOf(E.tool);
+      setTool(tools[j < 0 ? 0 : (j + (hit(4) ? -1 : 1) + tools.length) % tools.length]);
+      return padHint(c);
+    }
+    const key = pressed[12] ? 'ArrowUp' : pressed[13] ? 'ArrowDown' : pressed[14] ? 'ArrowLeft' : pressed[15] ? 'ArrowRight'
+      : Math.abs(left) > Math.max(Math.abs(up), 0.55) ? (left < 0 ? 'ArrowLeft' : 'ArrowRight') : Math.abs(up) > 0.55 ? (up < 0 ? 'ArrowUp' : 'ArrowDown') : null;
+    const now = performance.now();
+    const repeat = key === c.direction;
+    c.direction = key;
+    if (!key || (repeat && now < c.repeat)) return;
+    c.repeat = now + (repeat ? 95 : 380);
+    if (!E.sel) return padHint(c);
+    if (c.field) {
+      const p = padFields().find((f) => f.path === c.field);
+      if (p) adjustField(p, arrows[key][0] - arrows[key][1]);
+    } else nudge(key, false, false);
+    padHint(c);
   }
   function outlinesNow() {
     const e = ed();
@@ -3756,6 +4110,50 @@ export const editorApp = function editorApp(K, host) {
    * of that object was hidden for it and comes back when it ends).
    */
   let press = null;
+  // Keep the exact point and front-to-back hits together. A second click cycles, but a drag must move the
+  // currently chosen layer, even when another object covers it. Old kits return a single id only.
+  let stack = null;
+  function hitStack(e, q, tolerancePx) {
+    const hit = call(() => e.pick(q, { tolerancePx, all: true }));
+    const ids = hit?.ids || (hit?.id ? [hit.id] : []);
+    return { ids, q, tolerancePx };
+  }
+  function layerList(id) {
+    if (!stack || stack.ids.length < 2 || !stack.ids.includes(id)) return null;
+    const { ids, q, tolerancePx } = stack;
+    const names = new Map(sceneOrder().map((r) => [r.id, r]));
+    const list = h('details', { class: 'om-layers' },
+      h('summary', { title: 'Click the same spot again to cycle through these objects' },
+        ic('frames', 14), `${ids.length} objects here`, h('span', { text: `${ids.indexOf(id) + 1}/${ids.length}` }), ic('chev', 12)),
+      h('div', { class: 'om-hits' }, ids.map((other) => {
+        const item = names.get(other);
+        if (!item) return null;
+        const label = item.label || item.id;
+        return h('button', { type: 'button', 'data-layer': other, 'aria-pressed': String(id === other), title: label + ' · ' + item.id, on: {
+          mouseenter: () => { E.hover = other; mirrorHover(); },
+          mouseleave: () => { if (E.hover === other) { E.hover = null; mirrorHover(); } },
+          click: () => {
+            list.open = false;
+            E.hover = null;
+            mirrorHover();
+            const next = hitStack(ed(), q, tolerancePx);
+            if (!next.ids.includes(other)) {
+              stack = null;
+              redrawObject(id);
+              return status('This object moved. Pick again.');
+            }
+            stack = next;
+            openMenu(other);
+            ov.focus({ preventScroll: true });
+          },
+        } }, id === other ? ic('check', 13) : swatch(typeFor(item), true), h('span', { text: label }), h('small', { text: typeFor(item).label }));
+      })));
+    list.addEventListener('toggle', () => {
+      placeStageUi();
+      if (!statusPill.classList.contains('off')) placeStatus();
+    });
+    return list;
+  }
   ov.addEventListener('pointerdown', (ev) => {
     if (!E.edit || ev.button !== 0) return;
     ev.preventDefault();
@@ -3778,8 +4176,12 @@ export const editorApp = function editorApp(K, host) {
     const selO = E.sel ? outlinesNow().find((x) => x.id === E.sel) : null;
     const part = selO && E.tool !== 'box' && E.tool !== 'select' ? gizmoHit(selO, p) : null;
     const hd = !part && E.tool === 'box' ? handleAt(q) : null;
-    const pickR = part || hd ? null : call(() => e.pick(q, { tolerancePx: 4 / scale() }));
-    const id = part || hd ? E.sel : pickR && pickR.id;
+    const slop = ev.pointerType === 'touch' ? 8 : 3;
+    const hits = hitStack(e, q, 4 / scale());
+    const i = hits.ids.indexOf(E.sel);
+    const cycle = hits.ids.length > 1 && i >= 0 && stack && same(stack.ids, hits.ids)
+      && Math.hypot(stack.q.x - q.x, stack.q.y - q.y) * scale() < slop + 1;
+    const id = part || hd || (stack && i >= 0 && stack.ids.includes(E.sel)) ? E.sel : hits.ids[0];
     if (!id) {
       // empty ground: the menu closes and nothing is selected
       select(null);
@@ -3792,7 +4194,7 @@ export const editorApp = function editorApp(K, host) {
       const hint = toolHint(selCaps());
       if (hint) status(hint);
     }
-    press = { id, p0: p, pointer: ev.pointerId, slop: ev.pointerType === 'touch' ? 8 : 3, moved: false, hid: false };
+    press = { id, p0: p, pointer: ev.pointerId, slop, moved: false, hid: false, hits, next: cycle ? hits.ids[(i + 1) % hits.ids.length] : id };
     ov.setPointerCapture(ev.pointerId);
     const rec = call(() => e.entity(id));
     if (!rec) return;
@@ -3899,9 +4301,21 @@ export const editorApp = function editorApp(K, host) {
     if (pr.hid && stageUi) {
       stageUi.box.hidden = false;
       placeStageUi();
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) stageUi.box.animate([{ opacity: 0 }, { opacity: 1 }], 140);
     }
     // a click: the object's menu opens (one that is open stays)
-    if (ev && ev.type === 'pointerup' && !pr.moved) openMenu(pr.id);
+    if (ev && ev.type === 'pointerup' && !pr.moved) {
+      const before = stack?.ids;
+      stack = pr.hits.ids.length > 1 && pr.hits.ids.includes(pr.next) ? pr.hits : null;
+      const refreshStack = (before || stack) && !same(before, stack?.ids);
+      const was = E.menu?.id === pr.next;
+      openMenu(pr.next);
+      if (refreshStack && E.sel === pr.next && (was || pr.id === pr.next)) redrawObject(E.sel);
+      if (stack) status(`${stack.ids.indexOf(pr.next) + 1} of ${stack.ids.length} · Click again to cycle`);
+    } else if (pr.moved && stack) {
+      stack = null;
+      if (E.sel) redrawObject(E.sel);
+    }
   };
   ov.addEventListener('pointerup', endDrag);
   ov.addEventListener('pointercancel', endDrag);
@@ -3915,6 +4329,7 @@ export const editorApp = function editorApp(K, host) {
     }
   });
   ov.addEventListener('dblclick', () => {
+    if (stack) return;
     if (E.sel) {
       E.sub = 'scene';
       E.view = null;
@@ -3978,7 +4393,19 @@ export const editorApp = function editorApp(K, host) {
     };
   }
   /** Where a click shows the menu now: { place, auto, unfold }. */
-  const placeNow = (setting = settingNow()) => GEO.place({ setting, ...viewNow() });
+  function placeNow(setting = settingNow()) {
+    // Explicitly hiding Properties is different from folding the mobile sheet. Never reopen it on a pick.
+    if (host.panelHidden() && (setting === 'panel' || setting === 'both')) {
+      return { place: setting === 'panel' ? 'panel' : 'game', auto: false, unfold: false };
+    }
+    return GEO.place({ setting, ...viewNow() });
+  }
+  // The eye and the placement control write one preference. Turning the card off leaves the gizmo and selection live.
+  function toggleCard() {
+    const show = placeNow().place === 'panel';
+    pickPlace(show ? 'game' : 'panel');
+    if (show && E.sel && !E.menu) openMenu(E.sel);
+  }
 
   // the Menu control's popover: one radio group, opened from the toolbar or from a menu's head
   const placeDiagram = (kind) => {
@@ -4015,6 +4442,12 @@ export const editorApp = function editorApp(K, host) {
   function paintPlace() {
     const set = settingNow();
     const auto = placeNow('auto').place;
+    const on = placeNow().place !== 'panel';
+    if (cardToggle.getAttribute('aria-pressed') !== String(on)) {
+      fill(cardToggle, ic(on ? 'eye' : 'eyeoff', 15));
+      cardToggle.setAttribute('aria-pressed', String(on));
+      cardToggle.title = on ? 'Hide selection card' : 'Show selection card';
+    }
     fill(placeBtn, ic('rail', 14), h('span', { class: 't', text: 'Menu' }), h('b', { text: PLACE_NAME[set] }), ic('chev', 11, 'chev'));
     placeBtn.title = `Where an object's menu shows: ${PLACE_NAME[set]}${set === 'auto' ? ` (now ${PLACE_WORDS[auto]})` : ''}`;
     placeBtn.setAttribute('aria-label', `Object menu: ${PLACE_NAME[set]}`);
@@ -4132,6 +4565,7 @@ export const editorApp = function editorApp(K, host) {
     const changed = Boolean(c) || E.ran.some((r) => resolve(r.id) === rec.id);
     const locked = rec.locked ? 'Locked' : null;
     return [
+      comparisonOf(rec) ? { id: 'compare', icon: 'frames', label: 'Compare versions', wide: true, title: 'Switch versions on this paused frame', off: null } : null,
       host.workshop?.linked(rec.id) ? { id: 'workshop', icon: 'grid', label: 'Open in Workshop', wide: true, title: 'Inspect this object in another tab. The game stays here.', off: null } : null,
       host.noteAbout ? { id: 'note', icon: 'chat', label: 'Note about this', key: host.noteKey || 'F2', wide: true, title: 'Snap the frame and write a note about this object', off: null } : null,
       t.duplicate ? { id: 'duplicate', icon: 'frames', label: 'Duplicate', title: `Duplicate (${modKey('D')})`, off: locked } : null,
@@ -4288,6 +4722,7 @@ export const editorApp = function editorApp(K, host) {
     return { el, paint };
   }
   function runStd(id, what, btn) {
+    if (what === 'compare') return compareVersions(id);
     if (what === 'workshop') return host.workshop?.open(id);
     if (what === 'note') return noteAbout(id);
     if (what === 'reset') return resetObject(id);
@@ -4318,6 +4753,12 @@ export const editorApp = function editorApp(K, host) {
   function drawCard(rec, t) {
     const own = { controls: [], reads: [], knobRows: new Map(), props: [] };
     const rows = menuRows(rec, t);
+    const fields = transformInputs(rec, t, true);
+    const visible = (p) => !(p.readOnly && p.path === 'workshopView');
+    rows.values = rows.values.filter(visible);
+    rows.rest = rows.rest.filter(visible);
+    // Keep the most relevant controls in reach. The inspector continues to show all properties.
+    if (rows.values.length > 4) rows.rest.unshift(...rows.values.splice(4));
     const std = stdBlock(rec, t);
     const propRow = (pr) => {
       const r = row(pr, rec.props[pr.path], {
@@ -4346,16 +4787,19 @@ export const editorApp = function editorApp(K, host) {
       menuOwn = null;
     }
     const box = h('div', { class: 'om-card', role: 'dialog', 'aria-label': `${rec.label}, ${t.label}: actions and properties`, 'data-id': rec.id },
-      h('div', { class: 'om-head' }, swatch(t), h('b', { class: 'om-name', text: rec.label }), h('span', { class: 'etype', text: t.label }), h('span', { class: 'grow' }),
+      h('div', { class: 'om-head' }, swatch(t), h('b', { class: 'om-name', text: rec.label }), rec.label === t.label ? null : h('span', { class: 'etype', text: t.label }), h('span', { class: 'grow' }),
         rec.locked ? h('span', { title: 'Locked: select only' }, ic('lock', 14)) : null,
         placeIbtn(),
         h('button', { class: 'om-ibtn', type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', 'data-fk': 'om-x', on: { click: () => closeMenu(true) } }, ic('x', 15))),
+      transformStrip(rec, t),
+      fields.el,
+      layerList(rec.id),
       items, items && mid.length ? h('div', { class: 'om-rule' }) : null,
       mid,
       h('div', { class: 'om-rule' }),
       std.el);
     box.addEventListener('keydown', menuKeys);
-    return { kind: 'card', id: rec.id, box, own, std };
+    return { kind: 'card', id: rec.id, box, own, std, fields };
   }
   /** The actions the quick bar holds: the first three that are not danger. */
   const barActions = (rows) => rows.actions.concat(rows.folded).filter((it) => !it.danger).slice(0, 3);
@@ -4547,6 +4991,7 @@ export const editorApp = function editorApp(K, host) {
   /** A slider and its number field share a row. Only mark it current once both controls have received the value. */
   function updateCardProps(rec) {
     if (!stageUi || stageUi.id !== rec.id) return;
+    stageUi.fields?.update(rec);
     for (const one of stageUi.own.props) {
       const v = rec.props[one.p.path];
       if (same(v, one.last)) continue;
@@ -4581,7 +5026,7 @@ export const editorApp = function editorApp(K, host) {
       E.view = null;
       render();
     } else if (!inspector || inspector.id !== E.sel) renderScene();
-    host.showTab('scene');
+    if (!host.panelHidden()) host.showTab('scene');
   }
   /**
    * Open an object's menu where the setting puts it: the card beside it, or the panel turned to its section (with
@@ -4592,6 +5037,7 @@ export const editorApp = function editorApp(K, host) {
     const e = ed();
     const rec = e ? call(() => e.entity(id)) : null;
     if (!rec || !E.d || !E.edit) return;
+    if (stack && !stack.ids.includes(id)) stack = null;
     watchStage();
     menuAt = performance.now();
     const at = placeNow();
@@ -4780,8 +5226,9 @@ export const editorApp = function editorApp(K, host) {
     const e = ed();
     if (!e || E.place) return;
     const q = toGame(overlayPoint(ev));
-    const r = call(() => e.pick(q, { tolerancePx: 6 / scale() }));
-    if (r && r.id) openMenu(r.id);
+    const hits = hitStack(e, q, 6 / scale());
+    stack = hits.ids.length > 1 ? hits : null;
+    if (hits.ids.length) openMenu(hits.ids[0]);
     else select(null);
   });
   // a long press on a touch screen opens the menu too, without waiting for the finger to lift
@@ -4881,7 +5328,7 @@ export const editorApp = function editorApp(K, host) {
     const key = letter(ev);
     // keys typed in the side panel or the object menu are theirs: arrows move along the tabs and rows, Space and
     // Delete work what has the focus, letters are letters. Only the shortcuts (Ctrl+...) and Esc reach the stage.
-    const ownUi = inUi('.om-card, .om-quick, .om-pop') || Boolean(host.inPanel && host.inPanel(ev.target));
+    const ownUi = inUi('.om-card, .om-quick, .om-pop, .ecam-sheet, .ecam-dock, .ecam-pass, .ecam-return') || Boolean(host.inPanel && host.inPanel(ev.target));
     if (ownUi && !mod && ev.key !== 'Escape') return false;
     // Tab on the stage walks the objects in the Scene list's order; past the last (or before the first) it leaves the
     // stage for the next control, as Tab does anywhere
@@ -4945,37 +5392,56 @@ export const editorApp = function editorApp(K, host) {
       duplicateSel();
       return true;
     }
-    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-    if (arrows[ev.key]) {
-      ev.preventDefault();
-      const e = ed();
-      const rec = e && call(() => e.entity(E.sel));
-      if (!rec) return true;
-      const t = E.d.types.find((x) => x.type === rec.type);
-      const tf = (t && t.transform) || {};
-      if (!tf.move || rec.locked) return true;
-      const s0 = e.toScreen({ x: rec.x, y: rec.y });
-      const [ax, ay] = arrows[ev.key];
-      const k = ev.shiftKey ? 10 : 1;
-      let patch;
-      if (E.snap.move.on !== ev.altKey) {
-        // one grid step along the world axis that best matches the arrow on screen
-        const w1 = s0 && e.toWorld({ x: s0.x + ax * 20, y: s0.y + ay * 20 });
-        const dwx = w1 ? w1.x - rec.x : ax;
-        const dwy = w1 ? w1.y - rec.y : ay;
-        const step = moveStep(t) * k;
-        patch = Math.abs(dwx) >= Math.abs(dwy) ? { x: rec.x + Math.sign(dwx) * step, y: rec.y } : { x: rec.x, y: rec.y + Math.sign(dwy) * step };
-      } else {
-        // a screen pixel (ten with Shift), whichever way the view maps it
-        const w1 = s0 && e.toWorld({ x: s0.x + ax * k, y: s0.y + ay * k });
-        patch = w1 ? { x: w1.x, y: w1.y } : { x: rec.x + ax * k, y: rec.y + ay * k };
-      }
-      if (tf.move === 'x') delete patch.y;
-      if (tf.move === 'y') delete patch.x;
-      entityOp(E.sel, patch, true);
-      return true;
+    if (!Object.hasOwn(arrows, ev.key)) return false;
+    ev.preventDefault();
+    nudge(ev.key, ev.shiftKey, ev.altKey);
+    return true;
+  }
+  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  function nudge(key, shift, alt) {
+    const e = ed();
+    const rec = e && call(() => e.entity(E.sel));
+    if (!rec) return;
+    const t = E.d.types.find((x) => x.type === rec.type);
+    const tf = (t && t.transform) || {};
+    if (rec.locked || !E.d.entities.set) return;
+    const s0 = e.toScreen({ x: rec.x, y: rec.y });
+    const [ax, ay] = arrows[key];
+    const k = shift ? 10 : 1;
+    if (E.tool === 'rotate' || E.tool === 'scale') {
+      const dir = ax - ay;
+      if (E.tool === 'rotate' && tf.rotate) {
+        const step = E.snap.rotate.on !== alt ? rotStep(t) : k;
+        const after = entityOp(E.sel, { rotation: rec.rotation + rad(dir * step) }, true);
+        if (after) status(`Rotation · ${fmtN(deg(after.rotation))}°`);
+      } else if (E.tool === 'scale' && tf.resize) {
+        const step = E.snap.scale.on !== alt ? E.snap.scale.step : k / 100;
+        const factor = Math.max(0.01, 1 + dir * step);
+        const patch = {};
+        if (tf.resize !== 'y') patch.w = rec.w * factor;
+        if (tf.resize !== 'x') patch.h = rec.h * factor;
+        const after = entityOp(E.sel, patch, true);
+        if (after) status(`Size · ${fmtN(after.w)} × ${fmtN(after.h)}`);
+      } else status(toolHint(selCaps()));
+      return;
     }
-    return false;
+    if (!tf.move) return;
+    let patch;
+    if (E.snap.move.on !== alt) {
+      // one grid step along the world axis that best matches the arrow on screen
+      const w1 = s0 && e.toWorld({ x: s0.x + ax * 20, y: s0.y + ay * 20 });
+      const dwx = w1 ? w1.x - rec.x : ax;
+      const dwy = w1 ? w1.y - rec.y : ay;
+      const step = moveStep(t) * k;
+      patch = Math.abs(dwx) >= Math.abs(dwy) ? { x: rec.x + Math.sign(dwx) * step, y: rec.y } : { x: rec.x, y: rec.y + Math.sign(dwy) * step };
+    } else {
+      // a screen pixel (ten with Shift), whichever way the view maps it
+      const w1 = s0 && e.toWorld({ x: s0.x + ax * k, y: s0.y + ay * k });
+      patch = w1 ? { x: w1.x, y: w1.y } : { x: rec.x + ax * k, y: rec.y + ay * k };
+    }
+    if (tf.move === 'x') delete patch.y;
+    if (tf.move === 'y') delete patch.x;
+    entityOp(E.sel, patch, true);
   }
 
   return {
@@ -4989,6 +5455,7 @@ export const editorApp = function editorApp(K, host) {
     onPause,
     setEdit,
     active: () => E.edit,
+    setCameraKnob: (id, value, commit) => E.edit && E.d?.camera?.player.includes(id) && setKnob(id, value, commit),
     pending: () => (E.d ? changeCount() : 0),
     applyAll,
     refresh: () => refresh(true),
@@ -5005,6 +5472,9 @@ export const editorApp = function editorApp(K, host) {
     // outlive the scene it described. A missing object must never pause the game or run a menu action.
     sceneObjects: () => sceneOrder().map(({ id, type, label }) => ({ id, type, label })),
     viewProps: (id) => call(() => ed().entity(id)?.props),
+    proposalFields,
+    applyProposal,
+    undoProposal,
     inspect: (id) => {
       if (!hasEntities() || !call(() => ed().entity(id))) return false;
       setEdit(true);

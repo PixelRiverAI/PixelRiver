@@ -1,9 +1,33 @@
 # The services exchange in the interview
 
-Read at the interview's services step (`pixelriver-new-game`), once batch 1 is answered and you know the game's look
+Read after a sent Studio brief or the first chat batch, once you know the game's look
 and sound. The setup conversation, its
 commands and how each connection is made live in `pixelriver-services`, Setting up services; this page holds what the
-interview adds. Worked example: references/interview-guide.md §1b.
+interview adds. Worked chat example: references/interview-guide.md §1b.
+
+### Studio
+
+Run steps 1 and 2 below on the current project. The creator may have connected a service in
+the interview's top-bar **Settings**, which opens on first use. Use the sent preferences in
+place of the checklist in step 3.
+The separate key page is the only place for a key. A configured service can still be unavailable.
+
+- Honor **No paid generation** with `services.paid=free-only`. **Ask before spending** and
+  **Propose a cost estimate** keep paid calls on hold without specific permission. Estimate from
+  current cards when requested. Neither access to a key nor sending the brief approves a call.
+  Each explicit generation in Studio covered only that request. Reuse the chosen images.
+  Never create extra targets unless the creator requests them.
+  Obtain permission for any further paid generation or sending a reference to another service.
+- For original work, plan original assets. Permission to use licensed sources still requires
+  a compatible license for each item. For **Ask me first**, propose the sources before using them.
+- Keep the creator's requested art reviews. A recommendation leaves the choice with the creator.
+  Never convert a brief or an agent recommendation into permission to skip a review. Use all-art
+  review if undecided. Follow step 5 for any custom approval wording.
+- Summarize proposed sources and costs in the design review. Ask a focused follow-up only when an
+  unresolved choice blocks design. If nothing is connected, offer code-made assets and sound.
+  Complete steps 4–5 only for outstanding connections they want and the decisions actually made.
+
+### Shared setup and chat questions
 
 1. **Traits** from the pitch and the answers: the game styles that decide which sources fit (`2d`,
    `3d`, `pixel-art`, `2d-painted`, `vector`, `3d-lowpoly`, `3d-realistic`, `narrative`, `ui-heavy`,
@@ -22,8 +46,8 @@ interview adds. Worked example: references/interview-guide.md §1b.
    - **Sources:** what you would make each major asset family with (one line, usable sources
      first), the 1-2 suggestions they do not have (why, cost, free tier, license; offered, never
      pushed), and four choices:
-     - **allowance** for each paid service you would use: a budget ("up to $5 / 200 credits
-       without asking"), ask before every paid call, or free only; say the license if a free plan
+     - **allowance** for each paid service you would use: a budget in what the service bills ("up to
+       $5 of OpenAI, 200 Meshy credits without asking"), ask before every paid call, or free only; say the license if a free plan
        is not cleared for commercial games;
      - **sourcing default**: for each major asset, ask you / I decide / bake-off (I make 2-3
        options, put them in the game and the best is picked blind);

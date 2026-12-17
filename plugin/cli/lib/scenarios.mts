@@ -2664,7 +2664,7 @@ export function scriptTimeLimitLine(r: Pick<ScriptText, 'timeLimit' | 'target'>)
 type ScriptText = {
   script: string; target: { url: string; kind: string; build?: unknown }; mode?: string; seed?: number; outDir: string; ok: boolean; error?: string;
   sizes?: Array<{ size: Parameters<typeof sizeText>[0]; ok: boolean; error?: string; failedSteps: number[]; steps: StepText[]; legibility?: Parameters<typeof legibilityLines>[0]; capture?: Parameters<typeof captureLines>[0]; captureStalled?: CaptureStalled; cutAt?: CutAt }>;
-  steps: StepText[]; failedSteps: number[]; captureStalled?: CaptureStalled; cutAt?: CutAt; final?: FinalText | null; audio?: Parameters<typeof audioLine>[0]; audioCoverage?: unknown;
+  steps: StepText[]; failedSteps: number[]; captureStalled?: CaptureStalled; cutAt?: CutAt; final?: FinalText | null; audio?: Parameters<typeof audioLine>[0]; audioCoverage?: ReturnType<typeof coverageReport>;
   legibility?: Parameters<typeof legibilityLines>[0]; uiSystem?: Parameters<typeof uiSystemLines>[0]; renderer?: (RendererInfo & { capture?: string }) | null; capture?: Parameters<typeof captureLines>[0];
   gpuCheck?: GpuCheckReport | null;
   pageErrors: string[]; consoleErrors?: string[]; consoleWarnings?: WarningList; notes: string[]; sheet?: string;

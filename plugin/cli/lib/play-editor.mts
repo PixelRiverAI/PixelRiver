@@ -160,6 +160,23 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .eseg button{height:22px;padding:0 8px;border-radius:var(--r-md);font-size:var(--fs-small);font-weight:600;color:var(--muted);transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
 .eseg button:hover{color:var(--text)}
 .eseg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:var(--shadow),0 0 0 1px var(--line)}
+/* A modal over the toolbar leaves the live scene at its original size, clear of cards and handles. */
+.ecmp{position:fixed;inset:0 0 auto;margin:0;width:100%;max-width:none;padding:8px 16px;border:0;border-bottom:1px solid var(--line-strong);box-shadow:var(--shadow-sm);background:var(--surface-1);color:var(--text);font:inherit}
+.ecmp[open]{display:flex;gap:8px;align-items:center;justify-content:center}
+.ecmp::backdrop{background:transparent}
+.ecmp>b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:10px}
+.ecmp .eseg,.ecmp .btn{flex:none}
+.ecmp .eseg button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 12px}
+.ecmp .eseg button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+.ecmp .eseg button[aria-pressed=true] .kbd{color:inherit;border-color:currentColor;background:none}
+.app.play:has(.ecmp[open]) :is(.eov,.ehud,.ering,.estatus,.om-card,.om-quick){visibility:hidden}
+.app.play:has(.ecmp[open]) :is(.top,.tools,.insp){opacity:.5}
+@media(max-width:620px){
+ .ecmp[open]{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px;padding:4px 8px}
+ .ecmp>b{font-size:var(--fs-small);margin:0}
+ .ecmp .eseg{grid-column:1/-1;grid-row:2}
+ .ecmp .eseg button{flex:1}
+}
 .eswitch{position:relative;width:30px;height:18px;border-radius:var(--r-pill);background:var(--line-strong);transition:background var(--t-base) var(--ease);flex:none}
 .eswitch::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform var(--t-base) var(--ease)}
 .eswitch[aria-checked="true"]{background:var(--accent-text)}
@@ -168,6 +185,11 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .ecolor::-webkit-color-swatch-wrapper{padding:3px}.ecolor::-webkit-color-swatch{border:0;border-radius:var(--r-sm)}
 .ecolor::-moz-color-swatch{border:0;border-radius:var(--r-sm)}
 .ehex{max-width:84px;font-family:var(--mono);font-size:var(--fs-small)}
+.ecolor-row{flex-wrap:wrap}
+.ecolor-row>.erng{min-width:48px}
+.ecolors{display:flex;gap:5px;flex-wrap:wrap;flex-basis:100%;padding:1px 3px 4px}
+.ecolors button{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line-strong)}
+.ecolors button[aria-pressed=true],.ecolors button:hover{outline:1px solid var(--text);outline-offset:1px}
 .evec{display:grid;gap:3px;flex:1 1 auto;min-width:0}
 .evec-cell{display:flex;align-items:center;min-width:0;height:26px;border-radius:var(--r-md);background:var(--well);border:1px solid transparent;transition:border-color var(--t-fast) var(--ease)}
 .evec-cell:hover{border-color:var(--line)}
@@ -248,6 +270,8 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .ecap-sub{color:var(--muted);font-weight:400}
 .ecap.no{background:transparent;color:var(--muted);font-weight:400;box-shadow:inset 0 0 0 1px var(--line)}
 .ecap.lock{color:var(--muted)}
+button.ecap{cursor:pointer}
+button.ecap:hover,button.ecap[aria-pressed=true]{color:var(--accent-text);background:var(--accent-soft)}
 .exform{display:grid;grid-template-columns:repeat(auto-fit,minmax(calc(7ch + 24px),1fr));gap:3px;margin-bottom:4px}
 .exform .evec-cell .enum{min-width:7ch;padding-right:4px}
 .exform .evec-cell:has(input:disabled){opacity:.45}
@@ -350,6 +374,26 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .om-card.cut{-webkit-mask-image:linear-gradient(to top,transparent,var(--text) 32px);mask-image:linear-gradient(to top,transparent,var(--text) 32px)}
 .om-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 var(--fs-ui)/1.2 var(--font-brand);color:var(--text)}
 .om-head .grow{flex:1 1 auto}
+.om-transform{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin:2px 8px 8px;padding:3px;border-radius:var(--r-lg);background:var(--well)}
+.om-transform button{display:flex;align-items:center;justify-content:center;gap:5px;min-height:30px;font-weight:600;border-radius:var(--r-md);color:var(--muted)}
+.om-transform button:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.om-transform button[aria-pressed=true]:not(:disabled){background:var(--accent-soft);color:var(--accent-text);box-shadow:inset 0 0 0 1px var(--accent-line)}
+.om-transform button:disabled{opacity:.45}
+.om-fields{display:flex;margin:0 10px;gap:5px}
+.om-fields .evec-cell{display:none;flex:1;margin:0 0 8px;padding:0 5px}
+.om-fields[data-tool=move] [data-axis-mode=move],.om-fields[data-tool=rotate] [data-axis-mode=rotate],.om-fields[data-tool=scale] [data-axis-mode=scale]{display:flex}
+.om-number{flex:1;min-width:0;color:var(--text);background:transparent;border:0;outline:0;text-align:right;font:500 var(--fs-small)/1.2 var(--mono)}
+.om-layers{border-block:1px solid var(--line);margin:0 0 5px}
+.om-layers summary,.om-hits button{display:flex;align-items:center;gap:7px;min-height:30px;width:100%;padding:0 10px;font-size:var(--fs-small);font-weight:600;cursor:pointer}
+.om-layers summary{color:var(--accent-text);list-style:none}
+.om-layers summary::-webkit-details-marker{display:none}
+.om-layers summary span,.om-hits small{margin-left:auto;color:var(--muted);font:inherit}
+.om-layers[open] summary>.ic:last-child{transform:rotate(180deg)}
+.om-hits{max-height:132px;overflow:auto;padding:0 4px 4px}
+.om-hits button{border-radius:var(--r-sm);padding:0 6px}
+.om-hits button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-text)}
+.om-hits button:hover,.om-layers summary:hover{background:var(--hover)}
+.om-hits button span,.om-hits button small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .om-ibtn{display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:var(--r-md);color:var(--muted);transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
 .om-ibtn:hover,.om-ibtn[aria-expanded="true"]{background:var(--hover);color:var(--text)}
 .om-rule{height:1px;margin:5px 0;background:var(--line)}
@@ -418,7 +462,7 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .om-obj .om-vals{padding:0}
 .om-obj .om-std{padding:0}
 .om-obj .ecaps{margin:0 0 6px}
-.om-place{position:relative;flex:none}
+.om-place{position:relative;flex:none;display:flex;gap:2px}
 .om-placebtn b{color:var(--text);font-weight:600}
 .om-placebtn .chev{color:var(--faint);transition:transform var(--t-base) var(--ease)}
 .om-placebtn[aria-expanded="true"]{background:var(--hover);color:var(--text)}
@@ -471,6 +515,10 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .egbtn{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 8px;border-radius:var(--r-md);color:var(--muted);font-size:var(--fs-small);font-weight:600;white-space:nowrap;flex:none;transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
 .egbtn:hover{background:var(--hover);color:var(--text)}
 .egbtn[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-text)}
+.om-place .om-toggle{padding:0 7px}
+.om-place .om-placebtn{padding:0 5px}
+.om-place:has(.om-toggle) .om-placebtn>.ic:first-child{display:none}
+@media(max-width:760px){.om-place .om-toggle{display:none}.om-place:has(.om-toggle) .om-placebtn>.ic:first-child{display:block}}
 .egsep{width:1px;height:20px;background:var(--line);flex:none;margin:0 3px}
 /* Snap: one button (an accent dot while any snapping is on) and its popover */
 .esnap{position:relative;flex:none}
@@ -500,7 +548,11 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .estatus{bottom:16px;background:var(--tag);color:#fff;transition:opacity var(--t-base) var(--ease),transform var(--t-base) var(--ease)}
 .estatus.off{opacity:0;transform:translate(-50%,6px)}
 /* the selection (or its gizmo) is under the bottom of the stage: the pill goes to the top */
-.estatus.top{bottom:auto;top:12px}
+.estatus.estatus-top{bottom:auto;top:12px}
+.estatus.epadbar{gap:10px 14px;max-width:calc(100% - 28px);width:max-content;height:auto;flex-wrap:wrap;justify-content:center;padding:9px 16px;border-radius:var(--r-lg)}
+.epadbar b{color:var(--bar-live);max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.epadbar strong{margin-right:5px;padding:2px 5px;border-radius:var(--r-md);background:#ffffff24;box-shadow:inset 0 -1px #ffffff3d;font:600 var(--fs-small) var(--mono)}
+.om-card .erow.pad-field{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-line);border-radius:var(--r-sm)}
 .ehud{position:absolute;left:10px;bottom:10px;z-index:6;display:grid;grid-template-columns:auto auto;gap:2px 10px;padding:8px 11px;border-radius:var(--r-lg);background:var(--tag);color:#fff;font:600 var(--fs-small)/1.2 var(--mono);font-variant-numeric:tabular-nums;pointer-events:none;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 .ehud span{opacity:.65;font-family:var(--font);font-weight:400;font-size:var(--fs-small)}
 /* a knob whose change shows only while the game runs: marked while it is paused */

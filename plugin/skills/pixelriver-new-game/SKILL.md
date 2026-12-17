@@ -1,15 +1,13 @@
 ---
 name: pixelriver-new-game
-description: The PixelRiver new-game interview. Turns an idea, a folder of notes and images, or nothing into a design, target images the user picks, a wiki and a milestone plan, then builds it. Use when the pixelriver skill routes a blank or ideas-only folder here, when the user asks to start a new game with PixelRiver, when an interview was interrupted, and for one-shot "just build me a ..." requests.
+description: Start or resume the PixelRiver new-game interview in Studio or the coding agent. Turn a pitch, notes, images or a blank folder into a design, a chosen look and a playable game. Use when pixelriver routes a new project here, the user asks to build a game, a Studio brief or design review needs a response, or for one-shot "just build me a ..." requests.
 license: PixelRiver License 1.1 (LICENSE at the plugin root)
 ---
 
 # PixelRiver new game
 
-Your job: understand the game this person wants, pin it down concretely enough to build and to
-judge (wiki pages with no placeholders, plus a chosen visual target), plan it, then build it with
-`pixelriver-build` until it reaches what the interview described. The interview is short (2-4 rounds);
-the build is long. Worked examples: [references/interview-guide.md](references/interview-guide.md).
+Turn the user's idea into a playable loop, wiki, visual target and plan. You supply the creative
+questions across hosts. Studio presents them by default.
 
 ## Calling the PixelRiver CLI
 
@@ -28,42 +26,39 @@ name it, never a plugin path.
 
 1. If the `pixelriver` skill has not already done it: `pixelriver detect --json`, then
    `pixelriver init --mode new --title "<working title>"` (from the pitch, else the folder name).
+   Read `pixelriver status --json` before asking. For an existing `interview` or design in progress,
+   use **Resuming an interrupted interview** below.
+   Handle one-shots, no questions and unattended runs per **One-shot requests** after steps 2–4.
 2. If `git rev-parse --show-prefix` fails (no repository) or prints a path (the folder is inside a parent repository),
    run `git init` in it and tell the user in one line (each milestone gets a commit). Empty output: the folder already
    is the top of its own repository; leave it. Never change their git config.
-3. `pixelriver capabilities --json` (and any native image tool your host has): it words the image
-   offer. Install no browser now, whatever its `playwright` says: after the scaffold and `npm install`,
-   `pixelriver playtest install-browser` installs the game's build. `pixelriver capabilities --host --tools <your tool names, comma-separated> --json`: host,
-   effort, workflows (whether they need opt-in), orchestration rung and task list. Know what
-   services are usable (`pixelriver-services`): the SessionStart hook's status, `pixelriver services status`,
-   or under Codex the `services_status` tool.
-4. Read every context file `detect` listed (docs, notes; look at each image). They are raw sources:
-   cite them, never edit them, and never ask what they already answer. Ask whether any image there
-   is the look they want, unless their words already say.
-5. Reply, opening with **one effort line** from that profile (never a question), the starter if
-   they began without it, and the one-line cost notice unless you ask the workflows question below
-   ([references/starter.md](references/starter.md): wording and records).
-   - **They pitched something:** your read-back: one or two sentences saying what you understand
-     they are making and what it implies, an interpretation they can correct, not an echo. Then
-     your first batch of questions (below), including the image offer.
-   - **Nothing yet:** greet warmly and ask one inviting question, then end your turn:
-     "Hey! Let's build your game. Tell me anything about it (a vibe, a game it's like, one image)
-     and you'll be playing a version of it shortly. What is it?"
+3. `pixelriver capabilities --json` plus native image tools determine the image offer. Run
+   `pixelriver playtest install-browser` only after scaffold and `npm install`.
+   `pixelriver capabilities --host --tools <comma-separated names> --json` gives the host profile
+   ([starter.md](references/starter.md) for effort, cost and consent). Check services via SessionStart,
+   `pixelriver services status`, or on Codex `services_status`.
+4. Read and cite each context file `detect` listed, including images. Never edit them.
+   Use any saved `gameBrief`. Skip settled choices.
+5. Honor their explicit request, else `interviewMode` (Studio → Settings → Interview mode).
+   If `gameBrief` already settles the first batch, go straight to the services check.
+   - **PixelRiver (`studio`, default).** Read [the Studio handoff](references/interview-guide.md#studio-interview).
+     Run `pixelriver home --interview --json`. With a pitch or notes, add `--plan .pixelriver/plan.json`
+     with three tailored questions and optional named art suggestions. Share its link line, then run
+     `pixelriver home --wait-for <round> --json` with the returned ID. On `chat`, answer in Studio
+     with `home --reply-to` as in the handoff and wait again. For `styleTarget` follow
+     [the ImageGen reply steps](references/interview-guide.md#studio-chat). Only `sent` settles the round.
+   - **In agent (`agent`) or Studio inaccessible.** Use chat. Reflect their pitch and ask batch 1
+     including the image offer. With no pitch start with “What would you love to play?”
 
 ## How to ask
 
-- **At most 3 questions per batch, each with a proposed default**: "…or I'll go with X." Number
-  them: "1 yes, 2 your call" is a full answer.
-- **Use your host's question tool, else plain text and END YOUR TURN.** An acknowledgement is no
-  answer: `pixelriver guide question-handoff`. Never answer your own questions or build while
-  one is open.
+- **Studio** presents three questions one at a time, then offers more. **In chat** ask up to
+  three per round with defaults. Use the host's question tool or number them and end your turn. An acknowledgement is no answer
+  (`pixelriver guide question-handoff`). Never build while one is open.
 - **"You decide" means decide.** Pick, say it in one line, record it as an agent choice (an
   assumption), never as the user's decision. It hands you that choice, never the build (the interview flow, step 5).
-- **Ask about choices that change the result**; use judgment on implementation. No questionnaires,
-  no mode pickers (the services exchange is the only exception), no quotas.
-- **Tone.** Warmth lives in attention, not punctuation: name what interests you, push back gently
-  when something will not work, no reflexive praise, one exclamation mark at most. Narrow a huge
-  vision to a finite, genre-complete game. It may be their first game: explain a choice in a clause.
+- Ask only about decisions that change play. Explain choices briefly. Show interest in specifics,
+  push back gently and narrow a huge vision to a finite, genre-complete game.
 - Never ask the user to run, test or install anything but what an `owner:` line hands them; one gate: the M1
   checkpoint (pixelriver-build).
 
@@ -81,11 +76,12 @@ Adapt the order to what they already told you; skip what is answered.
    never folded into a proposed default; write what stays as a `Keep:` list under `design/concept.md` `## References
    and inspirations`. With a web search tool listed, a quick lookup of the original's camera, layout and scoring may
    come first.
-3. **Platform, inputs and stack.** Inputs are never a question and never cut for budget: every web game supports
-   keyboard and mouse, a standard gamepad and touch (the starters ship all four); one is dropped only on the user's
-   own request, with a `[^interview]` footnote. Pick the phone orientation from the camera (landscape, with the rotate
-   card, for wide or diagonal scrolling; portrait for a tall view; else any). Ask about the platform only for a named
-   engine; otherwise default to **web**, stack from the design:
+3. **Platform, inputs and stack.** Design every action and menu for keyboard and mouse, a standard gamepad
+   and touch in every game. Never ask for a primary input. Keep all devices regardless of platform or budget
+   unless the user explicitly excludes one (record their words in a `[^interview]` footnote).
+   Pick the phone orientation from the camera (landscape, with the rotate
+   card, for wide or diagonal scrolling; portrait for a tall view; else any). Use the chosen platform.
+   With it open, ask only for a named engine, otherwise default to **web**, stack from the design:
 
    | The game is mostly | Stack |
    |---|---|
@@ -97,10 +93,13 @@ Adapt the order to what they already told you; skip what is answered.
    State it in one line with the reason and the orientation ("Phaser + Vite + TypeScript, landscape
    on phones: fast 2D sprites, a sideways street. Or say what you'd rather."), recorded at the design
    step (references/design-round.md §2). A non-web engine: proceed; `pixelriver playtest` is web-only.
-4. **How much to build now, and how involved they want to be.** Shape of work: *demo*, *vertical slice*, *full game*,
-   *staged* or *exploration* (references/interview-guide.md §6). "One-shot" describes involvement, not size. One-shot,
+4. **How much to build now, and how involved they want to be.** Infer the shape of work from the pitch,
+   quality, first playthrough and any content or time constraints. Honor an explicit choice. Never ask for
+   a separate project scope selection. Record the shape as *demo*, *vertical slice*, *full game*,
+   *staged* or *exploration* (references/interview-guide.md §6). "One-shot" describes involvement. One-shot,
    vertical slice or "make it polished" → a polish milestone is mandatory.
-   **Time budget and playtime: one short question with options**, from
+   **Time budget and playtime.** Use Studio's hours and first playthrough when specified. Propose
+   remaining values in the review. For chat, one short question with options from
    `pixelriver budget suggest --genre <closest> --shape <shape>` (add `--polish` when they asked for a
    polished result, "polished demo" or "fully polished", and named no hours: 5 h): "About 4 hours
    of building for a 5-minute first playthrough (small and complete); or Tiny (about 1 hour for a 1-2 minute
@@ -108,7 +107,7 @@ Adapt the order to what they already told you; skip what is answered.
    that round is in and what it could not improve is written down (from about 0:30), and may end before the hour
    is up; by 0:36 if you say stop when done), 2 h / 3 min (a tight toy), 5 h (more polish), or 8 h / 15 min
    (bigger); or no time limit. Or I'll go with 4 h / 5 min."
-   Where the host profile says workflows need opt-in, this question also carries the workflows
+   Where the host profile says workflows need opt-in, this chat question also carries the workflows
    consent clause (references/starter.md), never a fourth question. Record the answer at once:
    `pixelriver project set budget.hours=4 budget.playtimeMinutes=5 budget.by=user` (Tiny: `budget.hours=1
    budget.playtimeMinutes=2`; `by=brief` when the request stated it, `by=agent` when you chose), plus
@@ -137,8 +136,9 @@ Adapt the order to what they already told you; skip what is answered.
 
 ## Target images (never skip the offer)
 
-Put the image offer in your **first** batch (second, only if the first had to find out what the
-game is), worded from the `pixelriver capabilities` result:
+Studio's **Art & Sound Direction** step is the offer. Honor picks and marks (`pixelriver-target-art`
+references/game-targets.md §4). Never generate extras without a request. Check capabilities after key setup.
+In chat put the offer in your first batch about a known game, from `pixelriver capabilities`:
 
 - Always: "Do you have any images of the look you want: a screenshot of a game, a sketch, a
   photo? Paste it or give me the path." Its style: references/style-round.md, the picture path's six steps.
@@ -150,7 +150,7 @@ game is), worded from the `pixelriver capabilities` result:
   (the default), or a written art direction. To choose a look without a key, offer the Style Browser
   (`pixelriver styles browse`): 82 of its 112 styles show a picture an agent built in code.
 
-Make frames with `pixelriver-target-art`: a count by the game's type and scale (core gameplay first),
+Make any missing frames with `pixelriver-target-art` (core gameplay first),
 `--purpose target`, saved to `.pixelriver/drafts/images/`, started in the background in the design round
 (references/design-round.md §1). The look review, its rounds, the lock with its Game Targets, a delegated pick
 ("you choose") and a decline follow `pixelriver-target-art`. **Once the look is locked, plan the art from it:** read
@@ -158,25 +158,26 @@ Make frames with `pixelriver-target-art`: a count by the game's type and scale (
 `art/direction.md` `## Look breakdown` per art aspect before the build starts. Target images
 never ship inside the game, not even cropped or sliced.
 
-## Services and sources (after batch 1, its own short exchange)
+## Services and sources
 
-Record the traits (`pixelriver project set traits=2d,pixel-art`) and run the setup conversation
-(`pixelriver-services`, Setting up services): one message, at most 2 numbered questions, each with a default.
-Never ask about services twice. Read [references/services-exchange.md](references/services-exchange.md) first (a
-tool step). You never see, ask for or type a key.
+Read [references/services-exchange.md](references/services-exchange.md) first (a tool step). Record
+the traits (`pixelriver project set traits=2d,pixel-art`) and check available sources with
+`pixelriver-services`. Studio already offered connections. In chat use one message with at most
+two questions. Never ask twice. You never see, ask for or type a key.
 
 ## The interview flow
 
-1. **Round 1:** read-back of the pitch plus batch 1 (the most consequential open choice, scope with
-   the time budget, playtime and content menu as one question, the image offer).
-2. **Services:** the services exchange above (it may also make target frames possible).
+1. **Round 1.** Use the sent Studio brief, including follow-ups and image choices. In chat give the pitch read-back and
+   batch 1 (most consequential open choice, scope with budget and content, image offer).
+2. **Services.** The services check above may make target frames possible.
 3. **More rounds only while needed:** you are done interviewing when **concept, core loop, scope
    and art direction can be written with no placeholder** (unknowns go to `## Open questions`).
-   Let each question go to the page you could not yet write.
-4. **Design round, in one turn.** On every host the interview stays with you, and you write the pages and the plan
+   Ask only what blocks a page, on the same surface. Offer the rest as editable design choices.
+4. **Design round.** On every host the interview stays with you, and you write the pages and the plan
    inline: page writing goes to a workflow or subagents only when clearly faster. Chapters and a line at its start and
    end: references/starter.md §6. Read [references/design-round.md](references/design-round.md) first (a tool step,
-   every time): the order, the pages, the plan, the save and the read-back. End your turn.
+   every time) for the order, pages, plan, save and read-back. In Studio, settle any open look,
+   deliver the design as a review round and wait. In chat end the turn on the read-back.
 5. **On their reply to the read-back:** references/design-round.md §4 (a tool step, every time). The look is
    settled first (locked: their picks, notes and new versions; or waived in their words), then their changes,
    `verified`, the save and `pixelriver project set stage=building --user-approved "<their reply, word for word>"`.
@@ -204,7 +205,7 @@ as it is; a small game 3-5 milestones, about 15-20 tasks. The rest: references/d
 
 ## Then build
 
-If they asked for a game, load `pixelriver-build` and go straight into it after their reply to the read-back,
+If they asked for a game, load `pixelriver-build` and go straight into it after their go-ahead on the read-back,
 without asking permission again: its done rule holds, and a milestone is not a stopping point. Only a design or
 plan: stop after the summary.
 
@@ -216,6 +217,8 @@ load `pixelriver-build` right after it, before any step you hand to a helper.
 
 ## Resuming an interrupted interview
 
+Use `pixelriver status --json` and [the Studio handoff](references/interview-guide.md#studio-interview)
+to resume a pending round or apply a sent reply. A fresh plan replaces the round.
 Read `game.md`, the design pages and `art/direction.md`; continue from what is recorded (chosen
 frames are already the bar). With "Pending lock", run `pixelriver targets show` first and act on rounds
 already sent (summary, then a round or the lock); unsent, with its link line lost:

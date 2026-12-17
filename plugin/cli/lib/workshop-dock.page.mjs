@@ -104,6 +104,9 @@ export const workshopDock = function workshopDock(X) {
       return h('span', { class: 'ws-chip', title: L.cap(k.split('.')[0]) + ': ' + name + ' ' + q.set[k] }, h('b', { text: name }), ' ' + (q.set[k] === '' ? 'default' : L.valueWords(q.set[k])));
     });
     const said = o.brief && q.inputs && q.inputs[o.brief] ? q.inputs[o.brief] : null;
+    const scope = q.objectScope;
+    const query = new URLSearchParams({ panel: 'connections' });
+    if (scope?.target) query.set(scope.scope, scope.target);
     return h('article', { class: 'ncard ws-rcard', 'aria-label': 'Request ' + q.n + ': ' + title + ', ' + pill.words, 'data-request': q.n, 'data-state': q.state },
       h('div', { class: 'ncard-top' },
         h('span', { class: 'num', text: String(q.n) }),
@@ -111,6 +114,11 @@ export const workshopDock = function workshopDock(X) {
         h('span', { class: 'st s-' + pill.cls, title: pill.long, 'data-fk': 'request-pill' }, ic(pill.icon, 12), pill.words)),
       h('div', { class: 'ncard-meta' }, h('span', { class: 'ws-tnum', title: q.sentAt.slice(0, 16).replace('T', ' ') }, L.when(q.sentAt, X.now())), priceChip(q, !o.facts), h('span', { class: 'grow' }), back),
       o.facts || null,
+      scope ? h('a', { class: 'btn btn-sm', href: '#/workshop/objects/' + encodeURIComponent(scope.object) + '?' + query },
+        ic('link', 14), scope.scope === 'all' ? 'All uses' : (scope.scope === 'instance' ? 'Placement · ' : 'Only in ') + scope.target,
+        ic('right', 13)) : null,
+      q.artRefs?.map((r) => h('a', { class: 'btn btn-sm', href: '#/workshop/objects/' + encodeURIComponent(r.object) + '/' + encodeURIComponent(r.view),
+        title: 'Art reference · ' + r.digest.slice(0, 12) }, ic('pin', 13), r.object + ' / ' + r.view)),
       // what it keeps and makes again, while the agent has not started on it
       o.plan && o.plan.length && (q.state === 'sent' || q.state === 'seen' || q.state === 'asked') ? h('ol', { class: 'ws-plan ws-rplan', 'aria-label': 'Stages' }, o.plan.map((g) => h('li', { class: g.again ? 'is-again' : 'is-kept', title: g.name + (g.again ? ': made again' : ': kept') }, g.again ? (g.paid ? X.paidMark() : null) : ic('check', 10), g.name))) : null,
       changes.length ? h('div', { class: 'ws-chips' }, changes) : null,

@@ -32,11 +32,12 @@ export type ImageDeps = Pick<ImageRequest, 'fetch' | 'env' | 'home' | 'backends'
 
 /**
  * The codes of errors that spent nothing, wherever they happen: refusals before a request (usage, the project's
- * settings, the key and the card, a path or host the broker refuses, a Codex that cannot be started), and answers the
- * provider does not bill (a refused key, no credits, the rate limit, a model it does not offer, an SVG author it refuses).
+ * settings, the game's budget, the key and the card, a path or host the broker refuses, a Codex that cannot be started),
+ * and answers the provider does not bill (a refused key, no credits, the rate limit, a model it does not offer, an SVG
+ * author it refuses).
  */
 export const UNBILLED_CODES: readonly string[] = Object.freeze([
-  'usage', 'project-invalid', 'ref-needs-openai', 'path-not-allowed', 'host-not-allowed',
+  'usage', 'project-invalid', 'allowance-used', 'ref-needs-openai', 'path-not-allowed', 'host-not-allowed',
   'not-connected', 'credential-unavailable', 'provider-mismatch', 'unreviewed-card',
   'invalid-key', 'no-credits', 'rate-limited', 'model-unavailable', 'svg-author',
   'codex-not-found', 'codex-bin-relative', 'codex-bin-in-project', 'codex-batch-refused', 'codex-windows-sandbox-missing', 'codex-temp-inside-project', 'codex-start-failed', 'codex-outdated',

@@ -48,6 +48,9 @@ export const NOTES_PANEL_CSS = `<style>
 .nunheard-line[aria-expanded="true"] .ic.chev{transform:rotate(180deg)}
 .nunheard-line:hover .ic.chev{color:var(--text)}
 .nunheard-help{margin:0;padding:0 var(--np-pad) 10px calc(var(--np-pad) + 15px + var(--np-gutter));color:var(--text);text-wrap:pretty}
+.nunheard-say{display:flex;flex-wrap:wrap;align-items:center;gap:4px var(--sp-2);margin:0;padding:0 10px 10px calc(var(--np-pad) + 15px + var(--np-gutter));color:var(--text)}
+.nunheard-phrase{font-weight:600}
+.nunheard-copy{flex:none;margin-left:auto}
 /* before the first note: a picture mark, what a note is, the keys */
 .npanel .nfirst{display:flex;flex-direction:column;align-items:flex-start;gap:var(--sp-3);padding:var(--np-edge)}
 .nfirst .card-ico{width:44px;height:44px;border-radius:var(--r-lg);color:var(--accent-text)}

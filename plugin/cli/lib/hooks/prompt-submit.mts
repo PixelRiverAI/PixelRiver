@@ -25,8 +25,8 @@ import { readWikiPage, wikiRootFor } from '../wiki.mts';
 import { clip, planOutline } from '../progress.mts';
 import { askedItems, coveringPages, isRequestPrompt, recordRequest, requestCoverage } from '../wiki-request.mts';
 import { RESET_AFTER, areaState, readVerdicts, verdictLike } from '../verdicts.mts';
-import { CONTINUATION_LEAD, hookStage } from './stop.mts';
-import { isOwnStopReason } from '../question-wait.mts';
+import { CONTINUATION_LEAD, hookStage, noteOwnerWrote } from './stop.mts';
+import { isOwnStopReason, isOwnerMessage } from '../question-wait.mts';
 import { OWNER_WORDS_STAGES, answeredRequestLine, ownerWordsOnPrompt } from './owner-words.mts';
 import { captureTranscript, markCaptured, noteTranscript } from '../wiki-capture.mts';
 import { scenePointer } from '../scene-pass.mts';
@@ -38,6 +38,7 @@ import { count } from '../output.mts';
 import { peerMessageOf } from '../owner-words.mts';
 import { editsCounts, editsPromptLine, waitingEdits } from './edit-requests.mts';
 import { runRequestsCounts, runRequestsPromptLine, waitingRunRequests } from './run-requests.mts';
+import { unansweredNotesLine, unansweredPlayNotes } from '../turns.mts';
 
 /** What the readiness line last said on a task notification (said again only when it changes). */
 export const TRACKS_STATE = path.join('.pixelriver', 'hooks', 'tracks.json');
@@ -171,20 +172,23 @@ function isSideQuestion(prompt: unknown) {
 
 /**
  * The line for the owner's wiki edit requests no hand-over covered (take-backs the agent is not told of counted apart),
- * when `prompt` is text the owner typed (not a host's task notification, PixelRiver's keep-going text or a message from
- * another session or agent); null when none waits.
+ * and the run requests, when `prompt` is text the owner typed (not a host's task notification, PixelRiver's keep-going
+ * text or a message from another session or agent); with them, the open Play window's notes a wait handed over that the
+ * agent never answered (on a host that does not wake its agent when a background wait ends, the owner's chat is often
+ * the next thing it hears). null when none waits. `home` and `now`: the PixelRiver home and the time (a test's).
  */
-export async function ownerEditsLine(root: string, prompt: string | null) {
+export async function ownerEditsLine(root: string, prompt: string | null, { home, now = new Date() }: { home?: string; now?: Date } = {}) {
   if (typeof prompt !== 'string' || !prompt.trim() || isTaskNotification(prompt) || isPixelRiverContinuation(prompt)) return null;
   try {
     if (peerMessageOf(prompt)) return null;
     const edits = await waitingEdits(root);
     const runs = await waitingRunRequests(root);
-    if (!edits.length && !runs.length) return null;
+    const notes = (await unansweredPlayNotes(root, { home, now }))?.notes.length ?? 0;
+    if (!edits.length && !runs.length && !notes) return null;
     // a take-back the agent is not told of is counted apart: it asks nothing
     const { asked, back } = editsCounts(edits);
     const r = runRequestsCounts(runs);
-    return [edits.length ? editsPromptLine(asked, back) : '', runs.length ? runRequestsPromptLine(r.asked, r.back) : ''].filter(Boolean).join('\n');
+    return [edits.length ? editsPromptLine(asked, back) : '', runs.length ? runRequestsPromptLine(r.asked, r.back) : '', notes ? unansweredNotesLine(notes) : ''].filter(Boolean).join('\n');
   } catch {
     return null; // a hook never breaks a session
   }
@@ -207,6 +211,8 @@ export async function handle(ctx: PromptCtx): Promise<{ context: string } | null
   const r = await handleRequest(ctx);
   const { root, project, payload } = ctx ?? {};
   if (!root || !project) return r;
+  // the owner wrote: the listen holds count again (stop.mts recordListenHold)
+  if (isOwnerMessage(promptOf(payload))) noteOwnerWrote(root, ctx.now instanceof Date ? ctx.now : new Date());
   if (!isTaskNotification(promptOf(payload))) return withLine(r, await ownerEditsLine(root, promptOf(payload)));
   const now = ctx.now instanceof Date ? ctx.now : new Date(typeof ctx.now === 'number' && Number.isFinite(ctx.now) ? ctx.now : Date.now());
   let notice = null;

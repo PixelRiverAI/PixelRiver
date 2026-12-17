@@ -40,6 +40,7 @@ import { openBrowser, parseDuration, readTicketResult, startDetachedPage, ticket
 import { isoDateTime } from '../dates.mts';
 import { startListening } from '../listening.mts';
 import type { CommandContext } from './index.mts';
+import { playableBuilds } from '../play.mts';
 
 type PlayContext = CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> };
 
@@ -245,7 +246,10 @@ async function open(ctx: PlayContext) {
   // the window last played: reusing it would bring the old game back
   const forced = ctx.flags.rebuild === true || field(newest?.build, 'cacheStale') === true;
   try {
-    build = await (deps.build ?? buildForPlay)(root, session.id, { env, reuse: !forced });
+    const selected = env.PIXELRIVER_PLAY_SNAPSHOT;
+    const previous = selected ? playableBuilds(root, session).find((b) => selected === session.id + '/' + b.n) : null;
+    if (selected && !previous) throw new CliError('This playable snapshot is no longer available.', 1);
+    build = previous ?? await (deps.build ?? buildForPlay)(root, session.id, { env, reuse: !forced, history: true });
     page = await (deps.startPage ?? startDetachedPage)({ home, kind: PAGE_KIND, name: pageName(root), args: ['--session', session.id], payload: { session: session.id }, cwd: root, env, timeoutMs });
   } catch (err) {
     // a fresh session that never got a window goes, so the open window's session stays the newest (wait, notes, stop)
@@ -336,7 +340,7 @@ async function waitForNotes(root: string, id: string, home: string, deadline: nu
           return `Playtest note ${n.n}: could not be shown in full (${plain(errorMessage(err), 120)}); read ${n.frame ?? 'its folder'} and .pixelriver/play/${id}/notes/${n.n}/note.json.`;
         }
       });
-      for (const n of fresh) markDelivered(root, id, n);
+      for (const n of fresh) markDelivered(root, id, n, new Date(), { noReply: Boolean(closed) });
       const counts = [['new', fresh.filter((n) => !n.deleted && !n.delivered)], ['edited', fresh.filter((n) => !n.deleted && n.delivered && !answers.has(n.n))], ['answered', fresh.filter((n) => answers.has(n.n))], ['deleted', fresh.filter((n) => n.deleted)]].filter(([, l]) => l.length).map(([w, l]) => `${l.length} ${w}`);
       // the owner's own place for the object menu, said once at the head of a hand-over: the agent leaves it
       const menu = ownerObjectMenu(root);
@@ -413,7 +417,16 @@ function notes(ctx: PlayContext) {
 }
 
 function reply(ctx: PlayContext) {
-  checkFlags(ctx.flags, { values: ['status', 'say', 'item', 'session'] }, 'reply');
+  checkFlags(ctx.flags, { values: ['status', 'say', 'item', 'session', 'propose'] }, 'reply');
+  let propose: unknown;
+  if (ctx.flags.propose !== undefined) {
+    if (ctx.flags.status !== undefined || ctx.argv[0] === 'checkpoint') usage('--propose is for a numbered object note, without --status');
+    try {
+      propose = JSON.parse(String(ctx.flags.propose));
+    } catch {
+      usage('--propose needs a JSON object of editable values');
+    }
+  }
   const [nArg, ...extra] = ctx.argv;
   if (!nArg || extra.length) usage('pixelriver play reply <n> [--status working|fixed|wontfix|question] [--say "<words for the player>"] [--item <point>], or pixelriver play reply checkpoint --say "<words>"');
   // the owner's answer to the checkpoint's question: the agent's one line shows under it in the window
@@ -429,7 +442,7 @@ function reply(ctx: PlayContext) {
   if (!Number.isInteger(n) || n < 1) usage(`"${plain(nArg, 20)}" is not a note number`);
   const status = ctx.flags.status;
   if (status !== undefined && !REPLY_STATUSES.includes(status)) usage(`--status is one of ${REPLY_STATUSES.join(', ')}`);
-  if (status === undefined && ctx.flags.say === undefined) usage('pixelriver play reply needs --status, --say or both');
+  if (status === undefined && ctx.flags.say === undefined && propose === undefined) usage('pixelriver play reply needs --status, --say or both. For an editable object you can also use --propose <json>.');
   let item;
   if (ctx.flags.item !== undefined) {
     item = Number(ctx.flags.item);
@@ -437,7 +450,7 @@ function reply(ctx: PlayContext) {
   }
   const root = requireProject(ctx.cwd);
   const id = pickSession(root, ctx.flags.session);
-  const r = writeReply(root, id, n, { status, say: ctx.flags.say, item });
+  const r = writeReply(root, id, n, { status, say: ctx.flags.say, item, propose });
   // writeReply (above) threw unless readNote found this note (play.mts writeReply)
   const note = readNote(root, id, n)!;
   const shown = STATUS_WORDS[noteStatus(note)];

@@ -12,6 +12,23 @@ grows. Pong may declare two knobs; a rich game declares its physics, palettes, a
 everything, readouts, panels and a shipped Settings menu. Everything is development-only unless it says `ship: true`.
 The code copied into games is neutral: players never see "PixelRiver".
 
+## Continue a phone project on this computer
+
+In the phone project's editor, choose **Tweaks → Desktop**. Export settings only or include a playable copy
+for a private preview. Open the selected file with `pixelriver editor open "studio.river.json"` and use the
+local URL it prints. Only press **Play preview** for your own trusted export. Freeze the game to compare
+changes, then save the edits file. Press Ctrl+C in the terminal when finished.
+
+On the phone, open the original project version and choose **Tweaks → Desktop → Review desktop edits**.
+Check the list before applying it. The entire import has one Undo. If the same setting changed during the
+handoff, export a fresh copy. The phone accepts only typed edits to existing controls. Play progress, local
+credentials, spending choices and source revisions never travel back in the edits file.
+
+Keep stable object and field IDs, units and ranges across builds. Map numbers, colors, booleans, choices and
+text individually. A desktop world coordinate or angle in radians needs an explicit conversion before a
+phone control expressed in screen pixels or degrees can use it. Keep testing actions and live measurements
+separate from saved settings. Use the game brief transfer in Studio for design intent.
+
 Contents: 1. When to add what · 2. Knobs · 3. Placement: show, ship, when · 4. A config that changes ·
 5. Editor declarations · 6. Where changes land (sinks) · 7. Panels and in-game menus · 8. Edit mode in the game ·
 9. Shipping · 10. The window and your loop · 11. Examples · 12. Gotchas
@@ -226,10 +243,24 @@ if (EDITOR_BUILD) defineEditor({                 // EDITOR_BUILD: false in produ
     sit on what the player sees. The camera is read as it was at the last paint (a paused game still paints);
   - `{ kind: 'custom', toScreen(world), toWorld(screen) }` (viewport pixels of the game page).
   `canvas` is an element, a selector or a function (default: the largest canvas).
+- **camera** enables exploration while paused. Example `camera: { lookAround: pose => { preview = pose },
+  orbit: true, player: ['tuning.camera.zoom'] }`. The kit calls refresh and paint after a move. Use the same
+  temporary view for drawing, projection and picking. Keep HUD elements in screen space. `pose` holds
+  `x, y` offsets in viewport widths and heights from the player view, a `zoom` multiplier and `yaw, pitch`
+  offsets in degrees (zero unless orbit is enabled). A null pose restores the player view. Edit here keeps
+  that view until Play or Return to player. A 2D camera can omit orbit and use a custom view to invert
+  its pan and zoom. For persistent framing edits expose bounded numeric knobs under `player`. The controls
+  use the same undo and Keep changes as Tune. Both camera features are optional and independent.
+  With a 3D orbit camera, set `fly: true` if the adapter also applies `pose.lift` to the target's
+  height in viewport heights. In Look around, WASD flies, Q/E descend and ascend, and F centers
+  the selected object. Leaving the temporary view restores the player camera.
 - **entities**: `list()` reports centre, size and rotation (radians, from +x toward +y) in world units. It runs every
   frame in Edit mode: keep it cheap. Ids must stay stable (numbers come back to your hooks as numbers). `locked: true`
-  selects without handles. `pick(at, { tolerance })` overrides the hit test (`tolerance`: a few pixels in world
-  units). `set` must change what `list()` reports and the game must draw it in `render()`, because edits happen while
+  selects without handles. `pick(at, { tolerance, all })` overrides the hit test. Tolerance is a few pixels in world
+  units. On a click with `all: true`, a custom picker can return the front-to-back array of IDs under the pointer.
+  A single ID or null also works. By default the last visible hit in list order is on top. In 3D, use a raycast
+  when a mesh extends beyond its ground footprint and return its entity ID for each hit.
+  `set` must change what `list()` reports and the game must draw it in `render()`, because edits happen while
   the game is paused.
 - **types**: `props` uses knob specs (no `onChange`; changes go through `entities.set`). `transform`: `true` or
   `{ move, rotate, resize }` (`move` / `resize` may be `'x'` or `'y'` only; `resize: 'uniform'` keeps proportions),
@@ -426,11 +457,17 @@ nothing pays nothing (about 200 bytes).
   scales evenly), T box (corner and edge handles); Space cycles W E R; ` switches world and local axes; G shows the
   grid. Snapping per kind in the bar (move grid step, turn degrees, size steps), each on or off, Shift flips it while
   dragging: a world move lands on the grid, a local move goes whole steps, a turn lands on whole steps of the angle.
-  Step (.) runs one frame. Resuming the game (F9, Pause) goes back to Play. The numbers show by the pointer while dragging. Arrows nudge, Del deletes,
+  Step (.) runs one frame. Resuming the game (F9, Pause) goes back to Play. The numbers show by the pointer while dragging.
+  Arrows nudge position in Move, angle in Rotate and size in Scale. Shift makes a larger adjustment with snapping off. Del deletes,
   Ctrl+D duplicates, Ctrl+Z / Ctrl+Shift+Z undo and redo (a pill says what), Esc steps back (on macOS, Cmd works
   wherever Ctrl is named). A palette item, then a
   click on the stage, places one (a ghost shows where). A click on a thing opens its menu (§8); Tab walks the
-  things on the stage and Enter opens the selected one's menu.
+  things on the stage and Enter opens the selected one's menu. Click the same spot again to cycle overlapping
+  objects, or open the list on the card and choose one. The eye beside Menu toggles the selection card.
+  Ctrl+B toggles the right panel independently. Both may be hidden while handles stay active.
+  In Edit with a standard gamepad, A cycles visible objects, LT/RT choose editable properties in menu order
+  and LB/RB return to transform tools. Adjust with the D-pad or left stick, undo/redo with X/Y and clear
+  selection with B. Start returns to Play once released. Using the mouse or keyboard hides the button hints.
 - Reloading, restarting, or a build that lands while changes are not kept asks first: keep them, drop them, or keep
   playing. "Keep changes, then continue" reloads only when everything landed.
 - In `pixelriver play wait`, a Keep changes arrives as a note named "Live edits: …". It lists each change (`knob classic.paddle.speed

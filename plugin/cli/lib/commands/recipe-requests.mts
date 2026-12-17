@@ -13,6 +13,7 @@
 // Carrying a request out is an ordinary `pixelriver recipe` command under the ordinary rules: a request, and whatever its
 // note says, grants no consent to spend (every request in --json says so: `consent: false`).
 import { AGENT_OUTPUT_BUDGET, count, escapeLine, usage } from '../output.mts';
+import { describeArt, describeObjectScope } from '../object-scope.mts';
 import { gameRoot } from './library.mts';
 import type { RunRequest } from '../recipes/requests.mts';
 import type { CommandContext, CommandResult } from './index.mts';
@@ -44,8 +45,22 @@ function onlyFlags(flags: Ctx['flags'], label: string, { values = [], booleans =
   }
 }
 
+// The same hand-over is measured several times before it fits. Read each scoped request's impact once,
+// and use that description for the delivered text and JSON. Listing history needs only the original scope.
+function handOverImpact(root: string) {
+  const byRequest = new Map<number, string>();
+  return (r: RunRequest) => {
+    if ((!r.objectScope && !r.artRefs) || r.withdrawnAt) return undefined;
+    const known = byRequest.get(r.n);
+    if (known !== undefined) return known;
+    const impact = [r.objectScope && describeObjectScope(root, r.objectScope), r.artRefs && describeArt(root, r.artRefs)].filter(Boolean).join(' ');
+    byRequest.set(r.n, impact);
+    return impact;
+  };
+}
+
 /** A request as --json gives it: the store's record, its state, the command that carries it out, and that it is no consent to spend. */
-async function requestData(r: RunRequest) {
+async function requestData(r: RunRequest, impact?: string) {
   const { briefNext, hasCommand, NOTE_FRAME, NOTE_MARKED, noteMoment, notePicturePath, requestCommand } = await import('../recipes/requests.mts');
   return {
     n: r.n, state: r.state, kind: r.kind, recipe: r.recipe, run: r.run, step: r.step, preset: r.preset, aspect: r.aspect, stopAt: r.stopAt, name: r.name, inputs: r.inputs, set: r.set,
@@ -58,6 +73,8 @@ async function requestData(r: RunRequest) {
     ...(r.noted ? { noted: { name: r.noted.name, stage: r.noted.stage, ...noteMoment(r.noted), points: r.noted.points, frame: r.noted.clean ? notePicturePath(r.n, NOTE_FRAME) : null, marked: r.noted.marked ? notePicturePath(r.n, NOTE_MARKED) : null } } : {}),
     // a new run that starts part way: what it brings; the owner's references and the look to match (files to read)
     ...(r.bring ? { bring: r.bring } : {}), ...(r.refs?.length ? { refs: r.refs } : {}), ...(r.like ? { like: r.like } : {}),
+    ...(r.objectScope ? { objectScope: r.objectScope } : {}), ...(impact ? { impact } : {}),
+    ...(r.artRefs ? { artRefs: r.artRefs } : {}),
     ...(r.withdrawnAt ? { withdrawnAt: r.withdrawnAt } : {}), ...(r.state !== 'withdrawn' && hasCommand(r) ? { command: requestCommand(r) } : {}),
     ...(r.kind === 'brief' && (r.state === 'sent' || r.state === 'seen') ? { next: briefNext(r) } : {}),
     // whatever the request or its note says: a run that can spend starts only on the owner's word in chat
@@ -118,7 +135,7 @@ async function listForm(ctx: Ctx): Promise<CommandResult> {
   const untold = recs.filter(takeBackUntold).length;
   const open = recs.filter((r) => OPEN_STATES.has(r.state));
   const closed = recs.filter((r) => !OPEN_STATES.has(r.state)).reverse();
-  const data = { requests: await Promise.all(recs.map(requestData)), open: open.length, waiting, unanswered, takenBackUntold: untold, consentNotice: NO_CONSENT_LINE, ...(damaged.length ? { damaged } : {}) };
+  const data = { requests: await Promise.all(recs.map((r) => requestData(r))), open: open.length, waiting, unanswered, takenBackUntold: untold, consentNotice: NO_CONSENT_LINE, ...(damaged.length ? { damaged } : {}) };
   const hidden = every.length - recs.length;
   const damagedLines = damaged.map((d) => `  ${String(d.n).padStart(3)}  ${'damaged'.padEnd(STATE_WIDTH)} ${d.folder}: ${d.problem}`);
   if (!recs.length && !damaged.length) return { data, text: `no run requests from the owner${hidden ? ` (${hidden} taken back before any hand-over: --all lists ${hidden === 1 ? 'it' : 'them'})` : ''} (they send them from the Workshop in their Home page)` };
@@ -176,11 +193,12 @@ async function waitForm(ctx: Ctx): Promise<CommandResult> {
       touchHome(root, { env });
       // as many as one hand-over shows, claimed under the store's lock: another wait never gives the same ones
       const room = AGENT_OUTPUT_BUDGET - HAND_OVER_RESERVE;
+      const impact = handOverImpact(root);
       let waitingNow = 0;
       const fit = (recs: readonly RunRequest[]) => {
         waitingNow = recs.length;
         let k = Math.min(1, recs.length);
-        while (k < recs.length && store.runRequestHandOverText(recs.slice(0, k + 1), { ruleUnset: unset }).length <= room) k += 1;
+        while (k < recs.length && store.runRequestHandOverText(recs.slice(0, k + 1), { ruleUnset: unset, impact }).length <= room) k += 1;
         return recs.slice(0, k);
       };
       // the lock is waited for no longer than the wait has left
@@ -190,13 +208,13 @@ async function waitForm(ctx: Ctx): Promise<CommandResult> {
       blocked = claim.blocked !== undefined && store.undeliveredRunRequests(root).length ? claim.blocked : null;
       if (handed.length) {
         // the text is made from what was claimed: what the page shows seen was given here
-        const text = store.runRequestHandOverText(handed, { ruleUnset: await ruleUnset(root, env) });
+        const text = store.runRequestHandOverText(handed, { ruleUnset: await ruleUnset(root, env), impact });
         const crossed = claim.crossed.map((r) => r.n);
         const left = waitingNow - handed.length;
         const lines = [text];
         if (left) lines.push(`${count(left, 'more run request')} from the owner still ${left === 1 ? 'waits' : 'wait'}: the next pixelriver turn wait hands ${left === 1 ? 'it' : 'them'} over.`);
         if (crossed.length) lines.push(`The owner took run ${crossed.length === 1 ? 'request' : 'requests'} ${crossed.join(', ')} back as this hand-over gave ${crossed.length === 1 ? 'it' : 'them'} to you: leave ${crossed.length === 1 ? 'it' : 'them'} (nothing is asked any more).`);
-        const requests = await Promise.all(handed.map((r) => requestData(store.readRunRequest(root, r.n) ?? r)));
+        const requests = await Promise.all(handed.map((r) => requestData(store.readRunRequest(root, r.n) ?? r, impact(r))));
         const takenBack = handed.filter((r) => r.withdrawnAt).length;
         return { data: { state: 'requests', notice: store.REQUEST_OWNER_LINE, consentNotice: store.NO_CONSENT_LINE, requests, fresh: handed.length - takenBack, takenBack, left, ...(crossed.length ? { crossed } : {}) }, text: lines.join('\n') };
       }
@@ -240,6 +258,7 @@ async function replyForm(ctx: Ctx): Promise<CommandResult> {
   const lines = message.editedSince !== undefined
     ? [`Added to run request ${n} on revision ${message.rev ?? 1}, the one you had${message.run ? `, with run ${message.run}` : ''}. The owner edited it since (revision ${message.editedSince}): their page shows the edit as sent until pixelriver turn wait hands it to you; read it then, and reply on it as on a new note.`]
     : [`Added to run request ${n} (${what})${(message.rev ?? 1) > 1 ? ` on revision ${message.rev ?? 1}` : ''}: the owner's page shows "${STATE_WORDS[message.status]}"${message.run ? ` with run ${message.run}` : ''}${message.say ? ' and your words' : ''}.${next}`];
-  if (unhanded) lines.push(`No hand-over had given you request ${n} before this reply, so here it is in full${(unhanded.rev ?? 1) > 1 ? ` (revision ${unhanded.rev ?? 1}, edited ${unhanded.editedAt ?? ''})` : ''}:`, store.runRequestHandOverText([unhanded], { ruleUnset: await ruleUnset(root, ctx.env ?? process.env) }));
-  return { data: { n, state: rec?.state ?? message.status, reply: message, ...(unhanded ? { handedOver: await requestData(unhanded) } : {}) }, text: lines.join('\n') };
+  const impact = handOverImpact(root);
+  if (unhanded) lines.push(`No hand-over had given you request ${n} before this reply, so here it is in full${(unhanded.rev ?? 1) > 1 ? ` (revision ${unhanded.rev ?? 1}, edited ${unhanded.editedAt ?? ''})` : ''}:`, store.runRequestHandOverText([unhanded], { ruleUnset: await ruleUnset(root, ctx.env ?? process.env), impact }));
+  return { data: { n, state: rec?.state ?? message.status, reply: message, ...(unhanded ? { handedOver: await requestData(unhanded, impact(unhanded)) } : {}) }, text: lines.join('\n') };
 }

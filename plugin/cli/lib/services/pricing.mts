@@ -364,6 +364,16 @@ const rowText = (row: Record<string, unknown>, body: unknown, amount: number, cu
 };
 
 /**
+ * Does a capability's price table (`cost.table`) name this call: a row of its method and URL path, whatever the body
+ * (a row whose `when` the body does not meet still names it, and leaves it without a price)?
+ */
+export function tableNames(table: unknown, { method, path }: { method: string; path: string }): boolean {
+  const m = method.toUpperCase();
+  const p = tablePath(path);
+  return Array.isArray(table) && table.some((r) => isRecord(r) && typeof r.method === 'string' && r.method.toUpperCase() === m && tablePath(r.path) === p);
+}
+
+/**
  * The price of one call from a capability's price table (`cost.table`): rows of
  * `{ method, path, when?: { <body dot path>: value | [values] }, unless?: {...}, credits | usd, add?: true, perItem?: <body path> }`.
  * A row matches the call's method, its URL path (exact; a trailing slash does not matter) and every `when` field of the
@@ -428,6 +438,65 @@ export function priceCall({ capability, json, payload, method, path }: { capabil
   const sentModelField = field(payload, 'model');
   const model = typeof sentModelField === 'string' ? sentModelField : sentModel ?? (isRecord(json) && typeof json.model === 'string' ? json.model : undefined);
   return estimateCost({ note, usage, characters: text === null ? undefined : [...text].length, images, seconds, model });
+}
+
+/** A currency the spend ledger counts a call in. */
+export type SpendUnit = 'usd' | 'credits';
+
+/** The dollars one credit costs, where a card's cost note states it ("1 credit = $0.01", "credits at $0.01 each"); null otherwise. */
+export function creditRate(note: unknown): number | null {
+  if (typeof note !== 'string') return null;
+  const m = /(?<![\d.])(\d+(?:\.\d+)?)\s+credits?\s*=\s*\$\s*(\d+(?:\.\d+)?)/i.exec(note);
+  const each = m ? null : /\bcredits?\s+at\s+\$\s*(\d+(?:\.\d+)?)\s+each\b/i.exec(note);
+  const rate = m ? Number(m[2]) / Number(m[1]) : each ? Number(each[1]) : NaN;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+/**
+ * The dollars one of a provider's credits costs, where a capability's cost note on its card states it (Tripo: "1 credit
+ * = $0.01", Stability: "credits at $0.01 each"); null where none does (Meshy sells credits at a different price on each plan), since a rate is never
+ * invented. A dollar budget counts that provider's credits at this rate (ledger.mts allowanceOver).
+ */
+export function creditUsd(card: unknown): number | null {
+  const caps = field(card, 'capabilities');
+  for (const c of Array.isArray(caps) ? caps : []) {
+    const rate = creditRate(field(field(c, 'cost'), 'note'));
+    if (rate !== null) return rate;
+  }
+  return null;
+}
+
+/** Whether any of a card's prices is in credits: a credit rate in a cost note, or a price table row's credits. */
+export function pricesInCredits(card: unknown): boolean {
+  const caps = field(card, 'capabilities');
+  return (Array.isArray(caps) ? caps : []).some((c) => {
+    const cost = field(c, 'cost');
+    const table = field(cost, 'table');
+    return noteRates(field(cost, 'note')).some((r) => r.credits !== undefined) || (Array.isArray(table) && table.some((row) => typeof field(row, 'credits') === 'number'));
+  });
+}
+
+/** Whether a call's estimate (priceCall's) says it costs nothing: a figure, and every figure 0. */
+export function costsNothing(estimate: { usd?: number; credits?: number } | null): boolean {
+  const figures = [estimate?.usd, estimate?.credits].filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+  return figures.length > 0 && figures.every((n) => n === 0);
+}
+
+/**
+ * The currencies the spend ledger will count a call to `capability` in, as far as is known before it is sent: every
+ * currency when its estimate (priceCall's, from the request alone) is nothing (it costs nothing), else the estimate's own
+ * (a price table row, a per-call rate, the characters or seconds asked for), else those of the token rates the card's
+ * cost note lists (the answer reports the tokens it used, and the ledger prices them). Empty when PixelRiver has no
+ * price for the call before it sees the answer: a rate per picture or per model, or none at all, may never be counted.
+ */
+export function countedIn(capability: unknown, estimate: { usd?: number; credits?: number } | null): SpendUnit[] {
+  if (costsNothing(estimate)) return ['usd', 'credits'];
+  const units = new Set<SpendUnit>();
+  if (typeof estimate?.usd === 'number') units.add('usd');
+  if (typeof estimate?.credits === 'number') units.add('credits');
+  if (units.size) return [...units];
+  for (const r of noteRates(field(field(capability, 'cost'), 'note'))) if (r.unit === 'tokens') units.add(r.usd !== undefined ? 'usd' : 'credits');
+  return [...units];
 }
 
 /** Ledger fields for the token counts, characters and seconds of a call (so a later reader can re-price it). */

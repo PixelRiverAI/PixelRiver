@@ -1,13 +1,14 @@
 # Talking to the owner
 
-PixelRiver talks to the owner in chat. A browser window opens only to compare, point, play or paste a
-secret. You write the sentences; PixelRiver gives the facts, the pictures and the link line. This page
-holds the shapes of those messages and the one rule for links.
+Use Studio to plan a new game by default, or chat if the owner prefers it. The browser also handles
+visual reviews, play and keys. You write the sentences. PixelRiver supplies the facts, pictures
+and link lines.
 
 ## Whose turn it is
 
-`pixelriver turn` lists what waits on the owner in this game, one row each, the rows that block you
-first:
+A Studio interview or design review has its own round ID. Use `pixelriver home --wait-for <round> --json`
+and `pixelriver status --json` as in `pixelriver-new-game` references/interview-guide.md.
+For other decisions `pixelriver turn` lists what waits on the owner, blocking rows first.
 
 ```
 owner's turn: 2 waiting
@@ -28,11 +29,17 @@ next: pixelriver turn wait (in the background)
 | `decide` | a scene stopped getting closer to its target | no link: ask the `tell the owner:` sentence |
 | `answer` | your last message waits for a reply | nothing more to send |
 
+A row marked `old: ask the owner whether it still stands` has waited over a day and comes last: ask whether the
+game still needs it, and withdraw what it no longer does (a run's result you replaced, a pick made moot).
+
 `pixelriver turn wait` blocks until the owner answers anything and prints `answered: <row>`, then what
 that kind's own wait prints (`targets wait`, `bakeoff wait`, `play wait`, `keys wait`, `services wait`,
 `wiki edits wait` for a wiki edit request the owner sent, and `recipe requests wait` for a run request from the
 Workshop: the pixelriver-build skill's asset-recipes reference says how to answer one), then what still waits. Run it in the
-background where your host wakes you on its end, act on the answer, and run it again. `pixelriver
+background where your host wakes you on its end, act on the answer, and run it again. Where no finished command wakes
+you (Codex, Copilot), run `pixelriver turn wait --timeout 1m` in the turn, again after each return (the owner's chat
+reaches you between waits); after 10 minutes with nothing, end the turn with a last line telling the owner you are not
+listening and to write in the chat (the Stop hook gives the line, and holds the turn until one of your last lines says so, at most three times an hour). `pixelriver
 status` says `owner's turn:` on its third line while something waits, and the status line leads with
 `your turn: N`.
 
@@ -54,7 +61,8 @@ next: pixelriver turn wait (in the background)
 
 Home is one local page per game, in the owner's words: Your turn (the rows above), The game now (the look
 they picked beside the newest capture, the milestone in work, what done means, a button that starts
-Play) and So far (looks picked, picks, milestones done). Its header says what you are doing, from the
+Play) and So far (looks picked, picks, milestones done). A capture older than the build Play runs is labelled
+with its round and day, and a line tells the owner to ask you for a new scene round: when they do, run one. Its header says what you are doing, from the
 hooks' activity record.
 
 - `pixelriver home` starts it when it does not run, opens it in the browser and prints the link line
@@ -65,7 +73,7 @@ hooks' activity record.
 - Home stops after 8 hours with no tab and no PixelRiver command for the game. Its tab then says so.
 - A mark or pick row has no button in Home yet: it reads "Open it from your agent's last link.", so
   keep ending your message with that row's own link line.
-- Home never shows a key field and never opens a key or approval page: those stay their own pages.
+- Studio can start key setup. The key field lives only on the separate key page.
 - Home holds the wiki too: the owner reads any page there and sends you edit requests from it.
   `pixelriver turn wait` hands them over (the pixelriver-wiki skill says how to answer each), and
   `pixelriver turn` counts the ones that wait (`wiki edit requests: N from the owner wait`).
@@ -82,7 +90,7 @@ What the page tells the owner to say, and what you do when they say it:
 | "open the key page again" | the row's command from `pixelriver turn` (`pixelriver keys add <name>`) |
 | "let me play" | `pixelriver play`, and end with its link line |
 | "show me the wiki", "where is that written" | `pixelriver wiki open [<page>]`, start the wait it names, and end with its link line |
-| "continue" | carry on with the build where it stopped |
+| "continue" | read `pixelriver status --json`, then resume the current interview, review or build |
 
 ## The one link rule
 
@@ -91,8 +99,8 @@ waits, every message you send ends with it again.**
 
 - Copy the link line exactly as the command printed it. Never shorten the address, never put two
   links in one message, never put a link in the middle of a message.
-- A link whose row is gone from `pixelriver turn` is not repeated.
-- You lost the link (a compaction, a new session): `pixelriver turn` prints it again.
+- For an interview, recover only a pending round's link with `pixelriver home --interview --json`.
+  For other reviews, recover the link through `pixelriver turn` while the row still waits.
 - A row with `tell the owner:` has no link. Say its sentence in your own message; never invent an
   address for it, and never ask for a key in chat.
 - An error's `owner:` line is for the owner: relay it word for word and do not try it yourself. Its
@@ -102,6 +110,7 @@ waits, every message you send ends with it again.**
 
 | Moment | In chat | The window |
 |---|---|---|
+| New game interview and design review | the link, or the interview itself if requested or Studio is inaccessible | Studio opens on the current round |
 | Pictures to choose from, no pointing needed | the sheet, one line per picture, "Answer here, or open the review to mark them up", then the link line | a look-review round |
 | Marking pictures, sounds or models with notes | the link line | a look-review round; without a browser, numbered answers in chat ("1 yes, 2 no, 3: darker sky") |
 | A blind pick | the contact sheet where the choice is plain, then the link line | a bake-off review; without a browser, "B" in chat |
@@ -109,16 +118,19 @@ waits, every message you send ends with it again.**
 | Play and note | one line and the link line | Play; without a browser, the dev server's address and notes in chat |
 | A key | one line: the key page is open in your browser | the key page; never chat |
 | One picture, yes or no | the picture and the question | never |
-| Questions, cuts, progress, the final note | always | never |
+| Other questions, cuts, progress, the final note | always | never |
 
 `pixelriver capabilities --host` says whether your host shows images; never assume it does. With no
 image view, give the file's path in place of the picture.
 
 ## The shapes
 
-**The first message of a new game:** what PixelRiver wrote, how this goes, then at most three questions,
-each with a default (through your host's question tool where there is one; how each kind of question waits:
-question-handoff.md).
+**A new game in Studio.** Give one concrete reason to open the interview and what happens after they
+send their choices. End with the exact link line from `pixelriver home --interview --json`. Wait on
+its round ID. Keep this handoff free of duplicate questions.
+
+**A new game in chat.** Explain what PixelRiver wrote and how this goes, then ask at most three
+questions, each with a default (through your host's question tool where available, see question-handoff.md).
 
 ```
 PixelRiver is set up in this folder. The game's notes live in pixelriver/, and nothing leaves

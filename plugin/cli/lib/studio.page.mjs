@@ -45,11 +45,23 @@ export const studio = function studio(K, parts, host) {
     }
     return null;
   }
-  async function ask(brief) {
+  async function pin(mode, { object, view, digest }) {
+    if (host.off()) return { ok: false, error: host.off() };
+    try {
+      const body = new URLSearchParams({ token: host.token, action: 'workshop-art-reference', mode, object, view, digest });
+      const res = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' }, body });
+      return await res.json();
+    } catch {
+      return { ok: false, error: 'Could not save this reference. Reopen the view to check it.' };
+    }
+  }
+  async function ask(brief, scope, art) {
     if (host.off()) return host.off();
     try {
-      const res = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' },
-        body: new URLSearchParams({ token: host.token, action: 'workshop-request', kind: 'brief', 'input.brief': brief }) });
+      const body = new URLSearchParams({ token: host.token, action: 'workshop-request', kind: 'brief', 'input.brief': brief });
+      if (scope) body.set('objectScope', JSON.stringify(scope));
+      if (art?.length) body.set('artRefs', JSON.stringify(art));
+      const res = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' }, body });
       const data = await res.json();
       if (data?.ok && Number.isSafeInteger(data.request?.n)) {
         const n = data.request.n;
@@ -62,7 +74,7 @@ export const studio = function studio(K, parts, host) {
       return 'Could not reach Studio. Your draft is still here.';
     }
   }
-  const objects = parts.objects(K, { ...host.media, root: host.root, ask, editor: (object) => launch(object.id), returning });
+  const objects = parts.objects(K, { ...host.media, root: host.root, ask, pin, impact: parts.impact, editor: (object) => launch(object.id), returning });
   const pathOf = (item) => '/workshop/' + (item.byHand ? 'thing/' : 'bench/') + encodeURIComponent(item.id);
   const objectPath = (item) => '/workshop/objects/' + encodeURIComponent(item.id);
   const picture = (item) => item.pictures.waiting || item.pictures.latest || item.pictures.shipped;
@@ -138,6 +150,7 @@ export const studio = function studio(K, parts, host) {
       save([{ name: name.value.trim(), url: dest }, ...links.filter((v) => v.url !== dest)]);
     } } }, name, url, error, h('button', { class: 'btn', type: 'submit' }, ic('plus', 16), 'Save shortcut'));
     sheet('Projects',
+      button('New game', 'plus', () => { dialog.close(); host.planGame(); }),
       button(host.title(), 'home', () => { dialog.close(); go('studio'); }),
       ...links.map((v) => h('div', { class: 'st-setting' }, h('a', { href: v.url, target: '_blank', rel: 'noopener noreferrer', title: v.url }, v.name, ic('external', 15)),
         K.iconBtn('x', 'Remove ' + v.name, () => save(links.filter((item) => item.url !== v.url))))),
@@ -151,6 +164,8 @@ export const studio = function studio(K, parts, host) {
     add('studio', 'Studio', 'Go to', 'home', () => go('studio'));
     add('editor', fromEditor ? 'Return to Editor' : 'Open Editor', 'Go to', 'gamepad', () => launch());
     add('workshop', 'Workshop', 'Go to', 'grid', openWorkshop);
+    add('settings', 'Settings', 'Actions', 'more', () => host.go('/settings'), 'Interview mode and connections', 'keys services preferences');
+    add('new-game', 'New game', 'Actions', 'plus', host.planGame, 'Plan a game with your agent', 'project brief quality length');
     add('objects', 'Game objects', 'Go to', 'cube', path('/workshop/objects'));
     add('wiki', 'Design wiki', 'Go to', 'book', path('/wiki/'));
     add('agent', 'Ask agent', 'Actions', 'sparkle', path('/workshop/bench/new'), 'Create an asset');
@@ -174,19 +189,38 @@ export const studio = function studio(K, parts, host) {
   document.body.classList.toggle('pr-still', store.get('pixelriver:still') === true);
   const brief = h('input', { type: 'text', maxlength: 600, placeholder: 'What should your agent create or change?', 'aria-label': 'Request for your agent' });
   const send = h('button', { class: 'btn', type: 'submit', disabled: true }, ic('send', 16), 'Send');
+  const excluded = new Set();
+  let guide = null;
+  function suggest() {
+    guide?.el.remove();
+    guide = objects.artGuide(catalog, undefined, undefined, excluded);
+    host.studio.append(guide.el);
+    guide.el.hidden = !brief.value.trim();
+    guide.update(brief.value);
+  }
   const ready = () => {
     send.disabled = brief.readOnly || !brief.value.trim() || Boolean(host.off());
     send.classList.toggle('btn-primary', !send.disabled);
   };
-  brief.addEventListener('input', ready);
+  brief.addEventListener('input', () => {
+    ready();
+    if (guide) {
+      guide.el.hidden = !brief.value.trim();
+      guide.update(brief.value);
+    }
+  });
   const form = h('form', { class: 'st-brief', on: { submit: async (ev) => {
     ev.preventDefault();
     if (!brief.value.trim() || send.disabled) return brief.focus();
     send.disabled = true;
     brief.readOnly = true;
-    const error = await ask(brief.value.trim());
+    const error = await ask(brief.value.trim(), undefined, guide?.selected());
     if (error) status(error);
-    else brief.value = '';
+    else {
+      brief.value = '';
+      excluded.clear();
+      suggest();
+    }
     brief.readOnly = false;
     ready();
   } } }, ic('sparkle', 19), brief, h('a', { href: '#/workshop/bench/new', title: 'Create with references', 'aria-label': 'Create with references' }, ic('link', 17)), send);
@@ -211,7 +245,10 @@ export const studio = function studio(K, parts, host) {
     const got = await read('objects');
     if (ticket !== load) return;
     if (got) catalog = got;
-    if (place === 'app') recent();
+    if (place === 'app') {
+      recent();
+      suggest();
+    }
     else if (place === 'objects' && path === activePath) {
       if (got) objects.open(got, path);
       else fill(host.root, h('p', { class: 'pr-blank', text: 'Could not load objects.' }), button('Try again', 'refresh', () => refresh(path)));
@@ -240,5 +277,6 @@ export const studio = function studio(K, parts, host) {
       refresh('');
     }
   }
-  return { cover: objects.cover, show, update, status, library: (data) => { library = data.library; recent(); } };
+  return { cover: objects.cover, artGuide: async (excluded, remember) => objects.artGuide(await read('objects'), undefined, undefined, excluded, remember),
+    show, update, status, library: (data) => { library = data.library; recent(); } };
 };

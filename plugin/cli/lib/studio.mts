@@ -3,6 +3,25 @@ export type { StudioParts, StudioFn } from './studio.page.mjs';
 
 export const STUDIO_CSS = `
 body.pr-shown{padding-bottom:var(--pr-bottom,0px)}
+.pr-bar button.st-build{flex:none;height:30px;padding:0 9px;margin-left:5px;gap:6px;border:1px solid var(--bar-line);font-size:var(--fs-small);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pr-bar button.st-build[hidden]{display:none}
+.st-build svg,.st-build b{color:var(--bar-live)}
+.st-history-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.st-history-row strong{margin-right:auto}
+.st-build-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,248px),1fr));gap:12px;margin-top:12px}
+.st-build-cards article,.st-steer,.st-directions{display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere;min-width:0}
+.st-build-cards article{padding:14px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-lg)}
+.st-build-cards img{width:100%;aspect-ratio:16/9;max-height:170px;object-fit:contain;border-radius:var(--r-md);background:var(--bar-bg)}
+.st-build-cards .st-history-row{margin-top:auto;padding-top:4px}
+.st-build-cards summary{cursor:pointer;color:var(--edt)}
+.st-build-cards code{display:block;margin-top:4px;font-size:var(--fs-small)}
+.st-history small,.st-directions{color:var(--muted);font-size:var(--fs-small)}
+.st-steer{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.st-steer textarea{resize:vertical;width:100%;font:inherit;color:var(--text);background:var(--surface-1);border:1px solid var(--line-field);border-radius:var(--r-md);padding:10px}
+.st-history [role=status]{margin-top:10px}
+.st-directions b{color:var(--text)}
+@media(max-width:970px){.st-build b{display:none}}
+@media(max-width:580px){.pr-bar button.st-build{padding:0 4px;margin-left:0}.st-build svg{display:none}}
 body.pr-still *,body.pr-still *::before,body.pr-still *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 #objects{height:calc(100dvh - var(--pr-top,0px) - var(--pr-bottom,0px));overflow:auto;overscroll-behavior:contain}
 .pr-shown .home,.pr-shown .ws{min-height:calc(100dvh - var(--pr-top,0px) - var(--pr-bottom,0px))}

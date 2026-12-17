@@ -316,7 +316,11 @@ export function skeletonOf(gltf: Gltf, bin: Buffer) {
   }
   let hips = joints.find((j) => RX.hips.test(name(j)));
   if (hips === undefined) hips = joints.find((j) => !isJoint.has(parent.get(j)));
-  const feet = [...limbs.values()].map((l) => l.foot).filter((f): f is number => f !== null && f >= 0);
+  // Meshy's quadrupeds can have two "leg" joints high on each hind leg. Measure their four ground
+  // contacts instead, but keep the generic limb inference for any incomplete or ambiguous set.
+  const paws = joints.filter((j) => /^(frontToe|rearFoot)\.[LR]$/.test(name(j)));
+  const feet = paws.length === 4 && new Set(paws.map(name)).size === 4 ? paws
+    : [...limbs.values()].map((l) => l.foot).filter((f): f is number => f !== null && f >= 0);
   return { nodes, parent, joints, name, bindQ, bindLocal, limbs, trunk, hips, feet };
 }
 

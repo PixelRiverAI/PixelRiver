@@ -6,6 +6,7 @@ export type GameView = {
   src: string | null;
   at?: string;
   fileId?: string;
+  digest?: string;
   columns?: number;
   rows?: number;
   frames?: number;
@@ -37,7 +38,23 @@ export type GameStage = {
   output: StageValues;
   replay?: string;
   run?: string;
+  estimate?: { amount: number; unit: string };
 };
+
+/** One input of the declaring object. Steps index its own history, starting at one. */
+export type GameUse = {
+  object: string;
+  role?: string;
+  instances?: string[];
+  count?: number;
+  steps?: number[];
+};
+
+/** All affected inputs of a consumer. Unmapped means at least one input has no declared step list. */
+export type GameImpact = { id: string; via: string[]; depth: number; steps: number[]; unmapped: boolean };
+
+export type GameScope = { scope: 'all' | 'instance' | 'consumer'; target?: string };
+export type ObjectScope = GameScope & { object: string; revision: string };
 
 export type GameObject = {
   id: string;
@@ -47,9 +64,20 @@ export type GameObject = {
   instances?: string[];
   entity?: string;
   related: string[];
+  uses?: GameUse[];
+  comparison?: { name: string; property: string; before: string; after: string };
   views: GameView[];
   properties: GameProperty[];
   stages: GameStage[];
 };
 
-export type GameCatalog = { objects: GameObject[]; issues: string[] };
+export type GameCatalog = {
+  objects: GameObject[];
+  issues: string[];
+  revision?: string;
+  look?: {
+    name?: string;
+    references: { object: string; view: string; digest: string; state: 'current' | 'changed' | 'missing' }[];
+    error?: string;
+  };
+};

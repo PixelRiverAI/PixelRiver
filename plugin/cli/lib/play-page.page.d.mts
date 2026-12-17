@@ -26,5 +26,5 @@ declare global {
  * script hands it: the review kit (KIT_SCRIPT), the page snapshot, the live editor, the gizmos (GIZMO_SCRIPT), the
  * namer of unnamed notes, the note kit, the 3D viewer's parts and the object menu's geometry (MENU_GEO_SCRIPT).
  */
-export type PlayAppFn = (K: ReviewKit, captureGamePage: CaptureGamePage, editorApp: EditorAppFn, gizmo: GizmoModule, autoNameText: AutoNameTextFn, noteKit: NoteKitFn, notesPanel: NotesPanelFn, modelKit: ModelKitFn, menuGeo: MenuGeo, modeBar: ModeBarFn) => void;
+export type PlayAppFn = (K: ReviewKit, captureGamePage: CaptureGamePage, editorApp: EditorAppFn, gizmo: GizmoModule, autoNameText: AutoNameTextFn, noteKit: NoteKitFn, notesPanel: NotesPanelFn, modelKit: ModelKitFn, menuGeo: MenuGeo, modeBar: ModeBarFn, cameraTools: import('./play-camera.page.mjs').CameraToolsFn) => void;
 export declare const playApp: PlayAppFn;

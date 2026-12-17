@@ -315,12 +315,27 @@ async function dispatchIn(root: string, { ctx, event, host, payload, raw, env, d
   }): Promise<HookOutput> {
   const none = { stdout: '', stderr: '', exitCode: 0 };
   const left = () => Math.max(0, deadline - Date.now() - WRITE_RESERVE_MS);
+  // work starts again: a stretch nobody worked (an hour or more with no sign of work) leaves the budget clock, read
+  // before this run's heartbeat reads as work (project.mts loads the YAML parser: only for these events)
+  let idle = 0;
+  if (event === 'SessionStart' || event === 'UserPromptSubmit') {
+    try {
+      idle = (await import('../project.mts')).leaveOutIdle(root, { now });
+    } catch {
+      // a held lock or an unreadable project: the clock stays as it was
+    }
+  }
+  // the agent hears what left the clock, so a usage-limit halt in that stretch is not paused a second time
+  const idleLine = idle > 0 ? `budget: ${idle} min with no sign of work left out of the clock (budget.pauses "nobody at work"); a usage-limit halt in that stretch is out already: do not pause it again` : null;
   await writeHeartbeat(root, { event, host, now, source: payload.source, session: payload.session_id });
   const tool = typeof payload.tool_name === 'string' ? payload.tool_name : '';
   // the questions an asynchronous question tool asked (question-wait.mts), kept before anything reads the activity: a
   // Stop is the Stop handler's to hold, and a turn's end is reported below once no handler held it
   const asked = event === 'Stop' ? null : noteQuestionWait(root, { event, payload, now });
-  const said = (result: HookResult | null): HookResult | null => (asked?.context ? { ...(result ?? {}), context: leadContext(asked.context, result?.context, capFor(event)) } : result);
+  const said = (result: HookResult | null): HookResult | null => {
+    const r = idleLine ? { ...(result ?? {}), context: leadContext(idleLine, result?.context, capFor(event)) } : result;
+    return asked?.context ? { ...(r ?? {}), context: leadContext(asked.context, r?.context, capFor(event)) } : r;
+  };
   // a question card waits on the owner: recorded, and no shell guard is asked about it; a notebook, web or MCP tool's
   // result (hooks.json's anchored PostToolUse matcher) only ends a wait at its prompt: the edit handler never runs for it
   if ((event === 'PreToolUse' && isQuestionToolName(tool)) || (event === 'PostToolUse' && RECORD_ONLY_RESULT_RE.test(tool))) {

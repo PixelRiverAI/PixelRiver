@@ -1,0 +1,7 @@
+{
+  "name": "blender",
+  "title": "Blender",
+  "summary": "your agent builds, rigs and animates the animal in Blender through the Blender MCP: nothing spent past the concept pictures; the states drafted from the roles",
+  "variants": { "model": "blender", "rig": "blender", "clips": "blender", "states": "drafted" },
+  "set": {}
+}

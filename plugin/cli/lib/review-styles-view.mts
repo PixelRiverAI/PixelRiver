@@ -18,29 +18,11 @@
 import { NIGHT } from './note-kit.mts';
 import type { PageExample, PageStyle, StylesPageData } from './review-styles.mts';
 
-type Props = Record<string, unknown> | null;
-type Toast = { text: string; sub?: string | null; icon?: string | null; timeout?: number };
-/** The review kit's helpers this view uses (./review-kit.mts `reviewKit`). */
-type Kit = {
-  h: <T extends keyof HTMLElementTagNameMap>(tag: T, props?: Props, ...kids: unknown[]) => HTMLElementTagNameMap[T];
-  ic: (name: string, size?: number, cls?: string) => SVGSVGElement;
-  fill: <E extends Element>(el: E, ...kids: unknown[]) => E;
-  plural: (k: number, one: string, many?: string) => string;
-  store: { get: (k: string) => unknown; set: (k: string, v: unknown) => void };
-  toaster: (box: HTMLElement) => { show: (o: Toast) => HTMLElement; hide: () => void };
-  keepFocus: (root: Element, fn: () => void) => void;
-  fillHelp: (dialog: HTMLDialogElement, rows: [string[], string][]) => void;
-};
+import type { ReviewShellParts } from './review-page.page.mjs';
+import type { KitToast as Toast } from './review-kit.page.mjs';
+
 type Data = StylesPageData & { kind: string; id: string; version: string };
-type Posted = { ok: true; json: Record<string, unknown> } | { ok: false; error: string };
-/** The shell's parts the view is run with (see ./review-page.mts, where a kind is made). */
-type Parts = {
-  K: Kit; id: string; S: { data: Data; sending: boolean; unsent: { why: string } | null };
-  el: { shell: HTMLElement; line: HTMLElement; unsent: HTMLElement; help: HTMLDialogElement };
-  post: (fields: Record<string, string>) => Promise<Posted>;
-  send: (fields: Record<string, string>, sent: (json: Record<string, unknown>) => Toast, unsentSay?: string) => Promise<boolean>;
-  draw: () => void; say: (text: string) => void; frozen: () => boolean; addSheet: (d: HTMLDialogElement) => HTMLDialogElement;
-};
+type Parts = ReviewShellParts<Data>;
 type Service = 'image' | 'models3d' | 'blender';
 type Version = 'imagegen' | 'agent';
 type Made = 'code' | 'image' | 'models';
@@ -106,11 +88,14 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
   const noteEl = h('p', { class: 'sty-note' });
   const head = h('header', { class: 'sty-head' }, h('div', { class: 'sty-head-in' },
     h('div', { class: 'sty-head-text' }, h('h1', { class: 'sty-h1', text: 'Pick your look' }), noteEl), count, filterBtn));
+  const custom = h('a', { class: 'sty-custom', href: '#/new-game/style', hidden: true },
+    ic('sparkle', 18), h('span', null, 'Have something else in mind? Create a style with ImageGen in Studio.'), ic('right', 16));
   const sections = h('div', { class: 'sty-sections' });
   const clearEmpty = h('button', { class: 'btn', type: 'button', 'data-fk': 'sty-clear-empty' }, 'Clear filters');
   const empty = h('div', { class: 'sty-empty', hidden: true }, ic('search', 22), h('b', { text: 'No style fits these filters' }), clearEmpty);
   const scroller = h('div', { class: 'sty-scroll' }, head, h('div', { class: 'sty-in' }, sections, empty, h('p', { class: 'sty-names', text: 'Games, studios and platforms are named only as well-known examples of a style. They belong to their owners, and PixelRiver is not affiliated with them.' })));
   const stage = h('main', { class: 'shell-stage sty-stage', 'aria-label': 'Styles' }, X.el.line, scroller, toastBox);
+  sections.before(custom);
   const tray = h('div', { class: 'sty-tray', role: 'list', 'aria-label': 'Your picks' });
   const useBtn = h('button', { class: 'btn btn-lg sty-use', type: 'button', 'data-fk': 'sty-send' });
   const unsent = h('div', { class: 'sty-unsent', role: 'alert', hidden: true });
@@ -712,6 +697,7 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
 
     // ---------------------------------------------------------------------------------------- drawing
     paintAll() {
+      custom.hidden = !this.D.customStyle;
       noteEl.textContent = this.D.note;
       noteEl.hidden = !this.D.note;
       shell.classList.toggle('sty-sent', this.D.status === 'sent');
@@ -778,6 +764,8 @@ export const STYLES_CSS = `<style>
 .sty-badge{display:grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:var(--r-pill);background:var(--accent);color:var(--accent-ink);font:700 var(--fs-small)/1 var(--font-ui);animation:sty-pop .35s var(--ease-pop)}
 @keyframes sty-pop{from{transform:scale(0)}}
 .sty-in{padding-top:var(--sp-2);padding-bottom:var(--sp-7)}
+.sty-custom:not([hidden]){display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);background:var(--accent-soft);color:var(--accent-text);border-radius:var(--r-lg);min-height:44px}
+.sty-custom span{flex:1}
 .sty-sec{margin:0 0 var(--sp-6)}.sty-names{max-width:64ch;margin:var(--sp-6) auto 0;color:var(--faint);font-size:var(--fs-small);line-height:1.5;text-align:center}
 .sty-sec-h{display:flex;align-items:baseline;gap:var(--sp-2);margin:var(--sp-3) 0 var(--sp-4);color:var(--muted);font:700 var(--fs-title)/1.2 var(--font-brand);letter-spacing:-.02em;word-spacing:-.2em}
 .sty-sec-n{color:var(--faint);font:600 var(--fs-small)/1 var(--font-ui);word-spacing:0;font-variant-numeric:tabular-nums}

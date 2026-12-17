@@ -43,20 +43,29 @@ files your prompt lists, plus your notes file and the family's asset page.
    thing, what it waits for, the link `recipe status <run> --json` gives as `home.url`). **No recipe makes it:** each
    file is a run of `custom` (`pixelriver recipe run custom --aspect <family> --input brief="<what>" --input kind="<kind of thing>"
    --input tool=<the capability that makes it> --name "<what>" --out asset=<path>`; `tool` is a card's capability
-   such as `blender.mcp`, `meshy.3d-gen-mcp` or `agent.code-2d`, else words, which leave the licence not known): make
-   the file in its `make` step with the tool the method names (`pixelriver image` or `http --out` into `.pixelriver/`,
+   such as `blender.mcp`, `fl-studio.cli` or `agent.code-2d`, else words, which leave the licence not known). A tool
+   that can spend (a paid API or plan credits: `openai.image-gen` for `pixelriver image` with a key,
+   `elevenlabs.sfx-gen`, `meshy.3d-gen-mcp`) makes it a paid run: add `--trial` (the aspect's representative or a
+   first piece) or `--production` (once `pixelriver gates` says the core loop is open; a 3D model also needs its
+   aspect's art trial accepted). Where a recipe makes that kind of thing with that tool (`sprite` and
+   `animated-sprite` paint with `openai.image-gen`; `object-3d` and `character-3d` make 3D models with Meshy or
+   Tripo, and any paid 3D maker counts), the run is refused (`recipe-fits`): run that recipe; only when it cannot make what the method asks, add `--input why="<the recipe you
+   read and what it lacks>"` (the owner reads it in the run) and give the reason in your report. Make the file in its
+   `make` step with the tool the method names (`pixelriver image` or `http --out` into `.pixelriver/`,
    `pixelriver sprite`, a connected app such as Blender), then `pixelriver recipe submit <run> make --file
    file=<path> --how "<tool and what you did>"` and `recipe advance <run>`; once one shipped, `pixelriver recipe
    capture <path>` drafts the game's recipe for the rest (name it in your report). Sound and music have no shipped
    recipe: each file is a `custom` run whose step renders it (`pixelriver fl render`, `tool=fl-studio.cli`), calls the
-   audio service or writes it in code. Every file you ship comes from a run; one made outside a run before you started
+   audio service (a paid run, as above) or writes it in code. Every file you ship comes from a run; one made outside a run before you started
    gets `pixelriver made <file> --tool <capability or words> --what "<words>"`. Work in batches of at most 4 (`pixelriver sheet` for a
    contact sheet, `pixelriver zoom` for pixels and edges up close, `pixelriver compare`) and check each batch
    against the target before the next.
-   **3D by recipe:** a 3D family runs `object-3d` or `character-3d` when its Decision names them; the run fits,
+   **3D by recipe:** a 3D family runs `object-3d`, `character-3d` or `animal-3d` when its Decision names them; the run fits,
    optimizes, checks and shoots the model (nothing by hand beside it). Their Meshy, Tripo and Blender ways are
    candidates, not proven by a live run yet: say what a run did that its step did not expect in your report. A
-   model no recipe makes is a `custom` run whose step follows the rules below.
+   model no recipe makes is a `custom` run whose step follows the rules below. A recipe of the kind that does not fit
+   this family (a body it cannot rig): run no `custom` in its place; report status `partial` with the recipe and what it
+   lacks, so the lead tells the owner before anything is spent.
    **3D models** (Meshy, Tripo, `.glb` files): first read `pixelriver guide 3d-models` and copy
    the card's example request (`pixelriver services show meshy`, or `tripo`) with the game's face budget
    set at generation; no local decimation, normal resets or lossy normal maps. Keep each raw

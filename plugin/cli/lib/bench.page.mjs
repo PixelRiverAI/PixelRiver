@@ -183,10 +183,25 @@ export const benchLogic = function benchLogic(L) {
       f.modelClip = at.modelClip;
       f.modelTimeMs = String(at.modelTimeMs);
     }
+    if (at.take && at.modelView) {
+      f.modelView = at.modelView;
+      if (at.modelJoint) f.modelJoint = at.modelJoint;
+    }
     if (at.result) f.stage = 'result';
     const frame = body.get('frame');
     if (frame) f.frame = frame;
     return f;
+  }
+  /**
+   * What a note on a model is made on: the stage's target `t` with the take on show and, once the viewer gives its
+   * pose (freezePose), that picture, the clip and time on show and the skeleton or weights view with its joint, so the
+   * agent knows what was seen; `t` alone while the model opens or when it cannot (no pose).
+   */
+  function modelTarget(t, take, pose) {
+    if (!pose) return t;
+    return { ...t, take, pose,
+      ...(take && pose.modelClip ? { modelClip: pose.modelClip, modelTimeMs: pose.modelTimeMs } : {}),
+      ...(take && pose.modelView ? { modelView: pose.modelView, ...(pose.modelJoint ? { modelJoint: pose.modelJoint } : {}) } : {}) };
   }
   /** The whole number a small picture is drawn larger by to fill about `room` px (1 for one as large already). */
   const crispScale = (w, hh, room) => (w > 0 && hh > 0 && Math.max(w, hh) * 2 <= room ? Math.floor(room / Math.max(w, hh)) : 1);
@@ -434,7 +449,7 @@ export const benchLogic = function benchLogic(L) {
     const ok = rows.filter((r) => r.state === 'ok').length;
     return ok ? { state: 'ok', words: ok + ' passed' } : { state: 'info', words: 'Measured' };
   }
-  return { measHead, insetOf, artUnit, measuredNumbers, cellMark, resultMark, chipState, resultState, laneOf, openRun, resultCol, resultColOf, resultTake, lastTake, gameCol, madeCell, stageOfRequest, noteCounts, strip, firstStage, waiting, takeWord, noteFields, crispScale, pickedFrom, pickOf, isPicked, readTake, failReason, runBrief, cardTitle, artMark, viewName, viewsOf, firstView, shownTakes, besideFiles, besideOf, notesOrder };
+  return { measHead, insetOf, artUnit, measuredNumbers, cellMark, resultMark, chipState, resultState, laneOf, openRun, resultCol, resultColOf, resultTake, lastTake, gameCol, madeCell, stageOfRequest, noteCounts, strip, firstStage, waiting, takeWord, noteFields, modelTarget, crispScale, pickedFrom, pickOf, isPicked, readTake, failReason, runBrief, cardTitle, artMark, viewName, viewsOf, firstView, shownTakes, besideFiles, besideOf, notesOrder };
 };
 
 /**
@@ -524,11 +539,7 @@ export const benchView = function benchView(X, P) {
     comparing: () => S.cmp,
     target: () => {
       const t = target();
-      if (t && live.model) {
-        const pose = live.model.freezePose?.();
-        const take = live.modelTake || t.take;
-        return pose ? { ...t, take, pose, ...(take && pose.modelClip ? { modelClip: pose.modelClip, modelTimeMs: pose.modelTimeMs } : {}) } : t;
-      }
+      if (t && live.model) return B.modelTarget(t, live.modelTake || t.take, live.model.freezePose?.() ?? null);
       if (!t || !live.clip) return t;
       const i = live.clip.state().frame;
       live.clip.seek(i);

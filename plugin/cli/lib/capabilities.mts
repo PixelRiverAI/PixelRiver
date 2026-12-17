@@ -11,7 +11,7 @@ import { pixelriverHome } from './services/home.mts';
 import { INSTALL_BROWSER_COMMAND, PLAYWRIGHT_INSTALL_STEPS, resolvePlaywright as defaultResolvePlaywright } from './resolve-playwright.mts';
 import type { PlaywrightScope } from './resolve-playwright.mts';
 import { browserProblem, chromiumState, gameFolderFor, gameSubfolders } from './browser-install.mts';
-import { MODEL_UNDISCOVERED, cachedImageModels, codexStatus, imageScope, projectImageProvider, resolveOpenAIKey } from './image.mts';
+import { MODEL_UNDISCOVERED, cachedImageModels, codexStatus, imageChoiceOwed, imageScope, projectImageProvider, resolveOpenAIKey } from './image.mts';
 
 const COMFYUI_URL = 'http://127.0.0.1:8188/system_stats';
 
@@ -92,8 +92,10 @@ export function imagePolicy(root: string): { provider?: string; stop: boolean; s
  * `lookupFailed`: the OpenAI key lookup threw (an unreadable keys.json…), which pixelriver image runs first unless
  * the project names codex, so it refuses.
  */
-function preferredImage(policy: ReturnType<typeof imagePolicy>, { openai, codex, lookupFailed }: { openai: boolean; codex: boolean; lookupFailed: boolean }) {
+function preferredImage(policy: ReturnType<typeof imagePolicy>, { openai, codex, lookupFailed, owed }: { openai: boolean; codex: boolean; lookupFailed: boolean; owed: boolean }) {
   if (policy.error) return null;
+  // both usable and the user has not chosen: pixelriver image asks (image-provider-unset), it picks neither
+  if (policy.provider === undefined && owed && openai && codex) return null;
   if (policy.provider === 'codex') return codex ? 'codex' : null;
   if (lookupFailed) return null;
   if (policy.provider === 'openai' || policy.stop) return openai ? 'openai' : null;
@@ -113,7 +115,8 @@ function preferredImage(policy: ReturnType<typeof imagePolicy>, { openai, codex,
  * else "discovered on first use": no network call is ever made here. `image.preferred` is what `pixelriver image` would
  * use with no --provider under the project's `imagePolicy`: the named provider, or OpenAI only under "stop" (null
  * when that one is not usable here); with no policy, the best provider pixelriver image supports that is usable here
- * (openai > codex), else null (`gemini` and `comfyui` only say whether those were found); null too
+ * (openai > codex), else null (`gemini` and `comfyui` only say whether those were found); null when both are usable
+ * and the user has not chosen (image.mts imageChoiceOwed: pixelriver image asks); null too
  * when the policy or the OpenAI key lookup cannot be read (pixelriver image refuses then). The --json shape is pinned, so
  * the policy itself is shown only in the text form.
  *   `home`, `cards` and `backends` are the vault's inputs (default: the PixelRiver home of `env`, the loaded provider cards,
@@ -161,7 +164,7 @@ export async function capabilities({
   } catch {
     comfyui = false;
   }
-  const preferred = preferredImage(imagePolicy(root), { openai, codex, lookupFailed });
+  const preferred = preferredImage(imagePolicy(root), { openai, codex, lookupFailed, owed: imageChoiceOwed(root, { env, ...(home ? { home } : {}) }) });
 
   // a game folder with a package.json: its own Playwright first, as install-browser and playtest look it up
   const gameDir = gameFolderFor(cwd);

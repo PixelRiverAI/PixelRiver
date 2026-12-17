@@ -5,7 +5,9 @@
 // silent when nothing the wiki knows changed. The wiki side comes from the cached owner index.
 // Also, once per session per kind, a nudge (hand-nudge.mts) when the agent measures image regions by hand; once per
 // signature (edit-requests.mts, run-requests.mts) the owner's wiki edit requests and run requests no hand-over covered (a
-// take-back the agent is not told of counted apart), with the command that hands them over; and once per change the
+// take-back the agent is not told of counted apart), with the command that hands them over; when one joins them, the open
+// Play window's notes a wait handed over that the agent never answered (turns.mts unansweredPlayNotes: on a host that
+// does not wake its agent when a background wait ends, a hand-over can sit unread in its output); and once per change the
 // wiki requests that no longer read (only on the lead's own calls: a helper's call carries the lead's session id and
 // would spend the lines).
 // hooks.json's PostToolUse matcher also names the question tools (AskUserQuestion|request_user_input|request_user_input_async) and the helper
@@ -28,6 +30,7 @@ import { inboxItems } from '../wiki-learn.mts';
 import { damagedEdits, damagedSignature, editsCounts, editsDamagedLine, editsPostToolLine, editsSignature, waitingEdits } from './edit-requests.mts';
 import { runRequestsCounts, runRequestsPostToolLine, runRequestsSignature, waitingRunRequests } from './run-requests.mts';
 import { isQuestionTool, ownerWordsOnQuestionTool } from './owner-words.mts';
+import { unansweredNotesLine, unansweredNotesSignature, unansweredPlayNotes } from '../turns.mts';
 import { isAgentCall, isResumeCall, noteTouched, onAgentCall, onResumeCall } from '../agent-auto.mts';
 import { count as countOf } from '../output.mts';
 import { isAssetMedia, shippedMedia } from '../services/licenses.mts';
@@ -145,6 +148,8 @@ type Session = {
   damagedSaid: string;
   /** The run requests said last (run-requests.mts signature); absent in a record an older version wrote. */
   runsSaid?: string;
+  /** The never-answered Play notes said last (turns.mts unansweredNotesSignature: a word per note); absent in an older record. */
+  notesSaid?: string;
   /** Asset files with no record already named to this session, and those waiting for its next message. */
   unrecSaid?: Record<string, number>;
   unrecPending?: string[];
@@ -371,8 +376,15 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
   const runs = ctx.payload?.agent_id ? [] : await waitingRunRequests(root);
   const runsSig = runRequestsSignature(runs);
   const runsNew = runs.length > 0 && runsSig !== (ses.runsSaid ?? '');
+  // the open Play window's notes a wait handed over and the agent never answered: said only to the lead, and again only
+  // when a note joins them (an answer to one of them is no news); once none is left the record clears
+  const unansweredNotes = ctx.payload?.agent_id ? null : await unansweredPlayNotes(root, { now: new Date(now) });
+  const notesSig = unansweredNotesSignature(unansweredNotes);
+  if (!notesSig) ses.notesSaid = '';
+  const notesHeard = new Set((ses.notesSaid ?? '').split(' '));
+  const notesNew = notesSig !== '' && notesSig.split(' ').some((w) => !notesHeard.has(w));
   const bulkDirs = Object.keys(bulk).sort();
-  if (!speak.length && !inboxNew && !editsNew && !damagedNew && !runsNew && !unrec.length && !bulkDirs.length && !ses.nudgePending) {
+  if (!speak.length && !inboxNew && !editsNew && !damagedNew && !runsNew && !notesNew && !unrec.length && !bulkDirs.length && !ses.nudgePending) {
     ses.pending = [];
     ses.unrecPending = [];
     ses.bulkPending = {};
@@ -393,13 +405,14 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
   const damagedLine = damagedNew && damaged ? `- ${editsDamagedLine(damaged)}` : '';
   const runCounts = runRequestsCounts(runs);
   const runsLine = runsNew ? runRequestsPostToolLine(runCounts.asked, runCounts.back) : '';
+  const notesLine = notesNew && unansweredNotes ? `- ${unansweredNotesLine(unansweredNotes.notes.length)}` : '';
   const nudgeLine = ses.nudgePending ? NUDGES[ses.nudgePending] ?? '' : '';
   const unrecLine = unrec.length ? unrecordedHookLine(unrec) : '';
   const bulkLines = bulkDirs.map((d) => bulkLine(d, bulk[d]));
   // the record lines stand under a heading of their own, never under the wiki owners'
   const recordLines = [unrecLine, ...bulkLines].filter(Boolean);
   const recordBlock = recordLines.length ? [RECORDS_HEAD, ...recordLines] : [];
-  let room = MAX_CHARS - head.length - [inboxLine, editsLine, damagedLine, runsLine, ...recordBlock, nudgeLine].reduce((n, l) => n + (l ? l.length + 1 : 0), 0);
+  let room = MAX_CHARS - head.length - [inboxLine, editsLine, damagedLine, runsLine, notesLine, ...recordBlock, nudgeLine].reduce((n, l) => n + (l ? l.length + 1 : 0), 0);
   const lines = [];
   const left = [];
   for (const s of speak) {
@@ -434,6 +447,10 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
   if (runsLine) {
     lines.push(runsLine);
     ses.runsSaid = runsSig;
+  }
+  if (notesLine) {
+    lines.push(notesLine);
+    ses.notesSaid = notesSig;
   }
   if (unrecLine) ses.unrecSaid = { ...(ses.unrecSaid ?? {}), ...Object.fromEntries(unrec.map((f) => [f, 1])) };
   if (bulkDirs.length) ses.bulkSaid = { ...(ses.bulkSaid ?? {}), ...bulk };

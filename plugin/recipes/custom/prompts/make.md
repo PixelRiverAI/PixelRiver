@@ -3,9 +3,11 @@ What kind of thing it is: {{kind}}
 Make it with: {{tool}}
 
 This recipe is for an asset no other recipe fits (`pixelriver recipe list` shows them: when one fits, cancel this run
-and run that one). The run itself spends nothing. A tool that can spend (a provider's API, `pixelriver image` or
+and run that one). The run starts no paid call itself. A tool that can spend (a provider's API, `pixelriver image` or
 `pixelriver http`, an MCP tool that generates) is used only as the game's spending rules allow it anywhere else, and
-named in your account of the work below.
+named in your account of the work below. The run is held to a paid recipe's rules for it: --trial or --production, and
+when another recipe calls that kind of tool, the run's `why` input says why none fits, which you told the owner before
+spending.
 
 1. Make the file with the tool named: your own image tool, Blender through its MCP, a desktop app, a script of your
    own. The record the run writes reads its licence from that tool: a capability id (`blender.mcp`,

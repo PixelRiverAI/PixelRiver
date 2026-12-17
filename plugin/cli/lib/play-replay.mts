@@ -158,9 +158,13 @@ export async function replayNote(root: string, id: string, n: number, { current 
           artifacts.mismatch = rel(path.join(outDir, 'mismatch.png'));
         },
       });
-      await page.screenshot({ path: path.join(outDir, 'final.png') });
-      artifacts.final = rel(path.join(outDir, 'final.png'));
-      if (deps.inspect) await deps.inspect(page);
+      // A refused recording never started. Capturing the loading screen as its final frame
+      // would mislabel the picture and a capture failure would hide the refusal.
+      if (r.status !== 'unsupported') {
+        await page.screenshot({ path: path.join(outDir, 'final.png') });
+        artifacts.final = rel(path.join(outDir, 'final.png'));
+        if (deps.inspect) await deps.inspect(page);
+      }
       receipt.checkpoints = { compared: r.compared, recorded: trace.checkpoints.length + 1 };
       if (r.notes.length) receipt.notes = r.notes;
       if (trace.limitations?.length) receipt.limitations = trace.limitations;

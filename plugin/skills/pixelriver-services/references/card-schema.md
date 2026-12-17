@@ -260,6 +260,7 @@ Unknown top-level keys are refused; a capability may carry extra keys (section 2
 | `mcp.transport` | `http` \| `stdio` |  | Which one to register when both url and command are given: http (hosted) or stdio (local program). `pixelriver services connect` refuses a card with both and no transport. |
 | `mcp.env` | object of strings |  | Non-secret settings a stdio server is registered with (`{ "DISABLE_TELEMETRY": "true" }`): `pixelriver services connect` adds `-e K=V` after the server name (Claude Code) or `--env K=V` (Codex). Never a key (a name that looks like a secret or is one of `auth.fields[].env`) and never a variable that changes what the server loads (PATH, NODE_OPTIONS, LD_*, UV_*, PYTHON*, proxies and the like). At most 16, values up to 256 characters. Covered by the approval. |
 | `mcp.match` | array of strings |  | Recognize this provider among the MCP servers already set up in Claude Code / Codex: a URL host, or a package/command substring (3+ characters). |
+| `mcp.appPort` | integer |  | The loopback TCP port the desktop app listens on while it is open and its MCP add-on runs: `pixelriver services status` connects to it and reports a registered server whose app is closed as not-running. 1024 to 65535. |
 | `status` | `active` \| `beta` \| `deprecated` \| `dead` | yes |  |
 | `checked` | string | yes | pattern `^\d{4}-\d{2}-\d{2}$` |
 | `sources` | array of URLs |  |  |
@@ -484,7 +485,7 @@ and notes). Status asks for a login there, never the key; setup offers it beside
 The approval covers the fields that decide where a key can go or what may run: `id`, `auth.kind`,
 `auth.apiHosts`, `auth.downloadHosts`, `auth.headers`, `auth.fields` (name, env, keyUrl),
 `auth.check`, `auth.balance`, `auth.denyParams`, `auth.pathAllow`, `auth.thirdPartyCode`, `mcp.url`,
-`mcp.command`, `mcp.args`, `mcp.name`, `mcp.transport`, `mcp.auth`, `mcp.env`, `detect.probe`, `detect.bins`,
+`mcp.command`, `mcp.args`, `mcp.name`, `mcp.transport`, `mcp.auth`, `mcp.env`, `mcp.appPort`, `detect.probe`, `detect.bins`,
 `detect.paths`, `detect.registry`, `detect.versionArgs`, `detect.versionRegex` and
 `detect.loggedIn`, and each capability's `operations` (only when a capability has them) but their `title`,
 `summary`, `seconds`, `status`, `keptDays` and the `rail` and `label` of their options. Changing any of them makes

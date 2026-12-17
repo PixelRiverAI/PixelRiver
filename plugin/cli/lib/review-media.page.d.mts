@@ -36,10 +36,50 @@ export type ThreeViewerParts = Readonly<Pick<typeof Three, 'ACESFilmicToneMappin
   MeshoptDecoder: typeof MeshoptDecoder;
 }>;
 /**
+ * What the weights view counts on a mesh (weightPaint): its vertices, those the joint moves, each fault, and those not
+ * checked for faults (the file's own weights were not kept).
+ */
+export interface WeightCounts { vertices: number; moved: number; unweighted: number; offSum: number; unchecked: number }
+/**
+ * What the weights view paints, once per geometry a model's skinned meshes draw (skinWeights): the meshes that draw it,
+ * four joints and weights per vertex, the weights three moves the mesh by, and the file's own where keepWeights kept
+ * them (else null).
+ */
+export interface SkinWeights {
+  readonly geometry: Three.BufferGeometry;
+  readonly meshes: Three.SkinnedMesh[];
+  readonly joints: Float32Array;
+  readonly weights: Float32Array;
+  readonly file: Float32Array | null;
+}
+/**
  * The 3D viewer's shared parts (what modelKit returns). T is the parts the viewer publishes as
  * window.__pixelriverThree; the renderer, camera and model a part takes have no type here.
  */
 export interface ModelKitParts {
+  /** Have the loader keep each file's skin weights as the file gives them, before three scales them to add up to 1. */
+  keepWeights(loader: GLTFLoader): void;
+  /** What the weights view paints, per geometry the loaded model's skinned meshes draw. */
+  skinWeights(gltf: GLTF): SkinWeights[];
+  /**
+   * A skinned mesh's colours for the weights view: by the weight a joint moves each vertex by (joint: its index in the
+   * skeleton, -2 for one it lacks), or with -1 the file's faults; three values per vertex written into out.
+   */
+  weightPaint(s: { readonly joints: ArrayLike<number>; readonly weights: ArrayLike<number>; readonly file: ArrayLike<number> | null }, joint: number, out: { [i: number]: number }): WeightCounts;
+  /** The weights view's colours (red, green, blue, 0 to 1), for its key: the ramp's stops, the two faults' and unchecked's. */
+  readonly weightKey: { readonly ramp: readonly number[][]; readonly unweighted: readonly number[]; readonly offSum: readonly number[]; readonly unchecked: readonly number[] };
+  /** A clip's or joint's name from a model's file as a note may send it (one a recipe request takes), else null. */
+  sentName(v: unknown): string | null;
+  /**
+   * What a note says the viewer showed: the view and the picked joint by its file's name; nothing when a joint is picked
+   * in the weights view but its name cannot be sent (without it, the note would read as the faults view).
+   */
+  noteSeen(view: 'skeleton' | 'weights' | null, picked: boolean, name: unknown): { modelView?: 'skeleton' | 'weights'; modelJoint?: string };
+  /**
+   * Show a clip on a model's mixer (null: the rest pose), paused at `time` or playing from its start; its action. A clip
+   * of no length is held paused at 0, as three's loop would make its time NaN.
+   */
+  startClip(mixer: Three.AnimationMixer, clip: Three.AnimationClip | null, time?: number | null): Three.AnimationAction | null;
   loadThree(): Promise<ThreeViewerParts>;
   cssVar(name: string): string;
   studioScene(T: unknown, renderer: unknown): Three.Scene;
@@ -64,7 +104,7 @@ export interface ModelKitParts {
   stopThumbs(): void;
 }
 /** modelKit's type, kept outside its text: the function is sent as source text. */
-export type ModelKitFn = (K: ReviewKit, nonce: string, urlOf: (f: ModelFile) => string) => ModelKitParts;
+export type ModelKitFn = (K: Pick<ReviewKit, 'h' | 'ic' | 'fill'>, nonce: string, urlOf: (f: ModelFile) => string) => ModelKitParts;
 export declare const modelKit: ModelKitFn;
 
 /** What the page gives reviewMedia; ground: the colour of the stage behind a model (default: the stage token). */
@@ -85,7 +125,7 @@ export interface ReviewView {
   enableClipReview?(tools: HTMLElement, note: (() => void) | null, actions: HTMLElement): void;
   showPose?(clip: string, ms: number): void;
   /** Pause a model at its current pose and capture its canvas, or null if unavailable. */
-  freezePose?(): { url: string; w: number; h: number; modelClip?: string; modelTimeMs?: number; modelJoint?: string } | null;
+  freezePose?(): { url: string; w: number; h: number; modelClip?: string; modelTimeMs?: number; modelView?: 'skeleton' | 'weights'; modelJoint?: string } | null;
   swipe?: boolean;
   key?(k: string): boolean;
   goTo?(at: unknown): void;

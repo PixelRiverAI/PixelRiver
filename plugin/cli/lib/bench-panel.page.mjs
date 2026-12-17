@@ -339,7 +339,7 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     const list = shownRequests();
     const waiting = list.filter((q) => q.state === 'sent').length;
     const one = waiting === 1;
-    const banner = !V.listening && waiting ? P.banner({ words: 'Agent not listening', help: 'Your agent has not picked up ' + (one ? 'a note' : waiting + ' notes') + ' yet. ' + (one ? 'It is saved, and reaches' : 'They are saved, and reach') + ' your agent when it checks again. If its chat is idle, tell it there: "check my Workshop requests".' }) : null;
+    const banner = !V.listening && waiting ? P.banner({ words: 'Agent not listening', help: 'Your agent has not picked up ' + (one ? 'a note' : waiting + ' notes') + ' yet. ' + (one ? 'It is saved, and reaches' : 'They are saved, and reach') + ' your agent when it checks again.', say: 'check my Workshop requests' }) : null;
     // the run on show's notes first, then each other run's under its name; where other runs' notes follow, the run on
     // show heads its own (none: said so), so another run's head never reads as this run's
     const groups = B.notesOrder(V.T, V.lane ? V.lane.run : null, list);

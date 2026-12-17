@@ -3,7 +3,7 @@
 // here; play-page.page.d.mts declares its type, and tsconfig.page.json checks it as the browser code it is.
 
 /* eslint-disable no-inner-declarations */
-export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, autoNameText, noteKit, notesPanel, modelKit, menuGeo, modeBar) {
+export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, autoNameText, noteKit, notesPanel, modelKit, menuGeo, modeBar, cameraTools) {
   'use strict';
   const { h, ic, fill, vis, clamp, plural, store } = K;
   // the right panel's shell, the notes list and a note's card: the notes panel's, as every page with notes shows them
@@ -71,7 +71,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   };
   let app, frameEl, gbox, stage, toasts, toast, notesPane, notesList, filesPane, topMid, reloadBtn, noteBtn, modes, errbar, pauseBtns = [], muteBtns = [], sizeSeg, fsbar, stageNote, sizeTag, focusPill, foot;
   let viewer, endSheet, reloadSheet, help, vbox, padChip, padPop, editor, editorPane, insp, foldBtn, panel;
-  const anyOpen = () => [viewer, deleteSheet, discardSheet, endSheet, reloadSheet, help].some((d) => d && d.open) || Boolean(document.querySelector('.pr-palette[open]'));
+  const anyOpen = () => [viewer, deleteSheet, discardSheet, endSheet, reloadSheet, help, steerSheet].some((d) => d && d.open) || Boolean(document.querySelector('.pr-palette[open], .ecmp[open], .play-history[open]'));
 
   // Only the server supplies Studio's address. This tab keeps the running game and its unsaved edits.
   function openStudio(path = '/', query = new URLSearchParams()) {
@@ -102,19 +102,26 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   let trail, currentLink;
   function selectionTrail(entity) {
     const object = linked(entity);
-    const key = object ? JSON.stringify([object.id, object.type, object.name]) : '';
+    const key = object ? JSON.stringify([object.id, object.type, object.name, object.inputs, object.users]) : '';
     if (!trail || currentLink === key) return;
     currentLink = key;
     trail.hidden = !object;
     if (!object) return fill(trail);
     const label = 'Open ' + object.name + ' in Workshop';
+    const { inputs = 0, users = 0 } = object;
+    const links = inputs + users;
+    const tip = ['Connections for ' + object.name,
+      inputs && `Uses ${inputs} ${plural(inputs, 'object')}`,
+      users && `Used by ${users} ${plural(users, 'object')}`].filter(Boolean).join(' · ');
     fill(trail,
       h('button', { type: 'button', class: 'session-scene', on: { click: () => revealPanel('scene') } }, 'Scene'),
       ic('right', 12),
       h('button', { type: 'button', class: 'session-object', title: label, 'aria-label': label, on: { click: () => goMode('workshop') } },
-        h('span', { text: object.name }), ic('external', 13)));
+        h('span', { text: object.name }), ic('external', 13)),
+      links ? h('button', { type: 'button', class: 'session-links', title: tip, 'aria-label': tip, on: { click: () => openSelected(true) } },
+        ic('link', 16), h('span', null, 'Connections'), links) : null);
   }
-  function openObject(object, entity) {
+  function openObject(object, entity, connections = false, fromNote = null) {
     if (!object) return openStudio('/workshop');
     let path = '/workshop/objects/' + encodeURIComponent(object.id);
     const query = new URLSearchParams();
@@ -134,13 +141,19 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         }
       }
     }
+    if (connections) query.set('panel', 'connections');
+    if (fromNote) query.set('note', [S.session.id, fromNote.n, fromNote.rev].join('.'));
     openStudio(path, query);
+  }
+  // Repeated placements share a breadcrumb. Resolve the live instance and pose at the moment of the click.
+  function openSelected(connections = false) {
+    const entity = editor.selected();
+    openObject(linked(entity), entity, connections);
   }
   function goMode(mode) {
     if (mode === 'editor') return focusGame();
     if (mode === 'studio') return openStudio();
-    const entity = editor.selected();
-    openObject(linked(entity), entity);
+    openSelected();
   }
   function inspectEntity(id, name) {
     if (!editor.inspect(id)) toast.show({ text: name + ' is outside this scene', sub: 'Open the scene that contains this object, then select it in the Editor.', icon: 'cube', timeout: 6500 });
@@ -149,7 +162,24 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     if (editor.selected() && editor.noteAbout()) return;
     return startSnap();
   }
+  let camera, panelToggle;
+  const panelKey = 'pixelriver-play:hide-panel:' + (S.session.title || 'game');
+  function setPanel(open) {
+    app.classList.toggle('inspector-off', !open);
+    panelToggle.setAttribute('aria-pressed', String(open));
+    panelToggle.title = (open ? 'Hide' : 'Show') + ' properties, notes and files (Ctrl + B)';
+    store.set(panelKey, !open);
+    if (open) {
+      insp.classList.remove('min');
+      foldBtn.setAttribute('aria-expanded', 'true');
+    }
+    if (editor) editor.prefsChanged();
+  }
+  function togglePanel() {
+    setPanel(app.classList.contains('inspector-off'));
+  }
   function revealPanel(id) {
+    if (app.classList.contains('inspector-off')) setPanel(true);
     insp.classList.remove('min');
     foldBtn.setAttribute('aria-expanded', 'true');
     setTab(id);
@@ -161,6 +191,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       ...(object ? [{ id: 'open:' + object.id, label: 'Open ' + object.name + ' in Workshop', group: 'Selection', icon: 'grid', run: () => goMode('workshop') }] : []),
       { id: 'note', label: 'Ask about ' + (object ? object.name : 'this frame'), group: 'Editor', icon: 'chat', run: contextualNote },
       { id: 'notes', label: 'Playtest notes', group: 'Editor', icon: 'chat', run: () => revealPanel('notes') },
+      { id: 'steer', label: 'Steer your agent', group: 'Editor', icon: 'send', run: steerAgent, keywords: 'pause resume direction' },
       { id: 'files', label: 'Game files', group: 'Editor', icon: 'folder', run: () => revealPanel('files') },
       ...editor.tabs().map((t) => ({ id: 'tweak:' + t.id, label: t.label, group: 'Editor', icon: t.icon, run: () => revealPanel(t.id) })),
       { id: 'studio', label: 'Studio', group: 'Project', icon: 'home', run: () => openStudio() },
@@ -207,7 +238,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     S.paused = false;
     S.console = [];
     S.blockTold = false;
-    S.loadedBuild = S.session.build ? S.session.build.n : null;
+    S.loadedBuild = S.session.preview ?? S.session.build?.n ?? null;
     // an answered checkpoint that was opened by hand folds again with the next build
     vstate.open = false;
     frameEl.src = gameUrl();
@@ -271,6 +302,9 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         const st = k.state();
         if (st.ready) {
           S.kit = true;
+          requestAnimationFrame(() => {
+            if (gen === kitWait && !S.session.preview) rememberFrame();
+          });
           S.kitStarting = false;
           S.paused = st.clock && st.clock.mode === 'paused';
           applySetup(k);
@@ -283,7 +317,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
           } catch {
             // a kit that refused: the editor still attaches
           }
-          if (editor) editor.attach();
+          if (editor && !S.session.preview) editor.attach();
           if (S.inspect) {
             const object = S.objects.find((o) => o.id === S.inspect);
             S.inspect = null;
@@ -309,7 +343,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         renderPause();
         renderTop();
       }
-      if (first && editor) editor.attach();
+      if (first && editor && !S.session.preview) editor.attach();
     }
     setTimeout(() => waitForKit(tries + 1, gen), tries >= KIT_WAIT_TRIES ? 1000 : 250);
   }
@@ -594,6 +628,17 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       return;
     }
     const mod = ev.ctrlKey || ev.metaKey;
+    if (!snap.open && !anyOpen() && mod && !ev.altKey && !ev.shiftKey && k.toLowerCase() === 'b' && !ev.target?.closest?.('input,textarea,[contenteditable]')) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (!ev.repeat) togglePanel();
+      return;
+    }
+    if (camera && !snap.open && !anyOpen() && camera.onKey(ev)) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      return;
+    }
     if (editor && !snap.open && !anyOpen() && editor.onKey(ev)) {
       ev.stopImmediatePropagation();
       return;
@@ -824,6 +869,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const name = o.label || o.id;
     const off = () => {
       state.subject = null;
+      if (state.context) delete state.context.editable;
       fill(snapEl.querySelector('.st-sub'), noteHost.sub(state));
     };
     return h('span', { class: 'pill about', title: `This note is about ${name}: your agent gets the object with it` }, ic('cube', 12), h('span', { text: `About: ${name}` }),
@@ -845,7 +891,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
    * note, its first point has a pin on the object (`pin`: the object's centre on the game view, 0 to 1; null when it
    * is out of view), the name is the object's, and the object goes with the note as its subject.
    */
-  const noteAbout = (object, pin) => startSnap({ object, pin });
+  const noteAbout = (object, pin) => startSnap({ object, pin, editable: editor.proposalFields() });
   /** A point of the game view (0 to 1) on the captured picture: the same point, unless the picture is the canvas alone. */
   function pinOnCapture(pin, cap) {
     if (!pin || !cap.url) return null;
@@ -886,6 +932,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const capture = { method: cap.url ? cap.method || 'canvas' : 'none', w: cap.w, h: cap.h, ...(cap.ms ? { ms: cap.ms } : {}), ...(cap.why ? { why: cap.why } : {}), ...(cap.domWhy ? { domWhy: String(cap.domWhy).slice(0, 300) } : {}), ...(cap.notes ? { notes: cap.notes.slice(0, 5).map((n) => String(n).slice(0, 200)) } : {}) };
     const moment = { image: cap.url, iw: cap.w, ih: cap.h, context: { ...context, capture }, pausedByUs: S.kit && !wasPaused, why: cap.why, recording };
     if (!about) return openSnap(moment);
+    if (about.editable && Object.keys(about.editable).length) Object.assign(moment.context, { editable: about.editable });
     const o = about.object;
     const at = pinOnCapture(about.pin, cap);
     openSnap({ ...moment, subject: { object: o }, name: `${o.label || o.id} (${o.typeLabel || o.type})`.slice(0, L.name), items: [{ tags: [], text: '', mark: at ? { kind: 'change', shape: 'pin', at } : null }] });
@@ -1001,7 +1048,13 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   /** A note sent this long ago that no wait handed over is one the agent has not heard. */
   const UNHEARD_MS = 45_000;
   /** The notes the agent has not picked up while nothing listens: sent (or edited) UNHEARD_MS ago and still "Sent". */
-  const unheard = () => (S.listening ? 0 : S.notes.filter((n) => n.status === 'sent' && Date.now() - Date.parse(n.editedAt || n.sentAt) > UNHEARD_MS).length);
+  const unpicked = () => (S.listening ? 0 : S.notes.filter((n) => n.status === 'sent' && Date.now() - Date.parse(n.editedAt || n.sentAt) > UNHEARD_MS).length);
+  /** A note a wait picked up this long ago with no word from the agent since counts as not acted on (play.mts UNANSWERED_GRACE_MS). */
+  const UNANSWERED_MS = 120_000;
+  /** The notes a wait picked up that the agent has said nothing on for UNANSWERED_MS, while nothing listens: "Seen", but not acted on. */
+  const notActedOn = () => (S.listening ? 0 : S.notes.filter((n) => n.owedSince && Date.now() - Date.parse(n.owedSince) > UNANSWERED_MS).length);
+  /** Every note the agent has not heard or not acted on while nothing listens. */
+  const unheard = () => unpicked() + notActedOn();
   function applyLive(body, started = performance.now()) {
     const before = S.session.build ? S.session.build.n : 0;
     const prevNotes = new Map(S.notes.map((n) => [n.n, n]));
@@ -1018,6 +1071,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const hearKey = `${S.listening}:${unheard()}`;
     const hearChanged = hearKey !== lastHearKey;
     lastHearKey = hearKey;
+    if (notesChanged || hearChanged) updateSteering();
     applyPrefs(body.prefs, started);
     const verdictsKey = JSON.stringify(body.verdicts || []);
     if (verdictsKey !== JSON.stringify(S.verdicts)) {
@@ -1034,10 +1088,15 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       // the agent's words, or a status the player should act on, as a toast too
       if (said || (old.status !== n.status && (n.status === 'fixed' || n.status === 'question'))) {
         const st = said && said.status ? said.status : n.status;
-        toast.show({ text: `Note ${n.n}${n.name ? ` "${n.name}"` : ''}: ${STATUS[st] ? STATUS[st][0] : st}`, sub: said && said.say ? said.say : null, icon: STATUS[st] ? STATUS[st][1] : 'chat', timeout: 7000 });
+        if (said?.proposal) toast.show({ text: 'Review changes to ' + (n.subject?.object?.label || n.name), sub: said.say, icon: 'wand', timeout: 12000, actions: [{ label: 'Review', run: () => { revealPanel('notes'); notesList.querySelector('[data-n="' + n.n + '"]')?.scrollIntoView({ block: 'nearest' }); } }] });
+        else toast.show({ text: `Note ${n.n}${n.name ? ` "${n.name}"` : ''}: ${STATUS[st] ? STATUS[st][0] : st}`, sub: said && said.say ? said.say : null, icon: STATUS[st] ? STATUS[st][1] : 'chat', timeout: 7000 });
       }
     }
     const after = S.session.build ? S.session.build.n : 0;
+    if (!S.wantReload && before && after > before && S.loadedBuild !== after) {
+      toast.show({ text: 'Build ' + after + ' is ready', sub: 'You are still playing build ' + S.loadedBuild + '.', icon: 'check',
+        actions: [{ label: 'Try build ' + after, run: () => switchVersion(after) }] });
+    }
     // the rebuild this window asked for came out the same as build `after`: nothing new to load, unless the window still
     // plays an older build (a newer one came while it played: that one is the latest)
     const same = S.session.unchanged;
@@ -1100,7 +1159,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     pad.timer = 0;
     pad.check = null;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    for (const d of [viewer, deleteSheet, discardSheet, endSheet, reloadSheet, help]) if (d && d.open) d.close();
+    for (const d of [viewer, deleteSheet, discardSheet, endSheet, reloadSheet, help, steerSheet]) if (d && d.open) d.close();
     if (editor) editor.detach();
     stopAudio();
     stopModel();
@@ -1189,13 +1248,216 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         } } }, 'Keep changes, then continue')));
     reloadSheet.showModal();
   }
-  async function rebuild(sure = false) {
+  const thumbnails = new Map();
+  function rememberFrame() {
+    try {
+      const game = gameCanvas();
+      if (!S.loadedBuild || !game?.width || !game.height) return;
+      const thumb = document.createElement('canvas');
+      thumb.width = 240;
+      thumb.height = 135;
+      const ctx = thumb.getContext('2d');
+      const scale = Math.min(240 / game.width, 135 / game.height);
+      ctx?.drawImage(game, (240 - game.width * scale) / 2, (135 - game.height * scale) / 2, game.width * scale, game.height * scale);
+      if (!ctx || !ctx.getImageData(0, 0, 240, 135).data.some((v, i) => i % 4 !== 3 && v > 0)) return;
+      const image = thumb.toDataURL();
+      if (!thumbnails.has(S.loadedBuild)) void post(new URLSearchParams({ token: TOKEN, action: 'build-frame', build: String(S.loadedBuild), frame: image }));
+      thumbnails.set(S.loadedBuild, image);
+      if (thumbnails.size > 6) thumbnails.delete(thumbnails.keys().next().value);
+    } catch {
+      // A cross-origin canvas may not be read. The version and its notes are still available.
+    }
+  }
+  function switchVersion(n, restore = false) {
+    guardEdits({ title: 'Switch playable builds?', verb: 'Switching builds', go: async () => {
+      rememberFrame();
+      const r = await post(new URLSearchParams({ token: TOKEN, action: restore ? 'restore' : 'preview', build: String(n) }));
+      if (!r.ok) return toast.show({ text: 'Could not open this build', sub: r.error, icon: 'alert' });
+      S.session.preview = r.json.preview || null;
+      if (restore) {
+        S.wantReload = true;
+        S.rebuildSince = r.json.since;
+        toast.show({ text: 'Restoring a playable copy', sub: 'Project files stay unchanged.', icon: 'history' });
+        poll();
+      } else {
+        loadGame();
+        if (S.tab === 'files') loadFiles();
+      }
+    } });
+  }
+  // Directions are Play notes. Only the regular handover advances Queued to Received. Neither
+  // state implies that the agent has paused, resumed or applied the change.
+  let steerSheet, steerBtn, refreshSteer, steeringBusy = false;
+  const steerDrafts = new Map();
+  const steering = () => S.notes.filter((n) => n.steer).reverse();
+  function updateSteering() {
+    const queued = steering().filter((n) => n.status === 'sent').length;
+    steerBtn.toggleAttribute('data-queued', queued > 0);
+    steerBtn.title = queued ? queued + ' queued for your agent' : 'Send a direction or ask your agent to pause or resume work';
+    refreshSteer?.();
+  }
+  function steerAgent() {
+    if (S.ended || steerSheet?.open || steeringBusy) return;
+    const build = S.loadedBuild;
+    const entity = editor.selected();
+    const selected = entity && editor.sceneObjects().find((o) => o.id === entity);
+    let subject = selected ? { object: { ...selected, props: editor.viewProps(entity) } } : null;
+    const sheet = steerSheet = h('dialog', { class: 'sheet sheet-sm steer-sheet', 'aria-labelledby': 'steer-title' });
+    const close = () => sheet.close();
+    const label = { direction: 'Direction', pause: 'Pause', resume: 'Resume' };
+    const hint = {
+      direction: 'Send a note about the next change. Existing spending limits stay in place.',
+      pause: 'Ask the agent to pause development at the next safe checkpoint. Gameplay and running jobs continue.',
+      resume: 'Ask the agent to continue from its last checkpoint. You can revise the plan here. Spending limits stay in place.',
+    };
+    const sendText = { direction: 'Send direction', pause: 'Request pause', resume: 'Request resume' };
+    const defaults = { pause: 'Pause development at the next safe checkpoint.', resume: 'Resume development from the last safe checkpoint.' };
+    const history = h('ol', { class: 'steer-log', 'aria-live': 'polite', 'aria-label': 'Directions in this session' });
+    const intro = h('p', { id: 'steer-hint' });
+    const area = h('textarea', { maxlength: L.text, rows: 3, 'aria-label': 'Direction for your agent', 'aria-describedby': 'steer-hint' });
+    const result = h('p', { class: 'steer-error', role: 'alert', hidden: true });
+    const state = h('p', { role: 'status' });
+    const send = h('button', { type: 'button', class: 'btn btn-primary', title: MOD + ' + Enter', on: { click: submit } });
+    const object = selected && (selected.label || selected.id);
+    const context = h('div', { class: 'steer-context' },
+      h('span', { class: 'steer-build' }, ic('history', 14), build ? 'Build ' + build : 'Current game'),
+      selected ? h('button', { type: 'button', class: 'steer-target', 'aria-label': 'Remove ' + object + ' from this direction', title: object + ' · ' + entity,
+        on: { click: (ev) => {
+          if (steeringBusy) return;
+          steerDrafts.delete(key());
+          subject = null;
+          if (area.value) steerDrafts.set(key(), area.value);
+          ev.currentTarget.remove();
+          area.focus();
+        } } }, ic('cube', 14), h('span', null, vis(object)), ic('x', 13)) : null);
+    let mode = 'direction';
+    const radios = Object.fromEntries(Object.keys(label).map((id) => [id, h('input', { type: 'radio', name: 'steering', value: id, checked: id === mode, on: { change: () => choose(id) } })]));
+    const types = h('div', { class: 'steer-types', role: 'radiogroup', 'aria-label': 'Development request' },
+      Object.entries(radios).map(([id, radio]) => h('label', null, radio, ic(id === 'direction' ? 'send' : id === 'pause' ? 'pause' : 'play', 14), label[id])));
+    const key = () => JSON.stringify([build, subject?.object.id, mode]);
+    function choose(id) {
+      mode = id;
+      radios[mode].checked = true;
+      result.hidden = true;
+      intro.textContent = hint[id];
+      area.placeholder = id === 'direction' ? 'What should change next?' : id === 'pause' ? 'What should your agent save or report? (optional)' : 'What should change when work continues? (optional)';
+      area.value = steerDrafts.get(key()) || '';
+      fill(send, ic('send', 15), sendText[id]);
+      ready();
+    }
+    function ready() {
+      send.disabled = steeringBusy || radios[mode].disabled || (mode === 'direction' && !area.value.trim());
+    }
+    function refresh() {
+      const notes = steering();
+      const last = notes.find((n) => n.steer !== 'direction' && n.status !== 'wontfix');
+      const requested = last?.steer === 'pause';
+      for (const [id, radio] of Object.entries(radios)) radio.disabled = steeringBusy || (id === 'pause' && requested) || (id === 'resume' && !requested);
+      state.textContent = S.listening ? 'Agent listening' : 'New directions go to Notes';
+      fill(history, notes.slice(0, 4).map((n) => {
+        const received = n.status !== 'sent';
+        const status = !received ? 'Queued' : n.status === 'question' ? 'Needs reply' : n.status === 'wontfix' ? 'Declined' : 'Received';
+        const name = n.subject?.object?.label || n.subject?.object?.id;
+        const reply = n.thread?.at(-1);
+        return h('li', { 'data-steer-note': n.n },
+          h('div', { class: 'steer-meta' }, h('b', null, label[n.steer]), n.build ? h('span', null, 'Build ' + n.build) : null,
+            name ? h('span', null, vis(name)) : null, h('span', { class: 'steer-state' + (received ? '' : ' sent'), text: status })),
+          vis(n.items.map((item) => item.text).filter(Boolean).join(' ')), reply?.say && reply.rev === n.rev ? h('p', null, vis(reply.say)) : null);
+      }));
+      heading.hidden = !notes.length;
+      history.hidden = !notes.length;
+      ready();
+    }
+    async function submit() {
+      if (send.disabled || S.ended || steeringBusy) return;
+      if (S.loadedBuild !== build) {
+        result.hidden = false;
+        result.textContent = 'The build changed. Copy your text and reopen Steer on the new build.';
+        return;
+      }
+      const items = [{ text: area.value.trim() || defaults[mode], tags: [] }];
+      const body = new URLSearchParams({ token: TOKEN, action: 'note', name: 'Development · ' + label[mode], items: JSON.stringify(items),
+        context: JSON.stringify({ build, seed: S.seed, steer: mode }) });
+      if (subject) body.set('subject', JSON.stringify(subject));
+      const sentKey = key();
+      steeringBusy = area.readOnly = true;
+      refresh();
+      result.hidden = true;
+      const r = await post(body);
+      steeringBusy = area.readOnly = false;
+      if (!r.ok) {
+        result.hidden = false;
+        result.textContent = r.error;
+        if (!sheet.open) toast.show({ text: 'Direction could not be sent', sub: r.error, icon: 'alert' });
+      } else {
+        const note = r.json.note;
+        steerDrafts.delete(sentKey);
+        if (!S.notes.some((item) => item.n === note.n)) S.notes.push(note);
+        S.fresh.add(note.n);
+        renderNotes();
+        renderTabs();
+        if (sheet.open) choose('direction');
+      }
+      updateSteering();
+    }
+    area.addEventListener('input', () => { steerDrafts.set(key(), area.value); ready(); });
+    area.addEventListener('keydown', (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') { ev.preventDefault(); if (!ev.repeat) submit(); }
+    });
+    const heading = h('div', { class: 'steer-heading' }, 'Recent directions',
+      h('button', { type: 'button', class: 'btn btn-sm', on: { click: () => { close(); revealPanel('notes'); } } }, 'All notes', ic('right', 12)));
+    fill(sheet, K.sheetHead({ id: 'steer-title', title: 'Steer your agent', close }),
+      h('div', { class: 'sheet-body' }, context, types, intro, area, result,
+        h('div', { class: 'steer-actions' }, state, send), heading, history));
+    app.append(sheet);
+    refreshSteer = refresh;
+    choose(mode);
+    refresh();
+    sheet.addEventListener('close', () => { refreshSteer = null; sheet.remove(); }, { once: true });
+    sheet.showModal();
+    area.focus();
+  }
+  function buildHistory() {
+    rememberFrame();
+    const sheet = h('dialog', { class: 'sheet sheet-md play-history', 'aria-labelledby': 'versions-title' });
+    const done = () => sheet.close();
+    const versions = S.session.versions || [];
+    const rows = versions.map((version) => {
+      const n = version.n, here = S.loadedBuild === n, latest = S.session.build?.n === n;
+      const notes = S.notes.filter((note) => note.build === n);
+      const thumb = thumbnails.get(n) || (notes.find((note) => note.image) ? noteHost.frameUrl(notes.find((note) => note.image), false) : null);
+      const meta = [here ? 'Playing' : latest ? 'Latest' : '', version.restored ? 'Copy of ' + version.restored : '', timeOf(version.builtAt)].filter(Boolean);
+      const restore = h('button', { class: 'btn btn-sm', type: 'button', disabled: Boolean(S.session.building),
+        title: 'Make a new playable copy. Project files stay unchanged.', on: { click: () => {
+          if (restore.dataset.confirm) { done(); switchVersion(n, true); return; }
+          restore.dataset.confirm = 'true';
+          restore.textContent = 'Confirm copy';
+        } } }, 'Restore as new');
+      return h('div', { class: 'version-row' + (here ? ' current' : '') },
+        thumb ? h('img', { src: thumb, alt: '' }) : h('div', { class: 'version-placeholder' }, ic('gamepad', 24)),
+        h('div', { class: 'version-title' }, h('b', null, 'Build ' + n),
+          h('small', null, meta.join(' · ')), notes.length ? h('span', null, notes.map((note) => note.items?.find((p) => p.text)?.text || note.name).join(' · ')) : null),
+        h('div', { class: 'version-actions' }, here ? null : h('button', { class: 'btn btn-sm btn-primary', type: 'button', disabled: Boolean(S.session.building),
+          on: { click: () => { done(); switchVersion(n); } } }, ic('play', 13), 'Play build ' + n), latest ? null : restore));
+    });
+    fill(sheet, K.sheetHead({ id: 'versions-title', title: 'Build history', close: done }),
+      h('div', { class: 'sheet-body' }, rows, !rows.length ? 'The first playable build will appear here.' : null,
+        h('p', { class: 'version-info' }, 'Up to five playable builds in this session. Earlier builds open for play only. Restoring creates a new playable copy and leaves project files alone.'),
+        h('button', { class: 'btn', type: 'button', disabled: Boolean(S.session.preview || S.session.building), on: { click: () => { done(); rebuild(true, true); } } },
+          ic('refresh', 15), 'Build in background')));
+    app.append(sheet);
+    sheet.addEventListener('close', () => sheet.remove(), { once: true });
+    sheet.showModal();
+  }
+  async function rebuild(sure = false, background = false) {
     if (S.session.building) return;
+    if (S.session.preview || S.loadedBuild !== S.session.build?.n && S.session.build) return switchVersion(S.session.build.n);
     if (sure !== true) return guardEdits({ title: 'Keep your changes first?', verb: 'Reloading', go: () => rebuild(true) });
+    rememberFrame();
     const body = new URLSearchParams();
     body.set('token', TOKEN);
     body.set('action', 'rebuild');
-    S.wantReload = true;
+    S.wantReload = !background;
     S.rebuildSince = null;
     const r = await post(body);
     if (!r.ok) {
@@ -1277,7 +1539,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     fillPills([b && b.builtAt, S.loadedBuild ?? (b && b.n), S.paused && !editing, S.muted, S.kit, S.kitStarting, g ? [nextN, Number.isFinite(sec) ? sec : 0] : null], () => [
       h('span', { class: 'pill k-live' }, 'Live'),
       g ? h('span', { class: 'pill k-info', 'data-building': '', title: `You keep playing build ${S.loadedBuild ?? (b ? b.n : '?')} until the new one is ready` }, h('span', { class: 'spin' }), `Building build ${nextN}`, Number.isFinite(sec) ? ` · ${sec} s` : null, lastSec ? h('span', { class: 'wide-only', text: ` (about ${lastSec} s last time)` }) : null)
-        : b ? h('span', { class: 'pill', title: `Built ${b.builtAt}` }, 'Build ', h('b', { text: String(S.loadedBuild ?? b.n) })) : null,
+        : b ? h('button', { type: 'button', class: 'pill version-open', 'aria-label': 'Build history', title: 'Build history · ' + b.builtAt, on: { click: buildHistory } }, ic('history', 13), S.session.preview ? 'Preview ' : 'Build ', h('b', { text: String(S.loadedBuild ?? b.n) })) : null,
       S.paused && !editing ? h('span', { class: 'pill k-warn', 'data-paused': '', title: `The game is paused: ${KEY_LABEL.pause} resumes it` }, 'Paused', h('span', { class: 'kbd', text: KEY_LABEL.pause })) : null,
       S.muted ? h('span', { class: 'pill', 'data-muted': '', title: 'The game is muted in this window: Mute in the tools row turns its sound on' }, ic('muted', 13), 'Muted') : null,
       S.kit === false ? h('span', { class: 'pill k-warn', title: 'Pause and the game state need the playtest kit; snapshots and notes still work' }, 'No playtest kit') : null,
@@ -1287,15 +1549,17 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const busy = Boolean(g);
     if (fixes && !hadFixes) fixesAt = performance.now();
     hadFixes = Boolean(fixes);
-    const label = fixes ? 'Reload with fixes' : 'Reload latest';
+    const ready = b && S.loadedBuild && S.loadedBuild !== b.n;
+    const label = ready ? (S.session.preview ? 'Return to build ' : 'Try build ') + b.n : fixes ? 'Reload with fixes' : 'Reload latest';
     // a rebuild that failed is tried again from the error bar, not from here; one in work is said by the build pill
-    reloadBtn.disabled = busy || failed;
+    reloadBtn.disabled = busy || (failed && !ready);
     // the reload is offered when it brings fixes and can be pressed
-    const offer = Boolean(fixes) && !busy && !failed;
+    const offer = Boolean(fixes || ready) && !busy && (!failed || Boolean(ready));
     reloadBtn.className = 'btn reload' + (offer ? ' btn-primary' : '') + (offer && performance.now() - fixesAt < 3600 ? ' pulse' : '');
     fill(reloadBtn, ic('refresh', 16), h('span', { class: 'lbl-wide', text: label }), h('span', { class: 'lbl-narrow', text: 'Reload' }), fixes ? h('span', { class: 'count', text: String(fixes) }) : null);
     reloadBtn.setAttribute('aria-label', fixes ? `${label} (${fixes})` : label);
     reloadBtn.title = failed ? 'The last rebuild failed. Fix it or press Try again.' : busy ? `Build ${nextN} is being made: the game reloads when it is ready` : fixes ? `Your agent fixed ${fixes} ${plural(fixes, 'note')} since this build: build its changes and reload the game` : 'Build your agent\'s latest changes and reload the game';
+    if (ready) reloadBtn.title = label;
     // one filled button: the reload when it is offered, else Keep changes while Tweaks has some, else Note
     if (noteBtn) P.notePrimary(noteBtn, !offer);
     if (offered !== offer) {
@@ -1371,6 +1635,45 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
    * player's answers sit in the thread, after the agent's words they answer, and a note the agent asked about ends with
    * a field to answer in (Enter sends it; the note is then "sent" again).
    */
+  let liveSuggestion = '';
+  const dismissed = new Set();
+  function suggestion(n, msg) {
+    const p = msg.proposal;
+    const subject = n.subject?.object;
+    if (!p || !subject || subject.id !== p.target || !Array.isArray(p.changes) || !p.changes.length) return null;
+    const key = JSON.stringify([n.n, msg.at, p]);
+    if (dismissed.has(key)) return null;
+    const fieldValue = (v, unit) => h('span', { class: 'proposal-value' },
+      typeof v === 'string' && /^#[0-9a-f]{6,8}$/i.test(v) ? h('i', { style: 'background:' + v }) : null, String(v), unit ? ' ' + unit : '');
+    const actions = h('div', { class: 'proposal-actions' });
+    const matches = () => S.loadedBuild === p.build && n.rev === msg.rev && S.notes.find((item) => item.n === n.n)?.rev === msg.rev;
+    const fail = (text) => toast.show({ text, icon: 'alert' });
+    const dismiss = () => { dismissed.add(key); renderNotes(); };
+    const apply = () => {
+      if (!matches()) return fail('This suggestion is for an older note or build.');
+      if (editor.selected() !== p.target && !editor.inspect(p.target)) return fail('Select this object in Edit mode to review the change.');
+      const fields = editor.proposalFields();
+      if (p.changes.some((row) => fields[row.key]?.value !== row.before)) return fail('The object changed. Send a new note for its current values.');
+      if (!editor.applyProposal(p.target, Object.fromEntries(p.changes.map((row) => [row.key, row.after])))) return fail('The game could not apply these values. Check the object in Edit mode.');
+      liveSuggestion = key;
+      revealPanel('notes');
+      renderNotes();
+      toast.show({ text: 'Applied in game', sub: 'Try it in Play. Use Keep changes to save.', icon: 'check' });
+    };
+    const undo = () => {
+      if (!editor.undoProposal()) return fail('Edit history changed. Use Undo in Scene to review later changes first.');
+      liveSuggestion = '';
+      renderNotes();
+    };
+    const active = liveSuggestion === key && editor.pending() > 0;
+    if (!matches()) fill(actions, 'Earlier suggestion');
+    else if (active) fill(actions, h('button', { class: 'btn btn-sm', type: 'button', on: { click: undo } }, 'Undo'),
+      h('button', { class: 'btn btn-sm btn-primary', type: 'button', on: { click: () => revealPanel('scene') } }, 'Review edits'));
+    else fill(actions, h('button', { class: 'btn btn-sm btn-ghost', type: 'button', on: { click: dismiss } }, 'Dismiss'),
+      h('button', { class: 'btn btn-sm btn-primary', type: 'button', on: { click: apply } }, 'Apply in game'));
+    return h('div', { class: 'play-proposal' }, h('strong', null, ic('wand', 14), active ? 'Applied in game' : 'Suggested changes'),
+      p.changes.map((c) => h('div', { class: 'proposal-line' }, h('span', null, c.label), fieldValue(c.before, c.unit), '→', fieldValue(c.after, c.unit))), actions);
+  }
   function card(n) {
     const first = n.named ? -1 : n.items.findIndex((it) => it.text);
     const stem = n.name.replace(/…$/, '');
@@ -1402,7 +1705,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const mine = n.answers.map((a) => ({ r: { who: 'you', time: a.at ? timeOf(a.at) : null, say: a.text }, at: a.at || '~', mine: 1 }));
     // by time; an answer goes after the agent's words of the same moment
     const replies = said.concat(mine).map((x, i) => ({ ...x, i })).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.mine - y.mine || x.i - y.i)).map((x) => x.r);
-    return P.card({
+    const result = P.card({
       n: n.n, name: n.name || `Note ${n.n}`, label: `Note ${n.n}`, state: stateOf(n.status), fresh: S.fresh.has(n.n),
       meta: [n.build != null ? `Build ${n.build}` : null, P.stamp(n.sentAt, n.rev, n.editedAt, Date.now())],
       actions: [
@@ -1416,6 +1719,13 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         onInput: (text) => drafts.set(n.n, text), onSend: () => sendAnswer(n.n),
       } : null,
     });
+    const offer = suggestion(n, n.thread.at(-1) || {});
+    if (offer) result.append(offer);
+    const object = o && !n.steer && !n.edit && linked(o.id);
+    if (object && !offer && S.home) result.append(h('button', { type: 'button', class: 'btn btn-sm btn-ghost',
+      title: 'Carry this note to ' + object.name + ' for artwork or code changes. Review before sending.',
+      on: { click: () => openObject(object, o.id, false, n) } }, ic('grid', 14), 'Draft in Workshop'));
+    return result;
   }
   async function sendAnswer(n) {
     const text = (drafts.get(n) || '').trim();
@@ -1448,8 +1758,15 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   function renderNotes() {
     if (S.tab !== 'notes') return;
     const n = unheard();
+    const notes = (k) => (k === 1 ? 'a note' : `${k} notes`);
+    const missed = unpicked();
+    const dropped = notActedOn();
+    const what = [
+      missed ? `Your agent has not picked up ${notes(missed)} yet. ${missed === 1 ? 'It is' : 'They are'} saved, and ${missed === 1 ? 'reaches' : 'reach'} your agent when it checks again.` : '',
+      dropped ? `Your agent picked up ${notes(dropped)} but has not answered, and is not listening now.` : '',
+    ].filter(Boolean).join(' ');
     P.draw(notesList, {
-      banner: n ? P.banner({ words: 'Agent not listening', help: `Your agent has not picked up ${n === 1 ? 'a note' : `${n} notes`} yet. They are saved, and reach your agent when it checks again. If its chat is idle, tell it there: "check my playtest notes".` }) : null,
+      banner: n ? P.banner({ words: 'Agent not listening', help: what, say: 'check my playtest notes' }) : null,
       cards: P.order(S.notes).map(card),
       empty: S.notes.length ? null : P.empty({
         keys: [[KEY_LABEL.snap, 'note'], [KEY_LABEL.pause, 'pause'], [KEY_LABEL.fs, 'full screen']],
@@ -2326,14 +2643,17 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     topMid = h('div', { class: 'top-mid' });
     reloadBtn = h('button', { class: 'btn', type: 'button', on: { click: () => rebuild() } });
     const endBtn = h('button', { class: 'btn btn-ghost', type: 'button', 'aria-label': 'End session', on: { click: () => endSheet.showModal() } }, h('span', { class: 'lbl-wide', text: 'End session' }), h('span', { class: 'lbl-narrow', text: 'End' }));
+    steerBtn = h('button', { type: 'button', class: 'btn btn-ghost steer-open', 'aria-label': 'Steer your agent', 'aria-haspopup': 'dialog', on: { click: steerAgent } }, ic('send', 15), h('span', { class: 'lbl-wide' }, 'Steer'));
+    updateSteering();
     padChip = h('button', { class: 'btn btn-ghost pad-chip', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'padpop', title: 'A controller is connected: what the browser sees of it, and a 20-second check', hidden: true, on: { click: () => (pad.open ? closePad() : openPad()) } }, ic('gamepad', 16), h('span', { class: 'lbl-wide', text: 'Controller' }));
     padPop = h('div', { class: 'padpop', id: 'padpop', role: 'dialog', 'aria-labelledby': 'pad-title', hidden: true });
     // Keep session actions separate from the navigation shared by the project's three modes.
     const markTpl = /** @type {HTMLTemplateElement} */ (document.getElementById('pr-mark'));
     modes = modeBar(K, { mode: 'editor', title: () => S.session.title || D.game || 'Your game', mark: markTpl?.content.cloneNode(true), go: goMode, entries: destinations, activity: () => revealPanel('notes'), settings: () => help.showModal() });
     trail = h('nav', { class: 'session-trail', 'aria-label': 'Selection', hidden: true });
+    panelToggle = h('button', { class: 'btn btn-ghost panel-toggle', type: 'button', 'aria-label': 'Properties panel', 'aria-controls': 'play-properties', 'aria-keyshortcuts': 'Control+b Meta+b', on: { click: togglePanel } }, ic('rail', 16), h('span', { class: 'lbl-wide' }, 'Properties'));
     const top = h('div', { class: 'top shell-top' }, modes.root,
-      h('div', { class: 'session-head' }, topMid, trail, h('div', { class: 'top-actions' }, padChip, endBtn, reloadBtn)));
+      h('div', { class: 'session-head' }, topMid, trail, h('div', { class: 'top-actions' }, padChip, steerBtn, endBtn, reloadBtn, panelToggle)));
     errbar = h('div', { class: 'errbar', role: 'alert', hidden: true });
     // the viewport presets as icons, named by their tooltips
     const SIZE_ICON = { Fit: 'fit', Desktop: 'desktop', Portrait: 'phone', Landscape: 'phonel' };
@@ -2377,6 +2697,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       onEditMode: (on) => {
         if (!toolbar) return;
         toolbar.classList.toggle('editing', Boolean(on));
+        camera?.editing(on);
         fitTools();
         renderTop();
         renderFocus();
@@ -2394,15 +2715,21 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       menuGeo,
       workshop: {
         linked: (id) => Boolean(linked(id)),
+        comparison: (id) => linked(id)?.comparison,
         open: (id) => openObject(linked(id), id),
         selected: selectionTrail,
       },
       prefs: () => S.prefs.objectMenu,
       setPref: (value) => { setMenuPref(value); },
       // the side panel shows beside a wide window, and under a narrow one while its sheet is unfolded; never in full screen
-      panelShowing: () => !S.fs && (!K.isNarrow() || !insp.classList.contains('min')),
+      panelHidden: () => app.classList.contains('inspector-off'),
+      editorPad: () => {
+        const padNow = readPads().find((p) => p?.mapping === 'standard');
+        return padNow && !snap.open && !pad.check && !pad.open && !anyOpen() && !gbox.classList.contains('ecam-away') ? padNow : null;
+      },
+      panelShowing: () => !S.fs && !app.classList.contains('inspector-off') && (!K.isNarrow() || !insp.classList.contains('min')),
       fullscreen: () => S.fs,
-      unfoldPanel: () => { insp.classList.remove('min'); foldBtn.setAttribute('aria-expanded', 'true'); },
+      unfoldPanel: () => setPanel(true),
       noteAbout,
       noteKey: KEY_LABEL.snap,
     });
@@ -2411,9 +2738,10 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const group = (label, cls, ...kids) => h('div', { class: `tgroup ${cls}`, role: 'group', 'aria-labelledby': `${cls}-label` }, h('span', { class: 'tgroup-label sr', id: `${cls}-label`, text: label }), h('div', { class: 'tgroup-row' }, kids));
     focusPill = h('button', { class: 'tfocus', type: 'button', hidden: true, 'aria-label': 'Click the game to play', title: 'The keys go to this window now, not to the game', on: { click: focusGame } }, ic('pointer', 13), h('span', { class: 'lbl', text: 'Click the game to play' }));
     // while editing, the Edit tools take Playback's place (nothing of them sits on the game)
+    camera = cameraTools(K, { kitApi, gbox, frameEl, editor, toast: (text) => toast.show({ text }) });
     const tools = h('div', { class: 'tools shell-tools' },
       group('Playback', 'tg-playback', sizeSeg, h('span', { class: 'tsep' }), pauseTool, muteTool, tbtn('refresh', 'Restart the game', () => restart(), {}, { word: 'Restart' }), tbtn('single', `Full screen (${KEY_LABEL.fs})`, toggleFs, { class: 'tbtn tfs' }, { word: 'Full screen', key: KEY_LABEL.fs })),
-      group('Edit tools', 'tg-edit', editor.editTools),
+      group('Edit tools', 'tg-edit', editor.editTools, camera.button),
       h('span', { class: 'grow' }),
       focusPill,
       group('Editing', 'tg-mode', editor.editBtn));
@@ -2451,6 +2779,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     insp = panel.el;
     insp.classList.add('shell-panel');
     insp.prepend(foldBtn);
+    insp.id = 'play-properties';
+    setPanel(store.get(panelKey) !== true);
     renderTabs(true);
 
     viewer = h('dialog', { class: 'sheet sheet-md viewer', 'aria-labelledby': 'viewer-title' });

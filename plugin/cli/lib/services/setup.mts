@@ -370,7 +370,7 @@ function keySource(credentials: unknown, name: string) {
 /** One entry of a found group: a provider (under keys: a credential), its capabilities and what was found for it. */
 type FoundEntry = {
   provider: string; name: string; capabilities: string[]; credential?: string; source?: string; state?: string; plan?: string; credits?: number | string;
-  servers?: Array<NonNullable<Row['mcp']>>; path?: string; version?: string; userPath?: true; detail?: string; [key: string]: unknown;
+  servers?: Array<NonNullable<Row['mcp']>>; path?: string; version?: string; userPath?: true; over?: { path: string; version: string }; detail?: string; [key: string]: unknown;
 };
 
 function foundGroups(rows: Row[], credentials: unknown) {
@@ -395,6 +395,8 @@ function foundGroups(rows: Row[], credentials: unknown) {
       if (isText(row.path) && !entry.path) entry.path = row.path;
       if (isText(row.version) && !entry.version) entry.version = row.version;
       if (row.userPath === true) entry.userPath = true;
+      // a newer install taken over an older copy first on PATH (detect.mts overMark)
+      if (isRecord(row.over) && isText(row.over.path) && isText(row.over.version) && !entry.over) entry.over = { path: row.over.path, version: row.over.version };
       if (isText(row.detail) && !entry.detail && row.state !== 'ready') entry.detail = row.detail;
     }
     map.set(key, entry);
@@ -404,7 +406,7 @@ function foundGroups(rows: Row[], credentials: unknown) {
     const app = groups.apps.get(id);
     if (!app) continue;
     app.capabilities.push(...cli.capabilities);
-    for (const k of ['path', 'version', 'userPath']) if (app[k] === undefined && cli[k] !== undefined) app[k] = cli[k];
+    for (const k of ['path', 'version', 'userPath', 'over']) if (app[k] === undefined && cli[k] !== undefined) app[k] = cli[k];
     groups.clis.delete(id);
   }
   return Object.fromEntries(Object.entries(groups).map(([g, map]) => [g, [...map.values()].map((e) => ({ ...e, capabilities: uniq(e.capabilities) }))]));
@@ -682,6 +684,7 @@ function foundItems(group: string, entries: ReturnType<typeof foundGroups>[strin
     if (group === 'codeMade') return e.capabilities.join(' · ');
     if (e.version) extras.push(e.version);
     if (e.userPath) extras.push('user path');
+    if (e.over) extras.push(`newer than the ${e.over.version} first on PATH`);
     if (e.state && e.state !== 'ready' && e.state !== 'free') extras.push(e.state);
     return `${e.name}${extras.length ? ` (${extras.join(', ')})` : ''}`;
   });

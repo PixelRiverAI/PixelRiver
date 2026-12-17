@@ -17,17 +17,20 @@
 // The Library, a thing and the shelf also carry who approves the art (`approval`: the rule and the newest request to
 // change it), for the top bar; a `workshop-request` of kind `approval` asks the agent to change it. A note (a request
 // of kind `note`) travels separately in a thing or run's `notes` list.
-// and five checked POSTs of Home's own form: `workshop-request` (a run request: ./recipes/requests.mts writeRunRequest,
+// and six checked POSTs of Home's own form: `workshop-request` (a run request: ./recipes/requests.mts writeRunRequest,
 // held to the checks the commands make), `workshop-withdraw` (its take-back until the agent says its run is running),
-// `workshop-edit` (a note edited), `workshop-answer` (a choice on a brief) and `workshop-bring` (a file the owner drops, kept
+// `workshop-edit` (a note edited), `workshop-answer` (a choice on a brief), `workshop-art-reference` (pin or remove a
+// game object's view as an art reference) and `workshop-bring` (a file the owner drops, kept
 // under .pixelriver/drafts/brought for a run that starts part way).
-// A third POST, `workshop-set-aside`, is the owner's own word on a result the agent approved: the page writes it as the
+// Another POST, `workshop-set-aside`, is the owner's own word on a result the agent approved: the page writes it as the
 // approval page writes a verdict, held to the rule `recipe set-aside --by person` is (./recipes/choices.mts setAsideFit).
 // The page never runs or spends anything: a request asks the agent, and grants no consent of its own. Its data comes
 // from ./recipes/workshop-data.mts (which never names a path of this machine: a picture is an index of Home's `f/<n>`
 // route, from the Workshop's range, recipe-home.mts addWorkshopFiles), joined to the requests the owner sent.
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { editArtReference } from './art-references.mts';
+import type { ArtReferenceAnswer } from './art-references.mts';
 import { listensFor } from './listening.mts';
 import { dropWorkshop, workshopCompare, workshopDock, workshopLibrary, workshopShelf, workshopThing } from './recipes/workshop-data.mts';
 import { workshopRunList } from './recipes/workshop-data.mts';
@@ -55,7 +58,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** The API names the Workshop answers. */
 export const WORKSHOP_API = Object.freeze(['workshop', 'workshop-thing', 'workshop-dock', 'workshop-compare', 'workshop-shelf', 'workshop-runs', 'workshop-text', 'workshop-entry', 'workshop-fits', 'workshop-cost'] as const);
 /** The sends it takes (Home's form field `action`). */
-export const WORKSHOP_ACTIONS = Object.freeze(['workshop-request', 'workshop-withdraw', 'workshop-edit', 'workshop-bring', 'workshop-answer'] as const);
+export const WORKSHOP_ACTIONS = Object.freeze(['workshop-request', 'workshop-withdraw', 'workshop-edit', 'workshop-bring', 'workshop-answer', 'workshop-art-reference'] as const);
 
 /** What the Workshop keeps for Home's life (ctx.state): the request views and their recipes' titles, read again when the request store changes. */
 export type WorkshopHolder = { workshop?: { stamp: string; views: RunRequestView[]; titles: Map<string, string | null> } | null };
@@ -102,6 +105,8 @@ const notePictureSrc = (root: string, n: number, file: typeof NOTE_FRAME | typeo
  */
 const pageRequest = (root: string, v: RunRequestView, recipeTitle: string | null): WsRequestView => ({
   ...basePageRequest(v, recipeTitle),
+  ...(v.objectScope ? { objectScope: { ...v.objectScope } } : {}),
+  ...(v.artRefs ? { artRefs: v.artRefs } : {}),
   stage: v.stage, points: v.points.map((p) => ({ ...p, tags: [...p.tags] })), rev: v.rev, editedAt: v.editedAt, named: v.named, editable: v.editable,
   ...noteMoment(v),
   marked: notePictureSrc(root, v.n, NOTE_MARKED, v.pictures?.marked ?? null), clean: notePictureSrc(root, v.n, NOTE_FRAME, v.pictures?.clean ?? null),
@@ -261,17 +266,19 @@ const numberOf = (v: unknown) => (typeof v === 'string' && /^[1-9]\d{0,3}$/.test
  * The Workshop's sends (`action`): `workshop-request` writes a run request (refused, in the owner's words, as the command
  * that would carry it out refuses it); `workshop-withdraw` takes one back (refused once the agent says a run of it is
  * running, or it is done or declined). `workshop-answer` answers the latest question on a brief with a recorded choice.
+ * `workshop-art-reference` pins or removes a view and returns the updated `look`.
  * `workshop-edit` edits a note (`name`, `items`: the note kit's send), which
  * becomes its next revision, sent to the agent again (editNoteRequest); `workshop-bring` keeps a file the owner dropped (`file`, a data URL) for a run that starts part way, and
  * answers what it is (WsBringAnswer). `{ json: { ok: true, request } }` or `{ json: { ok: false, error } }` (with
  * `field`: the recipe input a refusal is about), never a throw; null for another action.
  * A send forgets what the Workshop kept, so the next read shows it.
  */
-export function workshopSubmit(form: URLSearchParams, root: string | null, state: WorkshopHolder, now: Date): { json: { ok: true; request: WsRequestView } | { ok: false; error: string; field?: string } | WsBringAnswer } | null {
+export function workshopSubmit(form: URLSearchParams, root: string | null, state: WorkshopHolder, now: Date): { json: { ok: true; request: WsRequestView } | { ok: false; error: string; field?: string } | WsBringAnswer | ArtReferenceAnswer } | null {
   const action = form.get('action');
   if (!(WORKSHOP_ACTIONS as readonly (string | null)[]).includes(action)) return null;
   if (!root) return { json: { ok: false, error: 'Home cannot read the game folder. Your agent has the detail. Nothing was lost.' } };
   try {
+    if (action === 'workshop-art-reference') return { json: editArtReference(root, form) };
     if (action === 'workshop-bring') return { json: bringAnswer(root, form.get('file')) };
     if (action === 'workshop-request') {
       // a look to match named by a Library thing's id: its name and the paths it has in the game

@@ -263,8 +263,10 @@ export function readAudioStats(page: Page) {
  */
 export function readAudioState(page: Page) {
   return page
-    .evaluate(() => {
+    .evaluate(async () => {
       const a = window.__pixelriverAudio;
+      // The step's existing read deadline also bounds the browser's audio acknowledgement.
+      await a?.tabAudioReady?.();
       const el = document.documentElement;
       const signal = el ? el.getAttribute('data-music') : null;
       if (!a) return { probe: false, signal };
@@ -509,12 +511,13 @@ export function coverageReport({ shipped, blocks = [], error }: { shipped: Retur
 }
 
 /** The "audio coverage:" text lines of a coverage block (see coverageReport). */
-export function coverageLines(c) {
+type CoverageSummary = (ReturnType<typeof audioCoverage> | { error: string }) & { named?: ReturnType<typeof namedSoundCoverage> };
+export function coverageLines(c: CoverageSummary | null | undefined) {
   if (!c) return [];
   const list = (a: readonly unknown[]) => `${a.slice(0, 8).join(', ')}${a.length > 8 ? ` (+${a.length - 8} more)` : ''}`;
   const n = c.named;
   const lines = [];
-  if (c.error) lines.push(`audio coverage: ${c.error}`);
+  if ('error' in c) lines.push(`audio coverage: ${c.error}`);
   else if (c.shipped === 0) {
     lines.push(`audio coverage: no shipped audio files (${c.source})${n ? '' : '; the game publishes no named sound list (window.__gameSounds), so sounds made in code are not covered'}`);
   } else {

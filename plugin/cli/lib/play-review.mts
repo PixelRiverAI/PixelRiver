@@ -762,7 +762,8 @@ export function reviewHandOver(root: string, id: string, { ended = false, now = 
     deleted: notes.filter((n) => n.deleted).map((n) => n.n),
   };
   for (const s of pending) writeJsonAtomic(path.join(sendsDir(root, id), String(s.k), 'delivered.json'), { at: isoMs(now) });
-  for (const n of notes) markDelivered(root, id, n, now);
+  // the round's summary answers them: no reply is owed per note
+  for (const n of notes) markDelivered(root, id, n, now, { noReply: true });
   return data;
 }
 

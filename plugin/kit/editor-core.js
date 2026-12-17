@@ -40,9 +40,9 @@ const SET_META = ['$label', '$hint', '$sinks', '$collapsed', '$whilePaused', '$s
 const SINK_KINDS = ['file', 'agent', 'event', 'copy', 'player'];
 const TRANSFORM_KEYS = ['x', 'y', 'w', 'h', 'rotation'];
 const RESERVED_PROPS = ['id', 'type', 'label', 'props', ...TRANSFORM_KEYS];
-const EDITOR_KEYS = ['name', 'view', 'types', 'entities', 'readouts', 'valueTypes', 'controls', 'panels', 'saves', 'sinks', 'handlers', 'actions', 'refresh', 'theme', 'launcher', 'devKeys', 'storageKey', 'storage', 'tweaksAt', 'safeArea', 'objectMenu'];
+const EDITOR_KEYS = ['name', 'view', 'camera', 'types', 'entities', 'readouts', 'valueTypes', 'controls', 'panels', 'saves', 'sinks', 'handlers', 'actions', 'refresh', 'theme', 'launcher', 'devKeys', 'storageKey', 'storage', 'tweaksAt', 'safeArea', 'objectMenu'];
 /** Declared by one declaration at most. */
-const SINGLES = ['view', 'entities', 'sinks', 'refresh', 'theme', 'launcher', 'devKeys', 'storageKey', 'storage', 'tweaksAt', 'safeArea', 'objectMenu'];
+const SINGLES = ['view', 'camera', 'entities', 'sinks', 'refresh', 'theme', 'launcher', 'devKeys', 'storageKey', 'storage', 'tweaksAt', 'safeArea', 'objectMenu'];
 /** Where an object's menu shows: over the game, in the window's side panel, both, or by the size of the game view. */
 const OBJECT_MENU_PLACES = ['auto', 'game', 'panel', 'both'];
 /** The fields of an action item of a type's object menu, and how many actions a menu shows (six) before it folds the rest. */
@@ -886,6 +886,15 @@ export class EditorCore {
     if (typeof name !== 'string' || !/^[A-Za-z_][\w-]*$/.test(name)) throw new TypeError(`defineEditor(): name must be an identifier like 'main' or 'lab' (got ${JSON.stringify(name)})`);
     const decl = { name };
     if (def.view !== undefined) decl.view = checkView(def.view);
+    if (def.camera !== undefined) {
+      const c = def.camera;
+      if (!isPlainObject(c) || (c.lookAround !== undefined && typeof c.lookAround !== 'function') ||
+        (c.orbit !== undefined && typeof c.orbit !== 'boolean') || (c.orbit && !c.lookAround) ||
+        (c.fly !== undefined && typeof c.fly !== 'boolean') || (c.fly && !c.orbit) ||
+        (c.player !== undefined && (!Array.isArray(c.player) || !c.player.every((id) => typeof id === 'string' && id.includes('.')))) ||
+        (!c.lookAround && !c.player?.length)) throw new TypeError('defineEditor({ camera }) needs lookAround(pose) or player: [knob ids]. Orbit needs lookAround.');
+      decl.camera = { lookAround: c.lookAround, orbit: Boolean(c.orbit), fly: Boolean(c.fly), player: [...new Set(c.player)] };
+    }
     if (def.entities !== undefined) decl.entities = checkEntities(def.entities);
     if (def.types !== undefined) decl.types = this.checkTypes(def.types);
     if (def.readouts !== undefined) decl.readouts = checkReadouts(def.readouts);
@@ -977,7 +986,7 @@ export class EditorCore {
   }
 
   merge() {
-    const m = { view: null, entities: null, sinks: null, refresh: null, theme: null, launcher: null, devKeys: true, storageKey: null, storage: null, tweaksAt: null, safeArea: null, objectMenu: null, types: {}, readouts: {}, controls: {}, panels: {}, saves: {}, handlers: {}, valueTypes: {}, actions: {} };
+    const m = { view: null, camera: null, entities: null, sinks: null, refresh: null, theme: null, launcher: null, devKeys: true, storageKey: null, storage: null, tweaksAt: null, safeArea: null, objectMenu: null, types: {}, readouts: {}, controls: {}, panels: {}, saves: {}, handlers: {}, valueTypes: {}, actions: {} };
     for (const d of this.decls?.values() ?? []) {
       for (const single of SINGLES) if (d[single] !== undefined) m[single] = d[single];
       for (const keyed of ['types', 'readouts', 'controls', 'panels', 'saves', 'handlers', 'valueTypes', 'actions']) Object.assign(m[keyed], d[keyed] ?? {});
@@ -1437,23 +1446,26 @@ export class EditorCore {
   /**
    * The topmost entity at a screen point: the game's entities.pick(world) when declared, else the
    * last listed entity whose rotated box holds the point (thin boxes get `tolerancePx` of slack).
+   * Only a click asks for all hits. Pointer movement can still stop at the top one.
    */
   pick(screen, opts = {}) {
     const w = this.toWorld(screen);
-    if (!w) return { id: null };
+    if (!w) return opts.all ? { id: null, ids: [] } : { id: null };
     const p = this.merged.entities;
     const tolPx = num(opts.tolerancePx) ? opts.tolerancePx : 4;
     const side = this.toWorld({ x: screen.x + tolPx, y: screen.y });
     const tol = side ? Math.hypot(side.x - w.x, side.y - w.y) : 0;
     if (p?.pick) {
       try {
-        const id = p.pick({ x: w.x, y: w.y }, { tolerance: tol });
-        return { id: id === undefined || id === null ? null : String(id), world: w };
+        const hit = p.pick({ x: w.x, y: w.y }, { tolerance: tol, all: Boolean(opts.all) });
+        const ids = [...new Set((Array.isArray(hit) ? hit : [hit]).filter((v) => typeof v === 'string' || num(v)).map(String))];
+        return { id: ids[0] ?? null, world: w, ...(opts.all ? { ids } : {}) };
       } catch (err) {
         return refuse(`entities.pick threw: ${errorMessage(err)}`);
       }
     }
     const list = this.rawList();
+    const ids = [];
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const e = list[i];
       const dx = w.x - e.x;
@@ -1465,9 +1477,12 @@ export class EditorCore {
       const rx = e.w / 2 + tol;
       const ry = e.h / 2 + tol;
       const hit = this.merged.types[e.type]?.shape === 'circle' ? (lx / rx) ** 2 + (ly / ry) ** 2 <= 1 : Math.abs(lx) <= rx && Math.abs(ly) <= ry;
-      if (hit) return { id: e.id, world: w };
+      if (hit) {
+        if (!opts.all) return { id: e.id, world: w };
+        ids.push(e.id);
+      }
     }
-    return { id: null, world: w };
+    return { id: ids[0] ?? null, world: w, ...(opts.all ? { ids } : {}) };
   }
 
   // --- readouts, controls, saves, handlers -------------------------------------------------------
@@ -1752,6 +1767,7 @@ export class EditorCore {
       tweaksAt: m.tweaksAt,
       safeArea: m.safeArea ? { ...m.safeArea } : null,
       objectMenu: m.objectMenu,
+      ...(m.camera ? { camera: { lookAround: Boolean(m.camera.lookAround), orbit: m.camera.orbit, ...(m.camera.fly ? { fly: true } : {}), player: [...m.camera.player] } } : {}),
       types: Object.values(m.types).map((t) => ({
         type: t.type,
         label: t.label,
@@ -1798,6 +1814,23 @@ export class EditorCore {
       version: EDITOR_VERSION,
       rev: () => this.rev,
       describe: () => this.describe(),
+      // Exploration has no sink, history entry, or value revision. Releasing the
+      // camera is always allowed, including when the game just resumed.
+      lookAround: (pose) => {
+        const camera = this.merged.camera;
+        if (!camera?.lookAround) return { ok: false, error: 'No level camera' };
+        if (pose !== null && !this.host.paused?.()) return { ok: false, error: 'Pause to explore the level' };
+        if (pose !== null && (!isPlainObject(pose) || ![pose.x, pose.y, pose.zoom, pose.yaw, pose.pitch].every(num) ||
+          (pose.lift !== undefined && (!camera.fly || !num(pose.lift))) ||
+          pose.zoom <= 0 || (!camera.orbit && (pose.yaw || pose.pitch)))) return { ok: false, error: 'Invalid camera pose' };
+        try {
+          camera.lookAround(pose === null ? null : { x: pose.x, y: pose.y, zoom: pose.zoom, yaw: pose.yaw, pitch: pose.pitch, ...(camera.fly ? { lift: pose.lift ?? 0 } : {}) });
+          const { error } = this.afterChange();
+          return error ? { ok: false, error } : { ok: true };
+        } catch (err) {
+          return { ok: false, error: errorMessage(err) };
+        }
+      },
       knobs: () => this.knobs(),
       setKnob: (id, value) => this.setKnob(id, value),
       resetKnobs: (ids, to) => this.resetKnobs(ids, to),

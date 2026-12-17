@@ -6,6 +6,9 @@ for a change (`pixelriver guide commits --section "<heading>"` prints one part).
 
 ## Commits
 
+Commit after each step you checked (a task ticked, a gate green): work left uncommitted for hours is lost to one bad
+edit or a second session, and session start names it (`unsaved work: …`) once the last commit is two hours old.
+
 Where the kit applies, a scenario gate passes first (fix the game; change
 a scenario only when the design changed on purpose, never to get green; wiki-only commits run
 `--changed` alone); a

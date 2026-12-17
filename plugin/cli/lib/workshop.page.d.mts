@@ -3,6 +3,7 @@
 // context shared with request forms, the run log and the bench. Imports only page-safe files: a .mts import would drag Node
 // code into the page check.
 import type { ReviewKit } from './review-kit.page.mjs';
+import type { ObjectScope } from './game-object-data.d.mts';
 import type { WorkshopLogic, WorkshopLogicFn, WsCost, WsPlanStage } from './workshop-logic.page.mjs';
 import type { ReviewView } from './review-media.page.mjs';
 import type { TakePageData } from './review-take.page.mjs';
@@ -367,6 +368,9 @@ export interface WsReply {
 }
 /** A run request as the page shows it. */
 export interface WsRequestView {
+  /** Scope of a change proposed from a game object. */
+  readonly objectScope?: Readonly<ObjectScope>;
+  readonly artRefs?: readonly { object: string; view: string; digest: string }[];
   readonly n: number; readonly kind: string; readonly state: string; readonly since: string; readonly sentAt: string; readonly recipe: string | null; readonly name: string | null;
   /** A request to change who approves the art (kind `approval`): the rule asked; null for any other kind. */
   readonly approval?: { readonly mode: string; readonly words: string | null } | null;
@@ -400,6 +404,9 @@ export interface WsRequestView {
   /** The selected model action and the whole milliseconds from its start. */
   readonly modelClip?: string;
   readonly modelTimeMs?: number;
+  /** The model viewer's skeleton or weights view the note was made in, and the joint selected there. */
+  readonly modelView?: 'skeleton' | 'weights';
+  readonly modelJoint?: string;
   readonly points?: readonly WsNotePoint[];
   readonly marked?: string | null;
   readonly clean?: string | null;
@@ -658,6 +665,7 @@ export interface WorkshopHost {
   readonly onCount?: (n: number) => void;
   readonly onLibrary?: (data: WsLibraryAnswer) => void;
   readonly cover?: import('./object-workshop.page.mjs').ObjectWorkshopApi['cover'];
+  readonly artGuide?: (excluded: Set<string>, remember: () => void) => Promise<import('./object-workshop.page.mjs').ArtGuide>;
   /** How often it asks for news while it shows (Home's pace). */
   readonly pollMs?: number;
   /** A lean 3D view of the .glb at `src`: three.js loads when the first is made. */

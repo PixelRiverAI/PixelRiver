@@ -11,7 +11,8 @@
 //     uses (credit-hold.mts); a refused key (401/403) is `invalid-key`, as there. Under
 //     `services.onOutOfCredits: "stop"` (`services.openai.onOutOfCredits` wins when set) both fixes say stop the
 //     build. With a provider policy (--provider, `services.imageProvider`, or "stop") there is no automatic switch to
-//     Codex; `pixelriver capabilities` mirrors it.
+//     Codex; `pixelriver capabilities` mirrors it. With neither named, an OpenAI key and Codex both usable, and a build
+//     that is not hands-off, nothing is sent: the user chooses once (image-provider-unset, imageChoiceOwed).
 //   - --transparent is checked on each file delivered, never taken from the request (a model may ignore or refuse it):
 //     the sidecar's outputs and each provenance record say deliveredBackground (transparent, opaque or not checked; in
 //     the record beside its request, so a file derived from it never inherits it), and an opaque file is a
@@ -34,7 +35,8 @@ import { isoDateTime } from './dates.mts';
 import { decodeGif } from './gif.mts';
 import { decodePng, encodePng } from './png.mts';
 import { isInsideRel, toPosix } from './paths.mts';
-import { PROJECT_FILE, readProject } from './project.mts';
+import { PROJECT_FILE, controlOf, readProject } from './project.mts';
+import { grantedProject } from './machine-record.mts';
 import type { ChildProcess } from 'node:child_process';
 import { runProcess } from './proc.mts';
 import { findCapability, hostAllowed, loadCards } from './services/cards.mts';
@@ -42,10 +44,11 @@ import { clearNoCredits, holdNoCredits, isOutOfCredits, noCreditsHold, outOfCred
 import { credentialForProvider, fingerprint, readCredentials, resolveCredentialWithReason, setCredentialMeta } from './services/credentials.mts';
 import { insideAnyOf, isAbsoluteFor, pathLookup, untrustedRoots } from './services/detect.mts';
 import { pixelriverHome } from './services/home.mts';
-import { credentialFailure, heldNoCredits, invalidKeyFailure, licenseFor, noCreditsFailure, pathGuard } from './services/http.mts';
+import { allowanceFailure, allowanceUncounted, credentialFailure, heldNoCredits, invalidKeyFailure, licenseFor, noCreditsFailure, pathGuard } from './services/http.mts';
 import { commandBackend, envBackend, osBackend } from './services/keystore.mts';
-import { appendSpend, readState, redactDeep, updateState } from './services/ledger.mts';
-import { estimateCost } from './services/pricing.mts';
+import { allowanceOver, appendSpend, readState, redactDeep, updateState } from './services/ledger.mts';
+import { estimateCost, noteRates } from './services/pricing.mts';
+import type { SpendUnit } from './services/pricing.mts';
 import { scrubUrl, writeAssetMeta } from './services/provenance.mts';
 import type { DeliveredBackground, ReceiptLink } from './services/provenance.mts';
 import { hashBytes } from './recipes/hash.mts';
@@ -298,6 +301,9 @@ async function generate({
   const policy = outOfCreditsPolicy(root, 'openai');
   const policyKey = outOfCreditsSetting(root, 'openai').key;
   const vault = named === 'codex' ? null : await resolveOpenAIKey({ root, home: homeDir, env, cards, backends });
+  // neither --provider nor the game names one, and both could make it: the user chooses once (a reference image or an
+  // Images API option needs OpenAI, so the choice is whether to pay for it)
+  if (preferred === undefined && vault?.cred && imageChoiceOwed(root, { env, home: homeDir }) && codexUsable({ env, which: lookup, cwd: root })) throw imageChoiceError();
   let chosen = named;
   const notes: string[] = [];
   // vault is null only when named is 'codex': chosen starts as named, and is undefined here only when named was
@@ -792,17 +798,60 @@ function noFallbackError(vault: OpenAIVault, key = 'services.onOutOfCredits') {
  * The provider a generation that names none (no --provider, no services.imageProvider) would use if it were made now,
  * by the rule generateImageStep follows at the call: `openai` with a usable OpenAI key, else `codex` when Codex is
  * usable and the project's OpenAI policy is not "stop", else null (the call would be refused now, or the key could not
- * be looked up: nothing is said that is not known). A reference image or an Images API option makes it OpenAI whatever
- * this says. Sends nothing; reads the key store as `pixelriver capabilities` does.
+ * be looked up: nothing is said that is not known); `ask` when both can make it and the user has not chosen
+ * (imageChoiceOwed: the call is refused until they do). A reference image or an Images API option makes it OpenAI
+ * whatever this says. Sends nothing; reads the key store as `pixelriver capabilities` does.
  */
-export async function unnamedImageProvider({ root, home, env }: { root: string; home: string; env: Env }): Promise<'openai' | 'codex' | null> {
+export async function unnamedImageProvider({ root, home, env }: { root: string; home: string; env: Env }): Promise<'openai' | 'codex' | 'ask' | null> {
   try {
-    if ((await resolveOpenAIKey({ root, home, env })).cred) return 'openai';
+    if ((await resolveOpenAIKey({ root, home, env })).cred) return imageChoiceOwed(root, { env, home }) && codexStatus({ env, cwd: root }).usable ? 'ask' : 'openai';
     if (outOfCreditsPolicy(root, 'openai') === 'stop') return null;
   } catch {
     return null;
   }
   return codexStatus({ env, cwd: root }).usable ? 'codex' : null;
+}
+
+/** Whether pixelriver image could use Codex here (found, and on Windows with its sandbox on); a bad CODEX_BIN is not. */
+function codexUsable({ env, which, cwd }: { env: Env; which: (name: string) => string | null; cwd: string }): boolean {
+  try {
+    return Boolean(resolveCodex({ env, which, cwd })) && codexSandboxReady(env);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a picture that names no provider waits for the user's choice of one, when an OpenAI key (paid per picture)
+ * and Codex (on the user's ChatGPT plan, nothing spent here) can both make it: the game names none
+ * (`services.imageProvider`) and is not a hands-off build (no one is asked there: the key is used, as before). A
+ * hands-off build counts only as confirmed on this machine (machine-record.mts grantedProject, in the PixelRiver home
+ * `home` or the one `env` names): a cloned or copied project.json's handsOff asks, as an attended build does. A folder
+ * with no readable pixelriver/project.json has nowhere to keep the answer, so nothing waits there either.
+ */
+export function imageChoiceOwed(root: string, { env, home }: { env: Env; home?: string }): boolean {
+  if (!existsSync(path.join(root, PROJECT_FILE))) return false;
+  let project: unknown;
+  try {
+    project = readProject(root);
+  } catch {
+    return false;
+  }
+  if (!isRecord(project)) return false;
+  const named = field(field(project, 'services'), 'imageProvider');
+  return (named === undefined || named === null) && controlOf(grantedProject(root, project, { env, ...(home ? { home } : {}) })) !== 'hands-off';
+}
+
+/** The refusal of a picture whose provider is the user's to choose (imageChoiceOwed): nothing was sent. */
+export function imageChoiceError(): CliError {
+  const message = 'an OpenAI key (paid per picture) and Codex (on the user\'s ChatGPT plan, nothing spent here) can both make this picture, and this game has not said which to use, so nothing was sent';
+  return new CliError(message, 1, {
+    error: {
+      code: 'image-provider-unset',
+      message,
+      fix: 'ask the user once which makes this game\'s pictures, never pick for them: the OpenAI key (each picture is paid; reference images, GIF, SVG and the other Images API options) or Codex (no charge here; PNG only, no reference images). Record the answer: pixelriver project set services.imageProvider=openai (or codex). Then run the same command again',
+    },
+  });
 }
 
 /**
@@ -1153,10 +1202,20 @@ async function viaOpenAI({ prompt, files, size, n, transparent, env, model: flag
   // hold times follow the call: `now` (injectable) plus the real time elapsed since the call began
   const startedAt = Date.now();
   const clock = () => now.getTime() + (Date.now() - startedAt);
-  // the no-credits hold `pixelriver http openai` uses too: while it is on nothing is sent (model discovery neither)
+  // the no-credits hold `pixelriver http openai` uses too: while it is on nothing is sent (model discovery neither); and
+  // the game's openai budget allowance, as for `pixelriver http openai`: once it is used up nothing is sent either. Each
+  // picture is counted in dollars where the card's cost note gives a dollar rate per token or per picture
+  // (estimateImageCost); without one the budget could not count it, and it is sent with a note that says so
+  const counted: SpendUnit[] = [costNote(vault, capabilityId), costNote(vault)].some((note) => noteRates(note).some((r) => r.usd !== undefined && (r.unit === 'tokens' || r.unit === 'image'))) ? ['usd'] : [];
+  let uncounted = false;
   const heldNow = () => {
     const hold = noCreditsHold(home, 'openai', vault.name, clock());
     if (hold) throw heldNoCredits(card, vault.name, hold, clock(), policy, { key: policyKey });
+    const over = allowanceOver(root, 'openai', { counted });
+    if (over?.why === 'unpriced') {
+      if (!uncounted) notes.push(allowanceUncounted('openai', over, { capability: capabilityId }));
+      uncounted = true;
+    } else if (over) throw allowanceFailure('openai', over, { capability: capabilityId, alternative: 'Codex makes pictures on the user\'s ChatGPT plan and spends nothing here: pixelriver image --provider codex' });
   };
   heldNow();
   const picked = await chooseModel({ env, flagModel, fast, key, base, fetchImpl, root, now, redact, notes });

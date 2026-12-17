@@ -44,7 +44,8 @@ export const MEDIA_CSS = `<style>
 .rv-ctl-in.v3d-lean .rv-range{flex:1 1 70px;min-width:60px;width:auto}
 .rv-ctl-in.v3d-lean .rv-sel{flex:0 1 auto;min-width:0;max-width:150px}
 .rv-3d.v3d-character{position:relative}
-.v3d-rig,.v3d-bones{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.v3d-rig,.v3d-bones,.v3d-front{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.v3d-front text{fill:var(--accent-text);font:700 var(--fs-small) var(--font-ui)}
 /* Keep a bright skeleton with a dark outline over the mesh, independent of the page theme. */
 .v3d-rig{--bone:${TOKENS.dark.live};--joint:${TOKENS.dark.gold};--outline:${TOKENS.dark.bg}}
 .v3d-bones path{fill:none;stroke-linecap:round}
@@ -55,7 +56,12 @@ export const MEDIA_CSS = `<style>
 .v3d-bones circle.is-picked{fill:var(--joint);r:6px}
 .v3d-joint-name,.v3d-joint{position:absolute;max-width:min(220px,70%);padding:5px 9px;color:var(--text);background:var(--chrome);border:1px solid var(--line-strong);border-radius:var(--r-md);font:600 var(--fs-small) var(--font-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .v3d-joint-name{color:color-mix(in srgb,var(--joint) 60%,white);background:${TOKENS.dark.surface}}
-.v3d-joint{pointer-events:auto;bottom:8px;left:12px;min-height:32px;cursor:pointer}
+.v3d-joint{pointer-events:auto;bottom:8px;left:12px;min-height:32px;cursor:pointer;max-width:min(220px,calc(100% - 140px))}
+.v3d-weights{position:absolute;pointer-events:auto;bottom:8px;right:12px}
+.v3d-weights[aria-pressed=true]{color:var(--accent-text);border-color:var(--accent-line);background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--chrome)}
+.v3d-weights-say{position:absolute;left:12px;right:12px;bottom:48px;margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px;width:fit-content;max-width:calc(100% - 24px);padding:5px 9px;color:var(--text);background:var(--chrome);border:1px solid var(--line-strong);border-radius:var(--r-md);font:400 var(--fs-small)/1.4 var(--font-ui)}
+.v3d-ramp{display:inline-block;width:56px;height:8px;border-radius:2px}
+.v3d-key{display:inline-block;width:10px;height:10px;border-radius:2px}
 .bn-3d{container-type:inline-size}
 .bn-3d:has(.v3d-character){background:var(--stage)}
 .bn-3d>.bn-camera:not(:empty){order:-1;position:relative;top:auto;left:auto;transform:none;align-self:center;margin-top:8px}
@@ -91,6 +97,9 @@ export const MEDIA_CSS = `<style>
 .v3d-review .v3d-tracks{grid-area:tracks;font-size:var(--fs-small)}
 .v3d-review .v3d-rate{grid-area:rate;justify-self:end}
 .v3d-review .v3d-camera{grid-area:camera;justify-self:end}
+/* a model with no clip: its camera's controls alone, in a bar as wide as they are */
+.bn-3d>.rv-ctl:has(.v3d-still){width:fit-content;container-type:normal}
+.rv-ctl-in.v3d-lean.v3d-review.v3d-still{display:flex;justify-content:center;padding:4px 0}
 @container (max-width:650px){
   .rv-ctl-in.v3d-lean.v3d-review{grid-template-areas:"action action rate camera" "steps tracks clock clock" "timeline timeline timeline timeline";grid-template-columns:auto minmax(0,1fr) auto auto;gap:4px 8px}
 }

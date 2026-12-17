@@ -2,6 +2,17 @@
 
 The user picks named art styles in the Style Browser before the target frames; each pick gets a frame of its own.
 
+A specific gallery choice in the sent Studio brief already names a direction. Check its name and
+route with `pixelriver styles show <id>`. For chosen target images, use `pixelriver-target-art`
+references/game-targets.md §4. A style example never stands in for their gameplay frame. Use
+references for the aspects the owner named. Reopen the Style Browser only to resolve an open look
+or at their request.
+
+A **Custom style** in the sent Studio brief already sets the direction. Use its description
+and selected main target. The Style Browser also links to the custom composer in an open
+pre-build interview. If the creator requests a preview, follow the
+[Studio chat handoff](interview-guide.md#studio-chat). Keep preset picks separate.
+
 **When:** the look is open (no picture, reference look or concrete direction yet), they say only "2D", "3D" or
 "pixel art", or they ask to see styles. Skip it when a picture or a named look sets the style, and record that style
 the same way (below).

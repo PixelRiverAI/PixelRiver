@@ -25,7 +25,7 @@ import { ticketGame } from './keys.mts';
 import { paidApproval, projectTraits, renderSetup, resolveNeeds, setupResult } from '../services/setup.mts';
 import type { SetupResult } from '../services/setup.mts';
 import { renderSuggest, suggestResult } from '../services/suggest.mts';
-import type { otherSpend, SpendRow } from '../services/ledger.mts';
+import type { otherSpend, SpendFigure, SpendRow } from '../services/ledger.mts';
 import type { LoadedCard } from '../services/cards.mts';
 import type { CommandContext } from './index.mts';
 import type { Backends } from '../services/credentials.mts';
@@ -663,7 +663,6 @@ async function licenses(ctx: SubCtx) {
 }
 
 const hasOwn = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
-const roundMoney = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /** `pixelriver services balance --need`: the credits left are below what the caller needs (0 ok, 1 no balance, 2 usage). */
 const BALANCE_SHORT_EXIT = 3;
@@ -773,21 +772,12 @@ async function balance(ctx: SubCtx) {
   return { data, text: lines.join('\n'), exitCode };
 }
 
-/** What is left of a budget allowance, per currency it names. */
-function remainingOf(row: SpendRow) {
-  const a = row.allowance;
-  if (!isRecord(a) || a.mode !== 'budget') return undefined;
-  const out: Record<string, number> = {};
-  for (const unit of ['credits', 'usd'] as const) if (typeof a[unit] === 'number' && Number.isFinite(a[unit])) out[unit] = roundMoney(a[unit] - (row[unit] ?? 0));
-  return Object.keys(out).length ? out : undefined;
-}
-
-function allowanceText(a: unknown, remaining: Record<string, number> | undefined, creditsText: (n: number) => string = String) {
+function allowanceText(a: unknown, remaining: SpendFigure | undefined, creditsText: (n: number) => string = String) {
   if (!isRecord(a)) return '-';
   if (a.mode === 'budget') {
     const amount = (u: string, n: number) => (u === 'credits' ? creditsText(n) : n); // whole credits, as in the spend line
     const budget = ['credits', 'usd'].filter((u) => typeof a[u] === 'number').map((u) => `${amount(u, a[u] as number)} ${u}`).join(' + '); // a[u]: the filter on this line
-    const left = remaining ? ` (${Object.entries(remaining).map(([u, n]) => `${amount(u, n)} ${u} left`).join(', ')})` : '';
+    const left = remaining ? ` (${(['credits', 'usd'] as const).flatMap((u) => { const n = remaining[u]; return n === undefined ? [] : [`${amount(u, n)} ${u} left`]; }).join(', ')})` : '';
     return `budget ${budget || '(no amount)'}${left}`;
   }
   return plain(a.mode ?? '-');
@@ -874,7 +864,8 @@ async function spend(ctx: SubCtx) {
   if (ctx.argv.length) usage('pixelriver services spend takes no arguments');
   const projectRoot = projectRootOf(ctx.cwd);
   if (!projectRoot) fail('this is not a PixelRiver project (no pixelriver/project.json), so there is no spend ledger or allowance to report', 1, { error: { code: 'not-a-project', fix: 'run it inside the game project (pixelriver init creates pixelriver/project.json)' } });
-  const { creditsText, creditsUsdText, otherSpend, planFromBalance, providerPlanPrices, receiptsSince, spendSummary } = await import('../services/ledger.mts');
+  const { allowanceLeft, creditsText, creditsUsdText, otherSpend, planFromBalance, providerPlanPrices, receiptsSince, spendSummary } = await import('../services/ledger.mts');
+  const { creditUsd } = await import('../services/pricing.mts');
   let project;
   try {
     project = readProject(projectRoot);
@@ -885,7 +876,24 @@ async function spend(ctx: SubCtx) {
   // nobody confirmed here, allows nothing (machine-record.mts) and gets a line that says so
   const granted = grantedView(projectRoot, project, { env: ctx.env ?? process.env });
   const summary = spendSummary(projectRoot, granted.project);
-  const byProvider: Record<string, SpendRow & { remaining?: Record<string, number>; balance?: BalanceEntry }> = Object.fromEntries(Object.entries(summary.byProvider).map(([id, row]) => [id, { ...row, ...(remainingOf(row) ? { remaining: remainingOf(row) } : {}) }]));
+  // the provider cards, loaded once when first needed (a credit's dollar price, the plan prices); false when they do not load
+  let cards: ReturnType<typeof loaded> | false | null = null;
+  const cardOf = (id: string) => {
+    if (cards === null) {
+      try {
+        cards = ctx.deps?.cards ?? loaded(ctx);
+      } catch {
+        cards = false; // no cards: credits are shown without dollars
+      }
+    }
+    return cards ? cards.providers?.get(id) ?? null : null;
+  };
+  const byProvider: Record<string, SpendRow & { remaining?: SpendFigure; balance?: BalanceEntry }> = Object.fromEntries(Object.entries(summary.byProvider).map(([id, row]) => {
+    // a dollar budget counts the provider's credits at the dollar price of one its card states, as the refusal does
+    const dollarBudget = isRecord(row.allowance) && typeof row.allowance.usd === 'number' && row.credits !== undefined;
+    const remaining = allowanceLeft(row, { creditUsd: dollarBudget ? creditUsd(cardOf(id)) : null });
+    return [id, { ...row, ...(remaining ? { remaining } : {}) }];
+  }));
   const ids = Object.keys(byProvider).sort();
   const balances = await balancesSince(ctx, projectRoot, ids);
   for (const [id, b] of Object.entries(balances)) byProvider[id].balance = b;
@@ -914,16 +922,8 @@ async function spend(ctx: SubCtx) {
     out.push(`${plain(id)} balance since ${plain(b.since)} (${scope}): ${b.error ? plain(b.error, 200) : used ? `used ${used}` : 'no change'}${(b.notes ?? []).length ? ` (${b.notes!.map((n: unknown) => plain(n, 160)).join('; ')})` : ''}`); // b.notes: the length test on this line
   }
   // credits in dollars at the card's plan prices: the plan the balance records, else the span of the listed plans
-  let cards: ReturnType<typeof loaded> | false | null = null;
   const usdOf = (id: string, credits: number) => {
-    if (cards === null) {
-      try {
-        cards = ctx.deps?.cards ?? loaded(ctx);
-      } catch {
-        cards = false; // no cards: credits are shown without dollars
-      }
-    }
-    const plans = providerPlanPrices(cards ? cards.providers?.get(id) : null);
+    const plans = providerPlanPrices(cardOf(id));
     const b = balances[id];
     return creditsUsdText(credits, plans, planFromBalance(b?.now, plans) ?? planFromBalance(b?.start as Parameters<typeof planFromBalance>[0], plans)); // b.start: the snapshot's extract, an object by balanceStart's check (balances.mts:58)
   };

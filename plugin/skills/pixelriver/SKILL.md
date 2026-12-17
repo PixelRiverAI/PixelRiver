@@ -1,15 +1,13 @@
 ---
 name: pixelriver
-description: Start or resume PixelRiver, the game-development system for AI agents. Use when the user says "use PixelRiver", "PixelRiver init" or "set up my services", invokes /pixelriver, $pixelriver or $pixelriver:pixelriver, or works in a folder with pixelriver/project.json. Use it first even when the message pitches a game or says "just build it", because the pitch feeds the interview.
+description: Start or resume PixelRiver, the game-development system for AI agents. Use for "let's build a game", "use PixelRiver", "PixelRiver init", "set up my services", /pixelriver, $pixelriver or $pixelriver:pixelriver, or in a folder with pixelriver/project.json. Use it first even for a complete pitch or "just build it" so the interview starts with what the user already said.
 license: PixelRiver License 1.1 (LICENSE at the plugin root)
 ---
 
 # PixelRiver
 
-PixelRiver makes you much better at building games: an interview that turns a vague idea into a
-game plan, target images the user picks as the visual bar, a game wiki every session reads and
-maintains, "turn it to 11" polish, and evidence-based verification. This skill is the front door:
-**detect → init → route**, all in your first turn.
+**Detect → init → route** in the first turn. Keep the game wiki current, build toward the user's
+chosen look and verify the result.
 
 ## Calling the PixelRiver CLI
 
@@ -26,9 +24,8 @@ name it, never a plugin path.
 
 ## After a compaction
 
-Load a skill with your host's skill tool (Codex: open its SKILL.md, listed as pixelriver:<name>), never by reading its
-SKILL.md as a plain file: that read is gone after a compaction. After one, reload the skill you were following and run
-`pixelriver status`.
+Reload the current skill with your host's skill tool (Codex: open its SKILL.md, listed as
+pixelriver:<name>) and run `pixelriver status --json`.
 
 ## Route (first turn, before you write any reply)
 
@@ -44,7 +41,7 @@ SKILL.md as a plain file: that read is gone after a compaction. After one, reloa
 
    | `kind` | Go to |
    |---|---|
-   | `blank`, `context-only` | `pixelriver-new-game` (interview → plan → build) |
+   | `blank`, `context-only` | `pixelriver-new-game` with the pitch. It opens Studio by default. |
    | `existing-project` | `pixelriver-onboard` (survey → wiki from evidence → what next) |
    | `pixelriver-project` | **Resume** (below) |
 
@@ -52,12 +49,8 @@ SKILL.md as a plain file: that read is gone after a compaction. After one, reloa
 workflows opt-in (as is "use workflows" or "ultracode" in their words): record it, with the effort
 line and cost notice, as `pixelriver-new-game` references/starter.md says.
 
-**Ambiguous folders** (a few scripts, an empty engine template, a game to replace): say your judgement in a
-sentence and take the likelier path; the user can redirect.
-The user's words beat detection: "start a new game" in a folder of old code means the interview
-(use `--force` only to override a mode that disagrees with `detect`).
-
-**Context-only folders:** the interview first reads every file `signals.contextFiles` lists.
+When unsure, state your judgement and take the likelier path. The user's words beat detection.
+Use `--force` only to override a mode that disagrees with `detect`. Read `signals.contextFiles` first.
 
 ## Services at session start
 
@@ -75,16 +68,16 @@ a key), and record it.
 
 ## Resume a PixelRiver project
 
-1. `pixelriver status`. Mirror `pixelriver status --tasklist --json` into your host's task list if it has
-   one (pixelriver-build references/orchestration.md).
+1. `pixelriver status --json`. When `start.state` is `before`, resume `pixelriver-new-game` from
+   `interview`, `gameBrief` and the wiki before any build work. Handle unrelated requests separately.
+   Mirror `pixelriver status --tasklist --json` into your host's task list if it has one
+   (pixelriver-build references/orchestration.md).
 2. Read `pixelriver/wiki/game.md` and `plan.md` (current milestone), then `pixelriver wiki brief <its
    area>`, never `learnings.md` whole.
 3. If the user already said what to do, do it: query the wiki first (`pixelriver-wiki`), then plan work
    with `pixelriver-build`. Otherwise reply in at most 8 lines: what the game is, what is playable, the
    `pixelriver status --line` line, the open questions that block work, and the next step you
    propose (usually its `next:` task). Ask what to work on, offering that default; end your turn.
-4. If the wiki is mostly unfilled drafts and `plan.md` is empty, an interview was interrupted:
-   continue `pixelriver-new-game` from what is recorded. Never re-ask what the pages answer.
 
 ## State folders (the contract)
 
@@ -107,8 +100,9 @@ are committed, and what the shipped game may contain: [references/state-folders.
 
 ## Ground rules for every PixelRiver flow
 
-- **Ask in small batches.** At most 3 questions at a time, each with a proposed default ("…or I'll
-  go with X"). Use your host's question tool if listed (Claude Code: AskUserQuestion; Codex:
+- **Ask in small batches.** Use Studio for the guided interview and design review. For chat questions,
+  ask at most 3 at a time, each with a proposed default ("…or I'll go with X").
+  Use your host's question tool if listed (Claude Code: AskUserQuestion; Codex:
   `request_user_input`; Copilot: `ask_user`), else ask in plain text and end your turn to wait.
   **An acknowledgement is not the owner's answer:** no final reply while any is owed
   (references/question-handoff.md). Never answer your own question and carry on.
@@ -116,8 +110,9 @@ are committed, and what the shipped game may contain: [references/state-folders.
   line hands them; run `pixelriver playtest` and look at the screenshots.
 - **Assets:** each file the game loads is a recipe run's (`pixelriver guide asset-recipes`).
 - **Never ask for the same authorization twice.** "Build it" covers the whole agreed plan.
-- **The owner's turn.** `pixelriver turn` lists what waits on them; a link line ends your message,
-  alone: references/talking-to-the-owner.md.
+- **The owner's turn.** Use `pixelriver home --wait-for <round>` for a Studio interview and
+  `pixelriver turn` for other reviews. End the message with the link line alone
+  (references/talking-to-the-owner.md).
 - **Fan out where it pays.** Critics, the done audit, review lenses and skeptics, target judges and
   asset families run on the strongest fan-out your tools offer, under PixelRiver's caps:
   `pixelriver capabilities --host --tools <your tools>` picks it (pixelriver-build references/orchestration.md).

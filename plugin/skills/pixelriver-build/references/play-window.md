@@ -91,9 +91,13 @@ game's Home page runs, the window's top bar has a Home link to it.
    names an earlier session whose notes never reached you: `pixelriver play wait --session <id>` prints them and marks
    them read. Exit 1 means `--timeout` passed with nothing new: run it again. Keep one running whenever the window or
    a Home tab is open (`pixelriver turn wait` covers both): the window tells the player when a note was not picked up,
-   and the Stop hook holds the end of your turn until a wait listens.
+   and the Stop hook holds the end of your turn until a wait listens. Where no finished command wakes you (Codex,
+   Copilot): `--timeout 1m` in the turn, and after 10 minutes with nothing a last line saying you are not listening
+   (the pixelriver skill's talking-to-the-owner reference).
 2. Answer at once: `pixelriver play reply <n> --status working --say "<what you will do>"`. Every reply stays in the note's
-   thread in the window; `--item <k>` answers one of its numbered points.
+   thread in the window; `--item <k>` answers one of its numbered points. A note a wait handed over and you never
+   answered is not handed over again: two minutes on, the hooks and `pixelriver turn` name it ("handed over and never
+   answered") and the window counts it as not heard; read it with `pixelriver play notes --full` and answer it.
 3. Per note: open `frame.png` and `marked.png` (marks numbered as the points). The frame is the game view as the player
    saw it, HTML menus and HUDs included (when only the canvas could be read, the note says so and "On screen" gives the
    HTML's text). The note gives the moment: build, seed, size and full screen, the kit's game frame and time, game

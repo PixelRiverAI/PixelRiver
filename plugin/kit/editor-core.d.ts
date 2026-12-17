@@ -173,7 +173,7 @@ export interface EntitiesProvider {
   remove?(id: string | number): void;
   duplicate?(id: string | number): string | number;
   /** Custom hit test at a world point (default: topmost rotated box or ellipse); `tolerance` is a few pixels in world units. */
-  pick?(at: Vector2, opts: { tolerance: number }): string | number | null | undefined;
+  pick?(at: Vector2, opts: { tolerance: number; all: boolean }): string | number | readonly (string | number)[] | null | undefined;
 }
 
 export interface TransformSpec {
@@ -398,10 +398,32 @@ export interface SaveSpec {
   sinks?: Sink[];
 }
 
+/** Offset from the player view in viewport widths and heights, zoom multiplier,
+ * and (with orbit) yaw and pitch offsets in degrees. The origin faces the player view. */
+export interface LevelCameraPose {
+  x: number;
+  y: number;
+  zoom: number;
+  yaw: number;
+  pitch: number;
+  /** Optional flying-camera height, in view heights above the normal orbit target. */
+  lift?: number;
+}
+
 export interface EditorDefinition {
   /** Declarations merge by name (default 'main'); re-declaring a name replaces it. */
   name?: string;
   view?: EditorView;
+  camera?: {
+    /** Set a temporary view and project gizmos through it. null restores gameplay. */
+    lookAround?: (pose: LevelCameraPose | null) => void;
+    /** Support orbiting the temporary view with the mouse. */
+    orbit?: boolean;
+    /** Accept a vertical lift offset while flying. Requires orbit. */
+    fly?: boolean;
+    /** Bounded numeric knob ids for framing during gameplay. These use normal knob sinks and undo. */
+    player?: string[];
+  };
   types?: Record<string, EntityTypeSpec>;
   entities?: EntitiesProvider;
   readouts?: Record<string, ReadoutSpec | (() => number | string | boolean | null)>;
@@ -502,6 +524,7 @@ export interface EntityRecord {
 }
 
 export interface EditorDescription {
+  camera?: { lookAround: boolean; orbit: boolean; fly?: boolean; player: string[] };
   version: 1;
   rev: number;
   knobSets: Array<{ name: string; label: string; hint?: string; source?: string; groups: Array<{ path: string; label: string; hint?: string; collapsed?: true }>; knobs: KnobInfo[] }>;
@@ -550,6 +573,7 @@ export interface EditorApi {
   /** Re-check every when() now; true when one flipped. */
   checkWhen(): boolean;
   describe(): EditorDescription;
+  lookAround(pose: LevelCameraPose | null): { ok: true } | Refusal;
   knobs(): Record<string, unknown>;
   /** `refreshError` on any change result: the game's refresh() threw while paused (logged once per message). */
   setKnob(id: string, value: unknown): { ok: true; id: string; value: unknown; prev: unknown; whilePaused: boolean; warning?: string; refreshError?: string } | Refusal;
@@ -567,7 +591,7 @@ export interface EditorApi {
   /** `warning`: without a duplicate hook the copy is made with create, and setting its values was refused. */
   duplicate(id: string): { ok: true; id: string; entity: EntityRecord | null; warning?: string; refreshError?: string } | Refusal;
   recreate(record: EntityRecord): { ok: true; id: string; entity: EntityRecord | null; warning?: string; refreshError?: string } | Refusal;
-  pick(screen: Vector2, opts?: { tolerancePx?: number }): { id: string | null; world?: Vector2 } | Refusal;
+  pick(screen: Vector2, opts?: { tolerancePx?: number; all?: boolean }): { id: string | null; world?: Vector2; ids?: string[] } | Refusal;
   /** `ring`: 32 points around a round type's outline. */
   outline(id: string): { id: string; corners: Vector2[]; ring?: Vector2[]; center: Vector2; world: { x: number; y: number; w: number; h: number; rotation: number } } | null;
   /** Every entity's box on screen (entities whose box cannot be projected are left out). */
@@ -673,7 +697,7 @@ export declare class EditorCore {
   /** The kit's own (its UI and tests), not the game API: as EditorApi.outline. */
   outline(id: unknown): ReturnType<EditorApi['outline']>;
   /** The kit's own (its UI and tests), not the game API: as EditorApi.pick. */
-  pick(screen: unknown, opts?: { tolerancePx?: unknown }): ReturnType<EditorApi['pick']>;
+  pick(screen: unknown, opts?: { tolerancePx?: unknown; all?: boolean }): ReturnType<EditorApi['pick']>;
   /** The kit's own (its UI and tests), not the game API: as EditorApi.readouts. */
   readouts(): Record<string, unknown>;
   /** The kit's own (its UI and tests), not the game API: as EditorApi.renderControl (`ctx` goes to the control's render as it is). */

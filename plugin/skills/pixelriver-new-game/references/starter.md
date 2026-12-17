@@ -44,6 +44,11 @@ Ultra), with no cost figure: "PixelRiver has no cost measurement on Codex yet."
 
 ## 2. Workflows: ask only where the host gates them
 
+**Studio.** Keep the opening focused on the game. Give the effort and applicable cost line once
+with the Studio link. If workflows still need opt-in and the owner has not opted in, use the
+background helper default. They can request workflows in their own words. Neither opening
+Studio nor sending choices grants that consent. The budget question below applies in chat.
+
 Multi-agent workflows run the correctness review, critic rounds, the done audit and asset or
 bake-off batches with several fresh-context agents at once. The interview, the design pages and
 wiki writing stay with you, inline, on every host.
@@ -57,7 +62,7 @@ wiki writing stay with you, inline, on every host.
     profile cannot see (it reads Ultracode only from settings files): workflows are allowed for
     that session, with no question. Record no consent (it holds only while the toggle is on); give
     the cost notice and record `costNoticeAt`.
-  - Otherwise ask once, as a clause of the interview's budget question (never a fourth question):
+  - Otherwise, in chat ask once, as a clause of the budget question (never a fourth question):
     "Reviews, critic rounds, the done audit and asset batches can run as multi-agent workflows:
     several fresh agents at once, which uses more of your usage (a review round is 0.3-2.6M
     tokens). Say "use workflows" to allow them; or I'll run them as background helpers." A
@@ -108,8 +113,8 @@ Before the first workflow of each later session, restate the recorded answer in 
 
 ## 4. The starter (how to start the next game)
 
-Give it once: at the close of the setup conversation, and in the first turn when the user started
-without it. One line for their host:
+Give it once at the close of setup. When they started a game without it, give it at the design
+handoff for Studio or in the first turn for chat. One line for their host:
 
 | Host | Starter |
 |---|---|

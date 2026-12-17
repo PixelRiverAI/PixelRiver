@@ -10,11 +10,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { PREVIEW_BUILD_DIR, sameBuild, snapshotBuild } from './build-cache.mts';
+import { buildKeyFiles, PREVIEW_BUILD_DIR, sameBuild, snapshotBuild } from './build-cache.mts';
 import { isoDateTime } from './dates.mts';
 import { errorCode, errorMessage, field, isFiniteNumber, isInt, isRecord } from './guards.mts';
 import { CliError, count as countOf } from './output.mts';
-import { toPosix } from './paths.mts';
+import { linkOnTheWay, toPosix } from './paths.mts';
 import { viteCommand } from './playtest.mts';
 import { decodePng, encodePng } from './png.mts';
 import { runProcess, scriptRunEnv } from './proc.mts';
@@ -121,7 +121,7 @@ export function writeJsonAtomic(file: string, value: unknown) {
  * `unchanged` is only on what buildForPlay returns, never in the file: the build came out the same as the one the
  * window plays, so that build stays, number and all.
  */
-export type PlayBuild = { n: number; dir: string; builtAt: string; ms: number; reused: boolean; cacheStale?: true; unchanged?: true; source?: string };
+export type PlayBuild = { n: number; dir: string; builtAt: string; ms: number; reused: boolean; cacheStale?: true; unchanged?: true; source?: string; restored?: number; inputs?: Record<string, string>; changes?: string[]; request?: string };
 
 /**
  * A session as readSession gives it: session.json's object, whose `id` is the one asked for. Nothing else in the file is
@@ -136,6 +136,7 @@ export type PlaySession = {
   checkpoint?: ReturnType<typeof checkpointFor> | null;
   build?: PlayBuild | null;
   previousBuild?: PlayBuild | null;
+  recent?: PlayBuild[];
   building?: { since: string; n: number } | null;
   buildError?: { at: string; text: string } | null;
   /** The last build that came out the same as build `n`: when it was asked for (`since`, a rebuild's), and when it ended. */
@@ -416,13 +417,15 @@ export function markDeviceDelivered(root: string, id: string, d: Record<string, 
  * A build whose files are byte for byte the build the window plays brings nothing new: that build stays (no new
  * number, no new folder), session.json `unchanged` says so, and the answer is that build with `unchanged: true`.
  */
-export async function buildForPlay(root: string, id: string, { env = process.env, reuse = true, buildTimeoutMs = 300_000, snapshot = snapshotBuild } = {}): Promise<PlayBuild> {
+export async function buildForPlay(root: string, id: string, { env = process.env, reuse = true, buildTimeoutMs = 300_000, snapshot = snapshotBuild, history = false, restore = 0 } = {}): Promise<PlayBuild> {
   const session = readSession(root, id);
   if (!session) throw fail(`playtest session ${id} is gone`, 'play-session-missing', 'open a new window: pixelriver play');
   const buildsDir = path.join(sessionDir(root, id), 'builds');
   const started = Date.now();
   const vite = viteCommand(root, env);
-  const snap = await snapshot({
+  const old = restore ? playableBuilds(root, session).find((item) => item.n === restore) : null;
+  if (restore && (!old || restore === session.build?.n)) throw fail('Choose an earlier playable build.', 'play-version-missing', 'Reopen the build history.');
+  const snap = old ? { servedDir: path.join(buildsDir, String(old.n)), key: old.source, reused: true, outdated: undefined, release() {} } : await snapshot({
     dir: root,
     parent: PREVIEW_BUILD_DIR,
     kind: 'preview',
@@ -444,7 +447,7 @@ export async function buildForPlay(root: string, id: string, { env = process.env
   // the same files as the build the window plays: nothing to load, so no new number for it
   const playing = readSession(root, id);
   const playingDir = currentBuildDir(root, playing);
-  if (playing?.build && playingDir && sameBuild(snap.servedDir, playingDir)) {
+  if (!old && playing?.build && playingDir && sameBuild(snap.servedDir, playingDir)) {
     snap.release();
     updateSession(root, id, { building: null, buildError: null, unchanged: { since: playing.building?.since ?? null, at: isoDateTime(), n: playing.build.n } });
     return { ...playing.build, unchanged: true };
@@ -468,7 +471,10 @@ export async function buildForPlay(root: string, id: string, { env = process.env
     }
   }
   try {
-    cpSync(snap.servedDir, dest, { recursive: true });
+    cpSync(snap.servedDir, dest, { recursive: true, filter: (src) => {
+      if (old && lstatSync(src).isSymbolicLink()) throw new Error('A playable snapshot cannot contain links.');
+      return true;
+    } });
   } catch (err) {
     rmSync(dest, { recursive: true, force: true });
     throw err;
@@ -479,14 +485,17 @@ export async function buildForPlay(root: string, id: string, { env = process.env
   // so is one whose inputs moved while it was made, and that one leaves no older entry for the inputs as they are now
   const cacheStale = reuse === false && snap.outdated !== 'moved' && /\.run-/.test(path.basename(snap.servedDir));
   // `source`: the build cache's key, the hash of the inputs it was made from (a replay's source stamp)
-  const build = { n, dir: toPosix(path.relative(root, dest)), builtAt: isoDateTime(), ms: Date.now() - started, reused: Boolean(snap.reused), ...(cacheStale ? { cacheStale } : {}), ...(snap.key ? { source: snap.key } : {}) };
+  const build = { n, dir: toPosix(path.relative(root, dest)), builtAt: isoDateTime(), ms: Date.now() - started, reused: Boolean(snap.reused), ...(cacheStale ? { cacheStale } : {}), ...(snap.key ? { source: snap.key } : {}), ...(old ? { restored: old.n } : {}) };
   // the build a window may still be playing stays (the page server falls back to it for files the new build lacks,
   // such as an old build's hashed chunks requested before the window reloads); older ones go, but for those a
   // replayable note keeps (play-recording.mts, under the builds lock its notes' writes take too)
   const prior = readSession(root, id)?.build ?? null;
-  updateSession(root, id, { build, previousBuild: prior && field(prior, 'n') !== n ? prior : null, building: null, buildError: null });
+  const recent = history ? playableBuilds(root, session).slice(0, 4) : [];
+  if (history) Object.assign(build, buildEvidence(root, id, prior, old ?? null, Boolean(snap.outdated)));
+  updateSession(root, id, { build, previousBuild: prior && field(prior, 'n') !== n ? prior : null, recent, building: null, buildError: null });
   withBuildsLock(path.join(root, PLAY_DIR), () => {
     const pinned = pinnedBuilds(sessionDir(root, id));
+    for (const version of recent) pinned.set(version.n, 1);
     for (const name of safeList(buildsDir)) {
       if (/^\d+$/.test(name) && Number(name) !== n && Number(name) !== field(prior, 'n') && !pinned.has(Number(name))) rmSync(path.join(buildsDir, name), { recursive: true, force: true, maxRetries: 2 });
     }
@@ -500,6 +509,95 @@ function safeList(dir: string) {
   } catch {
     return [];
   }
+}
+
+/** A browser can only select a numbered, retained build in this session. No path from a request or manifest is served. */
+export function playableBuilds(root: string, session: PlaySession): PlayBuild[] {
+  const found = new Map<number, PlayBuild>();
+  const builds = path.join(sessionDir(root, session.id), 'builds');
+  for (const b of [session.build, session.previousBuild, ...Array.isArray(session.recent) ? session.recent.slice(0, 4) : []]) {
+    if (!b || !Number.isSafeInteger(b.n) || b.n < 1 || typeof b.builtAt !== 'string' || found.has(b.n)) continue;
+    const dir = path.join(builds, String(b.n));
+    try {
+      if (realpathSync(dir) !== path.join(realpathSync(root), PLAY_DIR, session.id, 'builds', String(b.n)) || !lstatSync(path.join(dir, 'index.html')).isFile()) continue;
+      found.set(b.n, b);
+    } catch {
+      // An incomplete or pruned build has no play button.
+    }
+  }
+  return Array.from(found.values());
+}
+
+/** A bounded account of changes between playable builds. Never expose input hashes to the page.
+ * Skip the comparison when a build's inputs moved or the project is too large to index cheaply. */
+function buildEvidence(root: string, id: string, prior: PlayBuild | null, old: PlayBuild | null, outdated: boolean) {
+  const request = old ? 'Restored build ' + old.n : prior && listNotes(root, id).reverse()
+    .find((n) => field(n.context, 'build') === prior.n && n.delivered && n.status !== 'wontfix' && !['pause', 'resume'].includes(String(field(n.context, 'steer'))))
+    ?.items.find((item) => typeof item?.text === 'string' && item.text)?.text?.slice(0, 240);
+  const summary = request ? { request } : {};
+  if (outdated) return summary;
+  try {
+    let inputs = old?.inputs;
+    if (!old) {
+      const files = buildKeyFiles(root).filter((name) => /^(src|public)\//.test(name) && !name.includes('/.'));
+      if (files.length > 2048) return summary;
+      inputs = {};
+      let size = 0;
+      for (const rel of files) {
+        const file = path.join(root, rel);
+        const stat = lstatSync(file);
+        size += stat.size;
+        if (size > 128 * 1024 * 1024 || !stat.isFile()) return summary;
+        inputs[rel] = createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 16);
+      }
+    }
+    if (!inputs || !prior?.inputs) return { ...summary, inputs };
+    const names = new Set([...Object.keys(inputs), ...Object.keys(prior.inputs)]);
+    const changes: string[] = [];
+    for (const name of names) if (prior.inputs[name] !== inputs[name]) changes.push(name);
+    return { ...summary, inputs, changes };
+  } catch { return summary; }
+}
+
+/** The game canvas only, at card size. A local thumbnail is optional, with one slot per playable build. */
+function thumbPath(root: string, id: string, n: number) {
+  const file = path.join(PLAY_DIR, id, 'thumb-' + n + '.png');
+  return linkOnTheWay(root, file) ? null : path.join(root, file);
+}
+export function rememberBuildFrame(root: string, session: PlaySession, n: number, data: unknown) {
+  if (typeof data !== 'string' || data.length > 200000 || !/^data:image\/png;base64,[a-zA-Z0-9+/=]+$/.test(data)
+    || !playableBuilds(root, session).some((b) => b.n === n)) return false;
+  try {
+    const file = thumbPath(root, session.id, n);
+    if (!file) return false;
+    const bytes = Buffer.from(data.slice(22), 'base64');
+    if (!bytes.subarray(0, 8).equals(PNG_SIG) || bytes.readUInt32BE(16) !== 240 || bytes.readUInt32BE(20) !== 135) return false;
+    const frame = decodePng(bytes);
+    if (frame.width !== 240 || frame.height !== 135) return false;
+    writeFileSync(file, bytes, { flag: 'wx' });
+    return true;
+  } catch { return false; }
+}
+function buildThumb(root: string, id: string, n: number) {
+  try {
+    const file = thumbPath(root, id, n);
+    if (!file) return;
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.nlink !== 1 || stat.size > 150000) return;
+    const buf = readFileSync(file);
+    if (buf.subarray(0, 8).equals(PNG_SIG) && buf.readUInt32BE(16) === 240 && buf.readUInt32BE(20) === 135) return 'data:image/png;base64,' + buf.toString('base64');
+  } catch { /* no frame saved */ }
+}
+export function buildCards(root: string, session: PlaySession) {
+  const verdicts = session.checkpoint ? windowVerdicts(root, session.id).reverse() : [];
+  return playableBuilds(root, session).map(({ n, builtAt, restored, changes, request }) => {
+    const verdict = verdicts.find((v) => v.build === n);
+    const thumb = buildThumb(root, session.id, n) ?? (Number.isSafeInteger(restored) && restored ? buildThumb(root, session.id, restored) : undefined);
+    return { n, builtAt, ...(restored ? { restored } : {}), ...(thumb ? { thumb } : {}),
+      ...(typeof request === 'string' ? { request: request.slice(0, 240) } : {}),
+      ...(Array.isArray(changes) ? { changes: changes.filter((name) => typeof name === 'string').slice(0, 30) } : {}),
+      ...(verdict && typeof verdict.verdict === 'string' ? { verification: 'Checkpoint · ' + verdict.verdict } : {}) };
+  });
 }
 
 /** The absolute folder of the session's current build, or null. */
@@ -527,7 +625,7 @@ function buildDirOf(root: string, build: unknown) {
  * the same as the current one keeps it (buildForPlay: session.json `unchanged`). `since` names the rebuild (its
  * `building.since`, and `unchanged.since` when it found nothing new), so the window knows which answer is its own.
  */
-export function startRebuild(root: string, id: string, { env = process.env, build = buildForPlay } = {}): { ok: false; error: string } | { ok: true; since: string; already?: true } {
+export function startRebuild(root: string, id: string, { env = process.env, build = buildForPlay, restore = 0 } = {}): { ok: false; error: string } | { ok: true; since: string; already?: true } {
   const session = readSession(root, id);
   if (!session) return { ok: false, error: 'this playtest session is gone' };
   if (session.building) return { ok: true, already: true, since: session.building.since };
@@ -535,7 +633,7 @@ export function startRebuild(root: string, id: string, { env = process.env, buil
   const since = new Date().toISOString();
   updateSession(root, id, { building: { since, n: (session.build?.n ?? 0) + 1 }, buildError: null });
   Promise.resolve()
-    .then(() => build(root, id, { env, reuse: false }))
+    .then(() => build(root, id, { env, reuse: false, history: true, restore }))
     .catch((err) => {
       try {
         updateSession(root, id, { building: null, buildError: { at: isoDateTime(), text: String(err?.message ?? err).slice(-1500) } });
@@ -571,7 +669,7 @@ export type PlayNote = {
   rev: number;
   name: string;
   items: (NoteItem & { at?: string })[];
-  delivered: { at: unknown; rev: number; deleted: boolean; answers: number } | null;
+  delivered: { at: unknown; rev: number; deleted: boolean; answers: number; noReply?: boolean } | null;
   thread: Record<string, unknown>[];
   status: string;
   deleted?: unknown;
@@ -597,7 +695,7 @@ export function readNote(root: string, id: string, n: number): PlayNote | null {
   if (!raw || raw.n !== n) return null;
   const note: Partial<PlayNote> = { ...raw, rev: typeof raw.rev === 'number' && Number.isSafeInteger(raw.rev) && raw.rev > 0 ? raw.rev : 1, name: typeof raw.name === 'string' ? raw.name : '', items: Array.isArray(raw.items) ? raw.items : [] };
   const d = readJson(path.join(dir, 'delivered.json'));
-  note.delivered = d ? { at: d.at ?? null, rev: typeof d.rev === 'number' && Number.isSafeInteger(d.rev) ? d.rev : 1, deleted: d.deleted === true, answers: typeof d.answers === 'number' && Number.isSafeInteger(d.answers) && d.answers > 0 ? d.answers : 0 } : null;
+  note.delivered = d ? { at: d.at ?? null, rev: typeof d.rev === 'number' && Number.isSafeInteger(d.rev) ? d.rev : 1, deleted: d.deleted === true, answers: typeof d.answers === 'number' && Number.isSafeInteger(d.answers) && d.answers > 0 ? d.answers : 0, ...(d.noReply === true ? { noReply: true } : {}) } : null;
   const t = readJson(path.join(dir, 'thread.json'));
   note.thread = Array.isArray(t?.messages) ? t.messages.filter(isRecord) : [];
   note.status = noteStatus(note);
@@ -625,6 +723,12 @@ export function noteStatus(note: Partial<PlayNote> | null | undefined): string {
   return said.status as string;
 }
 
+/** Cooperative directions travel as ordinary notes. No runner or game state changes on receipt. */
+export function steeringMode(note: PlayNote) {
+  const value = field(note.context, 'steer');
+  return value === 'direction' || value === 'pause' || value === 'resume' ? value : null;
+}
+
 /** The tag of a point that is the player's answer to the agent's question (`writeAnswer`). */
 export const ANSWER_TAG = 'answer';
 const isAnswer = (it: unknown): it is Record<string, unknown> => isRecord(it) && Array.isArray(it.tags) && it.tags.includes(ANSWER_TAG);
@@ -642,6 +746,35 @@ export function undeliveredNotes(root: string, id: string) {
   return listNotes(root, id, { deleted: true }).filter((n) => (n.deleted ? Boolean(n.delivered) && !n.delivered!.deleted : !n.delivered || n.delivered.rev < n.rev || answersOwed(n) > 0));
 }
 
+/** How long a note a wait handed over may go without a word from the agent before it counts as never answered. */
+export const UNANSWERED_GRACE_MS = 2 * 60_000;
+
+/**
+ * Notes a wait handed over that the agent has said nothing on since (no thread message after the hand-over), handed
+ * over at least UNANSWERED_GRACE_MS before `now`: still the agent's to do, though no wait hands them over again (on a
+ * host that does not wake its agent when a background wait ends, the hand-over can sit unread in its output). Deleted
+ * notes are not owed an answer.
+ */
+export function unansweredNotes(root: string, id: string, now: Date = new Date()): PlayNote[] {
+  return listNotes(root, id).filter((n) => {
+    const at = owedSince(n);
+    return at !== null && now.getTime() - at >= UNANSWERED_GRACE_MS;
+  });
+}
+
+/**
+ * When a wait handed this note over (ms), if the agent has said nothing on it since (it reads "seen" and no thread
+ * message is as late as the hand-over); else null. A reply with words only leaves it "seen", but it is an answer. A note
+ * handed over with no reply owed (`noReply`: its window was closed, so the wait told the agent to send none; a look
+ * review's, which the round's summary answers) is owed none.
+ */
+export function owedSince(n: PlayNote): number | null {
+  const handed = n.delivered?.at;
+  const at = typeof handed === 'string' ? Date.parse(handed) : NaN;
+  if (n.status !== 'seen' || !Number.isFinite(at) || n.delivered?.noReply === true) return null;
+  return (n.thread ?? []).some((m) => Date.parse(String(m.at ?? '')) >= at) ? null : at;
+}
+
 /** The answers of a note that `wait` has not handed over, when they are all that is new on it (else null). */
 export function newAnswers(note: PlayNote | null | undefined) {
   if (!note || note.deleted || !note.delivered || note.delivered.rev < (note.rev ?? 1)) return null;
@@ -649,8 +782,12 @@ export function newAnswers(note: PlayNote | null | undefined) {
   return owed ? noteAnswers(note).slice(-owed) : null;
 }
 
-export function markDelivered(root: string, id: string, note: PlayNote, now = new Date()) {
-  writeJsonAtomic(path.join(notesDir(root, id), String(note.n), 'delivered.json'), { at: isoDateTime(now), rev: note.rev ?? 1, deleted: Boolean(note.deleted), answers: noteAnswers(note).length });
+/**
+ * Marks a note handed over; `noReply`: no reply is owed on it (its window was closed, so the agent was told to send
+ * none; a look review's notes, which the round's summary answers).
+ */
+export function markDelivered(root: string, id: string, note: PlayNote, now = new Date(), { noReply = false }: { noReply?: boolean } = {}) {
+  writeJsonAtomic(path.join(notesDir(root, id), String(note.n), 'delivered.json'), { at: isoDateTime(now), rev: note.rev ?? 1, deleted: Boolean(note.deleted), answers: noteAnswers(note).length, ...(noReply ? { noReply: true } : {}) });
 }
 
 /**
@@ -678,18 +815,47 @@ export function writeAnswer(root: string, id: string, n: number, { text }: { tex
  * number). The player sees every reply under the note. A question records how many answers the note held (`answers`),
  * so an answer counts for it by order, never by the clock.
  */
-export function writeReply(root: string, id: string, n: number, { status, say, item }: { status?: unknown; say?: unknown; item?: number }, now = new Date()) {
+export function writeReply(root: string, id: string, n: number, { status, say, item, propose }: { status?: unknown; say?: unknown; item?: number; propose?: unknown }, now = new Date()) {
   const note = readNote(root, id, n);
   if (!note || note.deleted) throw fail(`there is no note ${n} in playtest session ${id}${note?.deleted ? ' (the player deleted it)' : ''}`, 'play-note-missing', 'pixelriver play notes lists them');
   const points = notePoints(note).length;
   if (item !== undefined && !(Number.isSafeInteger(item) && item >= 1 && item <= points)) throw fail(`note ${n} has no point ${item} (it has ${points})`, 'play-item-missing', 'pixelriver play notes --full lists its points');
   // a reply is about the revision the agent last had: an edit it has not seen stays "sent" (and in `wait`) until handed over
   const seenRev = note.delivered ? note.delivered.rev : note.rev;
-  const message = { at: isoDateTime(now), rev: seenRev, ...(status ? { status } : {}), ...(say !== undefined && say !== '' ? { say: cleanText(say, MAX_REPLY_TEXT) } : {}), ...(item !== undefined ? { item } : {}), ...(status === 'question' ? { answers: noteAnswers(note).length } : {}) };
+  const proposal = propose === undefined ? null : checkedProposal(note, propose, seenRev);
+  const message = { at: isoDateTime(now), rev: seenRev, ...(proposal ? { proposal } : {}), ...(status ? { status } : {}), ...(say !== undefined && say !== '' ? { say: cleanText(say, MAX_REPLY_TEXT) } : {}), ...(item !== undefined ? { item } : {}), ...(status === 'question' ? { answers: noteAnswers(note).length } : {}) };
   const thread = [...note.thread, message].slice(-MAX_THREAD);
   writeJsonAtomic(path.join(notesDir(root, id), String(n), 'thread.json'), { messages: thread });
   if (!note.delivered) markDelivered(root, id, note, now);
   return { ...message, ...(seenRev < note.rev ? { editedSince: note.rev } : {}) };
+}
+
+/** The reply can only offer scalar edits the selected object actually exposed in this note.
+ * Live values and the schema are checked again in the Editor before any setter runs. */
+function checkedProposal(note: PlayNote, proposed: unknown, rev: number) {
+  const problem = (message: string) => fail(message, 'play-proposal-invalid', 'Read the latest object note with pixelriver play wait and offer 1–8 editable fields as a JSON object.');
+  const target = field(field(note.subject, 'object'), 'id');
+  const build = field(note.context, 'build');
+  const fields = field(note.context, 'editable');
+  if (!target || typeof target !== 'string' || !isInt(build) || !isRecord(fields) || rev !== note.rev) throw problem('This note has no current editable object.');
+  if (!isRecord(proposed) || Object.keys(proposed).length < 1 || Object.keys(proposed).length > 8) throw problem('Expected 1–8 field values.');
+  const changes = Object.entries(proposed).map(([key, value]) => {
+    const f = fields[key];
+    if (!Object.hasOwn(fields, key) || !/^[\w.-]{1,128}$/.test(key) || key.split('.').some((part) => ['__proto__', 'prototype', 'constructor'].includes(part)) || !isRecord(f)) throw problem('Unknown editable field.');
+    const valid = (v: unknown) => {
+      if (f.type === 'boolean') return typeof v === 'boolean';
+      if (f.type === 'color') return typeof v === 'string' && /^#[\da-f]{6}([\da-f]{2})?$/i.test(v);
+      if (f.type === 'select') return (typeof v === 'boolean' || isFiniteNumber(v) || (typeof v === 'string' && v.length <= 128)) && Array.isArray(f.options) && f.options.some((o: unknown) => field(o, 'value') === v);
+      if (!['number', 'angle', 'int'].includes(String(f.type)) || !isFiniteNumber(v) || (f.type === 'int' && !isInt(v))) return false;
+      if ((isFiniteNumber(f.min) && v < f.min) || (isFiniteNumber(f.max) && v > f.max)) return false;
+      if (!isFiniteNumber(f.step) || f.step <= 0) return true;
+      const steps = (v - (isFiniteNumber(f.min) ? f.min : 0)) / f.step;
+      return Math.abs(steps - Math.round(steps)) < 1e-7;
+    };
+    if (!valid(value) || value === f.value) throw problem(`Choose a different valid value for ${key}.`);
+    return { key, before: f.value, after: value, label: plain(f.label || key, 80), unit: plain(f.unit || '', 18) };
+  });
+  return { target, build, changes };
 }
 
 const TRIMMED_KEYS = ['entities', 'events', 'console', 'state', 'overlayText'];
@@ -1291,6 +1457,10 @@ export function noteText(session: PlaySession, note: PlayNote, file: ReturnType<
   const ctx = isRecord(note.context) ? note.context : {};
   const edited = note.rev > 1 ? `, EDITED by the player (revision ${note.rev}, ${note.editedAt ?? 'later'}: read it again in full)` : '';
   const lines = [`Playtest ${noteLabel(note)}, sent ${note.sentAt}${edited} (session ${session.id}, build ${Number.isFinite(ctx.build) ? ctx.build : '?'}, seed ${Number.isFinite(ctx.seed) ? ctx.seed : '?'}).`];
+  if (ctx.steer === 'pause') lines.push('Request to pause development at the next safe checkpoint. Save progress, report where you stopped and wait for a resume request. Leave running jobs and the game alone.');
+  if (ctx.steer === 'resume') lines.push('Request to resume the agreed work from the last safe checkpoint, with any revised direction below.');
+  if (ctx.steer === 'direction') lines.push('New direction for the game. If work is paused, keep this for when it resumes.');
+  if (steeringMode(note)) lines.push('This note grants no new spending or build approvals.');
   const points = notePoints(note);
   if (points.length) {
     lines.push(`Points${note.marked ? ` (marks drawn on ${note.marked}, numbered as here)` : ''}:`);
@@ -1328,6 +1498,10 @@ export function noteText(session: PlaySession, note: PlayNote, file: ReturnType<
     // the check above proves subject.object an object; its fields are as writeNote stored them (objectSubject's), not checked
     const o = (note.subject as { object: NonNullable<ReturnType<typeof objectSubject>> }).object;
     lines.push(`About the object: ${plain(o.typeLabel || o.type, 120)} ${plain(o.id, 80)}${o.label ? ` ${quoted(o.label, 120)}` : ''}${o.at ? ` at ${editAt(o.at)}` : ''}${o.props !== undefined ? `; props ${json(o.props, 800)}` : ''}`);
+    if (isRecord(ctx.editable) && Object.keys(ctx.editable).length) {
+      lines.push(`Editable in this build: ${json(ctx.editable, 6000)}`);
+      lines.push(`For a change to these values, offer a preview with pixelriver play reply ${note.n} --propose '<JSON object of field names and new values>' --say "<what to try>". Wait for Keep changes before changing source. For new art or code, explain the work separately.`);
+    }
   }
   if (ctx.kit === false) lines.push('No playtest kit in this build: no game clock, state or events were recorded.');
   if (ctx.state !== undefined) lines.push(`Game state: ${json(ctx.state, 900)}`);
@@ -1354,6 +1528,10 @@ export function nextStepsText(notes: PlayNote[], { closed = null, answered = 0 }
   const live = notes.filter((n) => !n.deleted);
   const one = live.length === 1 ? live[0].n : '<n>';
   const lines = [];
+  if (live.some(steeringMode)) {
+    const reply = closed ? 'Reply in chat because the playtest window closed.' : `Acknowledge each request with pixelriver play reply ${one} --status working --say "<what you will do>". Keep listening with pixelriver play wait.`;
+    return 'Read development requests in order. The latest pause or resume request governs work, including other fixes in this batch. Keep the player on their current build. ' + reply;
+  }
   if (closed) {
     lines.push(`This session's window is closed (${closed}): the player sees no reply there, so send none for ${notes.length === 1 ? 'this note' : 'these notes'}.`);
     if (live.length && answered === live.length) lines.push(`Next: act on ${live.length === 1 ? 'the answer' : 'each answer'} and tell the user in chat what changed.`);

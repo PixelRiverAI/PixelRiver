@@ -5,7 +5,7 @@ import { PROJECT_FILE, findProjectRoot, readProject, setProject } from '../proje
 import { recordConfirmations } from '../machine-record.mts';
 import { criticLastAt } from '../wiki.mts';
 import { fail, usage } from '../output.mts';
-import { errorCode, errorMessage } from '../guards.mts';
+import { errorCode, errorMessage, field, isRecord } from '../guards.mts';
 import { toPosix } from '../paths.mts';
 import { hitchName } from '../hitch-report.mts';
 import type { HitchFound } from '../hitch-report.mts';
@@ -76,6 +76,10 @@ export async function run({ argv, cwd, flags = {}, env = process.env }: CommandC
     // the user's yes to a hands-off build, keep-going, paid calls, an allowance or workflows, kept on this machine:
     // a project.json value of that kind counts only where this command recorded it (machine-record.mts)
     notes.push(...confirmConsents(root, rest, project, env));
+    // a dollar budget on a service that prices its calls in credits, with no dollar price of one on its card, counts
+    // none of them (each is sent with a warning): said here too, where the budget is set
+    const budgeted = rest.flatMap((a) => /^\s*services\.([^.=\s]+)[.=]/.exec(a)?.[1] ?? []);
+    if (budgeted.length) notes.push(...(await uncountedBudgets(root, project, budgeted, env)));
     if (changed.includes('stage') && project.stage === 'done') notes.push(...(await atDone(root, env)));
     // the default for where object menus show: the owner's own choice in the Play window, if any, still wins there
     if (rest.some((a) => /^\s*play(\.objectMenu)?\s*=/.test(a))) {
@@ -89,6 +93,25 @@ export async function run({ argv, cwd, flags = {}, env = process.env }: CommandC
     return { data: { root, project, changed, notes }, text };
   }
   return usage(`Unknown subcommand "project ${sub}" (expected: show, set)`);
+}
+
+/**
+ * The warnings for the dollar budgets (`services.<id>.allowance` in mode budget, with `usd` and no `credits`) of the
+ * named services whose cards price their calls in credits and state no dollar price of a credit: such a budget counts
+ * none of their calls, so it stops none of them.
+ */
+async function uncountedBudgets(root: string, project: unknown, ids: string[], env: Record<string, string | undefined>) {
+  const { loadCards } = await import('../services/cards.mts');
+  const { creditUsd, pricesInCredits } = await import('../services/pricing.mts');
+  const { pixelriverHome } = await import('../services/home.mts');
+  const { providers } = loadCards({ home: pixelriverHome(env), projectRoot: root });
+  return [...new Set(ids)].flatMap((id) => {
+    const allowance = field(field(field(project, 'services'), id), 'allowance');
+    if (!isRecord(allowance) || allowance.mode !== 'budget' || typeof allowance.usd !== 'number' || typeof allowance.credits === 'number') return [];
+    const card = providers.get(id);
+    if (!card || !pricesInCredits(card) || creditUsd(card) !== null) return [];
+    return [`warning: ${id} prices its calls in credits and its card states no dollar price of a credit, so the dollar budget counts none of them: each is sent with a warning, and the budget stops none. Set it in credits: pixelriver project set services.${id}.allowance.credits=<the amount>`];
+  });
 }
 
 /**

@@ -193,7 +193,149 @@ export const modelKit = function modelKit(K, nonce, urlOf) {
       thumbKit = null;
     }
   }
-  return { loadThree, cssVar, studioScene, loadGltf, frameModel, modelStats, disposeModel, fillThumb, wantThumb, thumbStats, dropThumbs, stopThumbs };
+  /** The weights view's ramp, cold to hot: a weight of 0 (dark blue) through cyan, green and yellow to 1 (red). */
+  const RAMP = [[0.12, 0.16, 0.42], [0.1, 0.6, 0.9], [0.2, 0.8, 0.3], [1, 0.85, 0.1], [0.95, 0.2, 0.1]];
+  const ramp = (t) => {
+    const x = Math.max(0, Math.min(1, t)) * (RAMP.length - 1);
+    const i = Math.min(RAMP.length - 2, Math.floor(x));
+    return RAMP[i].map((c, k) => c + (RAMP[i + 1][k] - c) * (x - i));
+  };
+  /**
+   * The colours of the weights view's faults: no joint moves the vertex; its weights do not sum to 1; neither; not
+   * checked (the file's own weights were not kept).
+   */
+  const UNWEIGHTED = [1, 0, 1], OFF_SUM = [1, 0.7, 0], SOUND = [0.55, 0.57, 0.6], UNCHECKED = [0.25, 0.26, 0.29];
+  /**
+   * The skin weights each file gives (WEIGHTS_0), by its loader's parser and accessor index. Three's loader scales each
+   * vertex's weights to add up to 1 as it makes a skinned mesh, in place, and gives a vertex with none all to its first
+   * joint, which hides both faults the weights view shows; keepWeights copies them before any mesh is made.
+   */
+  const fileWeights = new WeakMap();
+  /** Have `loader` keep the skin weights of each file it loads as the file gives them (skinWeights reads them). */
+  function keepWeights(loader) {
+    loader.register((parser) => ({
+      name: 'pixelriver_file_weights',
+      // before the scene: the accessor is decoded as the mesh will have it (its type, stride, sparse values, meshopt)
+      async beforeRoot() {
+        const kept = new Map();
+        fileWeights.set(parser, kept);
+        for (const mesh of Array.isArray(parser.json.meshes) ? parser.json.meshes : []) {
+          for (const p of Array.isArray(mesh.primitives) ? mesh.primitives : []) {
+            const i = p.attributes && p.attributes.WEIGHTS_0;
+            // a Draco primitive's weights are in its compressed data, not in the accessor
+            if (typeof i !== 'number' || kept.has(i) || (p.extensions && p.extensions.KHR_draco_mesh_compression)) continue;
+            const a = await parser.getDependency('accessor', i);
+            if (!a || a.itemSize !== 4) continue;
+            const w = new Float32Array(a.count * 4);
+            for (let v = 0; v < a.count; v++) w.set([a.getX(v), a.getY(v), a.getZ(v), a.getW(v)], v * 4);
+            kept.set(i, w);
+          }
+        }
+      },
+    }));
+  }
+  /**
+   * What the weights view paints, once per geometry the model's skinned meshes draw (a shared one with each mesh that
+   * draws it): four joints and weights per vertex, the weights as three moves the mesh by (`weights`) and as the file
+   * gives them where keepWeights kept them (`file`, else null).
+   */
+  function skinWeights(gltf) {
+    const by = new Map();
+    const parser = gltf.parser;
+    gltf.scene.traverse((mesh) => {
+      if (!mesh.isSkinnedMesh) return;
+      const g = mesh.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+      if (!si || !sw) return;
+      if (by.has(g)) return by.get(g).meshes.push(mesh);
+      const n = sw.count;
+      const joints = new Float32Array(n * 4), weights = new Float32Array(n * 4);
+      for (let v = 0; v < n; v++) {
+        joints.set([si.getX(v), si.getY(v), si.getZ(v), si.getW(v)], v * 4);
+        weights.set([sw.getX(v), sw.getY(v), sw.getZ(v), sw.getW(v)], v * 4);
+      }
+      const ref = parser && parser.associations.get(mesh);
+      const p = ref && parser.json.meshes && parser.json.meshes[ref.meshes] && parser.json.meshes[ref.meshes].primitives[ref.primitives];
+      const kept = p && p.attributes && fileWeights.get(parser)?.get(p.attributes.WEIGHTS_0);
+      by.set(g, { geometry: g, meshes: [mesh], joints, weights, file: kept && kept.length === n * 4 ? kept : null });
+    });
+    return [...by.values()];
+  }
+  /**
+   * A skinned mesh's colours for the weights view (skinWeights' four joints and weights per vertex): with a joint (its
+   * index in the mesh's skeleton; -2 for one the skeleton lacks, which moves nothing here), each vertex by the weight it
+   * moves by on the ramp; with none (-1), the file's faults: weighted to no joint (magenta), weights that do not add up
+   * to 1 (amber), else grey; a mesh whose file weights were not kept is not checked (dark grey: three's own weights,
+   * scaled to add up to 1, would pass it). Writes three values per vertex into `out` and gives how many vertices the
+   * joint moves, how many have each fault and how many were not checked.
+   */
+  function weightPaint(s, joint, out) {
+    const { joints } = s;
+    const weights = joint === -1 && s.file ? s.file : s.weights;
+    const vertices = Math.floor(Math.min(joints.length, weights.length) / 4);
+    if (joint === -1 && !s.file) {
+      for (let v = 0; v < vertices; v++) for (let k = 0; k < 3; k++) out[v * 3 + k] = UNCHECKED[k];
+      return { vertices, moved: 0, unweighted: 0, offSum: 0, unchecked: vertices };
+    }
+    let moved = 0, unweighted = 0, offSum = 0;
+    for (let v = 0; v < vertices; v++) {
+      let sum = 0, mine = 0;
+      for (let k = v * 4; k < v * 4 + 4; k++) {
+        sum += weights[k];
+        if (joints[k] === joint) mine += weights[k];
+      }
+      const none = sum <= 1e-4;
+      const off = !none && Math.abs(sum - 1) > 0.01;
+      if (none) unweighted++;
+      if (off) offSum++;
+      if (mine > 0.001) moved++;
+      const c = joint !== -1 ? ramp(mine) : none ? UNWEIGHTED : off ? OFF_SUM : SOUND;
+      out[v * 3] = c[0];
+      out[v * 3 + 1] = c[1];
+      out[v * 3 + 2] = c[2];
+    }
+    return { vertices, moved, unweighted, offSum, unchecked: 0 };
+  }
+  // the weights view's colours, for its key
+  const weightKey = { ramp: RAMP, unweighted: UNWEIGHTED, offSum: OFF_SUM, unchecked: UNCHECKED };
+  /**
+   * A name from a model's file (a clip's, a joint's) as a note may send it, else null: as recipe requests take one, at
+   * most 120 characters (MAX_CLIP_CHARS), not blank, no control or format characters. A name that does not fit is left
+   * out of the note, never the reason it is refused.
+   */
+  const sentName = (v) => (typeof v === 'string' && v.length <= 120 && v.trim() !== '' && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v) ? v : null);
+  /**
+   * What a note says the viewer showed: its view (`skeleton` or `weights`, none for null) and, when a joint is picked,
+   * that joint by its file's name (sentName). A joint picked in the weights view whose name cannot be sent leaves the
+   * view out too: the weights view with no joint reads as its faults, which the owner was not looking at.
+   */
+  function noteSeen(view, picked, name) {
+    if (!view) return {};
+    const joint = picked ? sentName(name) : null;
+    if (view === 'weights' && picked && !joint) return {};
+    return { modelView: view, ...(joint ? { modelJoint: joint } : {}) };
+  }
+  /**
+   * Show a model's clip on its mixer (null: the rest pose), paused at `time` or playing from its start; its action, else
+   * null. A clip of no length is a pose, held paused at 0: three's loop divides by a clip's length, so a 0 s clip that
+   * plays has the time NaN, which no note can send.
+   */
+  function startClip(mixer, clip, time = null) {
+    mixer.stopAllAction();
+    if (!clip) {
+      mixer.update(0);
+      return null;
+    }
+    const action = mixer.clipAction(clip);
+    action.reset().play();
+    const at = clip.duration > 0 ? time : 0;
+    if (at !== null) {
+      action.paused = true;
+      action.time = at;
+      mixer.update(0);
+    }
+    return action;
+  }
+  return { loadThree, cssVar, studioScene, loadGltf, frameModel, modelStats, disposeModel, fillThumb, wantThumb, thumbStats, dropThumbs, stopThumbs, keepWeights, skinWeights, weightPaint, weightKey, sentName, noteSeen, startClip };
 };
 
 /**
@@ -208,7 +350,7 @@ export const modelKit = function modelKit(K, nonce, urlOf) {
 export const reviewMedia = function reviewMedia(K, M, host) {
   'use strict';
   const { h, ic, fill, vis, clamp, plural } = K;
-  const { loadThree, cssVar, frameModel, modelStats, disposeModel, fillThumb, wantThumb } = M;
+  const { loadThree, cssVar, frameModel, modelStats, disposeModel, fillThumb, wantThumb, keepWeights, skinWeights, weightPaint, weightKey, sentName, noteSeen, startClip } = M;
   const { url: imageUrl, frameUrl, name: imageName, word: itemWord } = host;
   /** The light and dark grounds a font's game samples are set on: [ground, ink]. */
   const GROUND = host.grounds;
@@ -715,6 +857,64 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     };
   }
 
+  // The model's front: a flat arrow on the floor from under its middle to past its front edge along +Z, the way glTF
+  // and three.js face a model (Object3D.lookAt turns +Z to its target), so a model turned the wrong way in its file
+  // shows at once. It is in the scene (the model hides what is under it, and a note's picture shows it); its word is
+  // drawn over the canvas as the skeleton is. Shown with the floor.
+  function frontView(T, scene, obj, camera, el, canvas, extent, colour, shown) {
+    const box = new T.Box3().setFromObject(obj);
+    if (box.isEmpty()) return null;
+    const mid = box.getCenter(new T.Vector3());
+    const size = box.getSize(new T.Vector3());
+    const reach = size.z / 2 + extent * 0.2;
+    const thick = extent * 0.012, head = extent * 0.07;
+    const mat = new T.MeshBasicMaterial({ color: colour, toneMapped: false });
+    const geos = [];
+    const bar = (length, x, z, turn) => {
+      const g = new T.BoxGeometry(thick, thick * 0.2, length);
+      geos.push(g);
+      const m = new T.Mesh(g, mat);
+      m.position.set(x, thick * 0.1, z);
+      m.rotation.y = turn;
+      return m;
+    };
+    const arrow = new T.Group();
+    arrow.position.set(mid.x, 0, mid.z);
+    arrow.add(bar(reach, 0, reach / 2, 0));
+    // the head: two bars back from the tip, each 35 degrees off the shaft
+    for (const side of [-1, 1]) {
+      const a = side * (Math.PI - (35 * Math.PI) / 180);
+      arrow.add(bar(head, (Math.sin(a) * head) / 2, reach + (Math.cos(a) * head) / 2, a));
+    }
+    scene.add(arrow);
+    const svg = K.sv('svg', { class: 'v3d-front', 'data-front': '' });
+    const word = K.sv('text', { 'text-anchor': 'middle', 'dominant-baseline': 'middle' });
+    word.textContent = 'Front';
+    svg.append(word);
+    el.insertBefore(svg, el.querySelector('.v3d-rig'));
+    const label = new T.Vector3(mid.x, 0, mid.z + reach + head * 1.3);
+    const p = new T.Vector3();
+    return {
+      arrow,
+      draw() {
+        const on = shown();
+        arrow.visible = on;
+        p.copy(label).project(camera);
+        const w = canvas.clientWidth, height = canvas.clientHeight;
+        const x = (p.x + 1) * w / 2, y = (1 - p.y) * height / 2;
+        const inside = on && Math.abs(p.z) <= 1 && x >= 0 && x <= w && y >= 0 && y <= height;
+        svg.style.display = inside ? '' : 'none';
+        if (!inside) return;
+        word.setAttribute('x', x.toFixed(1));
+        word.setAttribute('y', y.toFixed(1));
+      },
+      dispose() {
+        for (const g of geos) g.dispose();
+        mat.dispose();
+      },
+    };
+  }
+
   // The renderer has already updated world matrices for this pose. Project the skin's actual
   // joints over the canvas so a limb behind the mesh remains visible and pickable.
   function skeletonView(T, gltf, camera, el, canvas, pause) {
@@ -741,13 +941,86 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       // Some rigs have unweighted transform nodes between two skin joints.
       let parent = bone.parent;
       while (parent && !bones.has(parent)) parent = parent.parent;
-      return { bone, parent, pos, dot, name, value: String(i) };
+      // a note names the joint only by the name its file gives it, and only one a request takes: never a made-up one
+      return { bone, parent, pos, dot, name, original, value: String(i) };
     });
     const label = h('span', { class: 'v3d-joint-name', hidden: true });
     const pick = h('select', { class: 'rv-sel v3d-joint', 'aria-label': 'Selected joint', title: 'Choose a joint or tap it on the model' },
       h('option', { value: '', text: joints.length + ' ' + plural(joints.length, 'joint') }),
       joints.map(({ name, value }) => h('option', { value, text: name })));
-    const overlay = h('div', { class: 'v3d-rig', hidden: true }, svg, label, pick);
+    // The weights view: the skinned meshes painted by the selected joint's weight, or with no joint selected by their
+    // file's faults (weightPaint), in one unlit material; their own materials and vertex colours come back when it is
+    // off. The colours go in an attribute of three's own float kind (a box's position: the bundle exports no other).
+    const Floats = new T.BoxGeometry(0, 0, 0).attributes.position.constructor;
+    const swatch = (rgb) => 'rgb(' + rgb.map((c) => Math.round(c * 255)).join(',') + ')';
+    const say = h('p', { class: 'v3d-weights-say', role: 'status', hidden: true });
+    // each geometry's numbers, its own colours and the view's, made the first time it shows and kept: a geometry two
+    // meshes draw is painted once, keeps its own colours however often the view is turned on, and gets one buffer
+    let skins = null;
+    // while it shows: the material that paints every skinned mesh, and each mesh's own
+    let weighing = null;
+    const paint = () => {
+      if (!weighing) return;
+      const joint = selected();
+      const sum = { vertices: 0, moved: 0, unweighted: 0, offSum: 0, unchecked: 0 };
+      for (const s of skins) {
+        const at = joint ? s.meshes.map((m) => m.skeleton.bones.indexOf(joint.bone)).find((i) => i >= 0) ?? -2 : -1;
+        const got = weightPaint(s, at, s.colors.array);
+        // the ramp is in display (sRGB) colours; three takes vertex colours as linear
+        const a = s.colors.array;
+        for (let i = 0; i < a.length; i++) a[i] = a[i] <= 0.04045 ? a[i] / 12.92 : ((a[i] + 0.055) / 1.055) ** 2.4;
+        s.colors.needsUpdate = true;
+        for (const k of Object.keys(sum)) sum[k] += got[k];
+      }
+      el.dataset.weights = joint ? joint.name : 'faults';
+      if (joint) {
+        fill(say, h('b', { text: joint.name }), ' moves ' + sum.moved.toLocaleString() + ' of ' + sum.vertices.toLocaleString() + ' ' + plural(sum.vertices, 'vertex', 'vertices') + ' ',
+          h('span', { class: 'v3d-ramp', 'aria-hidden': 'true', style: 'background:linear-gradient(90deg,' + weightKey.ramp.map(swatch).join(',') + ')' }), ' 0 to 1');
+      } else {
+        // never the all-clear while a mesh went unchecked
+        const faults = [{ n: sum.unweighted, words: 'weighted to no joint', rgb: weightKey.unweighted }, { n: sum.offSum, words: 'with weights that do not add up to 1', rgb: weightKey.offSum },
+          { n: sum.unchecked, words: 'not checked: the file\'s own weights could not be read', rgb: weightKey.unchecked }].filter((x) => x.n > 0);
+        fill(say, faults.length
+          ? faults.map(({ n, words, rgb }, i) => [i ? ' · ' : null, h('i', { class: 'v3d-key', style: 'background:' + swatch(rgb) }), n.toLocaleString() + ' ' + plural(n, 'vertex', 'vertices') + ' ' + words])
+          : 'Every vertex is weighted, its weights adding up to 1. Select a joint to see what it moves.');
+      }
+    };
+    const setWeights = (on) => {
+      if (on && !weighing) {
+        skins ??= skinWeights(gltf).map((s) => ({ ...s, own: s.geometry.attributes.color || null, colors: new Floats(new Float32Array((s.joints.length / 4) * 3), 3) }));
+        // unlit and not tone-mapped, so each colour is its key's swatch in any light; it still skins. The wireframe
+        // toggle holds while the weights show, and back again
+        const material = new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false, wireframe: [].concat(skins[0]?.meshes[0].material)[0]?.wireframe === true });
+        weighing = { material, own: new Map() };
+        for (const s of skins) {
+          s.geometry.setAttribute('color', s.colors);
+          for (const mesh of s.meshes) {
+            weighing.own.set(mesh, mesh.material);
+            mesh.material = material;
+          }
+        }
+      } else if (!on && weighing) {
+        const wire = weighing.material.wireframe;
+        for (const [mesh, own] of weighing.own) {
+          mesh.material = own;
+          for (const m of [].concat(own)) m.wireframe = wire;
+        }
+        for (const s of skins) {
+          if (s.own) s.geometry.setAttribute('color', s.own);
+          else s.geometry.deleteAttribute('color');
+        }
+        weighing.material.dispose();
+        weighing = null;
+        delete el.dataset.weights;
+      }
+      weightsBtn.setAttribute('aria-pressed', String(Boolean(weighing)));
+      say.hidden = !weighing;
+      paint();
+    };
+    const weightsBtn = h('button', { type: 'button', class: 'btn btn-sm v3d-weights', 'aria-pressed': 'false',
+      title: 'Paint the mesh by the selected joint\'s weight; with no joint selected, show the vertices weighted wrongly', on: { click: () => setWeights(!weighing) } },
+      ic('half', 14), h('span', null, 'Weights'));
+    const overlay = h('div', { class: 'v3d-rig', hidden: true }, svg, label, pick, weightsBtn, say);
     el.setAttribute('role', 'group');
     el.append(overlay);
     let hovered = null, down = null, active = null;
@@ -758,6 +1031,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         toggle.setAttribute('aria-pressed', String(!overlay.hidden));
         hovered = down = null;
         pick.value = '';
+        if (overlay.hidden) setWeights(false);
       } } }, ic('person', 14), h('span', null, 'Skeleton'));
     const hit = (e) => {
       const box = canvas.getBoundingClientRect();
@@ -783,10 +1057,14 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) {
         pick.value = down.joint && selected() !== down.joint ? down.joint.value : '';
         if (pick.value) pause();
+        paint();
       }
       down = null;
     });
-    pick.addEventListener('change', () => { if (pick.value) pause(); });
+    pick.addEventListener('change', () => {
+      if (pick.value) pause();
+      paint();
+    });
     let labelWidth = 0, lastWidth = 0;
     const draw = () => {
       if (overlay.hidden) return;
@@ -830,7 +1108,10 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         label.style.top = y + 'px';
       }
     };
-    return { toggle, draw, count: joints.length, name: () => selected()?.name };
+    // what a note made now saw (noteSeen): the weights view, the skeleton, or neither, and the joint selected in it
+    const seen = () => noteSeen(overlay.hidden ? null : weighing ? 'weights' : 'skeleton', Boolean(selected()), selected()?.original);
+    // off: the model's own materials back before it is disposed
+    return { toggle, draw, count: joints.length, seen, off: () => setWeights(false) };
   }
 
   /** A 3D model in the vendored viewer: orbit, zoom, pinch; turntable; light presets; wireframe; its clips. */
@@ -913,6 +1194,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       try {
         const loader = new T.GLTFLoader();
         loader.setMeshoptDecoder(T.MeshoptDecoder);
+        // the Workshop's weights view reads the file's own skin weights
+        if (review) keepWeights(loader);
         gltf = await loader.loadAsync(im.src || imageUrl(im.n));
       } catch (err) {
         const draco = /draco/i.test(String(err && err.message));
@@ -943,6 +1226,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         if (st.alive && st.stats) {
           renderer.render(scene, camera);
           st.rig?.draw();
+          st.front?.draw();
         }
       };
       st.ro = new ResizeObserver(size);
@@ -999,6 +1283,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         controls.update();
         renderer.render(scene, camera);
         st.rig?.draw();
+        st.front?.draw();
         if (lean && !el.dataset.drawn) el.dataset.drawn = '1';
       };
       let wire = false;
@@ -1022,7 +1307,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       const seek = (at) => {
         if (!st.action) return;
         st.action.paused = true;
-        st.action.time = Math.min(st.clip.duration, Math.max(0, at));
+        // a note sends this time, so one that is not a number (a clip whose length is not) is 0
+        st.action.time = Math.min(st.clip.duration, Math.max(0, at)) || 0;
         st.mixer.update(0);
         showTime(st.action.time);
         syncPlay();
@@ -1031,8 +1317,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         if (!st.action) return {};
         seek(st.action.time);
         // The loader invents names for unnamed actions. Only send a name the source file actually contains.
-        const name = gltf.parser.json.animations[clips.indexOf(st.clip)]?.name;
-        return { modelTimeMs: Math.round(st.action.time * 1000), ...(typeof name === 'string' && name.trim() ? { modelClip: name } : {}) };
+        const name = sentName(gltf.parser.json.animations[clips.indexOf(st.clip)]?.name);
+        return { modelTimeMs: Math.round(st.action.time * 1000), ...(name ? { modelClip: name } : {}) };
       };
       // GLB clips have continuous time and may have unevenly spaced keys. Step by a fixed interval.
       const back = first ? ctlBtn('step', 'Back 1/30 s', () => seek(st.action.time - 1 / 30), 'tbtn flip') : null;
@@ -1047,27 +1333,19 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         h('option', { value: '', text: 'Rest pose' }), names.map((name, i) => {
           // Different actions can share a suffix such as “Layer 0”. Keep their full names in that case.
           const full = clips[i].name;
-          const text = first && names.indexOf(name) !== names.lastIndexOf(name) ? `${i + 1}. ${full || name}` : name;
+          const text = names.indexOf(name) !== names.lastIndexOf(name) ? `${i + 1}. ${full || name}` : name;
           return h('option', { value: String(i), title: full || null, text });
         })) : null;
       const setClip = (c, time = null) => {
-        st.mixer.stopAllAction();
         st.clip = c || null;
-        st.action = null;
-        if (c) {
-          st.action = st.mixer.clipAction(c);
-          st.action.reset().play();
-          if (time !== null) {
-            st.action.paused = true;
-            st.action.time = time;
-            st.mixer.update(0);
-          }
-        } else st.mixer.update(0);
+        st.action = startClip(st.mixer, st.clip, time);
+        // a clip of no length is a pose: it has nothing to play, step or scrub
+        const plays = Boolean(c && c.duration > 0);
         clipSel.value = c ? String(clips.indexOf(c)) : '';
-        scrub.disabled = !c;
-        clipPlay.disabled = !c;
-        scrub.max = String(c ? c.duration || 1 : 1);
-        for (const control of [back, forward, rate]) if (control) control.disabled = !c;
+        scrub.disabled = !plays;
+        clipPlay.disabled = !plays;
+        scrub.max = String(plays ? c.duration : 1);
+        for (const control of [back, forward, rate]) if (control) control.disabled = !plays;
         if (first) {
           tracks.textContent = c ? c.tracks.length + ' ' + plural(c.tracks.length, 'track') : '';
           fill(marks, c ? [0, 1, 2, 3, 4].map((i) => {
@@ -1112,24 +1390,28 @@ export const reviewMedia = function reviewMedia(K, M, host) {
           return wire;
         }),
       ];
-      if (first) {
+      // The Workshop's view of any model, with a clip or none: the camera angles, the floor with the model's front and,
+      // on a rigged model, its skeleton and weights above it; with a clip, its actions and the clip's controls too
+      if (review) {
         const rig = skeletonView(T, gltf, camera, el, renderer.domElement, () => { if (st.action) seek(st.action.time); });
         st.rig = rig;
-        for (const [i, name] of names.entries()) {
-          const clip = clips[i];
-          const label = names.indexOf(name) === i ? name : clip.name;
-          buttons.push(h('button', { type: 'button', title: clip.name || name, on: { click: () => {
-            if (st.clip === clip) clipPlay.click();
-            else setClip(clip);
-          } } }, h('span'), h('b', { text: label }), h('span', { text: clip.duration.toFixed(2) + ' s' })));
+        if (first) {
+          for (const [i, name] of names.entries()) {
+            const clip = clips[i];
+            const label = names.indexOf(name) === i ? name : clip.name;
+            buttons.push(h('button', { type: 'button', title: clip.name || name, on: { click: () => {
+              if (st.clip === clip) clipPlay.click();
+              else setClip(clip);
+            } } }, h('span'), h('b', { text: label }), h('span', { text: clip.duration.toFixed(2) + ' s' })));
+          }
+          fill(review.actions, h('div', { class: 'bn-acts-head' }, h('b', { text: 'Actions · ' + buttons.length }),
+            h('span', { text: rig ? rig.count + ' ' + plural(rig.count, 'joint') : 'Node animation' })),
+            h('div', { class: 'bn-acts-list', role: 'group', 'aria-label': 'Character actions' }, buttons));
+          st.showPose = (name, ms) => {
+            const i = gltf.parser.json.animations.findIndex((a) => a.name === name);
+            if (i >= 0 && clips[i]) setClip(clips[i], Math.min(ms / 1000, clips[i].duration));
+          };
         }
-        fill(review.actions, h('div', { class: 'bn-acts-head' }, h('b', { text: 'Actions · ' + buttons.length }),
-          h('span', { text: rig ? rig.count + ' ' + plural(rig.count, 'joint') : 'Node animation' })),
-          h('div', { class: 'bn-acts-list', role: 'group', 'aria-label': 'Character actions' }, buttons));
-        st.showPose = (name, ms) => {
-          const i = gltf.parser.json.animations.findIndex((a) => a.name === name);
-          if (i >= 0 && clips[i]) setClip(clips[i], Math.min(ms / 1000, clips[i].duration));
-        };
         // The horizontal grid is fixed at model-space y=0 so sliding and floating feet stay visible.
         const extent = Math.max(dims?.y || 0, dims?.x || 0, dims?.z || 0) || 1;
         const grid = new T.GridHelper(extent * 3, 24, cssVar('--accent-text'), cssVar('--muted'));
@@ -1138,7 +1420,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         grid.material.depthWrite = false;
         scene.add(grid);
         st.grid = grid;
-        const floor = h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': 'Floor', 'aria-pressed': 'true', title: 'Show the ground plane at Y = 0', on: { click: () => {
+        st.front = frontView(T, scene, gltf.scene, camera, el, renderer.domElement, extent, cssVar('--accent-text'), () => grid.visible);
+        const floor = h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': 'Floor', 'aria-pressed': 'true', title: 'Show the ground plane at Y = 0 and the model\'s front (+Z)', on: { click: () => {
           grid.visible = !grid.visible;
           floor.setAttribute('aria-pressed', String(grid.visible));
         } } }, ic('grid', 14), h('span', null, 'Floor'));
@@ -1164,14 +1447,18 @@ export const reviewMedia = function reviewMedia(K, M, host) {
           controls.update();
           angles.value = angle;
         });
-        fill(review.tools, angles, floor, rig?.toggle, review.note ? h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'bench-pose-note', 'aria-label': 'Note on pose', title: 'Mark this pose for your agent (F2)', on: { click: review.note } }, ic('pen', 14), h('span', null, 'Note on pose')) : null);
+        fill(review.tools, angles, floor, rig?.toggle, first && review.note ? h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'bench-pose-note', 'aria-label': 'Note on pose', title: 'Mark this pose for your agent (F2)', on: { click: review.note } }, ic('pen', 14), h('span', null, 'Note on pose')) : null);
+        // the tools above the model, the controls in a bar below it; a model with no clip that plays (none, or each 0 s
+        // long: a pose its list still offers) gets a small bar of its camera's controls
         ctl.classList.add('v3d-review');
+        ctl.classList.toggle('v3d-still', !first);
         el.classList.add('v3d-character');
-        fill(ctl, h('label', { class: 'v3d-action' }, h('span', { text: 'Action' }), clipSel),
-          h('div', { class: 'v3d-steps' }, back, clipPlay, forward), clock, tracks, rate, h('div', { class: 'v3d-camera' }, cameraTools),
-          h('div', { class: 'v3d-timeline' }, scrub, marks));
-        setClip(first, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : null);
-        if (st.pose) st.showPose(st.pose.name, st.pose.ms);
+        fill(ctl, first ? [h('label', { class: 'v3d-action' }, h('span', { text: 'Action' }), clipSel), h('div', { class: 'v3d-steps' }, back, clipPlay, forward), clock, tracks, rate] : clipSel,
+          h('div', { class: 'v3d-camera' }, cameraTools), first ? h('div', { class: 'v3d-timeline' }, scrub, marks) : null);
+        if (first) {
+          setClip(first, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : null);
+          if (st.pose) st.showPose(st.pose.name, st.pose.ms);
+        }
       } else fill(ctl, cameraTools, lightSeg ? [ctlSep(), lightSeg] : null,
         clipSel ? [ctlSep(), clipSel, clipPlay, scrub] : null,
         lean ? null : h('span', { class: 'grow' }),
@@ -1217,8 +1504,10 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       if (st.ro) st.ro.disconnect();
       if (st.scheme) st.scheme.removeEventListener('change', st.onScheme);
       if (st.controls) st.controls.dispose();
+      st.rig?.off();
       if (st.obj) disposeModel(st.obj);
       if (st.grid) st.grid.dispose();
+      st.front?.dispose();
       for (const e of st.envs) e.dispose();
       if (st.renderer) {
         st.renderer.dispose();
@@ -1242,8 +1531,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         const pose = st.pausePose();
         // Keep the displayed camera angle. A controls update here would advance the turntable.
         const { url, w, h } = renderFrame();
-        const joint = st.rig?.name();
-        return url?.startsWith('data:image/png;') ? { url, w, h, ...pose, ...(joint ? { modelJoint: joint } : {}) } : null;
+        return url?.startsWith('data:image/png;') ? { url, w, h, ...pose, ...st.rig?.seen() } : null;
       },
       key(k) {
         if (k !== ' ' || !st.action) return false;

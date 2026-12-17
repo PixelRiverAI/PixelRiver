@@ -102,14 +102,14 @@ For the current milestone in `plan.md`:
 1. **Query** (`pixelriver-wiki`): at milestone start, the area's learnings and decisions
    (`pixelriver wiki brief <area>` prints them with the owning sections). Reread a page only when another
    agent or session wrote it, after a compaction, or before changing a fact it owns.
-   Plan [game objects](references/game-objects.md) for Workshop and Editor.
+   Check pinned art. Plan [game objects and live variants](references/game-objects.md).
 2. **Implement** the tasks to the wiki's numbers: feel values from `design/controls.md`, palette
    and on-screen sizes from `art/direction.md`, sounds from `audio/direction.md`, screens from
    `ui/flow.md`. Every helper that edits code or makes assets gets `pixelriver wiki brief <area|file…> --out .pixelriver/briefs/<name>.md`
    in its prompt (orchestration.md §5).
    **Declare as you build** ([references/playtest-kit.md](references/playtest-kit.md), pixelriver-editor.md §1;
    editor lint from M1's close):
-   - record each tool, its inputs and results in `pixelriver/objects.json`;
+   - log tools, inputs, results and dependencies in `pixelriver/objects.json`.
    - each `## Asked for` item that can be stated in state or event terms (the boss has 3 phases,
      6 gem colors spawn) gets an objective or `emit()`ed event
      and a committed scenario `pixelriver/scenarios/<name>.json` whose `proves` names the item and that

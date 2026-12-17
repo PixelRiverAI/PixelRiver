@@ -58,7 +58,8 @@ scaffold --pixel-art --short <its rows>`); drawn in code:
 
 ## The visual bar: three ways in
 
-Offer these in prose, as next steps:
+For a sent Studio brief, use [the chosen targets](references/game-targets.md#4-the-lock)
+before offering anything else. In chat offer these routes.
 
 - **A picture they already have** (free, instant; offer it to everyone, early): a screenshot of a
   game whose look they want, a sketch, a photo. Ask what it is FOR (unless they said): how this game should look while

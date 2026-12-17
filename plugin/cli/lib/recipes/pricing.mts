@@ -18,7 +18,7 @@ import { field, isRecord } from '../guards.mts';
 import { count } from '../output.mts';
 import { optionSentValue, optionValueProblem } from '../services/cards.mts';
 import type { CardOperation, LoadedCard } from '../services/cards.mts';
-import { tablePrice } from '../services/pricing.mts';
+import { creditRate, tablePrice } from '../services/pricing.mts';
 import { UNSET, optionVars, renderTemplate, renderUrl, settleMarks } from '../services/templates.mts';
 import { STEP_ID_RE } from './run-events.mts';
 import type { PaidStep } from './spend.mts';
@@ -47,13 +47,6 @@ const LATER_RE = /\u0000pixelriver-later:([^\u0000]+)\u0000/;
 export const LATER: unique symbol = Symbol('known when the run starts');
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6;
-
-/** The dollars one credit costs, where the card's cost note states it ("1 credit = $0.01"); null otherwise. */
-export function creditRate(note: unknown): number | null {
-  const m = typeof note === 'string' ? /\b1\s+credits?\s*=\s*\$\s*(\d+(?:\.\d+)?)/i.exec(note) : null;
-  const rate = m ? Number(m[1]) : NaN;
-  return Number.isFinite(rate) && rate > 0 ? rate : null;
-}
 
 /** Each dot path of a rendered body that holds a value known only later, with the name it stands for. */
 function laterPaths(v: unknown, at: string, out: Array<{ path: string; name: string }>): void {

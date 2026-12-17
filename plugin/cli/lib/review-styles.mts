@@ -53,6 +53,7 @@ export type PageStyle = {
 };
 /** The review as the page gets it (beside the shell's fields): see `data`. */
 export type StylesPageData = {
+  customStyle?: boolean;
   status: 'pending' | 'sent'; max: number; note: string; draft: string[]; picks: string[]; suggested: string[]; abilities: Abilities;
   asked: SetupService[]; game: { name: string }; families: { id: string; title: string; n: number }[];
   genres: { name: string; n: number }[]; styles: PageStyle[]; review: string; locked: string | null; where: string;
@@ -156,6 +157,18 @@ function pageStyle(e: StyleEntry, at: Partial<Record<Version, { n: number; v: st
     id: e.id, name: e.name, family: e.family, tier: e.tier, parent: e.parent, route: e.route, needs: [...e.needs],
     genres: e.genres.slice(0, GENRES_SHOWN), description: cut(e.description, DESCRIPTION_MAX), tells: e.tells.slice(0, TELLS_SHOWN).map(tellOf), examples,
   };
+}
+
+/** The planning gallery reuses the Style Browser's checked, installed files. No style review or pick is created. */
+export function briefLooks(ctx: unknown) {
+  const src = sourceOf(ctx);
+  const index = indexOf(src);
+  const pictures = src.atlas.flatMap((s) => {
+    const { examples } = pageStyle(s, index.found.get(s.id));
+    const picture = examples.imagegen ?? examples.agent;
+    return picture ? [{ id: s.id, name: s.name, tags: s.genres.join(' '), src: picture.src, pixelated: picture.pixelated }] : [];
+  });
+  return { pictures, files: index.list };
 }
 
 /** The game's name for the top bar, or '' when project.json cannot be read. */

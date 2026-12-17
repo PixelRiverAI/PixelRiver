@@ -2,7 +2,7 @@
 // (`services-state.json`: first-use notices and the discovered-model cache). Both are git-ignored working
 // state. Nothing here ever holds a secret: callers pass already-redacted summaries, and `opts.redact` is a
 // second pass over every string that is written.
-import { appendFileSync, copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isoDateTime } from '../dates.mts';
 import { errorCode, field, isPlainRecord, isRecord } from '../guards.mts';
@@ -11,6 +11,8 @@ import { ID_RE } from './pathutil.mts';
 import { sleepSync, withFileLock, writeJsonAtomic as writeJsonFile } from './fsutil.mts';
 import { projectPaths } from './home.mts';
 import { linkBelowScratch } from '../paths.mts';
+import { PROJECT_FILE, readProject } from '../project-root.mts';
+import type { SpendUnit } from './pricing.mts';
 
 /** Pauses between attempts to read a state file that is momentarily locked (antivirus, indexer). */
 const READ_RETRY_DELAYS_MS = [20, 50, 100, 200];
@@ -609,6 +611,95 @@ export function spendSummary(projectRoot: string, project: { services?: Record<s
   if (!totals.replaced) delete totals.replaced;
   // fromEntries creates own properties, so a hostile id such as "__proto__" stays an ordinary key
   return { byProvider: Object.fromEntries(rows), allowance: Object.fromEntries(allowance), totals };
+}
+
+const roundMoney = (n: number) => Math.round(n * 1e6) / 1e6;
+/** The currencies a budget allowance can name, in the order they are checked and reported. */
+const BUDGET_UNITS = ['credits', 'usd'] as const;
+
+/**
+ * A spend figure (a row's, or a call's estimate) in one budget currency: in dollars its credits count too, at
+ * `creditUsd` (the dollars one credit costs, where the provider's card states it: pricing.mts creditUsd). A figure that
+ * holds both is counted in each, so such a budget refuses early, never late.
+ */
+function figureIn(figure: SpendFigure, unit: SpendUnit, creditUsd: number | null): number {
+  if (unit === 'usd' && creditUsd !== null) return (figure.usd ?? 0) + (figure.credits ?? 0) * creditUsd;
+  return figure[unit] ?? 0;
+}
+
+/**
+ * What is left of a row's budget allowance, per currency it names; undefined when the allowance is not a budget. A
+ * dollar budget counts the provider's credits at `creditUsd`, where its card states that price (figureIn).
+ */
+export function allowanceLeft(row: Pick<SpendRow, 'allowance' | 'credits' | 'usd'>, { creditUsd = null }: { creditUsd?: number | null } = {}): SpendFigure | undefined {
+  const a = row.allowance;
+  if (!isRecord(a) || a.mode !== 'budget') return undefined;
+  const out: SpendFigure = {};
+  for (const unit of BUDGET_UNITS) {
+    const amount = a[unit];
+    if (typeof amount === 'number' && Number.isFinite(amount)) out[unit] = roundMoney(amount - figureIn(row, unit, creditUsd));
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * The budget a paid call would pass (allowanceOver): the currency, the budget, what is used and left, this call's estimate
+ * when it was known, how many paid calls have no price (so more may be used), and why: nothing is left (`used-up`), the
+ * estimate is more than what is left (`over`), or the ledger would count the call in none of the budget's currencies
+ * (`unpriced`: it would not count against the budget; `units` are the budget's, `callUnits` those the call is counted in,
+ * none where PixelRiver has no price for it).
+ */
+export type AllowanceOver = { unit: SpendUnit; budget: number; used: number; left: number; estimate?: number; unpriced: number; why: 'used-up' | 'over' | 'unpriced'; units?: SpendUnit[]; callUnits?: SpendUnit[] };
+
+/**
+ * Would a paid call to `provider` pass the game's budget allowance (`services.<provider>.allowance` with mode `budget`
+ * and its `credits` and/or `usd`)? What is used is what `pixelriver services spend` counts (the ledger, PixelRiver's
+ * estimates included). A budget is passed when nothing is left of it; when the ledger would count this call in none of
+ * the currencies the budget names (`counted`: pricing.mts countedIn), since the budget cannot count it (`unpriced`: the
+ * callers send it with a warning, http.mts allowanceUncounted; `counted` null: the card does not name the call as one it
+ * prices, so nothing is said); or when this
+ * call's `estimate`, where it is known before the call, is more than what is left. A call estimated at nothing (a job's
+ * status poll or download the card prices at 0) spends nothing and is never refused. A dollar budget counts credits at
+ * `creditUsd`, the dollars one costs where the provider's card states it (figureIn). The allowance
+ * is read from project.json as written, confirmed on this machine or not: a budget only ever refuses here, it grants
+ * nothing (machine-record.mts). Null when the call passes no budget, or there is no project.json; a project.json that
+ * cannot be read is a `project-invalid` CliError, since then the budget is not known.
+ */
+export function allowanceOver(projectRoot: string, provider: string, { estimate = null, counted, creditUsd = null }: { estimate?: SpendFigure | null; counted: readonly SpendUnit[] | null; creditUsd?: number | null }): AllowanceOver | null {
+  const figures = estimate ? [estimate.usd, estimate.credits].filter((n) => typeof n === 'number' && Number.isFinite(n)) : [];
+  if (figures.length && figures.every((n) => n === 0)) return null;
+  let project: Record<string, unknown>;
+  try {
+    project = readProject(projectRoot);
+  } catch (err) {
+    if (!existsSync(path.join(projectRoot, PROJECT_FILE))) return null;
+    throw new CliError(`${PROJECT_FILE.replace(/\\/g, '/')} cannot be read, so this game's spending allowances are not known and nothing was sent`, 1, {
+      error: { code: 'project-invalid', reason: err instanceof Error ? err.message : String(err), fix: 'fix pixelriver/project.json by hand or restore it from git, then send the call again' },
+    });
+  }
+  const allowance = field(field(field(project, 'services'), provider), 'allowance');
+  if (!isRecord(allowance) || allowance.mode !== 'budget') return null;
+  const row = spendSummary(projectRoot, { services: { [provider]: { allowance } } }).byProvider[provider];
+  const left = allowanceLeft(row, { creditUsd });
+  if (!left) return null;
+  // each currency the budget names, with what is left of it
+  const named = BUDGET_UNITS.flatMap((unit) => {
+    const remaining = left[unit];
+    if (remaining === undefined) return [];
+    const budget = allowance[unit] as number; // allowanceLeft names a unit only where the allowance holds a finite number
+    return [{ unit, budget, used: roundMoney(figureIn(row, unit, creditUsd)), left: remaining, unpriced: row.unpriced }];
+  });
+  const spent = named.find((b) => b.left <= 0);
+  if (spent) return { ...spent, why: 'used-up' };
+  // the currencies the budget counts this call in: dollars count credits too where a credit's price is known
+  const counts = (unit: SpendUnit) => counted === null || counted.includes(unit) || (unit === 'usd' && creditUsd !== null && counted.includes('credits'));
+  if (counted !== null && named.length && !named.some((b) => counts(b.unit))) return { ...named[0], why: 'unpriced', units: named.map((b) => b.unit), callUnits: [...counted] };
+  for (const b of estimate ? named : []) {
+    if (!estimate || !counts(b.unit)) continue;
+    const cost = roundMoney(figureIn(estimate, b.unit, creditUsd));
+    if (Number.isFinite(cost) && cost > b.left) return { ...b, estimate: cost, why: 'over' };
+  }
+  return null;
 }
 
 /** A provider's spend row before any call is counted. */

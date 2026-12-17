@@ -5,6 +5,11 @@ somewhere the card does not allow; most are messages, edge cases or things you m
 
 ## The Codex gateway (`service_http`)
 
+- **Each `service_http` call asks the user** (the plugin sets Codex's `default_tools_approval_mode` to `writes`).
+  When the clicks wear on the user, the guide's setting stops the prompt for `service_http` alone:
+  `[plugins."pixelriver@pixelriver".mcp_servers.pixelriver.tools.service_http]` with `approval_mode = "approve"` in
+  `~/.codex/config.toml`, then a Codex restart. Offer it only once each paid service has a `budget` allowance, since the
+  budget is then the only limit before the vendor's balance. It is the user's config: change it only with their yes.
 - **URL gate scope.** Only `http(s)://` URLs are checked in a request. Other schemes (`ftp:`,
   `file:`, `mailto:`) and bare host names are not candidates, and **headers are not scanned**.
   Never put an outside address in a header or a non-http URL to get around the gate.
@@ -106,6 +111,27 @@ somewhere the card does not allow; most are messages, edge cases or things you m
 
 ## Calls and output
 
+- **Budget allowances.** A paid call (as below) is refused before it is sent (`allowance-used`) once the
+  game's `services.<id>.allowance` budget is used up, or when the call's estimate, known before it is sent (a
+  price table row, a per-call rate, the seconds or characters asked for), is more than what is left. What is
+  used is what `pixelriver services spend` counts, PixelRiver's estimates included. A call the ledger would
+  count in none of the budget's currencies (no estimate before it is sent and no token rate on the card: a rate
+  per picture or per model, or none) is sent with a warning where the card names the call as one it prices (a
+  capability that lists no `endpoints` names every call it is given; one that lists them names those and its
+  `cost.table` rows): the budget cannot see it, so it does not stop it. Send such a call with what the card
+  prices it by (a length asked for) where it can, and tell the user of the warning. A call to an endpoint its
+  card's capabilities leave out of the endpoints they list may pass the budget unseen: it is sent with a warning. A DELETE, a
+  request to a path ending in `cancel`, and a call the card prices at nothing (Rodin's status poll and download)
+  are never refused, by the budget or by a no-credits hold. A call priced only from its
+  answer (its tokens) can pass the budget by its own cost; a call that waited for a slot
+  (`limits.concurrent`) is checked again before it leaves, but two calls sent at once can both pass with little
+  left, and a call whose answer did not report what it used stays unpriced. A budget is in what the service
+  bills: a `usd` budget counts a credit service's calls only where its card states a credit's dollar price
+  (Tripo's and Stability's $0.01), else each is sent with a warning that names the `credits` budget to set, and
+  `pixelriver project set` says so when such a budget is set.
+  The budget counts as written in
+  `project.json`: it only refuses, so a cloned project's budget caps too. `pixelriver image` checks the `openai`
+  budget the same way.
 - **No-credits hold.** After a 402 the broker refuses further paid calls to that provider with that
   credential for 10 minutes (cached `no-credits`, nothing sent). A paid call is a keyed call that is
   not a GET or HEAD and not the card's check or balance request: the status polls and downloads of

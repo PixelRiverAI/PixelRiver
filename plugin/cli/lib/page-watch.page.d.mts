@@ -11,7 +11,7 @@ declare global {
     /** The named sounds' start times the mix probe saw. */
     __pixelriverSoundLog?: SoundStart[];
     /** The audio probe's counters (audioProbe, AUDIO_PROBE_SCRIPT), read back by readAudioStats and readAudioState. */
-    __pixelriverAudio?: AudioProbeStats;
+    __pixelriverAudio?: AudioProbeStats & { tabAudioReady?: () => Promise<unknown> };
     /** The target probe (targetProbe, TARGET_PROBE_SCRIPT): the elements that got a click, pointer or touch listener. */
     __pixelriverTargets?: { has(el: Element): boolean };
     /** The GL probe (glProbe, GL_PROBE_SCRIPT): its snapshot, its per-call counters and its program log. */

@@ -123,11 +123,21 @@ async function held(ctx: StopContext): Promise<StopResult | null> {
   // the host already continues from a stop hook: this stop goes through, never held again by what follows; on Claude
   // Code it still carries the owner's line about what runs in the background (below)
   const continued = payload.stop_hook_active === true;
-  if (continued && host !== 'claude') return null;
   // the owner has the Play window or Home open: a turn ends only while a wait listens for what they send there, in
-  // any project (no keep-going needed)
-  const listen = continued ? null : await listenReason(root, { env, now, host, payload });
-  if (listen) return recordBlock(root, now) ? { decision: 'block', reason: listen } : null;
+  // any project (no keep-going needed). A host that no finished background command wakes (Codex, Copilot) listens in
+  // short waits inside the turn, so on any stop there (Copilot marks none as continued) a message that tells the owner
+  // nobody listens (toldNotListening) lets it end, and a stop without one is held again, a continued one too (a short
+  // wait that ran out is not listening), at most LISTEN_HOLDS_MAX times within LISTEN_HOLD_WINDOW_MIN
+  if (host !== 'claude') {
+    const told = toldNotListening(payload);
+    if (continued && told) return null;
+    const listen = told ? null : await listenReason(root, { env, now, host, payload });
+    if (listen) return recordListenHold(root, now) && recordBlock(root, now) ? { decision: 'block', reason: listen } : null;
+    if (continued) return null;
+  } else {
+    const listen = continued ? null : await listenReason(root, { env, now, host, payload });
+    if (listen) return recordBlock(root, now) ? { decision: 'block', reason: listen } : null;
+  }
   // a build that does not keep going is never held; on Claude Code it still gets the owner's line about what runs in
   // the background (below), since the host's task notification wakes that turn too
   const keepGoing = keepGoingOn(project);
@@ -203,6 +213,92 @@ function nobodyThere(env: Record<string, string | undefined>, payload: Record<st
   }
 }
 
+/** How long each wait runs on a host that no finished background command wakes: the owner's chat waits at most this long. */
+const HOST_WAIT = '1m';
+/** How long such a host's agent listens before it ends the turn with NOT_LISTENING_LINE. */
+const HOST_LISTEN_MIN = 10;
+/** The last line of a turn that ends while the owner has a page open and nothing listens (a host with no task notification). */
+export const NOT_LISTENING_LINE = "I'm not listening now: when you send playtest notes or Workshop requests, tell me here in chat.";
+
+/** How many of the last message's last lines may tell the owner nobody listens: a link line or a sign-off may follow. */
+const TOLD_LINES = 3;
+
+/**
+ * The agent saying, as one phrase, that it is not listening: "I'm not listening", "I am no longer listening", "I'm not
+ * currently listening", "I've stopped listening", "I'll stop listening", "I won't be listening"; not when what follows
+ * says it is about code ("I stopped listening for resize events": listening to or for anything but the owner, their
+ * pages or their notes).
+ */
+const TOLD_RE = /\bI(?:(?:['’]m|\s+am)?\s+(?:not|no\s+longer)\s+(?:(?:currently|now|actively|be)\s+)?|(?:['’]ve|\s+have)?\s+stopped\s+|(?:['’]ll|\s+will)\s+stop\s+|\s+won['’]t\s+(?:be\s+)?)listening\b(?!\s+(?:to|for|on)\s+(?!(?:you|your|the\s+(?:play|workshop|home|chat|page)|play|workshop|home|notes|new|feedback|messages|requests|anything|anyone|more)\b))/i;
+
+/**
+ * Whether one of the last message's last lines (TOLD_LINES) tells the owner, in the first person, that the agent is not
+ * listening (TOLD_RE): NOT_LISTENING_LINE or its own words. A line on something else that is not listening ("I found
+ * it: the input handler was not listening for keyup") says nothing to the owner.
+ */
+export function toldNotListening(payload: Record<string, unknown> | null | undefined) {
+  const last = lastAssistant(payload);
+  const lines = last?.text.split('\n').map((l) => l.trim()).filter(Boolean).slice(-TOLD_LINES) ?? [];
+  return lines.some((l) => TOLD_RE.test(l));
+}
+
+/**
+ * The listen hold on a host with no task notification is given at most this many times within LISTEN_HOLD_WINDOW_MIN:
+ * its own waits set minutes between stops, so the loop cap (MAX_BLOCKS within BLOCK_WINDOW_MIN) never fills, and on
+ * Copilot each hold comes back as a prompt of its own.
+ */
+export const LISTEN_HOLDS_MAX = 3;
+export const LISTEN_HOLD_WINDOW_MIN = 60;
+export const LISTEN_HOLDS_FILE = path.join('.pixelriver', 'hooks', 'listen-holds.json');
+
+/** The listen holds file: the holds given, and when the owner last wrote in the chat (`ownerAt`). */
+function readListenHolds(file: string): { holds: string[]; ownerAt: string | null } {
+  try {
+    const kept: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const holds = field(kept, 'holds');
+    const ownerAt = field(kept, 'ownerAt');
+    return { holds: Array.isArray(holds) ? holds.filter((t): t is string => typeof t === 'string') : [], ownerAt: typeof ownerAt === 'string' ? ownerAt : null };
+  } catch {
+    return { holds: [], ownerAt: null };
+  }
+}
+
+function writeListenHolds(root: string, file: string, data: { holds: string[]; ownerAt: string | null }) {
+  if (linkBelowScratch(file)) return; // never written through a link
+  try {
+    ensureScratch(root, { noLinks: true });
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `${JSON.stringify({ holds: data.holds, ...(data.ownerAt ? { ownerAt: data.ownerAt } : {}) })}\n`);
+  } catch {
+    // a read-only project: the loop cap applies
+  }
+}
+
+/**
+ * Records a listen hold and says whether it may be given: fewer than LISTEN_HOLDS_MAX within the window, counted since
+ * the owner last wrote in the chat (noteOwnerWrote: the bound is for an owner away from it). A hold's own reason that a
+ * host hands back as a prompt is not the owner writing.
+ */
+export function recordListenHold(root: string, now = new Date()) {
+  const file = path.join(root, LISTEN_HOLDS_FILE);
+  const { holds, ownerAt } = readListenHolds(file);
+  const wrote = Date.parse(ownerAt ?? '');
+  const since = Math.max(now.getTime() - LISTEN_HOLD_WINDOW_MIN * 60000, Number.isFinite(wrote) ? wrote : -Infinity);
+  const recent = holds.filter((t) => Date.parse(t) >= since && Date.parse(t) <= now.getTime());
+  if (recent.length >= LISTEN_HOLDS_MAX) return false;
+  writeListenHolds(root, file, { holds: [...recent, now.toISOString()], ownerAt });
+  return true;
+}
+
+/**
+ * The owner wrote in the chat (a message of theirs: question-wait.mts isOwnerMessage, never a stop reason handed back):
+ * the listen holds count again from now. Never throws.
+ */
+export function noteOwnerWrote(root: string, now = new Date()) {
+  const file = path.join(root, LISTEN_HOLDS_FILE);
+  writeListenHolds(root, file, { ...readListenHolds(file), ownerAt: now.toISOString() });
+}
+
 /**
  * The reason a stop is held so the owner is heard, or null: the game's Play window is open, or a tab of its Home page
  * (one asked Home anything in the last TAB_SEEN_MS: listening.mts homeTabOpen), and no `pixelriver play wait` or
@@ -228,10 +324,9 @@ export async function listenReason(root: string, { env = process.env, now = new 
     const heard = partial.length ? `only ${partial.slice(0, 2).map((c) => `pixelriver ${c}`).join(' and ')} ${partial.length === 1 ? 'listens' : 'listen'}, for one kind alone, so ${homeOpen ? 'the rest of what they do there (Play, a review, a pick)' : what}` : `nothing listens for ${what}, so it`;
     const waiting = play?.waiting ? ` ${count(play.waiting, 'thing')} they sent already ${play.waiting === 1 ? 'waits' : 'wait'}: it hands ${play.waiting === 1 ? 'it' : 'them'} over at once.` : '';
     const instead = partial.length ? ' (it hands that kind over too: one wait is enough)' : '';
-    const how = host === 'claude'
-      ? `start pixelriver turn wait with run_in_background before you end this turn${instead} (its task notification brings you what they send; run it again after each answer), then end the turn.`
-      : `run pixelriver turn wait now${instead} (it returns with the first thing they send), act on it, and run it again; end the turn only after it returns.`;
-    return `PixelRiver: the owner has ${where} and ${heard} would go unnoticed: ${how}${waiting}`;
+    // (on a host with no task notification the line to end on comes last, so the agent copies it as it stands)
+    if (host === 'claude') return `PixelRiver: the owner has ${where} and ${heard} would go unnoticed: start pixelriver turn wait with run_in_background before you end this turn${instead} (its task notification brings you what they send; run it again after each answer), then end the turn.${waiting}`;
+    return `PixelRiver: the owner has ${where} and ${heard} would go unnoticed: run pixelriver turn wait --timeout ${HOST_WAIT} now${instead} (it returns with the first thing they send, and the owner's chat reaches you between waits), act on what it returns, and run it again.${waiting} After ${HOST_LISTEN_MIN} minutes with nothing from them, end the turn with this line last, alone, so they know to write in the chat: ${NOT_LISTENING_LINE}`;
   } catch {
     return null; // a store that does not read: nothing is known to wait
   }

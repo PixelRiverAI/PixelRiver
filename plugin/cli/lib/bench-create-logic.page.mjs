@@ -346,7 +346,7 @@ export const createLogic = function createLogic(L) {
     const out = leftOut(stages, draft);
     return asks + draft.refs.length + (draft.like ? 1 : 0) + kept + out.skips.length + (out.stop ? 1 : 0);
   }
-  const GLYPHS = { sprite: 'image', 'animated-sprite': 'film', 'object-3d': 'cube', 'character-3d': 'person', custom: 'wand' };
+  const GLYPHS = { sprite: 'image', 'animated-sprite': 'film', 'object-3d': 'cube', 'character-3d': 'person', 'animal-3d': 'paw', custom: 'wand' };
   /** The frame glyph of each shipped recipe. Others use a plain box. */
   const glyphOf = (r) => (Object.hasOwn(GLYPHS, r.id) ? GLYPHS[r.id] : 'box');
   /** A way's words on its row: its summary's first clause, as a sentence; null where the preset says nothing of itself. */

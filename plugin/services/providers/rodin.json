@@ -48,7 +48,11 @@
       },
       "cost": {
         "tier": "subscription",
-        "note": "no API on the Free or Creator ($30 a month) plans; Business $120 a month includes full API access (120 or 240 requests a minute; higher Business tiers up to $1,200). Credits beyond the plan cost $1.5 each. Gen-2.5 costs 0.5 credits a generation; tier Gen-2.5-Extreme-High adds 0.5 and texture_mode extreme-high adds 2.0; uhd_texture and HighPack add no credits. Every submission answer reports consumed (credits charged), which PixelRiver records as the call's cost",
+        "note": "no API on the Free or Creator ($30 a month) plans; Business $120 a month includes full API access (120 or 240 requests a minute; higher Business tiers up to $1,200). Credits beyond the plan cost $1.5 each. Gen-2.5 costs 0.5 credits a generation; tier Gen-2.5-Extreme-High adds 0.5 and texture_mode extreme-high adds 2.0; uhd_texture and HighPack add no credits. Every submission answer reports consumed (credits charged), which PixelRiver records as the call's cost. The status poll and the download (both POST) cost nothing: cost.table prices them at 0, so they are never counted as a generation",
+        "table": [
+          { "method": "POST", "path": "/api/v2/status", "credits": 0 },
+          { "method": "POST", "path": "/api/v2/download", "credits": 0 }
+        ],
         "source": "https://docs.hyper3d.ai/en/api-specification/rodin-gen2-5",
         "checked": "2026-12-03"
       },

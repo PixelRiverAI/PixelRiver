@@ -16,13 +16,13 @@
 import { existsSync, opendirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { budgetHookLine } from '../budget.mts';
-import { budgetFactsAt, wikiRootFor } from '../wiki.mts';
+import { budgetFactsAt, gitCall, wikiRootFor } from '../wiki.mts';
 import { CLI_ROOT, linkBelowScratch, toPosix } from '../paths.mts';
 import { readProject } from '../project.mts';
 import { payloadSession, sessionStartLeaseLine } from '../build-lease.mts';
 import { clip, computeProgress, lanesHookLine, progressParts, sessionLine, unverifiedText, wikiHealthText } from '../progress.mts';
 import { count } from '../output.mts';
-import { ownerTurns, turnsLine } from '../turns.mts';
+import { ownerTurns, turnsLine, unansweredNotesLine, unansweredPlayNotes } from '../turns.mts';
 import { ownerIndex } from '../wiki-owners.mts';
 import { newestDecisionsFirst } from '../wiki-brief.mts';
 import { gameKey, listLearnings, stackOf } from '../learnings-store.mts';
@@ -38,7 +38,8 @@ import { runRequestsCounts, runRequestsSessionLine, unansweredLine, unansweredRu
 import { loadCards } from '../services/cards.mts';
 import { BRIEF_MAX, SESSION_START_MAX, renderBrief, servicesStatus, untrustedRoots } from '../services/detect.mts';
 import { homePaths, pixelriverHome } from '../services/home.mts';
-import { otherBareCli, readLauncher } from '../services/launcher.mts';
+import { compareSemver, copyKind, otherBareCli, otherCopies, pluginVersion, readLauncher } from '../services/launcher.mts';
+import type { OtherCopy } from '../services/launcher.mts';
 import { ensureScratch, isObj, writeJsonAtomic } from '../services/ledger.mts';
 import type { Row } from '../turns.mts';
 
@@ -219,9 +220,23 @@ export function cliLine({ host = 'claude', env = process.env, platform = process
   return `PixelRiver CLI: ${node}${shell} (bare pixelriver works only where the host puts the plugin's bin folder on PATH).${rule.replace('one of these', 'it')}`;
 }
 
+/** The variables a host names its plugin's folder in for the plugin's hooks: Claude Code's, Codex's and Copilot's. */
+const PLUGIN_ROOT_VARS = Object.freeze(['CLAUDE_PLUGIN_ROOT', 'PLUGIN_ROOT', 'COPILOT_PLUGIN_ROOT']);
+/** Each host's own variable first (copilot-hooks.json reads PLUGIN_ROOT first): one inherited from another host comes after. */
+const HOST_ROOT_VARS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  claude: PLUGIN_ROOT_VARS,
+  codex: ['PLUGIN_ROOT', 'CLAUDE_PLUGIN_ROOT', 'COPILOT_PLUGIN_ROOT'],
+  copilot: ['PLUGIN_ROOT', 'COPILOT_PLUGIN_ROOT', 'CLAUDE_PLUGIN_ROOT'],
+});
+
+/** The CLI files of the plugin folders the host's variables name (PLUGIN_ROOT_VARS, `host`'s own first; absolute paths only). */
+function hostPluginClis(env: Record<string, string | undefined>, host = ''): string[] {
+  return (HOST_ROOT_VARS[host] ?? PLUGIN_ROOT_VARS).map((k) => env[k]?.trim()).filter((r): r is string => typeof r === 'string' && path.isAbsolute(r)).map((r) => path.join(r, 'cli', 'pixelriver.mjs'));
+}
+
 /**
  * One line when a bare `pixelriver` in the session's shell runs another PixelRiver copy than the session's own (this
- * CLI, or the CLI in the host's plugin folder: CLAUDE_PLUGIN_ROOT, Codex's PLUGIN_ROOT). A copy on the user's own PATH
+ * CLI, or the CLI in the host's plugin folder: PLUGIN_ROOT_VARS). A copy on the user's own PATH
  * can come first (a measured build's shell ran an older installed copy this way). A PATH lookup in Node
  * (launcher.mts otherBareCli), no shell spawned, so folders a shell's own startup files add are not seen. Null when the
  * copies agree or PATH holds no pixelriver.
@@ -233,8 +248,7 @@ export function cliLine({ host = 'claude', env = process.env, platform = process
  * own CLI for the session's own commands only, and tells the agent to tell the user that helpers run the other copy.
  */
 export function otherCopyLine({ env = process.env, platform = process.platform, cliFile = path.join(CLI_ROOT, 'pixelriver.mjs'), lookup }: { env?: Record<string, string | undefined>; platform?: string; cliFile?: string; lookup?: Parameters<typeof otherBareCli>[1]['lookup'] } = {}): string | null {
-  const roots = [env.CLAUDE_PLUGIN_ROOT, env.PLUGIN_ROOT].filter((r): r is string => typeof r === 'string' && path.isAbsolute(r.trim()));
-  const own = [cliFile, ...roots.map((r) => path.join(r.trim(), 'cli', 'pixelriver.mjs'))];
+  const own = [cliFile, ...hostPluginClis(env)];
   const home = pixelriverHome(env);
   const other = otherBareCli(own, { env, platform, home, ...(lookup ? { lookup } : {}) });
   if (!other) return null;
@@ -254,6 +268,85 @@ export function otherCopyLine({ env = process.env, platform = process.platform, 
   const sameCopy = working !== null && other.cliPath !== null && otherBareCli([other.cliPath], asLauncher) === null;
   const launcherRuns = !working ? ', and there is no working stable launcher' : sameCopy ? ', and so does the stable launcher' : `, and the stable launcher runs another (${pluginOf(working)})`;
   return `${lead}${launcherRuns}: use node ${shellPath(cliFile, platform)} for your own commands only. Helpers get bare pixelriver or the launcher, never a plugin path, so they run that copy until the user removes it: tell the user.`;
+}
+
+/** How the owner updates PixelRiver in each host (the guide's Update section). */
+const HOST_UPDATE: Readonly<Record<string, string>> = Object.freeze({
+  claude: 'claude plugin marketplace update pixelriver, then claude plugin update pixelriver@pixelriver',
+  codex: 'codex plugin marketplace upgrade pixelriver (a marketplace from Git), then codex plugin add pixelriver@pixelriver',
+  copilot: 'copilot plugin marketplace update pixelriver, then copilot plugin update pixelriver@pixelriver',
+});
+
+/**
+ * `what` (a verb phrase) done by running `cliFile --version` with PIXELRIVER_DEV_LAUNCHER=1, in the shell the CLI line
+ * is for: PowerShell on Windows (Codex's shell there; sh's `VAR=1 cmd` form fails in it and in cmd), sh elsewhere. The
+ * PowerShell form removes the variable after the call: left set in the window, a later CLI of another copy run there
+ * would pin the launcher to that copy.
+ */
+function devLauncherFix(cliFile: string, platform: string, what: string): string {
+  // what it does first and the command last, in backticks: words after a command are not read as its arguments
+  const run = `node ${shellPath(cliFile, platform)} --version`;
+  return platform === 'win32' ? `${what} with, in PowerShell, \`$env:PIXELRIVER_DEV_LAUNCHER = '1'; ${run}; Remove-Item Env:PIXELRIVER_DEV_LAUNCHER\`` : `${what} with \`PIXELRIVER_DEV_LAUNCHER=1 ${run}\``;
+}
+
+/**
+ * The owner's remedy when the stable launcher runs `target`, an older copy than this session's plugin (`session`).
+ * What the target is comes from its own shape (copyKind: a host's plugin cache copy wherever its host folder is, a
+ * checkout, another folder), and whether the launcher is pinned to it. A session that is no host's install points
+ * the launcher here with PIXELRIVER_DEV_LAUNCHER=1, which also re-pins a pinned one. A host's install never takes a
+ * pinned launcher: deleting it unpins it. Nor, when the launcher still runs an older copy after this session's own
+ * refresh, does it take that one (a copy under a host folder of its own, a CLAUDE_CONFIG_DIR, CODEX_HOME or
+ * COPILOT_HOME elsewhere, never takes a working launcher): then only updating or removing the older copy helps, since
+ * a deleted launcher is written again and an install in the default folders takes it back.
+ */
+function olderLauncherFix(target: OtherCopy, session: string, platform: string, launcher: string): string {
+  const here = copyKind(session) !== 'cache';
+  const kind = copyKind(target.cli);
+  const update = kind === 'cache' ? "update PixelRiver in the host that installed it (that host's plugin update command) or uninstall it there"
+    : kind === 'checkout' ? 'git pull that checkout' : 'replace that folder with the newer release or remove it';
+  if (target.pinned) return `the stable launcher is pinned to that older copy (PIXELRIVER_DEV_LAUNCHER=1): ${update}, or ${here ? devLauncherFix(session, platform, 'pin it to this plugin') : `delete ${launcher} to unpin it (the next pixelriver command writes it again)`}`;
+  if (here) return devLauncherFix(session, platform, 'point the stable launcher at this plugin');
+  return `the stable launcher keeps that copy while it works, and this plugin does not take it over: ${update}`;
+}
+
+/**
+ * One line when the stable launcher or a bare `pixelriver` runs a PixelRiver of another version than this session's
+ * plugin (otherCopies), so neither the owner nor the agent works on one version believing it is another: the versions
+ * and folders, what runs each, and the owner's remedy. This session's plugin is this CLI, unless a newer installed CLI
+ * took the hook over (hook-entry.mts sets PIXELRIVER_HANDED_OFF): then it is the copy that handed it off, in the folder
+ * the host names (PLUGIN_ROOT_VARS), whose skills and hooks the session loaded. A newer copy: this session's skills and
+ * hooks stay old until its own copy is updated (a host keeps its own copy: its update commands; a checkout: git pull; a
+ * folder: the newer release), then a new session. An older copy the launcher runs (keyed MCP servers and helpers given
+ * the launcher run its code): olderLauncherFix. An older bare one only: the pixelriver first on PATH. Null when every
+ * copy found has this version, or none can be read.
+ */
+export function versionLine({ host, env = process.env, platform = process.platform, cliFile = path.join(CLI_ROOT, 'pixelriver.mjs'), lookup }: { host: string; env?: Record<string, string | undefined>; platform?: string; cliFile?: string; lookup?: Parameters<typeof otherBareCli>[1]['lookup'] }): string | null {
+  const roots = hostPluginClis(env, host);
+  const session = (env.PIXELRIVER_HANDED_OFF ? roots.find((cli) => existsSync(cli)) : undefined) ?? cliFile;
+  const mine = path.resolve(session, '..', '..');
+  const version = pluginVersion(mine);
+  if (!version) return null;
+  const home = pixelriverHome(env);
+  const copies = otherCopies([session, ...roots], { env, platform, home, ...(lookup ? { lookup } : {}) });
+  const newer = copies.filter((c) => c.version !== null && compareSemver(c.version, version) === 1);
+  const older = copies.filter((c) => c.version !== null && compareSemver(c.version, version) === -1);
+  if (!newer.length && !older.length) return null;
+  const runs = (c: OtherCopy) => (c.launcher && c.bare ? 'the stable launcher and a bare pixelriver run' : c.launcher ? 'the stable launcher runs' : 'a bare pixelriver runs');
+  const facts = [
+    ...newer.map((c) => `a newer one, ${c.version}, is at ${c.root} (${runs(c)} it)`),
+    ...older.map((c) => `an older one, ${c.version}, is at ${c.root} (${runs(c)} it${c.launcher ? ': keyed MCP servers and helpers given the launcher run that code' : ''})`),
+  ];
+  const kind = copyKind(session);
+  const fixes: string[] = [];
+  if (newer.length) {
+    const update = kind === 'cache' ? `this host keeps its own copy, so this session's skills and hooks stay ${version} until it is updated (${HOST_UPDATE[host] ?? "the host's plugin update command"})`
+      : kind === 'checkout' ? 'this session runs a development checkout: git pull it' : 'this session runs a copy loaded from its folder: replace it with the newer release';
+    fixes.push(`${update}, then start a new session`);
+  }
+  const target = older.find((c) => c.launcher);
+  if (target) fixes.push(olderLauncherFix(target, session, platform, homePaths(home).launcher));
+  for (const c of older) if (!c.launcher && c.bare) fixes.push(`the pixelriver first on PATH (${c.bare}) runs the older one: update that copy or take its folder off PATH`);
+  return `PixelRiver version: this session's plugin is ${version} (${mine}); ${facts.join('; ')}. Tell the user, who decides: ${fixes.join('; ')}.`;
 }
 
 /** Entries a blank folder may hold besides dot entries (pixelriver detect counts them as neither code nor context). */
@@ -295,7 +388,7 @@ export function blankFolderStart({ host, cwd, env = process.env, deps = {} }: { 
   const { launcherExists, which } = deps;
   const exists = typeof launcherExists === 'function' ? { exists: (p: string) => launcherExists(p) === true } : {};
   const lookup = typeof which === 'function' ? { lookup: (name: string) => found(which(name)) } : {};
-  const lines = [cliLine({ host, env, platform, ...exists }), otherCopyLine({ env, platform, ...lookup })];
+  const lines = [cliLine({ host, env, platform, ...exists }), otherCopyLine({ env, platform, ...lookup }), versionLine({ host, env, platform, ...lookup })];
   const said = lines.filter((l): l is string => Boolean(l));
   return said.length ? { context: said.join('\n') } : null;
 }
@@ -418,6 +511,41 @@ export function turnsHookLine(rows: readonly Row[], now: Date = new Date()) {
   return `${turnsLine(rows, { now })} · ${how}`;
 }
 
+/** Work left uncommitted this long after the game's last commit is named at session start. */
+export const UNSAVED_AFTER_MIN = 120;
+
+/**
+ * What git does not hold yet in the game's folder: how many paths `git status` lists there (changed, new and not
+ * ignored, deleted; a new folder counts once) and when the folder's last commit was made (ms). PixelRiver's own
+ * pixelriver/project.json is left out: its hooks write it (the budget clock) when nobody changed the game. Null with no
+ * git, no repository, no commit yet or a failed call, and, given `now`, for a last commit younger than
+ * UNSAVED_AFTER_MIN (nothing is named then, so git status is not asked).
+ */
+export function unsavedWork(root: string, now: Date | null = null): { files: number; lastCommit: number } | null {
+  const last = Number(gitCall(root, ['log', '-1', '--format=%ct', '--', '.'])?.trim());
+  if (!Number.isFinite(last) || last <= 0) return null;
+  if (now && now.getTime() - last * 1000 < UNSAVED_AFTER_MIN * 60_000) return null;
+  const status = gitCall(root, ['status', '--porcelain', '-z', '--', '.', ':(exclude)pixelriver/project.json']);
+  if (status === null) return null;
+  let files = 0;
+  const parts = status.split('\0').filter(Boolean);
+  // a rename or a copy (staged, or in the working tree) names its old path in the next part
+  for (let i = 0; i < parts.length; i += /^(?:[RC]|.[RC])/.test(parts[i]) ? 2 : 1) files++;
+  return { files, lastCommit: last * 1000 };
+}
+
+/**
+ * The session-start line for work git does not hold yet, or null: nothing uncommitted, or a last commit younger than
+ * UNSAVED_AFTER_MIN (work in progress between two commits).
+ */
+export function unsavedText(work: { files: number; lastCommit: number } | null, now: Date): string | null {
+  if (!work || work.files <= 0) return null;
+  const min = (now.getTime() - work.lastCommit) / 60_000;
+  if (!(min >= UNSAVED_AFTER_MIN)) return null;
+  const age = min >= 48 * 60 ? `${Math.floor(min / 1440)} days` : `${Math.floor(min / 60)} h`;
+  return `unsaved work: ${count(work.files, 'path')} in the game folder changed since its last commit, ${age} ago: commit what works now (pixelriver guide commits), or one bad edit or another session can lose it; ask the owner about changes that are not yours`;
+}
+
 /**
  * The orientation lines, most important first (the room may not hold them all): the head first (`orientation`).
  */
@@ -433,10 +561,10 @@ export function orientationLines(root: string, o: Parameters<typeof orientation>
  * session hears before anything else. `rest`: the lines after the services brief. `model`: the model the hook payload
  * names (shown on the host line); `tip`: a once-per-project line after it.
  */
-export function orientation(root: string, { host = 'claude', source = null, now = new Date(), env = process.env, deps = {}, model = null, tip = null, session = null, turns = [], edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0 }: {
+export function orientation(root: string, { host = 'claude', source = null, now = new Date(), env = process.env, deps = {}, model = null, tip = null, session = null, turns = [], edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0, unansweredNotes = 0 }: {
   host?: string; source?: string | null; now?: Date; env?: Record<string, string | undefined>;
   deps?: Record<string, any>; model?: string | null; tip?: string | null; session?: string | null;
-  turns?: readonly Row[]; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number;
+  turns?: readonly Row[]; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number; unansweredNotes?: number;
 } = {}): { head: string[]; rest: string[] } {
   const compact = source === 'compact';
   const safe = <T,>(f: () => T): T | null => {
@@ -461,7 +589,11 @@ export function orientation(root: string, { host = 'claude', source = null, now 
   if (damaged.length) head.push(editsDamagedLine(damaged));
   if (requests > 0 || requestsBack > 0) head.push(runRequestsSessionLine(requests, requestsBack));
   if (unanswered > 0) head.push(unansweredLine(unanswered));
+  if (unansweredNotes > 0) head.push(unansweredNotesLine(unansweredNotes));
   if (p?.lanes) head.push(lanesHookLine(p.lanes));
+  // work git does not hold yet, hours after the last commit: lost to one bad edit or a second session
+  const unsaved = safe(() => unsavedText(typeof deps.unsavedWork === 'function' ? deps.unsavedWork(root) : unsavedWork(root, now), now));
+  if (unsaved) head.push(unsaved);
   // the rest of the progress line: the plan count, the clock, the critic round, open review ids, how the checks ran
   const facts = p ? progressParts(p).facts : [];
   if (facts.length) lines.push(`progress: ${facts.join('; ')}`);
@@ -564,6 +696,9 @@ export async function handle(ctx: {
   // a bare pixelriver that runs another copy than this session's plugin: said after the CLI line, whatever the services did
   const other = otherCopyLine({ env, ...(deps.platform ? { platform: deps.platform } : {}), ...(typeof deps.which === 'function' ? { lookup: deps.which } : {}) });
   if (other) base = base ? `${base}\n${other}` : other;
+  // a launcher or bare pixelriver on another version than this session's plugin: the versions and the owner's remedy
+  const versions = versionLine({ host: ctx.host, env, ...(deps.platform ? { platform: deps.platform } : {}), ...(typeof deps.which === 'function' ? { lookup: deps.which } : {}) });
+  if (versions) base = base ? `${base}\n${versions}` : versions;
   const fixed = [lead, base].filter(Boolean).join('\n');
   // the orientation's own room: ORIENTATION_MAX, within SESSION_CONTEXT_MAX and the dispatcher's SessionStart cap
   const cap = Math.min(SESSION_CONTEXT_MAX, deps.sessionCap ?? capFor('SessionStart'));
@@ -589,7 +724,9 @@ export async function handle(ctx: {
       // and the run requests the owner sent from the Workshop, take-backs apart
       const runs = runRequestsCounts(await waitingRunRequests(ctx.root));
       const unanswered = await unansweredRunRequests(ctx.root);
-      const o = orientation(ctx.root, { host: ctx.host, source, now, env, deps, model: modelOf(ctx.payload), tip, session: payloadSession(ctx.payload), turns, edits: asked, takenBack: back, damaged, requests: runs.asked, requestsBack: runs.back, unanswered });
+      // and the open Play window's notes a wait handed over that were never answered
+      const unansweredNotes = (await unansweredPlayNotes(ctx.root, { env, now }))?.notes.length ?? 0;
+      const o = orientation(ctx.root, { host: ctx.host, source, now, env, deps, model: modelOf(ctx.payload), tip, session: payloadSession(ctx.payload), turns, edits: asked, takenBack: back, damaged, requests: runs.asked, requestsBack: runs.back, unanswered, unansweredNotes });
       head = fitLines(o.head, room);
       rest = fitLines(o.rest, room - head.length - (head ? 1 : 0));
       if (tip && rest.includes(tip)) markSaidOnce(ctx.root, 'copilotEffort', now);

@@ -1,0 +1,7 @@
+{
+  "name": "meshy",
+  "title": "Meshy",
+  "summary": "Meshy makes the model, rigs it as a four-legged animal and makes its clips from its library (idle, walk, run, die); the states drafted from the clips' roles",
+  "variants": { "model": "meshy", "rig": "meshy", "clips": "meshy", "states": "drafted" },
+  "set": {}
+}

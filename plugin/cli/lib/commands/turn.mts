@@ -18,7 +18,7 @@
 // agent's own gate runs in the background, `agent:` says so: the agent waits on it, not on the owner.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { askedAgo, rowName, turnsWatch, TURN_KINDS } from '../turns.mts';
+import { askedAgo, rowName, turnsWatch, TURN_KINDS, unansweredNotesLine, unansweredPlayNotes } from '../turns.mts';
 import { homeAlive, ownerLink, touchHome } from '../home-link.mts';
 import { damagedEdits, editsDamagedLine, waitingWords } from '../hooks/edit-requests.mts';
 import { runRequestsCounts, runRequestsLine, unansweredLine, unansweredRunRequests, waitingRunRequests } from '../hooks/run-requests.mts';
@@ -63,8 +63,8 @@ function requireProject(cwd: string) {
  * One row as terminal text: `  pick     orchard trees · 4 candidates, blind · asked 14 min ago`. What to tell the owner
  * goes on a line of its own under the facts.
  */
-export function rowLine(row: Pick<Row, 'kind' | 'subject' | 'facts' | 'since' | 'tell'>, now = new Date()) {
-  const parts = [row.subject, row.facts, askedAgo(row.since, now)].filter(Boolean);
+export function rowLine(row: Pick<Row, 'kind' | 'subject' | 'facts' | 'since' | 'tell'> & { old?: boolean }, now = new Date()) {
+  const parts = [row.subject, row.facts, askedAgo(row.since, now), row.old ? 'old: ask the owner whether it still stands' : ''].filter(Boolean);
   const line = `  ${row.kind.padEnd(8)} ${parts.join(' · ')}`;
   return row.tell ? `${line}\n${' '.repeat(11)}tell the owner: ${row.tell}` : line;
 }
@@ -104,9 +104,9 @@ const answersLine = (n: number) => `recipe answers given in Home: ${n} ${n === 1
  * none. `gate`: the agent's own gate that runs, said as `agent: <gate>`. `damaged`: the owner's wiki edit requests that
  * no longer read, named on a line of their own (nothing a wait returns for).
  */
-export function turnText(rows: readonly Row[], { now = new Date(), linkLine = null, gate = null, edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0, answers = 0 }: { now?: Date; link?: string | null; linkLine?: string | null; gate?: string | null; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number; answers?: number } = {}) {
+export function turnText(rows: readonly Row[], { now = new Date(), linkLine = null, gate = null, edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0, unansweredNotes = 0, answers = 0 }: { now?: Date; link?: string | null; linkLine?: string | null; gate?: string | null; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number; unansweredNotes?: number; answers?: number } = {}) {
   const agent = gate ? [`agent: ${gate}`] : [];
-  const wiki = [...(edits > 0 || takenBack > 0 ? [editsLine(edits, takenBack)] : []), ...(damaged.length ? [editsDamagedLine(damaged)] : []), ...(requests > 0 || requestsBack > 0 ? [runRequestsLine(requests, requestsBack)] : []), ...(unanswered > 0 ? [unansweredLine(unanswered)] : []), ...(answers > 0 ? [answersLine(answers)] : [])];
+  const wiki = [...(edits > 0 || takenBack > 0 ? [editsLine(edits, takenBack)] : []), ...(damaged.length ? [editsDamagedLine(damaged)] : []), ...(requests > 0 || requestsBack > 0 ? [runRequestsLine(requests, requestsBack)] : []), ...(unanswered > 0 ? [unansweredLine(unanswered)] : []), ...(unansweredNotes > 0 ? [unansweredNotesLine(unansweredNotes)] : []), ...(answers > 0 ? [answersLine(answers)] : [])];
   const lines = rows.length ? [`owner's turn: ${rows.length} waiting`, ...rows.map((r) => rowLine(r, now)), ...agent, ...wiki] : ["owner's turn: nothing waiting", ...agent, ...wiki];
   if (linkLine) lines.push('link line (the last line of your message, alone, bold):', linkLine);
   const closed = rows.find((r) => r.state === 'closed' && r.reopen);
@@ -148,12 +148,14 @@ async function list(ctx: TurnCtx): Promise<CommandResult> {
   const { asked: requests, back: requestsBack } = runRequestsCounts(await waitingRunRequests(root));
   // and those a hand-over gave that were never answered: still the agent's to do
   const unanswered = await unansweredRunRequests(root);
+  // and the open Play window's notes a wait handed over that were never answered
+  const unansweredNotes = (await unansweredPlayNotes(root, { home, env, now }))?.notes.length ?? 0;
   // a recipe answer the owner gave in Home and no wait handed over (a set-aside of a result that shipped has no row
   // either): turn wait hands it over (the recipe store loads only for a game with runs)
   const answers = existsSync(path.join(root, '.pixelriver', 'recipes', 'runs')) ? (await import('../recipe-home.mts')).homeAnswers(root, env).length : 0;
   return {
-    data: { rows, link, linkLine, ...(gate ? { gate } : {}), ...(edits ? { edits } : {}), ...(takenBack ? { takenBack } : {}), ...(damaged.length ? { damaged } : {}), ...(requests ? { requests } : {}), ...(requestsBack ? { requestsBack } : {}), ...(unanswered ? { unanswered } : {}), ...(answers ? { answers } : {}) },
-    text: turnText(link ? rows : rows.map((r) => ({ ...r, to: null })), { now, linkLine, gate, edits, takenBack, damaged, requests, requestsBack, unanswered, answers }),
+    data: { rows, link, linkLine, ...(gate ? { gate } : {}), ...(edits ? { edits } : {}), ...(takenBack ? { takenBack } : {}), ...(damaged.length ? { damaged } : {}), ...(requests ? { requests } : {}), ...(requestsBack ? { requestsBack } : {}), ...(unanswered ? { unanswered } : {}), ...(unansweredNotes ? { unansweredNotes } : {}), ...(answers ? { answers } : {}) },
+    text: turnText(link ? rows : rows.map((r) => ({ ...r, to: null })), { now, linkLine, gate, edits, takenBack, damaged, requests, requestsBack, unanswered, unansweredNotes, answers }),
   };
 }
 

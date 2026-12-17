@@ -15,6 +15,13 @@
 | `~/.pixelriver/recipes/` (`$PIXELRIVER_HOME`) | never (outside the game) | the user's own recipes for every game, one folder each like a game's (`pixelriver recipe copy <id> --to home` starts one), taking the place of a shipped recipe of the same id; a game's recipe of that id takes theirs; a folder with only `presets/` is not read (`recipe check` names it); a run of one keeps its files in its receipt, so a clone reads it without this folder |
 | `AGENTS.md` / `CLAUDE.md` | yes | the block between `<!-- pixelriver:begin -->` and `<!-- pixelriver:end -->`; re-run `pixelriver init` to refresh it, never hand-edit inside the markers |
 
+**Studio interviews.** Keep agent proposals and `.pixelriver/game-brief.json` in local scratch.
+Studio stores the interview mode and welcome state in `$PIXELRIVER_HOME/interview.json` and the current
+round per project in `$PIXELRIVER_HOME/interviews/` (default home `~/.pixelriver/`). The round
+includes recent chat and the draft attached to an outstanding question. Use `pixelriver status --json`
+and `pixelriver home --wait-for <round> --json`. Answer chat with `pixelriver home --reply-to`.
+Never supply the owner's reply or copy one across projects. Record agreed game decisions in the wiki.
+
 The shipped game never reads these folders; the playtest kit is dev-only and production builds
 name PixelRiver only in the credit: the badge, its alt text "Made with PixelRiver" and the link to
 https://pixelriver.ai, on the credits page and never the title screen. `pixelriver ship-check` reports

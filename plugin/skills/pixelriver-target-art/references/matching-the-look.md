@@ -80,7 +80,7 @@ under Still differs from the start.
 **Asset recipes first:** a recipe and its preset are a method (`sprite` with `drawn` is code art). Search `pixelriver
 recipe list --makes <kind>`, then `recipe show <id>`; use one that fits, else copy one and change it; else the
 `custom` recipe (any tool; `recipe capture` then drafts the game's own), said in the Decision ("custom: no recipe
-makes <what>"; `pixelriver-build` references/asset-recipes.md, Find one). A 3D aspect names `object-3d` or `character-3d` when one makes it.
+makes <what>"; `pixelriver-build` references/asset-recipes.md, Find one). A 3D aspect names `object-3d`, `character-3d` or `animal-3d` when one makes it.
 
 ## 3. Choose
 

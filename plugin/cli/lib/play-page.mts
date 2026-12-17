@@ -21,9 +21,11 @@ import {
   autoNameText, buildFiles, currentBuildDir, deleteNote, editorNoteInput, parseEditorPayload, readPanelFiles, servedBuildDirs, listNotes, MAX_NOTE_ITEMS, MAX_NOTE_NAME, MAX_NOTE_TEXT, NOTE_TAGS, noteAnswers, notePoints, parseDeviceForm, parseEditForm, parseNoteForm, parseVerdictForm,
   projectObjectMenu, readNote, readPlayPrefs, readSession, SESSION_ID_RE, sessionDir, startRebuild, updateNote, updateSession, windowVerdicts, writeAnswer, writeDeviceCheck, writeEditorFiles, writeJsonAtomic, writeNote, writePlayPref, writeWindowVerdict,
 } from './play.mts';
+import { owedSince, playableBuilds, rememberBuildFrame, steeringMode } from './play.mts';
 import { homeAlive } from './home-link.mts';
 import { gameCatalog } from './game-objects.mts';
 import { MODE_BAR_CSS, modeBar } from './mode-bar.mts';
+import { CAMERA_CSS, cameraTools } from './play-camera.mts';
 import { parseRecordingField } from './play-recording.mts';
 import { listensFor } from './listening.mts';
 import { NIGHT, NOTE_CSS, noteKit, noteSummary } from './note-kit.mts';
@@ -119,7 +121,7 @@ function startBeat({ home, name, root, id, ms = BEAT_MS }: { home: string; name:
 }
 
 /** What the play page keeps for its life (ctx.state): the stop of the beat that prepare started. */
-type PlayState = { stopBeat?: () => void };
+type PlayState = { stopBeat?: () => void; preview?: number };
 /** The ctx a play page's functions get: prepare's (no token yet), or the one render, onSubmit, files, api and game get. */
 type PlayCtx = PagePrepareCtx<PlayState> | PageKindCtx<PlayState>;
 /** A page's session as pageView reads it: the game's folder and the session. */
@@ -160,9 +162,13 @@ function sessionSummary(session: PlaySession) {
  */
 function windowNote(note: PlayNote) {
   const build = field(note.context, 'build');
+  const steer = steeringMode(note);
   return {
     ...noteSummary({ ...note, items: notePoints(note) }),
+    ...(steer ? { steer } : {}),
     status: note.status,
+    // picked up by a wait with no word from the agent since: when (the window counts it as unheard while nothing listens)
+    owedSince: ((at) => (at === null ? null : new Date(at).toISOString()))(owedSince(note)),
     answers: noteAnswers(note).map((a) => ({ text: a.text ?? '', at: a.at ?? null })),
     build: Number.isSafeInteger(build) ? build : null,
   };
@@ -212,16 +218,28 @@ function windowPrefs(root: string) {
   return { objectMenu: { own: readPlayPrefs(root).objectMenu?.value ?? null, project } };
 }
 
+// Poll only the catalog index. Count direct links once per edge and leave the full graph and media in Workshop.
+function editorObjects(root: string) {
+  const { objects } = gameCatalog(root, { media: false });
+  const users = new Map<string, number>();
+  for (const source of objects) {
+    for (const use of source.uses ?? []) users.set(use.object, (users.get(use.object) ?? 0) + 1);
+  }
+  return objects.map(({ id, name, type, entity, instances, views, uses, comparison }) => ({
+    id, name, type, entity: entity ?? id, instances, views: views.map((view) => ({ id: view.id, kind: view.kind })),
+    inputs: uses?.length, users: users.get(id), comparison,
+  }));
+}
+
 const live = (view: PlayView, ctx: PageKindCtx<PlayState> | null) => ({
-  session: sessionSummary(view.session),
+  session: { ...sessionSummary(view.session), preview: ctx?.state.preview ?? null,
+    versions: playableBuilds(view.root, view.session).map(({ n, builtAt, restored, request, changes }) =>
+      ({ n, builtAt, restored, request, changes: Array.isArray(changes) ? changes.slice(0, 30) : undefined })) },
   prefs: windowPrefs(view.root),
   notes: listNotes(view.root, view.session.id).map(windowNote),
   verdicts: view.session.checkpoint ? windowVerdicts(view.root, view.session.id).map(windowVerdict) : [],
   home: ctx?.home ? homeAddress(ctx, view.root) : null,
-  // Read only the catalog index. No game asset, path or markup travels to the editor through this link.
-  objects: gameCatalog(view.root, { media: false }).objects.map(({ id, name, type, entity, instances, views }) => ({
-    id, name, type, entity: entity ?? id, instances, views: views.map((view) => ({ id: view.id, kind: view.kind })),
-  })),
+  objects: editorObjects(view.root),
   // a pixelriver play wait or turn wait runs (listening.mts): a note reaches the agent as it is sent
   listening: listensFor(view.root, 'play'),
 });
@@ -252,6 +270,61 @@ const PAGE_CSS = `<style>
 .app.play{position:relative;--strip-w:0px;--session-h:44px;--top-h:calc(var(--pr-top,0px) + var(--session-h));height:calc(100dvh - var(--pr-bottom,0px));grid-template-rows:var(--top-h) var(--tools-h) auto minmax(0,1fr) auto;grid-template-areas:"top top top" "strip tools panel" "strip err panel" "strip stage panel" "strip act panel";background:var(--chrome);color:var(--text);font-size:var(--fs-ui);line-height:1.45}
 .stage-wrap{display:contents}
 .app.play .insp{grid-area:panel;border-left:0;box-shadow:inset 1px 0 0 var(--line)}
+.app.play.inspector-off{--panel-w:0px}
+.app.play.inspector-off .shell-panel{display:none}
+.play-proposal{margin-top:8px;display:grid;gap:9px;padding:11px;background:color-mix(in srgb,var(--accent) 8%,var(--surface));border:1px solid color-mix(in srgb,var(--accent) 36%,var(--line));border-radius:var(--r-lg)}
+.play-proposal strong,.proposal-value,.proposal-actions{display:flex;gap:6px;align-items:center}
+.proposal-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.proposal-line span:first-child{flex:1;min-width:50px}
+.proposal-value{color:var(--muted)}
+.proposal-value:last-child{color:var(--text);font-weight:600}
+.proposal-value i{width:14px;height:14px;border-radius:50%;border:1px solid var(--line)}
+.proposal-actions{justify-content:flex-end;flex-wrap:wrap}
+.version-open{font:inherit;cursor:pointer}
+.top .steer-open .ic{color:var(--bar-live)}
+.top .steer-open[data-queued] .ic{color:var(--edt)}
+.steer-sheet .sheet-body{display:flex;flex-direction:column;gap:12px;padding-top:16px}
+.steer-sheet .sheet-body>*{flex:none}
+.steer-context,.steer-meta,.steer-actions,.steer-types,.steer-heading{display:flex;align-items:center;gap:8px}
+.steer-context,.steer-actions{flex-wrap:wrap}
+.steer-target,.steer-build{display:flex;align-items:center;gap:6px;border-radius:var(--r-md);font-size:var(--fs-small);padding:5px 9px;background:var(--accent-soft);color:var(--accent-text)}
+.steer-target{cursor:pointer;min-width:0;max-width:100%}
+.steer-target span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.steer-build{background:var(--surface-2);color:var(--text)}
+.steer-types{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:4px;border-radius:var(--r-lg);gap:4px;background:var(--well)}
+.steer-types label{position:relative;display:flex;align-items:center;gap:6px;justify-content:center;cursor:pointer;border-radius:var(--r-md);padding:8px 4px;font-weight:600}
+.steer-types input{position:absolute;opacity:0;inset:0;cursor:pointer;width:100%;height:100%;margin:0}
+.steer-types label:has(:checked){background:var(--accent-soft);color:var(--accent-text);box-shadow:inset 0 0 0 1px var(--accent-line)}
+.steer-types label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+.steer-types label:has(:disabled){opacity:.5}
+.steer-types input:disabled{cursor:not-allowed}
+.steer-sheet textarea{width:100%;padding:10px 12px;min-height:80px;resize:vertical;border:1px solid var(--line-field);background:var(--well);color:var(--text);font:400 var(--fs-read)/1.45 var(--font-ui);border-radius:var(--r-md)}
+.steer-sheet textarea::placeholder{color:var(--muted)}
+.steer-sheet p,.steer-sheet ol{margin:0}
+.steer-sheet p,.steer-meta{font-size:var(--fs-small);color:var(--muted)}
+.steer-sheet .steer-error{color:var(--rej)}
+.steer-actions{justify-content:space-between}
+.steer-heading{justify-content:space-between;font-weight:600}
+.steer-log{display:grid;gap:8px;list-style:none;padding:0;overflow-wrap:anywhere}
+.steer-log li{padding-top:10px;border-top:1px solid var(--line)}
+.steer-meta{margin-bottom:4px;flex-wrap:wrap}
+.steer-meta b{color:var(--text)}
+.steer-state{margin-left:auto;color:var(--acc)}
+.steer-state.sent{color:var(--edt)}
+@media(max-width:1080px){.top .steer-open .lbl-wide{display:none}}
+@media(max-width:440px){.steer-types .ic{display:none}.steer-types label{font-size:var(--fs-small)}}
+.version-open:hover{background:var(--raised)}
+.play-history .sheet-body{display:grid;gap:12px;overflow:auto}
+.version-row{display:flex;align-items:center;gap:12px;border-radius:var(--r-lg);padding:12px;border:1px solid var(--line)}
+.version-row.current{background:var(--well);border-color:var(--accent-line)}
+.version-row img,.version-placeholder{width:100px;aspect-ratio:16/9;border-radius:var(--r-md);object-fit:contain;background:var(--stage);display:grid;place-items:center;color:var(--muted)}
+.version-title,.version-actions{display:grid;gap:5px}
+.version-title{flex:1;min-width:0}
+.version-title span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.version-title small,.version-info{color:var(--muted);font-size:var(--fs-ui);line-height:1.5}
+@media(max-width:550px){.version-row{flex-wrap:wrap}.version-actions{display:flex;flex-wrap:wrap;width:100%}.version-row img,.version-placeholder{width:72px}}
+.session-head .panel-toggle[aria-pressed=true]{background:var(--well);box-shadow:inset 0 0 0 1px var(--line);color:var(--text)}
+@media(max-width:1080px){.session-head .panel-toggle .lbl-wide{display:none}}
 .top{color-scheme:dark;${NIGHT}}
 /* Keep the shared mode bar's stacking order inside this row so the full-window note can cover it. */
 .app.play .top{display:block;padding:0;isolation:isolate}
@@ -266,6 +339,14 @@ const PAGE_CSS = `<style>
 .session-trail .session-object span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .session-trail .ic,.session-trail .session-scene{flex:none}
 .session-trail .session-object .ic{color:var(--bar-live)}
+.session-trail .session-links{flex:none;color:var(--bar-live);font-variant-numeric:tabular-nums}
+.session-links span{color:var(--bar-strong)}
+@media(max-width:960px){.session-links span{display:none}}
+@media(max-width:440px){
+ .session-trail:has(.session-links){gap:1px}
+ .session-trail:has(.session-links) button{padding:0 4px}
+ .session-trail:has(.session-links) .session-object .ic{display:none}
+}
 .session-head .btn,.session-head .icon-btn{height:32px;min-height:32px}
 .pr-bar .pr-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* the title face is set a little tighter, as the kit sets its own headings */
@@ -524,6 +605,7 @@ export function renderPlayPage({ view, token, nonce, ctx = null }: { view: PlayV
     `<style>${MODE_BAR_CSS}</style>`,
     PAGE_CSS,
     EDITOR_CSS,
+    CAMERA_CSS,
     NOTE_CSS,
     NOTES_PANEL_CSS,
     '<div id="app" class="app play shell"></div>',
@@ -540,7 +622,7 @@ export function renderPlayPage({ view, token, nonce, ctx = null }: { view: PlayV
     // the app gets the review kit, the page snapshot (./play-capture.mts), the live editor (./play-editor.mts), the namer
     // of unnamed notes (./play.mts), the note kit, the notes panel, the 3D viewer's parts and the object menu's geometry, all as source
     // text, under the nonce
-    nonce ? `<script nonce="${escapeHtml(nonce)}">try { (${playApp.toString()})(${KIT_SCRIPT}, ${captureGamePage.toString()}, ${editorApp.toString()}, ${GIZMO_SCRIPT}, ${autoNameText.toString()}, ${noteKit.toString()}, ${notesPanel.toString()}, ${modelKit.toString()}, ${MENU_GEO_SCRIPT}, ${modeBar.toString()}); } catch (err) { document.getElementById('plain').classList.add('show'); console.error('The playtest window could not start.', err); }</script>` : '',
+    nonce ? `<script nonce="${escapeHtml(nonce)}">try { (${playApp.toString()})(${KIT_SCRIPT}, ${captureGamePage.toString()}, ${editorApp.toString()}, ${GIZMO_SCRIPT}, ${autoNameText.toString()}, ${noteKit.toString()}, ${notesPanel.toString()}, ${modelKit.toString()}, ${MENU_GEO_SCRIPT}, ${modeBar.toString()}, ${cameraTools.toString()}); } catch (err) { document.getElementById('plain').classList.add('show'); console.error('The playtest window could not start.', err); }</script>` : '',
   ];
   return htmlPage({ title: `PixelRiver: playtest${view.session.title ? ` · ${view.session.title}` : ''} · Editor`, layout: 'app', body: body.filter(Boolean).join('\n') });
 }
@@ -564,6 +646,9 @@ export const playPageKind = Object.freeze({
     if (!v) throw Object.assign(new Error('this playtest session no longer exists'), { code: 'play-session-missing' });
     if (!currentBuildDir(v.root, v.session)) throw Object.assign(new Error('this playtest session has no build to serve'), { code: 'play-build-missing' });
     const ms = ctx.deps?.beatMs;
+    const selected = ctx.env?.PIXELRIVER_PLAY_SNAPSHOT;
+    const previous = selected && playableBuilds(v.root, v.session).find((b) => selected === v.session.id + '/' + b.n);
+    if (previous && previous.n !== v.session.build?.n) ctx.state.preview = previous.n;
     ctx.state.stopBeat = startBeat({ home: ctx.home, name: ctx.name, root: v.root, id: v.session.id, ms: typeof ms === 'number' ? ms : undefined });
     // asked now, so the first page already knows whether Home runs
     homeAddress(ctx, v.root);
@@ -573,6 +658,10 @@ export const playPageKind = Object.freeze({
   game(ctx: PageKindCtx<PlayState>) {
     const v = pageView(ctx);
     if (!v) return null;
+    if (ctx.state.preview) {
+      const preview = playableBuilds(v.root, v.session).find((b) => b.n === ctx.state.preview);
+      return preview ? [path.join(sessionDir(v.root, v.session.id), 'builds', String(preview.n))] : null;
+    }
     return servedBuildDirs(v.root, v.session);
   },
   files(ctx: PageKindCtx<PlayState>) {
@@ -624,6 +713,19 @@ export const playPageKind = Object.freeze({
     if (v) pageFilesCache.delete(v.session.id);
     if (!v || v.session.ended) return { json: { ok: false, error: 'This playtest session has ended.' } };
     const action = form.get('action');
+    if (action === 'build-frame') return { json: { ok: rememberBuildFrame(v.root, v.session, Number(form.get('build')), form.get('frame')) } };
+    if (action === 'preview' || action === 'restore') {
+      const n = Number(form.get('build'));
+      const version = playableBuilds(v.root, v.session).find((b) => b.n === n);
+      if (!version || v.session.building || (action === 'restore' && version.n === v.session.build?.n)) {
+        return { json: { ok: false, error: 'Build history changed. Reopen it and choose a playable version.' } };
+      }
+      ctx.state.preview = action === 'preview' && n !== v.session.build?.n ? n : undefined;
+      if (action === 'preview') return { json: { ok: true, preview: ctx.state.preview ?? null } };
+      const r = startRebuild(v.root, v.session.id, { restore: n });
+      return { json: r.ok ? { ok: true, since: r.since } : r };
+    }
+    if (ctx.state.preview && (action === 'editor' || action === 'rebuild')) return { json: { ok: false, error: 'Return to the latest build before making changes.' } };
     if (action === 'note') {
       const parsed = parseNoteForm(form);
       if (parsed.error) return { json: { ok: false, error: parsed.error } };

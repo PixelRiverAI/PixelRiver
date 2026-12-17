@@ -45,13 +45,18 @@ and the last round for its time.
   `created`), the first one too, or earlier than the clock's start quotes those words
   (`--user-approved "<words>"`): every minute before init counts as used. A start set by hand prints
   what it means: `the budget clock starts at <t>: <n> of <total> min already used`.
-- A halt you did not cause (a usage limit) does not count: `pixelriver budget pause <minutes>`, or
-  `pixelriver budget pause --until <ISO time>` for the adjusted deadline you were given. Neither can leave
-  out more time than has passed since the start.
+- A halt you did not cause (a usage limit) does not count. A stretch of an hour or more with no sign of
+  work leaves the clock by itself when work starts again (the hook says `budget: <n> min … left out`);
+  pause only what that left in: `pixelriver budget pause <minutes>`, or `pixelriver budget pause --until
+  <ISO time>` for the adjusted deadline you were given. Neither can leave out more time than has passed
+  since the start.
 - `pixelriver project set stage=done` stops the clock (`budget.doneAt`). `pixelriver wiki note final` puts
   that figure in the final note: the build time against the budget, less the paused minutes.
   Leaving done (a request after done) leaves the minutes at done out of the clock
   (`budget.pauses`: "idle after done"), so the owner's time away is not build time.
+- An hour or more with no sign of work (no hook ran, nothing changed in `.pixelriver`, the wiki or git)
+  leaves the clock when a session starts or the owner writes (`budget.pauses`: "nobody at work"). Work you
+  do with the hooks off still writes those files, so it stays on the clock.
 
 ## Schedule (shares of the budget; a 5-hour budget in brackets)
 

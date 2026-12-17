@@ -1493,7 +1493,7 @@ export const workshopLogic = function workshopLogic() {
   };
   /** A stage's tip: the table's words for a shipped recipe's stage, else its steps' names (at most three, before a colon), else its name. */
   function stageTip(recipe, stage, titles) {
-    const table = STAGE_TIPS[recipe === 'object-3d' || recipe === 'character-3d' ? '3d' : recipe];
+    const table = STAGE_TIPS[recipe === 'object-3d' || recipe === 'character-3d' || recipe === 'animal-3d' ? '3d' : recipe];
     const said = table && Object.hasOwn(table, stage.stage) ? table[stage.stage] : null;
     if (said) return said;
     const names = (Array.isArray(stage.steps) ? stage.steps : []).map((s) => titleHead(s.title, s.id)).filter(Boolean);
@@ -1507,13 +1507,13 @@ export const workshopLogic = function workshopLogic() {
   };
   /** A preset's tip: the table's words, else its summary up to the first colon or semicolon when that is at most eight words, else its name; with what it costs. */
   function presetTip(recipe, preset) {
-    const table = PRESET_TIPS[recipe === 'object-3d' || recipe === 'character-3d' ? '3d' : recipe];
+    const table = PRESET_TIPS[recipe === 'object-3d' || recipe === 'character-3d' || recipe === 'animal-3d' ? '3d' : recipe];
     const head = typeof preset.summary === 'string' ? preset.summary.split(/[:;]/)[0].trim() : '';
     const said = table && Object.hasOwn(table, preset.name) ? table[preset.name] : head && head.split(/\s+/).length <= 8 ? cap(head) : cap(preset.name);
     return said + (preset.paid === true ? ' · can spend' : ' · free');
   }
   /** What a recipe makes, in at most six words: the shipped recipes' own, else what its `makes` says before a colon, else its kind. */
-  const MAKES_WORDS = { sprite: '2D pixel sprite · PNG', 'animated-sprite': 'Sprite clip · sheet + frame data', 'object-3d': '3D prop · GLB, real height', 'character-3d': 'Rigged 3D character · GLB + clips' };
+  const MAKES_WORDS = { sprite: '2D pixel sprite · PNG', 'animated-sprite': 'Sprite clip · sheet + frame data', 'object-3d': '3D prop · GLB, real height', 'character-3d': 'Rigged 3D character · GLB + clips', 'animal-3d': 'Rigged 3D animal · GLB + clips' };
   const KIND_MAKES = { image: 'Picture', mesh: '3D model', audio: 'Sound', json: 'Data' };
   function makesWords(recipe) {
     if (Object.hasOwn(MAKES_WORDS, recipe.id)) return MAKES_WORDS[recipe.id];

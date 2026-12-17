@@ -32,7 +32,7 @@ same method class) is covered by that family's trial (its `Covers:` line). It go
 For a family whose method class is *imported model*, *rigged and animated model* or *textured production model*:
 
 1. **One hero first.** Make one textured, rigged hero with the method the Look breakdown decided (prompts:
-   section 6, Style-true prompts): where its Decision names `object-3d` or `character-3d`, one run of it with that
+   section 6, Style-true prompts): where its Decision names `object-3d`, `character-3d` or `animal-3d`, one run of it with that
    preset, `--aspect <family> --trial`; where no recipe makes it, a `custom` run. Never batch-generate the family
    before step 5.
 2. **Check the file:** `pixelriver model check <hero.glb> --height <m> --style <style>` (or the `Model height:`,

@@ -20,6 +20,7 @@ export interface CreateSeed {
  * kit (a ruler and grid on what it shows), Home's title and mark, a field of the request sheet, the answers it asks for.
  */
 export interface CreateParts {
+  readonly artGuide?: (excluded: Set<string>, remember: () => void) => Promise<import('./object-workshop.page.mjs').ArtGuide>;
   readonly choices: WsDockApi['choices'];
   readonly logic: CreateLogic; readonly bench: BenchLogic; readonly notes: NotesPanelFn; readonly artViewer: ArtViewerFn; readonly colourKit: ColourKitFn;
   readonly host: { readonly title: () => string; readonly mark: () => Node | null };

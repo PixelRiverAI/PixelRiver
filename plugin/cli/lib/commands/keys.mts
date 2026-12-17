@@ -514,21 +514,21 @@ export const keyPageKind = Object.freeze({
     if (!current) return goneCard(ctx);
     if (securityHash(current.card) !== ctx.state.pin) return changedCard(ctx);
     if (ctx.state.approvedOnly && current.card.review !== 'approved') return unapprovedCard(ctx);
-    return renderKeyPage({ provider: current.card, credentialName: ctx.name, token: ctx.token, plan: ctx.state.plan ?? null, replaces: current.replaces, stale: current.stale, expiresAt: ctx.expiresAt });
+    return renderKeyPage({ provider: current.card, credentialName: ctx.name, token: ctx.token, plan: ctx.state.plan ?? null, replaces: current.replaces, stale: current.stale, expiresAt: ctx.expiresAt, fromStudio: ctx.flags['from-studio'] === '1' });
   },
   async onSubmit(form: URLSearchParams, ctx: PageKindCtx<KeyPageState>) {
     const current = currentView(ctx);
     // `Not now`: an answer, whatever became of the card; nothing else is read from the form
     if (form.get('decline') === '1') {
       if (isRecord(ctx.state.doneMessage)) Object.assign(ctx.state.doneMessage, DECLINED_MESSAGE);
-      return { html: renderDeclinedPage({ provider: current?.card ?? { id: ctx.state.providerId } }), done: true, result: { declined: true } };
+      return { html: renderDeclinedPage({ provider: current?.card ?? { id: ctx.state.providerId }, fromStudio: ctx.flags['from-studio'] === '1' }), done: true, result: { declined: true } };
     }
     if (!current) return { html: goneCard(ctx), done: false };
     // The pin, before anything is read from the form: a card swapped after the page opened ends the page.
     if (securityHash(current.card) !== ctx.state.pin) return { html: changedCard(ctx), fail: cardChanged(current.card.id) };
     if (ctx.state.approvedOnly && current.card.review !== 'approved') return { html: unapprovedCard(ctx), fail: notApproved(current.card.id) };
     const { card, replaces, stale } = current;
-    const view = (extra: Partial<Parameters<typeof renderKeyPage>[0]>) => renderKeyPage({ provider: card, credentialName: ctx.name, token: ctx.token, plan: ctx.state.plan ?? null, replaces, stale, expiresAt: ctx.expiresAt, ...extra });
+    const view = (extra: Partial<Parameters<typeof renderKeyPage>[0]>) => renderKeyPage({ provider: card, credentialName: ctx.name, token: ctx.token, plan: ctx.state.plan ?? null, replaces, stale, expiresAt: ctx.expiresAt, fromStudio: ctx.flags['from-studio'] === '1', ...extra });
     if (form.get('card') !== securityHash(card)) {
       return { html: view({ error: 'The provider card changed while this page was open. Check the hosts on this page again, then paste the key again. Nothing was sent.' }), done: false };
     }
@@ -913,7 +913,7 @@ function sourceBackends(env: Env, home: string, cwd: string) {
 async function runSource({ argv, flags, env, home, cwd, deps }: SubCtx) {
   const hasCommand = flags.command !== undefined && flags.command !== false;
   if (!hasCommand && argv.length > 1) refuseValue();
-  const name = requireName(argv[0], 'keys source <name> --provider <id> (--env VAR | --command <argv…>)');
+  const name = requireName(argv[0], 'keys source <name> --provider <id> (--env VAR | --command <argv…>) [--plan <id>]');
   const hasEnv = flags.env !== undefined && flags.env !== false;
   if (hasEnv === hasCommand) usage('keys source needs exactly one of --env VAR and --command <argv…>');
   const providerId = providerFlag(flags, undefined, { required: true });
@@ -932,6 +932,10 @@ async function runSource({ argv, flags, env, home, cwd, deps }: SubCtx) {
   const field = pickField(card, flags);
   assertNotOtherCard(cards, name, card.id);
   assertSameProvider(home, name, card.id);
+  // the account's plan decides the license terms, as keys add --plan records it; --plan unsure (not known) clears one
+  // recorded before, as keys add does; left out, it stays
+  const planFlag = stringFlag(flags, 'plan');
+  const plan = pickPlan(card, planFlag);
 
   // A secret manager command prints the key; an argv that already holds it would put the key in
   // keys.json. Run the command before the first write (its result is cached for this process).
@@ -957,11 +961,11 @@ async function runSource({ argv, flags, env, home, cwd, deps }: SubCtx) {
     }
     ({ orphaned } = await deleteStoredFields(deps?.os ?? osBackend({ env, home, cwd }), name, [field], { force: true }));
   }
-  setCredentialMeta(home, name, { provider: card.id, fields: { [field]: rec }, state: 'unverified', checkedAt: null, extract: null }, { knownValues: known });
+  const stored = setCredentialMeta(home, name, { provider: card.id, fields: { [field]: rec }, state: 'unverified', checkedAt: null, extract: null, ...(planFlag !== undefined ? { plan } : {}) }, { knownValues: known });
 
-  const data: { name: string; provider: string; field: string; backend: string; state: string; checked: boolean; orphaned?: string[]; note?: string } = { name, provider: card.id, field, backend: rec.backend, state: 'unverified', checked: false, ...(orphaned.length ? { orphaned } : {}) };
+  const data: { name: string; provider: string; field: string; backend: string; state: string; checked: boolean; plan: string | null; orphaned?: string[]; note?: string } = { name, provider: card.id, field, backend: rec.backend, state: 'unverified', checked: false, plan: typeof stored.plan === 'string' ? stored.plan : null, ...(orphaned.length ? { orphaned } : {}) };
   const orphanText = orphaned.length ? ` · ${orphanNote(orphaned)}` : '';
-  const where = rec.backend === 'env' ? `env ${rec.envVar}` : `command ${plain(path.basename(rec.command[0]))}`;
+  const where = (rec.backend === 'env' ? `env ${rec.envVar}` : `command ${plain(path.basename(rec.command[0]))}`) + (data.plan ? `, plan ${plain(data.plan)}` : '');
   if (card.review !== 'approved') {
     data.note = 'the provider card is not reviewed, so the key was not checked or sent anywhere';
     return { data, text: `${name}: recorded (${where}) · unverified · not checked: provider card "${card.id}" is not reviewed. Approve it, then run pixelriver keys test ${name}.${orphanText}` };
@@ -1334,7 +1338,7 @@ const SUBCOMMANDS = { add: runAdd, wait: runWait, source: runSource, list: runLi
 const SUB_FLAGS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   add: ['provider', 'browser', 'wait', 'timeout', 'stdin', 'from-clipboard', 'plan', 'allow-unverified'],
   wait: ['timeout'],
-  source: ['provider', 'env', 'command', 'field', 'force'],
+  source: ['provider', 'env', 'command', 'plan', 'field', 'force'],
   list: [],
   test: [],
   rm: ['force'],

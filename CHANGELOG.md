@@ -3,6 +3,46 @@
 Notable changes to PixelRiver, newest first. Versions follow the `version` in the plugin manifests; hosts cache a
 plugin by its version, so every release bumps it.
 
+## 0.14.0
+
+### From the first sketch to a playable game
+
+- **Start in your agent, design in Studio.** Answer three questions one at a time, check the Clarity meter and decide whether to go deeper. Settings opens on your first interview and stays in the top bar. Choose **Settings → Interview mode → In agent** to do the interview in chat.
+- **Get ideas without losing your draft.** Use the sparkle beside a field for three suggestions. Keep one, restore your text or ask again. Agent chat opens on desktop and can suggest changes across the brief. Preview and undo edits or allow automatic edits for one message.
+- **Choose a look or bring your own.** Search the style gallery or open **Have something else in mind?** Describe a style, attach up to three pictures or do both. Get help with the name and description, or use your agent's built-in ImageGen to compare gameplay previews. The style name and description travel with an exported brief. The pictures stay in your project.
+- **Direct the art.** In **Art & Sound Direction**, upload a reference, mark what to keep or change and choose a gameplay frame. Your agent can suggest other targets such as a rival ship or a pause menu. Each paid image needs your request. The interview and design review show the chosen image when available and a summary otherwise.
+- **Plan the build.** Set quality, first playthrough length, platform, camera, content, time and spending limits. Keyboard and mouse, gamepad and touch are included in the plan. Save the brief before building or export a new idea from an existing game. Ask for changes and review the next proposal in the same window.
+- **Try a build when you're ready.** Build in the background and revisit up to five playable builds in the current session. Restore an earlier playable copy without overwriting project files.
+
+### Edit while you play
+
+- Show the Properties panel and selection card independently. Pick overlapping objects and use W, E and R or a controller to move, rotate and scale. Games can expose a temporary level camera and separate player camera settings. Try both in the 2D and 3D examples.
+- Compare two game-defined choices with A and B on the same paused frame. Cancel restores the starting version. Keep adds one undoable edit.
+- An agent can answer an object note with a proposed edit and before and after values. Apply it in the running game, undo it or keep it. Steer sends directions and checkpoint requests and shows when the agent receives them.
+- Codex and Copilot listen in one-minute intervals while Play or Workshop is open. The agent tells you when it stops. The warning includes a message you can copy into chat. Unanswered playtest notes prompt reminders after two minutes, on the agent's next step, when you write and when the session restarts.
+
+### Characters, animation and Workshop
+
+- **Make a four-legged animal.** The `animal-3d` recipe starts with a standing reference, builds a model and rigs it through Meshy or your agent in Blender. It adds idle, walk, run and die clips and checks the result, including motion at the paws.
+- **Inspect models with or without animation.** Use the camera angles and **Floor** to see which way a model faces. For rigs, use **Skeleton** and **Weights** to inspect a joint's influence or find missing and invalid weights. Notes keep the view you used. A pose at zero seconds stays selected, clips with identical names are numbered and long joint names no longer block notes.
+- **Review related assets together.** Compare sprite animations and palettes, mark views to keep or revise, pin references and see when pinned files change. Edit a suggestion before sending it.
+- **Trace a change.** Connections shows which objects share an asset, how often it is placed and which steps may need work. Limit a request to one placement, one consumer or all uses. The agent receives that scope and any recorded cost estimates.
+
+### Spending and services
+
+- PixelRiver blocks paid requests that would exceed a game's service budget at known prices, including queued calls and `pixelriver image`. The agent asks before raising a limit. Calls with unknown or response-based costs can still incur charges. PixelRiver warns when it cannot count a price. Use a credit budget when a provider's dollar conversion is unknown. Cancelling, checking status and downloading paid results remain available.
+- When both Codex and an OpenAI key can make pictures, the agent asks once per game which to use. Hands-off builds still use the key after local confirmation. A copied project needs its own confirmation.
+- Custom paid runs and reruns follow the same trial and production checks as recipes. If a shipped recipe uses the same kind of tool, the agent explains why it does not fit before spending. A helper stops and reports instead of switching tools on its own.
+- `pixelriver keys source` accepts `--plan` for keys held in an environment variable or password manager. Use `--plan unsure` to clear a saved plan. The guide covers optional Codex service approvals and how to find PixelRiver's nine hook entries in `/hooks`.
+- PixelRiver prefers newer installed app versions and reports older copies it passed over. An explicit `services app-path` still wins. Blender MCP is reported ready only when its port is listening. The Windows add-on installer uses UTF-8 and explains how to start the server.
+
+### Session and playtest fixes
+
+- If a build refuses a playtest recording, the replay receipt explains why. PixelRiver no longer tries to save the loading screen as the final frame of a replay that never started.
+- Home dates its game preview and flags changes since the last build. Requests older than a day move below recent ones. Long idle gaps no longer count toward the time budget. Use `pixelriver budget pause` to adjust time already counted.
+- At session start, the agent flags mismatched plugin and launcher versions with update steps. It reports work left uncommitted for more than two hours and commits after checked steps.
+- Audio checks wait for tab suspension and resumption to finish. Slow 3D previews no longer trigger another readiness check after the load deadline.
+
 ## 0.13.0
 
 ### Workshop for game assets

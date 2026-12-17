@@ -72,9 +72,11 @@ A pick writes `assets/<aspect>.md`; fill its Integration from the running game. 
   approval). `pixelriver recipe advance <run> [--out <result>=<path>]`, as the pick's next line says, ships it with
   its provenance record and receipt: no `provenance` command.
 - **A hand candidate won:** it ships through a `custom` run: `pixelriver recipe run custom --aspect <aspect> --input
-  brief="<the bake-off's brief>" --input kind="<kind of thing>" --input tool=<its capability> --out asset=<its path>`
-  (its approval takes `--replace` when your candidate copy sits at that path), its step handing in the winner's file
-  (`pixelriver guide asset-recipes`, No recipe fits); `pixelriver recipe capture <its path>` then drafts the recipe
-  for the aspect's next assets.
+  brief="<the bake-off's brief>" --input kind="<kind of thing>" --input tool=<its capability> --out asset=<its path>`,
+  its step handing in the winner's file (`pixelriver guide asset-recipes`, No recipe fits; its approval takes
+  `--replace` when your candidate copy sits at that path). A tool that can spend (a paid API or plan credits) also
+  takes `--trial` or `--production`, as any paid run, and where a recipe makes that thing with that tool
+  (`recipe-fits`: a 3D maker, `openai.image-gen`) `--input why="the bake-off picked it over <the recipe's candidate,
+  or why it had none>"`. `pixelriver recipe capture <its path>` then drafts the recipe for the aspect's next assets.
 - **Either way**, `pixelriver bakeoff retire <aspect>` moves the losing candidates you put in the game out of it, with
   their records, so `pixelriver audit receipts` lists none of them.

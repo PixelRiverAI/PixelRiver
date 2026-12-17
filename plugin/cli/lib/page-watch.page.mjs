@@ -31,6 +31,23 @@ export function audioProbe() {
   // the state of each AudioContext the page made ("running", "suspended", "closed"), read after a visibility step
   const contextList = [];
   Object.defineProperty(stats, 'contextStates', { enumerable: true, get: () => contextList.map((c) => c.state) });
+  // Visibility handlers ask the audio thread to suspend or resume asynchronously.
+  // Observe just those calls, never a resume waiting for the game's first gesture.
+  const transitions = new Set();
+  let changingTab = false;
+  window.addEventListener('visibilitychange', () => {
+    changingTab = true;
+    queueMicrotask(() => { changingTab = false; });
+  }, true);
+  const transition = (result) => {
+    if (changingTab && stats.firstGestureMs !== null) {
+      transitions.add(result);
+      const done = () => transitions.delete(result);
+      result.then(done, done);
+    }
+    return result;
+  };
+  Object.defineProperty(stats, 'tabAudioReady', { value: () => Promise.allSettled([...transitions]) });
   const tags = new WeakMap();
   const xhrUrls = new WeakMap();
   const objectUrls = new Map();
@@ -158,7 +175,7 @@ export function audioProbe() {
         proto.resume = function () {
           stats.resumeCalls += 1;
           resumeEdge();
-          return resume.apply(this, arguments);
+          return transition(resume.apply(this, arguments));
         };
         proto.resume.__pixelriver = true;
       }
@@ -167,7 +184,7 @@ export function audioProbe() {
         proto.suspend = function () {
           stats.suspendCalls += 1;
           pauseEdge();
-          return suspend.apply(this, arguments);
+          return transition(suspend.apply(this, arguments));
         };
         proto.suspend.__pixelriver = true;
       }

@@ -16,7 +16,8 @@ prices and licenses below are placeholders: yours come from `pixelriver services
 - `needs`: what it covered and why (`needsFrom`: `flag`, `traits` or `default`).
 - `found`: usable now, by source: `keys` (credential names and where the key lives: `key store`,
   `env` or `command`, never a value), `clis`, `apps` (`userPath: true` when found at a path
-  recorded with `pixelriver services app-path`), `localServers`, `mcpServers` (already set up in Claude
+  recorded with `pixelriver services app-path`; `over` when a newer install was taken over an older copy first on
+  PATH: tell the user, since a bare command there runs the old one), `localServers`, `mcpServers` (already set up in Claude
   Code or Codex), `host`, `free`, `codeMade` (your own `agent.*` work).
 - `askAbout`: per need, the services the user may already have: the cards' common accounts
   (`common: true`, such as OpenAI or Google Gemini) first and always, then the best fits for the
@@ -132,6 +133,13 @@ the first results, you the rest), none of it (`none`), or their own words
 back in one or two lines and set `art.approval.confirmed=true` only once they confirm it. Who picks among a
 recipe run's takes is a second choice, said in the same question: `none` lets you pick too; otherwise
 `sourcing.reviewer` decides (`agent`: you; anything else: they pick in Home). `pixelriver project show` says both.
+
+**Which service makes pictures** is asked in the same pass when `pixelriver capabilities` shows both an OpenAI key and
+Codex usable (until it is set, `pixelriver image` and a recipe's painting refuse with `image-provider-unset` in an
+attended build): the key (paid per picture; reference images and the other Images API options) or Codex (on their
+ChatGPT plan, nothing spent here; PNG only, no reference images). Record it:
+`pixelriver project set services.imageProvider=codex` (or `openai`). A budget on the key still caps it
+(`services.openai.allowance.mode=budget`).
 
 On `pixelriver/wiki/tech/services.md`: one row per service you will use (free ones and `agent` too) with
 what it makes, why and its allowance; the sourcing default; license obligations; and under Open

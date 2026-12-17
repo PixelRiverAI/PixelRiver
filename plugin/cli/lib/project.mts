@@ -2,8 +2,8 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
-  IDLE_AFTER_DONE, RECORD_KEYS, budgetClock, budgetOf, clockCut, clockCutNote, clockRefusal, coerceNumber, earlyFinishNote, floorLoweredNote, fmtClock,
-  initialStart, lastSessionStart, stageGate, startBeforeInit, startBeforeInitRefusal, userApproval, validateBudget, windowLowered, windowOrderRefusal,
+  IDLE_AFTER_DONE, IDLE_GAP_MIN, IDLE_REASON, MAX_PAUSES, RECORD_KEYS, budgetClock, budgetOf, clockCut, clockCutNote, clockRefusal, coerceNumber, earlyFinishNote, floorLoweredNote, fmtClock,
+  idlePause, initialStart, lastSessionStart, lastWorkAt, stageGate, startBeforeInit, startBeforeInitRefusal, userApproval, validateBudget, windowLowered, windowOrderRefusal,
   windowRefusal,
 } from './budget.mts';
 import { isIsoDateTime, isoDateTime } from './dates.mts';
@@ -781,6 +781,36 @@ const START_FROM = Object.freeze({
   session: "this session's start: pixelriver init ran in an earlier session (a services-only setup, say), whose time does not count",
   now: 'now',
 });
+
+/**
+ * Leave a stretch nobody worked out of the budget clock: an hour or more with no sign of work before `now`
+ * (budget.mts lastWorkAt, idlePause) is added to budget.pausedMinutes, with a budget.pauses entry "nobody at work".
+ * Called when work starts again (a session starts, the owner writes), before anything of that run is written. Writes
+ * only when there is a stretch to leave out, under the project lock (a second caller at once finds it left out).
+ * @returns the minutes left out, 0 when none
+ */
+export function leaveOutIdle(root: string, { now = new Date() }: { now?: Date } = {}): number {
+  if (!existsSync(path.join(root, PROJECT_FILE))) return 0;
+  const project = readProject(root);
+  const b = budgetOf(project);
+  if (!b || !b.startedAt || b.doneAt) return 0; // no clock runs: nothing is read
+  // the wiki where project.json puts it, when that is inside the project (read only for its times)
+  const given = fieldOf(project.paths, 'wiki');
+  const wiki = typeof given === 'string' && given && !path.isAbsolute(given) && !path.relative(root, path.join(root, given)).startsWith('..') ? path.join(root, given) : path.join(root, 'pixelriver', 'wiki');
+  const lastWork = lastWorkAt(root, { wiki, enough: now.getTime() - IDLE_GAP_MIN * 60_000 });
+  if (!idlePause(project, lastWork, now)) return 0;
+  let added = 0;
+  setProject(root, (p) => {
+    const pause = idlePause(p, lastWork, now);
+    if (!pause) return [];
+    added = pause.minutes;
+    const total = Math.round(((Number(p.budget.pausedMinutes) || 0) + pause.minutes) * 100) / 100;
+    const had = Array.isArray(p.budget.pauses) ? p.budget.pauses : [];
+    const pauses = [...had, { minutes: pause.minutes, reason: IDLE_REASON, at: isoDateTime(now) }].slice(-MAX_PAUSES);
+    return [`budget.pausedMinutes=${total}`, `budget.pauses=${JSON.stringify(pauses)}`];
+  }, { now });
+  return added;
+}
 
 /**
  * The budget clock: a first `budget.hours` records `budget.startedAt` (budget.mts initialStart: init's time, or a later

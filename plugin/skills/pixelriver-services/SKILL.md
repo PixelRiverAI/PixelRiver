@@ -30,14 +30,10 @@ name it, never a plugin path.
 
 ## Status first
 
-- **Claude Code, Copilot:** the plugin's SessionStart hook prints
-  `pixelriver services status --brief` into your context in a PixelRiver project. Run `pixelriver services status` (one row per
-  capability, with how to use it) before you plan work that needs a service, and again after the
-  user adds a key.
-- **Codex:** call the PixelRiver gateway tool `services_status` first. If it says no project was found,
-  call it again with `project` set to the absolute path of the game folder (the one holding
-  `pixelriver/project.json`). Trust the gateway's view over the shell's: keyed calls run through it.
-  (Codex runs the plugin's SessionStart hook only after the user trusts it in `/hooks`.)
+- **Claude Code, Copilot:** SessionStart prints `pixelriver services status --brief`. Run
+  `pixelriver services status` before planning and after key setup.
+- **Codex:** call the gateway tool `services_status` first. If it finds no project, pass the absolute game
+  folder as `project`. Trust the gateway for keyed calls. SessionStart requires trust in `/hooks`.
 - **States.** Use `ready`, `free` and `unverified` rows (`unverified`: probably usable; a key's
   first successful call marks it valid). Anything else (`needs-key`, `needs-login`, `not-running`,
   `logged-out`, `invalid-key`, `not-installed`, `unreviewed`, `stale`) needs the user: say what is
@@ -77,16 +73,16 @@ name it, never a plugin path.
    Provenance records what ran.
 6. **Spending.** Before the first paid call of a task, tell the user the cost or credit estimate
    (the card's `cost` note). Within the service's allowance in `pixelriver/project.json`
-   (`services.<id>.allowance.mode`: `ask` before every paid call, `budget` up to its `usd` or
-   `credits` for the project, `free-only`), proceed; beyond it, ask once and keep working on other
+   (`services.<id>.allowance.mode`: `ask` before every paid call, `budget` up to its `credits` or
+   `usd`, as the service bills, `free-only`), proceed; beyond it, ask once and keep working on other
    things meanwhile. When the request or the user approves paid services for the whole project,
    record it: `pixelriver project set services.paid=approved` (`ask` is the default, `free-only` the
    opposite; a cloned `project.json`'s yes counts only once set here). PixelRiver logs every call
-   (`pixelriver services spend`: per provider, paid calls and spend, `~` marking PixelRiver's estimates; quote its
-   `total:` line, never a balance, as one game's cost; `pixelriver services balance <provider>`: credits left;
-   before a batch, `--need <credits>` exits 3 when short) but does not stop you: keeping to the allowance is your
-   job. Never retry on `invalid-key` or `no-credits` (a 402, OpenAI's 429 `insufficient_quota`, ElevenLabs' 401 `quota_exceeded`):
-   report it and use a named fallback (the fix names it). **Unless the project stops on it:** with
+   (`pixelriver services spend`: per provider, paid calls and spend, `~` marks estimates; quote its
+   `total:`, never a balance, as one game's cost; `pixelriver services balance <provider>`: credits left;
+   before a batch, `--need <credits>` exits 3 when short); a call past a budget is refused
+   (`allowance-used`: ask the user); one it cannot count warns: tell the user. Never retry on `invalid-key` or `no-credits` (a 402, OpenAI's 429 `insufficient_quota`, ElevenLabs' 401 `quota_exceeded`):
+   report it and use the fallback its fix names. **Unless the project stops on it:** with
    `services.onOutOfCredits: "stop"` in `pixelriver/project.json` (default `fallback`;
    `services.<id>.onOutOfCredits` wins for one provider), `no-credits` or `invalid-key` ends the build
    (its `fix` says so): no retry, no fallback or other source; stop running workflows; commit only
@@ -124,9 +120,10 @@ name it, never a plugin path.
 
 ## Setting up services (the setup conversation)
 
-Run it when the user asks ("set up my services", "what services can you use?"), in `pixelriver-new-game`
-after the first batch (traits known) and in `pixelriver-onboard` after the survey. Example exchange:
-[references/setup.md](references/setup.md).
+Run on request, after the onboarding survey or once a new game's traits are known.
+For Studio refresh availability after the brief and follow `pixelriver-new-game`
+references/services-exchange.md. Skip the repeated checklist. A connection grants no spending
+permission. [Chat example](references/setup.md).
 
 1. **Look first, ask nothing.** `pixelriver services setup` (needs from `--need`, else the game's
    `traits`, else every asset kind; `--json` to parse); under Codex `services_status` with
@@ -310,8 +307,8 @@ discovered (the newest `gpt-image-*`; `--fast` picks a `-flare` or `-mini` varia
 model) and each call a spend line (estimated `usd`).
 `services.imageProvider` (`openai`|`codex`) in `pixelriver/project.json` names the
 provider (`--provider` wins); with it, or with `services.onOutOfCredits: "stop"`
-(`services.openai.onOutOfCredits` wins), `pixelriver image` never switches to Codex by itself
-(`pixelriver capabilities` `preferred`: its pick, none when unusable).
+(`services.openai.onOutOfCredits` wins), `pixelriver image` never switches to Codex by itself;
+unset with a key and Codex: `image-provider-unset`.
 Prompts and art rules: `pixelriver-target-art`.
 
 Other image services (Gemini, PixelLab, Recraft, fal, Replicate, a local ComfyUI…) are called as their card says
@@ -335,8 +332,8 @@ and `pixelriver services add` it to the user layer.
 ## Record it
 
 Keep `pixelriver/project.json` (`pixelriver project set`, dotted keys nest: `services.meshy.allowance.mode=budget`
-`services.meshy.allowance.usd=10`) and `pixelriver/wiki/tech/services.md` (one row per service: what it
+`services.meshy.allowance.credits=200`) and `pixelriver/wiki/tech/services.md` (one row per service: what it
 makes, why, allowance; the sourcing default; license obligations) in step: `pixelriver wiki lint` warns
-`services-page-missing` for a service the page does not mention.
+`services-page-missing` for a service the page omits.
 
 What PixelRiver does not catch yet: [references/known-limitations.md](references/known-limitations.md).

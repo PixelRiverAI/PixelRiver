@@ -540,7 +540,8 @@ function originSentence(provider: LoadedCard) {
  * adds what approving allows and the `Not now` button. The order is fixed: what it is, the dangers, what approving
  * allows, the key, the decision. A reviewed service that needs a key is one card with the button `Check and save`; a
  * service that needs both is two numbered parts under one send (`Approve and save`); one that needs no key is the
- * first part alone (`Approve <name>`). `Not now` posts `decline=1`. The page is self-contained (inline CSS, no script,
+ * first part alone (`Approve <name>`). Studio also offers `Not now` for a reviewed service so the creator can return
+ * to their game without a key. `Not now` posts `decline=1`. The page is self-contained (inline CSS, no script,
  * no image), every card string is escaped, and it never holds a key value: the password fields are always empty.
  *
  * `error` is a sentence, or `{ summary, detail }` from a key check; `unverified` (the key could not be checked) adds
@@ -550,11 +551,11 @@ function originSentence(provider: LoadedCard) {
  * page's `ctx.expiresAt`) says until when the page stays open; `testStore` (default: this process's test key store
  * file, if one is active) adds a notice that keys go to a plain file instead of the system key store.
  */
-export function renderConnectPage({ provider, credentialName, needsKey = false, needsApproval = false, token, error = null, unverified = false, plan = null, replaces = null, stale = null, expiresAt = null, testStore = activeTestStore() }: {
+export function renderConnectPage({ provider, credentialName, needsKey = false, needsApproval = false, token, error = null, unverified = false, plan = null, replaces = null, stale = null, expiresAt = null, testStore = activeTestStore(), fromStudio = false }: {
     provider: any; credentialName?: string; needsKey?: boolean; needsApproval?: boolean; token: string;
     error?: string | { summary: string; detail?: string | null } | null; unverified?: boolean; plan?: string | null;
     replaces?: { shipped: any; storedKey: boolean } | null; stale?: { reason: string; at?: string | null } | null;
-    expiresAt?: string | null; testStore?: string | null;
+    expiresAt?: string | null; testStore?: string | null; fromStudio?: boolean;
   }): string {
   const name = displayName(provider);
   const both = needsKey && needsApproval;
@@ -606,10 +607,11 @@ export function renderConnectPage({ provider, credentialName, needsKey = false, 
   }
   if (outOfDate) form.push('<label class="check"><input type="checkbox" name="acceptStale" value="1" required> <span>I understand this card is out of date and may be wrong.</span></label>');
   const submit = (label: string) => `<button class="btn btn-primary btn-touch btn-submit" type="submit">${label}</button>`;
+  const decline = '<button class="btn btn-touch" type="submit" name="decline" value="1" formnovalidate>Not now</button>';
   if (needsApproval) {
-    form.push(`<div class="actions">${submit(needsKey ? 'Approve and save' : `Approve ${text(name)}`)}<button class="btn btn-touch" type="submit" name="decline" value="1" formnovalidate>Not now</button><p class="actions-note">Not now approves nothing and stores nothing.</p></div></form>`);
+    form.push(`<div class="actions">${submit(needsKey ? 'Approve and save' : `Approve ${text(name)}`)}${decline}<p class="actions-note">Not now approves nothing and stores nothing.</p></div></form>`);
   } else {
-    form.push(`<div class="actions">${submit('Check and save')}<p class="actions-note">${apiHosts(provider).length ? `Sent only to ${hostChips(apiHosts(provider))}. ` : ''}The check takes a few seconds.</p></div></form>`);
+    form.push(`<div class="actions">${submit('Check and save')}${fromStudio ? decline : ''}<p class="actions-note">${apiHosts(provider).length ? `Sent only to ${hostChips(apiHosts(provider))}. ` : ''}The check takes a few seconds.</p></div></form>`);
   }
   parts.push(`<div class="card">${form.join('\n')}</div>`);
   if (!needsApproval) parts.push(licenseSection(provider));
@@ -626,8 +628,8 @@ export function renderConnectPage({ provider, credentialName, needsKey = false, 
  * Connect for a key (the `key` page kind): the key fields, and for a service the owner has not approved yet everything
  * approving allows first, because saving a key there approves it.
  */
-export function renderKeyPage({ provider, credentialName, token, error = null, unverified = false, plan = null, replaces = null, expiresAt = null, testStore = activeTestStore(), stale = null }: { provider: any; credentialName: string; token: string; error?: string | { summary: string; detail?: string | null } | null; unverified?: boolean; plan?: string | null; replaces?: { shipped: any; storedKey: boolean } | null; expiresAt?: string | null; testStore?: string | null; stale?: { reason: string; at?: string | null } | null }): string {
-  return renderConnectPage({ provider, credentialName, needsKey: true, needsApproval: provider?.review !== 'approved', token, error, unverified, plan, replaces, stale, expiresAt, testStore });
+export function renderKeyPage(options: Omit<Parameters<typeof renderConnectPage>[0], 'needsKey' | 'needsApproval'> & { credentialName: string }): string {
+  return renderConnectPage({ ...options, needsKey: true, needsApproval: options.provider?.review !== 'approved' });
 }
 
 /**
@@ -669,7 +671,14 @@ export function renderApprovedPage({ provider }: { provider: LoadedCard }) {
 /**
  * The page shown after `Not now`: nothing was stored and nothing was approved.
  */
-export function renderDeclinedPage({ provider }: { provider: any }): string {
+export function renderDeclinedPage({ provider, fromStudio = false }: Pick<Parameters<typeof renderConnectPage>[0], 'provider' | 'fromStudio'>): string {
+  if (fromStudio) return closingPage({
+    title: 'PixelRiver · No key added',
+    variant: 'k-closed',
+    icon: 'lock',
+    heading: 'No key added',
+    lead: 'Your connections are unchanged. Close this tab to return to Studio.',
+  });
   return closingPage({
     title: `PixelRiver: ${namedWithId(provider)} not approved`,
     variant: 'k-closed',

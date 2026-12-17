@@ -7,7 +7,8 @@
 // cleared budget, an earlier `budget.startedAt`, fewer `budget.pausedMinutes`). Lint and `pixelriver status` read the
 // result. No `budget.hours`: the open-ended rules (OPEN_CAPS), and no clock. Every time here is in budget minutes
 // (elapsed less budget.pausedMinutes), so a pause moves the schedule, the quality floor and the last critic round alike.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import path from 'node:path';
 import { isIsoDateTime, isoDateTime } from './dates.mts';
 import { field, isFiniteNumber, isInt, isRecord } from './guards.mts';
@@ -18,7 +19,7 @@ export const BUDGET_KEYS = Object.freeze(['hours', 'playtimeMinutes', 'startedAt
 /** The records PixelRiver writes into `budget` (the user's words, quoted through --reason / --user-approved): never set by hand. */
 export const RECORD_KEYS = Object.freeze(['forced', 'approvals']);
 /** Most `budget.pauses` entries (`pixelriver budget pause --reason` adds one per pause). */
-const MAX_PAUSES = 500;
+export const MAX_PAUSES = 500;
 /** Most `budget.forced` and `budget.approvals` entries. */
 const MAX_RECORDS = 100;
 /** The pause reason `pixelriver project set` records for the time a game stood at done before it was reopened. */
@@ -1420,6 +1421,138 @@ export function lastSessionStart(projectRoot: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** A stretch this long with no sign of work is left out of the budget clock when work starts again (leaveOutIdle). */
+export const IDLE_GAP_MIN = 60;
+/** The budget.pauses reason of a stretch nobody worked. */
+export const IDLE_REASON = 'nobody at work';
+/**
+ * The `.pixelriver` entries that change while nobody works, so they are no sign of work: the hooks' own records (their
+ * heartbeat is read instead), waits that listen, an open Home tab, the Play window's sessions, the activity record and
+ * caches.
+ */
+const NOT_WORK: ReadonlySet<string> = new Set(['hooks', 'listening', 'home-tab.json', 'play', 'activity.json', 'cache']);
+/** Entries read in all at most, and of one folder (a folder of thousands of files leaves room for the rest). */
+const WORK_SCAN_MAX = 5000;
+const WORK_SCAN_PER_DIR = 500;
+/** What a dev server logs while nobody works (.pixelriver/locks/dev-server-<port>.log): no sign of work. */
+const SERVER_LOG = /^dev-server-.*\.log$/i;
+/**
+ * How deep under `.pixelriver` a change counts: a recipe run writes in .pixelriver/recipes/runs/<id>/, a gate under
+ * .pixelriver/gate/, with no hook running meanwhile.
+ */
+const WORK_SCAN_DEPTH = 3;
+
+/** The git folder of the repository that holds `root` (a `.git` folder, or the one a worktree's `.git` file names), or null. */
+function gitDirOf(root: string): string | null {
+  let dir = path.resolve(root);
+  for (;;) {
+    const dot = path.join(dir, '.git');
+    try {
+      if (statSync(dot).isDirectory()) return dot;
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, 'utf8'));
+      return m ? path.resolve(dir, m[1]) : null;
+    } catch {
+      // no .git here
+    }
+    const up = path.dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+}
+
+/**
+ * The time (ms) of the last sign of work in a project, or null when there is none: a hook run of any event and host
+ * (the heartbeat), a change in `.pixelriver` down to WORK_SCAN_DEPTH (what the agent and PixelRiver's commands write
+ * there, a recipe run or a gate in the background too; NOT_WORK at its top, dotfiles and temporary files left out), among
+ * the top entries of `pixelriver/` and of the wiki (`wiki`: where project.json puts it), or of git's index or HEAD log
+ * (of the repository that holds the project, a worktree's too). A host whose hooks did not run still leaves these, so
+ * its work is not taken for idle time. `enough`: a sign this recent ends the search (nothing older can matter).
+ */
+export function lastWorkAt(root: string, { wiki = path.join(root, 'pixelriver', 'wiki'), enough = Infinity }: { wiki?: string; enough?: number } = {}): number | null {
+  let last = -Infinity;
+  const seen = (t: unknown) => {
+    const n = typeof t === 'string' ? Date.parse(t) : typeof t === 'number' ? t : NaN;
+    if (Number.isFinite(n) && n > last) last = n;
+  };
+  try {
+    const beats: unknown = JSON.parse(readFileSync(path.join(root, HEARTBEAT_FILE), 'utf8').replace(/^\uFEFF/, ''));
+    for (const beat of isRecord(beats) ? Object.values(beats) : []) {
+      if (!isRecord(beat)) continue;
+      seen(beat.at);
+      for (const t of isRecord(beat.hosts) ? Object.values(beat.hosts) : []) seen(t);
+    }
+  } catch {
+    // no heartbeat: no hook has run here
+  }
+  let left = WORK_SCAN_MAX;
+  // breadth first, down to `depth`, at most `perDir` entries of each folder; `top`: names left out at the first level;
+  // `newest`: the first level's names in reverse order (a recipe run's id starts with its time, so the newest come first)
+  const walk = (dir: string, depth: number, { top = null, perDir = WORK_SCAN_PER_DIR, newest = false }: { top?: ReadonlySet<string> | null; perDir?: number; newest?: boolean } = {}) => {
+    let level = [dir];
+    for (let d = 1; d <= depth && level.length; d++) {
+      const next: string[] = [];
+      for (const at of level) {
+        let list: Dirent[];
+        try {
+          list = readdirSync(at, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        if (newest && d === 1) list.sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
+        let n = 0;
+        for (const e of list) {
+          if (last >= enough || left <= 0) return;
+          if ((d === 1 && top?.has(e.name)) || e.name.startsWith('.') || /\.tmp$/i.test(e.name) || SERVER_LOG.test(e.name)) continue;
+          if (n++ >= perDir) break;
+          left--;
+          const full = path.join(at, e.name);
+          try {
+            seen(statSync(full).mtimeMs);
+          } catch {
+            continue; // gone meanwhile
+          }
+          if (e.isDirectory()) next.push(full);
+        }
+      }
+      level = next;
+    }
+  };
+  const git = gitDirOf(root);
+  for (const file of git ? [path.join(git, 'index'), path.join(git, 'logs', 'HEAD')] : []) {
+    try {
+      seen(statSync(file).mtimeMs);
+    } catch {
+      // no commit or no index yet
+    }
+  }
+  // what runs in the background first (a recipe run's folder, a gate's), whatever the rest holds
+  walk(path.join(root, '.pixelriver', 'recipes', 'runs'), 1, { newest: true });
+  walk(path.join(root, '.pixelriver', 'gate'), 2);
+  walk(path.join(root, 'pixelriver'), 1);
+  walk(wiki, 1);
+  walk(path.join(root, '.pixelriver'), WORK_SCAN_DEPTH, { top: NOT_WORK });
+  return Number.isFinite(last) ? last : null;
+}
+
+/**
+ * The stretch to leave out of a running budget clock when work starts again: from the last sign of work (or the
+ * budget's start, or the last stretch left out this way, whichever is latest) to now, in whole minutes, when that is
+ * IDLE_GAP_MIN or more; never more paused minutes in all than have passed since the start. Null for a budget that is
+ * not running (none, no start, done), with no sign of work at all, and for a shorter stretch.
+ */
+export function idlePause(project: Record<string, unknown> | null | undefined, lastWork: number | null, now: Date): { minutes: number; from: string } | null {
+  const b = budgetOf(project);
+  if (!b || !b.startedAt || b.doneAt || lastWork === null) return null;
+  const start = Date.parse(b.startedAt);
+  const pauses = field(project?.budget, 'pauses');
+  const had: unknown[] = Array.isArray(pauses) ? pauses : [];
+  const leftOut = had.map((p) => (isRecord(p) && p.reason === IDLE_REASON && typeof p.at === 'string' ? Date.parse(p.at) : NaN)).filter(Number.isFinite);
+  const from = Math.max(lastWork, start, ...leftOut);
+  const t = now.getTime();
+  const minutes = Math.min(Math.floor((t - from) / 60000), Math.floor((t - start) / 60000 - b.pausedMinutes));
+  return minutes >= IDLE_GAP_MIN ? { minutes, from: isoDateTime(new Date(from)) } : null;
 }
 
 // ---------------------------------------------------------------------------------------------

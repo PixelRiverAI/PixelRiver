@@ -5,6 +5,7 @@
 // `pixelriver editor knobs <file> [--write] [--name <set>] [--saved <path>]`: turn a tuning module of plain constants
 // into live knobs (editor-knobs.mts), a dry run unless --write.
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { editorSurface, surfaceText } from '../editor-surface.mts';
 import type { EditorSurface } from '../editor-surface.mts';
 import { applyEditorKnobs, formatEditorKnobs, planEditorKnobs, tuningModules } from '../editor-knobs.mts';
@@ -170,6 +171,12 @@ function knobs({ argv, flags, cwd }: CommandContext) {
 /** @param ctx */
 export async function run(ctx: CommandContext) {
   const [sub, ...extra] = ctx.argv;
+  if (sub === 'open') {
+    if (extra.length !== 1) usage('pixelriver editor open <file.river.json>');
+    const { serveStudio } = await import('../studio-transfer.mts');
+    const { url } = await serveStudio(resolve(ctx.cwd,extra[0]));
+    return { data:{url}, text:'Open Studio in your browser at ' + url + '\nPress Ctrl+C here to close the private preview.' };
+  }
   if (sub === 'knobs') return knobs(ctx);
   if (sub !== undefined && sub !== 'status') usage(`pixelriver editor has the forms: editor [status], editor knobs <file> (got "${sub}")`);
   if (extra.length) usage(`Unexpected argument${extra.length === 1 ? '' : 's'}: ${extra.join(' ')}`);

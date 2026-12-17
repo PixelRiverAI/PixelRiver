@@ -20,7 +20,7 @@ import { memoText } from './file-memo.mts';
 import { isViteProject } from './kit-driver.mts';
 import { isInsideRel } from './paths.mts';
 import { isReviewSession, newestReview } from './play-review.mts';
-import { listNotes, noteStatus, readSession, sessionIds } from './play.mts';
+import { buildCards, listNotes, noteStatus, readSession, sessionIds, steeringMode } from './play.mts';
 import { clip, computeProgress, planOutline } from './progress.mts';
 import { readProject } from './project.mts';
 import { grantedProject } from './machine-record.mts';
@@ -30,7 +30,7 @@ import type { SceneRound } from './scene-store.mts';
 import { readTargets } from './game-targets.mts';
 import { ownerTurns } from './turns.mts';
 import { unattendedReason } from './unattended.mts';
-import { BRIEF_FILE, BRIEF_STUB_MARK, readWikiPage, wikiRootFor } from './wiki.mts';
+import { BRIEF_FILE, BRIEF_STUB_MARK, gitCall, readWikiPage, wikiRootFor } from './wiki.mts';
 
 /** The trail shows this many rows before "Show all". */
 export const TRAIL_SHOWN = 6;
@@ -91,12 +91,29 @@ function pitchOf(root: string) {
 }
 
 /** The newest play session that is no look review, or null. */
-function newestPlay(root: string) {
+export function newestPlay(root: string) {
   for (const id of sessionIds(root)) {
     const s = safe(() => readSession(root, id));
     if (s && !isReviewSession(s)) return s;
   }
   return null;
+}
+
+/** A different Play session can start again at build one. Bind actions to the displayed session and build. */
+export function historyKey(session: NonNullable<ReturnType<typeof newestPlay>>) {
+  return createHash('sha256').update(JSON.stringify([session.id, session.build?.n, session.build?.builtAt])).digest('hex');
+}
+
+export function directionLog(notes: ReturnType<typeof listNotes>) {
+  const log = notes.filter(steeringMode).reverse();
+  const last = log.find((note) => steeringMode(note) !== 'direction' && noteStatus(note) !== 'wontfix');
+  return {
+    pauseRequested: !!last && steeringMode(last) === 'pause',
+    directions: log.slice(0, 3).map((note) => ({
+      mode: steeringMode(note), status: noteStatus(note),
+      text: typeof note.items[0]?.text === 'string' ? note.items[0].text.slice(0, 240) : '',
+    })),
+  };
 }
 
 /** A picture inside the game's folder that exists, by its project-relative path, with when it was written; else null. */
@@ -132,6 +149,7 @@ export function newestRunShot(root: string) {
 /**
  * The look the owner picked beside the game as it is now: the scene with the newest scored round (its locked image,
  * that round's capture and how close it scored), else the first locked image beside the newest playtest screenshot.
+ * `taken` is when the capture was made and what made it (the round, or a playtest), for its label and its age.
  */
 function lookOf(root: string) {
   const leads = safe(() => lockedLeads(root), new Map());
@@ -151,14 +169,71 @@ function lookOf(root: string) {
     const gain = prev ? Math.round((best.last.mean - prev.mean) * 10) / 10 : 0;
     const name = upperFirst(words(best.id));
     const moved = !prev || gain === 0 ? '' : `, ${gain > 0 ? 'up' : 'down'} ${one(Math.abs(gain))} since round ${prev.n}`;
+    const own = picture(root, best.last.capture);
+    const capture = own ?? newestRunShot(root);
     return {
       target: picture(root, leads.get(best.scene.fromState)),
-      capture: picture(root, best.last.capture) ?? newestRunShot(root),
-      look: { scene: name, score: Math.round(best.last.mean * 10) / 10, gain, round: best.last.n, text: `${name} is ${one(best.last.mean)} of 10 close${moved}.` },
+      capture,
+      taken: own ? { round: best.last.n, at: best.at || Date.parse(own.at), ...codeOf(best.last) } : capture ? { round: null, at: Date.parse(capture.at), commit: null, dirty: false } : null,
+      look: { scene: name, score: Math.round(best.last.mean * 10) / 10, gain, round: best.last.n, text: `${name} is ${one(best.last.mean)} of 10 close${moved}.`, was: `${name} was ${one(best.last.mean)} of 10 close at round ${best.last.n}${moved}.` },
     };
   }
   const lead = leads.get('play') ?? [...leads.values()][0] ?? null;
-  return { target: lead ? picture(root, lead) : null, capture: newestRunShot(root), look: null };
+  const capture = newestRunShot(root);
+  return { target: lead ? picture(root, lead) : null, capture, taken: capture ? { round: null, at: Date.parse(capture.at), commit: null as string | null, dirty: false } : null, look: null };
+}
+
+/** The code a round's capture shows: the commit scene record saw, and whether the game had changes not in it. */
+function codeOf(round: unknown): { commit: string | null; dirty: boolean } {
+  const commit = field(round, 'commit');
+  return { commit: typeof commit === 'string' && /^[0-9a-f]{7,40}$/i.test(commit) ? commit : null, dirty: field(round, 'codeDirty') === true };
+}
+
+/** How long Home keeps git's answer for a capture's commit (Home asks every few seconds while the agent works). */
+const CODE_CHECK_MS = 30_000;
+const codeChecks = new Map<string, { at: number; changed: boolean | null }>();
+
+/**
+ * Whether the game's code differs now from what a capture shows: true or false from git for a capture of a known commit
+ * with nothing uncommitted, else null (the build's time decides then: captureShown). The game's code as scene record's
+ * codeDirty reads it (scene-packet.mts gameCodeDirty): the tracked files of the game's folder, pixelriver/ and
+ * .pixelriver/ left out, committed since or changed in the working tree (an untracked file is in neither). Kept
+ * CODE_CHECK_MS per game and commit.
+ */
+function codeChangedSince(root: string, taken: { commit: string | null; dirty: boolean } | null, now = Date.now()): boolean | null {
+  if (!taken?.commit || taken.dirty) return null;
+  const key = `${root}\0${taken.commit}`;
+  const kept = codeChecks.get(key);
+  if (kept && now - kept.at >= 0 && now - kept.at < CODE_CHECK_MS) return kept.changed;
+  // an unknown commit (history rewritten) fails the call: null
+  const out = safe(() => gitCall(root, ['diff', '--name-only', taken.commit!, '--', '.', ':(exclude)pixelriver', ':(exclude).pixelriver']), null);
+  const changed = out === null ? null : out.trim().length > 0;
+  // a long-lived Home server keeps only what has not expired
+  if (codeChecks.size >= 32) for (const [k, v] of codeChecks) if (now - v.at >= CODE_CHECK_MS || now < v.at) codeChecks.delete(k);
+  codeChecks.set(key, { at: now, changed });
+  return changed;
+}
+
+/**
+ * The capture as Home shows it: labelled by what made it and its day (never the current build, which may be newer),
+ * and `behind` when the game has changed since: its code differs from the capture's commit (`codeChanged`, from
+ * git), or, where git cannot tell, Play made a build of new inputs after it (not one served from the build cache, nor an
+ * older build restored). `behind` says what brings the picture up to date; `look` then reads in the past tense.
+ */
+function captureShown(shown: ReturnType<typeof lookOf>, built: unknown, build: number | null, codeChanged: boolean | null) {
+  const { capture, taken, look } = shown;
+  if (!capture || !taken) return { capture: null, look };
+  const day = Number.isFinite(taken.at) ? dayText(taken.at) : '';
+  const what = taken.round !== null ? `Round ${taken.round}` : 'Playtest';
+  const label = day ? `${what} · ${day}` : what;
+  const builtAt = field(built, 'builtAt');
+  const after = typeof builtAt === 'string' ? Date.parse(builtAt) : NaN;
+  const rebuilt = build !== null && Number.isFinite(after) && Number.isFinite(taken.at) && after > taken.at && field(built, 'reused') !== true && !field(built, 'restored');
+  const ask = `${taken.round !== null ? 'Ask your agent for a new scene round' : 'Ask your agent for a new playtest'} to update it.`;
+  const since = `The game has changed since this picture${day ? ` from ${day}` : ''}`;
+  const behind = codeChanged === true ? `${since}. ${ask}` : codeChanged === null && rebuilt ? `${since}: build ${build} is newer. ${ask}` : null;
+  const { was, ...said } = look ?? { was: '' };
+  return { capture: { ...capture, label, behind }, look: look ? { ...said, text: behind ? was : look.text } : null };
 }
 
 /** The plan as the owner reads it: the milestone in work with its tasks, and one line each for the one before and after. */
@@ -216,18 +291,26 @@ function lanesOf(p: ReturnType<typeof computeProgress> | null | undefined) {
 }
 
 /** Whether Play can start from the page, and what its button or the line in its place says. */
-function playOf(root: string, project: Record<string, unknown> | null, env: Record<string, string | undefined>, { session, milestoneDone }: { session: ReturnType<typeof newestPlay>; milestoneDone: boolean }) {
+function playOf(root: string, project: Record<string, unknown> | null, env: Record<string, string | undefined>, { session, milestoneDone }: { session: ReturnType<typeof newestPlay>; milestoneDone: boolean }): {
+  can: boolean; build: number | null; text: string | null; label?: string; state?: 'ready' | 'building' | 'failed';
+  versions?: ReturnType<typeof buildCards>;
+  historyKey?: string;
+  steering?: ReturnType<typeof directionLog>;
+} {
   if (project?.handsOff === true) return { can: false, build: null, text: 'Play is off in a hands-off build.' };
   if (unattendedReason(env)) return { can: false, build: null, text: 'Play is off: nobody is here to play in an unattended run.' };
   const n = Number.isSafeInteger(field(session?.build, 'n')) ? (session!.build as { n: number }).n : null;
   if (n === null && !milestoneDone) return { can: false, build: null, text: 'Nothing to play yet. The first build arrives when milestone 1 is done.' };
   if (!safe(() => isViteProject(root), false)) return { can: false, build: null, text: 'This game does not run in the Play window. Your agent has its address.' };
   const build = n ?? 1;
-  const fixed = session ? safe(() => listNotes(root, session.id).filter((note) => noteStatus(note) === 'fixed').length, 0) : 0;
+  const versions = session && !session.ended ? buildCards(root, session) : [];
+  const notes = session ? safe(() => listNotes(root, session.id), []) : [];
+  const fixed = notes.filter((note) => noteStatus(note) === 'fixed').length;
   return {
     can: true,
     build,
     label: `Play build ${build}`,
+    ...(versions.length && session ? { versions, historyKey: historyKey(session), steering: directionLog(notes) } : {}),
     state: session?.buildError ? 'failed' : session?.building ? 'building' : 'ready',
     text: fixed ? `${fixed} of your notes ${fixed === 1 ? 'is' : 'are'} fixed in this build.` : null,
   };
@@ -334,7 +417,7 @@ export async function homeData(root: string, { home, env = process.env, now = ne
   const session = safe(() => newestPlay(root));
   // Play is off in a hands-off build the user gave their yes to on this machine (machine-record.mts)
   const play = playOf(root, grantedProject(root, project, { env, ...(home ? { home } : {}) }), env, { session, milestoneDone: milestones.length > 0 });
-  const shown = safe(() => lookOf(root), { target: null, capture: null, look: null });
+  const shown = safe(() => lookOf(root), { target: null, capture: null, taken: null, look: null });
   const built = Boolean(play.can || shown.capture);
   const stage = stageOf(typeof project.stage === 'string' ? project.stage : null, plan);
   const turns = await ownerTurns(root, { home, env, now });
@@ -381,8 +464,7 @@ export async function homeData(root: string, { home, env = process.env, now = ne
     built,
     game: {
       target: shown.target,
-      capture: shown.capture ? { ...shown.capture, label: play.can ? `Build ${play.build}` : 'The game now' } : null,
-      look: shown.look,
+      ...captureShown(shown, session?.build, play.can ? play.build : null, codeChangedSince(root, shown.taken)),
       plan,
       lanes: lanesOf(progress),
       play,

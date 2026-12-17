@@ -19,6 +19,7 @@
 import { accessSync, constants, existsSync, opendirSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { errorMessage, field, isRecord } from '../guards.mts';
@@ -107,6 +108,7 @@ type StatusOptions = {
   cards?: unknown; env?: Env; home?: string; projectRoot?: string | null; platform?: string; userHome?: string;
   exists?: (p: string) => boolean; isDir?: (p: string) => boolean; listDir?: (dir: string, limit?: number) => string[]; exclude?: string[];
   which?: (name: string) => string | null; probeHttp?: (probe: unknown, o: { timeoutMs: number }) => Promise<unknown>;
+  probeTcp?: (port: number, o: { timeoutMs: number }) => Promise<boolean>;
   run?: (o: RunOpts) => Promise<unknown>; runVersion?: (o: RunOpts) => Promise<unknown>;
   deep?: boolean; need?: unknown; timeoutMs?: number; deepTimeoutMs?: number; hook?: boolean; host?: unknown;
   appPathOpts?: Parameters<typeof checkAppPath>[2]; appPaths?: ReturnType<typeof readAppPathsFile>['records'];
@@ -438,6 +440,25 @@ function compareVersionNames(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 const versionHint = (name: unknown) => /\d+(?:\.\d+)*/.exec(String(name))?.[0];
+/**
+ * The version a PATH copy's folder name states ("Blender 4.2", "blender-4.2.1-linux-x64"): at least major.minor,
+ * standing apart from letters, digits, `~` and dots, so neither Unreal's "Win64" nor an 8.3 short name ("BLENDE~1.1")
+ * reads as one.
+ */
+const folderVersion = (name: string) => /(?<![\p{L}\p{N}~.])\d+(?:\.\d+)+(?![\p{L}\p{N}.])/u.exec(name)?.[0];
+
+/** `p` as a "same file" key: links and 8.3 short names resolved (on this machine's own platform), case folded on Windows and macOS. */
+function fileKey(p: string, platform: string) {
+  let r = (platform === 'win32' ? path.win32 : path.posix).resolve(p);
+  if (platform === process.platform) {
+    try {
+      r = realpathSync.native(p);
+    } catch {
+      // gone or unreadable: compared as written
+    }
+  }
+  return platform === 'win32' || platform === 'darwin' ? r.toLowerCase() : r;
+}
 
 /**
  * The existing files a pattern names, best first. A `*` segment is matched by listing its parent directory
@@ -567,6 +588,12 @@ async function versionOf(detect: Record<string, unknown>, file: string, { platfo
  * most MAX_PATTERNS paths and App Paths names are used; `warnings` collects what was cut. Commands run with
  * `cwd` = the program's own directory and a reduced env (`commandEnv`). A hit that is a folder (a macOS `.app` bundle a
  * card names) is installed but cannot be started as a program: it comes back with `bundle: true` and no version.
+ * A program on PATH gives way to a newer one in the card's install paths (with `globbing: 'all'`): an old Blender
+ * left on PATH after a new one was installed. The PATH copy's version is what its real folder's name states (links and
+ * 8.3 names followed first: a link named "current" to an older install gives way; folderVersion), never what `deep`
+ * hears it say, so `pixelriver run --app` (which runs no version command) runs the copy status names; one whose folder
+ * states no version stays, and so does one that is the newest install's own file. The copy passed over comes back as
+ * `over`.
  * @param [opts]  `appPathOpts`: test seams for checkAppPath
  */
 export async function detectApp(card: Record<string, any>, opts: {
@@ -576,7 +603,7 @@ export async function detectApp(card: Record<string, any>, opts: {
   runVersion?: (o: { cmd: string; args: string[]; timeoutMs: number; cwd: string; env: Record<string, string> }) => Promise<any>;
   isDir?: (p: string) => boolean; deep?: boolean; allowCommands?: boolean; globbing?: 'all' | 'literal' | 'none'; warnings?: string[]; timeoutMs?: number; deepTimeoutMs?: number;
   userPath?: string | null; exclude?: string[]; appPathOpts?: Record<string, any>;
-} = {}): Promise<{ found: boolean; path?: string; version?: string; via?: 'user-path' | 'path' | 'paths' | 'registry'; bundle?: true }> {
+} = {}): Promise<{ found: boolean; path?: string; version?: string; via?: 'user-path' | 'path' | 'paths' | 'registry'; bundle?: true; over?: { path: string; version: string } }> {
   const {
     platform = process.platform,
     env = process.env,
@@ -600,7 +627,7 @@ export async function detectApp(card: Record<string, any>, opts: {
   const detect = isRecord(card?.detect) ? card.detect : null;
   if (!detect) return { found: false };
 
-  let hit: { path: string; via: 'user-path' | 'path' | 'paths' | 'registry'; version?: string } | null = null;
+  let hit: { path: string; via: 'user-path' | 'path' | 'paths' | 'registry'; version?: string; over?: { path: string; version: string } } | null = null;
   if (isNonEmpty(userPath) && globbing !== 'none' && platform === process.platform) {
     const checked = checkAppPath(card, userPath, { ...appPathOpts, platform, excluded: insideAnyOf(exclude, platform) });
     if (checked.ok) hit = { path: checked.path, via: 'user-path' };
@@ -617,6 +644,25 @@ export async function detectApp(card: Record<string, any>, opts: {
       hit = { path: p!, via: 'path' }; // isAbsoluteFor(platform, p) above: a string
       break;
     }
+  }
+  if (hit?.via === 'path' && globbing === 'all') {
+    const ctx = { env, platform, userHome, exists, listDir, globbing };
+    const P = platform === 'win32' ? path.win32 : path.posix;
+    const newest = capPatterns(pathsOf(detect, platform), `detect.paths.${platform}`, undefined)
+      .flatMap((pattern) => resolvePattern(pattern, ctx))
+      .filter((c): c is { path: string; version: string } => typeof c.version === 'string' && !isDir(c.path))
+      .sort((a, b) => compareVersionNames(b.version, a.version))[0];
+    // the PATH copy's folder as it really is: an 8.3 short name (BLENDE~1.2) or a link names no version of its own
+    let real = hit.path;
+    if (platform === process.platform) {
+      try {
+        real = realpathSync.native(hit.path);
+      } catch {
+        // gone or unreadable: read as written
+      }
+    }
+    const onPath = folderVersion(P.basename(P.dirname(real)));
+    if (newest && onPath && compareVersionNames(newest.version, onPath) > 0 && fileKey(newest.path, platform) !== fileKey(hit.path, platform)) hit = { ...newest, via: 'paths', over: { path: hit.path, version: onPath } };
   }
   if (!hit && globbing !== 'none') {
     const ctx = { env, platform, userHome, exists, listDir, globbing };
@@ -638,7 +684,7 @@ export async function detectApp(card: Record<string, any>, opts: {
     const v = await versionOf(detect, hit.path, { platform, env, runVersion, timeoutMs: deepTimeoutMs });
     if (v) hit.version = v;
   }
-  return { found: true, path: hit.path, ...(hit.version ? { version: hit.version } : {}), via: hit.via };
+  return { found: true, path: hit.path, ...(hit.version ? { version: hit.version } : {}), via: hit.via, ...(hit.over ? { over: hit.over } : {}) };
 }
 
 /**
@@ -656,6 +702,24 @@ function defaultRunner(env: Env, platform: string) {
 }
 
 // --------------------------------------------------------------------------------------- loopback probe
+
+/**
+ * Does something listen on loopback `port` (127.0.0.1, then ::1)? A TCP connect closed at once, nothing sent: a
+ * desktop app's MCP add-on takes it as a client that left.
+ */
+export function defaultProbeTcp(port: number, { timeoutMs = DEFAULT_TIMEOUT_MS }: { timeoutMs?: number } = {}): Promise<boolean> {
+  const one = (host: string) => new Promise<boolean>((resolve) => {
+    const socket = net.connect({ host, port });
+    const done = (ok: boolean) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+  return one('127.0.0.1').then((ok) => ok || one('::1'));
+}
 
 const probeUrlOf = (probe: unknown) => (typeof probe === 'string' ? probe : isRecord(probe) && typeof probe.url === 'string' ? probe.url : null);
 
@@ -940,7 +1004,19 @@ async function handleMcp(card: LoadedCard, capability: Record<string, unknown>, 
   if (hit) {
     const name = vis(hit.name, 64);
     const where = mine || hit.host === 'claude' || hit.host === 'codex' ? null : `registered in ${mcpHostName(hit.host)}${ctx.host ? ` (the MCP config of this session's host, ${vis(ctx.host, 16)}, is not read)` : ''}`;
-    return { state: 'ready', how: `MCP mcp__${name}__*`, mcp: { host: hit.host, ...(isNonEmpty(hit.scope) ? { scope: hit.scope } : {}), name }, ...(where ? { detail: where } : {}) };
+    const mcp = { host: hit.host, ...(isNonEmpty(hit.scope) ? { scope: hit.scope } : {}), name };
+    // a server that relays to a desktop app works only while the app is open and listening on its port
+    const port = isRecord(card.mcp) && Number.isInteger(card.mcp.appPort) ? Number(card.mcp.appPort) : null;
+    if (port !== null) {
+      const app = vis(card.name ?? card.id, 64);
+      if (ctx.hook) return { state: 'unverified', how: `MCP mcp__${name}__*`, mcp, detail: `registered; whether ${app} is open is not checked (--hook): if its tools do not answer, ask the user to open ${app} and start its MCP add-on${where ? `; ${where}` : ''}` };
+      if (!(await withTimeout(() => ctx.probeTcp(port, { timeoutMs: ctx.timeoutMs }), ctx.timeoutMs + 50, false))) {
+        return { state: 'not-running', how: `ask the user to open ${app} and start its MCP add-on (${showHow(card)})`, mcp, detail: `registered, but nothing listens on localhost:${port}: ${app} is not open, or its add-on is not started${where ? `; ${where}` : ''}` };
+      }
+      // a connect tells only that something listens there (another program may use the same port), not that it is the app
+      return { state: 'ready', how: `MCP mcp__${name}__*`, mcp, detail: `something listens on localhost:${port}, the port of ${app}'s MCP add-on${where ? `; ${where}` : ''}` };
+    }
+    return { state: 'ready', how: `MCP mcp__${name}__*`, mcp, ...(where ? { detail: where } : {}) };
   }
   const elsewhere = hits.length ? `registered in ${[...new Set(hits.map((s) => mcpHostName(s.host)))].join(' and ')} as "${vis(hits[0].name, 64)}", not in ${mcpHostName(mine![0])} (this session's host)` : null; // hits without mine would have returned hits[0] above
   const kind = authKind(card);
@@ -1021,7 +1097,7 @@ function missingProgram(card: LoadedCard, shared: Shared, ctx: StatusCtx) {
 async function handleCli(card: LoadedCard, capability: Record<string, unknown>, shared: Shared, ctx: StatusCtx) {
   const det = await shared.app();
   if (!det.found) return missingProgram(card, shared, ctx);
-  const found = { path: det.path, ...(det.version ? { version: det.version } : {}), ...userPathMark(det), ...bundleMark(det) };
+  const found = { path: det.path, ...(det.version ? { version: det.version } : {}), ...userPathMark(det), ...bundleMark(det), ...overMark(card, det) };
   const bin = vis(baseName(det.path), 64);
   // Found on PATH: its name runs it. Found elsewhere (a recorded path, an install folder, the registry): `pixelriver run
   // --app`, which finds it again, re-checks a recorded path on every use and keeps every run rule, in any shell (the
@@ -1043,6 +1119,8 @@ async function handleCli(card: LoadedCard, capability: Record<string, unknown>, 
 
 /** A program found at the path the user recorded (`pixelriver services app-path`): the row says so. */
 const userPathMark = (det: AppFound) => (det.via === 'user-path' ? { userPath: true, detail: 'user path (recorded with pixelriver services app-path)' } : {});
+/** A newer install taken over an older copy first on PATH: the row names the one passed over and how to choose it. */
+const overMark = (card: LoadedCard, det: AppFound) => (det.over ? { over: det.over, detail: `the newest installed, not the older ${det.over.version} first on PATH (${det.over.path}); pixelriver services app-path ${card.id} <path> chooses another` } : {});
 /** An app found as a folder (a macOS .app bundle): installed, but `pixelriver run --app` cannot start a folder. */
 const bundleMark = (det: AppFound) => (det.bundle ? { bundle: true, detail: 'an app bundle (a folder): pixelriver run --app cannot start it' } : {});
 const openByHand = (card: LoadedCard) => `installed; the user opens it by hand (${showHow(card)})`;
@@ -1050,7 +1128,7 @@ const openByHand = (card: LoadedCard) => `installed; the user opens it by hand (
 async function handleApp(card: LoadedCard, capability: Record<string, unknown>, shared: Shared, ctx: StatusCtx) {
   const det = await shared.app();
   if (!det.found) return missingProgram(card, shared, ctx);
-  return { state: 'ready', how: det.bundle ? openByHand(card) : `pixelriver run --app ${card.id} -- …`, path: det.path, ...(det.version ? { version: det.version } : {}), ...userPathMark(det), ...bundleMark(det) };
+  return { state: 'ready', how: det.bundle ? openByHand(card) : `pixelriver run --app ${card.id} -- …`, path: det.path, ...(det.version ? { version: det.version } : {}), ...userPathMark(det), ...bundleMark(det), ...overMark(card, det) };
 }
 
 /** Where this platform's install hints point: PATH bins or card paths, App Paths registry names. */
@@ -1124,18 +1202,18 @@ function handleByAuth(card: LoadedCard, capability: Record<string, unknown>, sha
 
 // -------------------------------------------------------------------------------------------- rows
 
-/** `userPath`: the app or CLI was found at the path the user recorded (`pixelriver services app-path`). `hookSkipped`: the session hook did not look for this app, CLI or local server (registry, probe). */
+/** `userPath`: the app or CLI was found at the path the user recorded (`pixelriver services app-path`). `over`: a newer install was taken over this older copy first on PATH. `hookSkipped`: the session hook did not look for this app, CLI or local server (registry, probe). */
 export type Row = { provider: string, capability: string, kind: string, surface: string, state: string, detected?: string,
   plan?: string, credits?: number|string, how: string,
   license: { commercial: boolean|'conditional'|null, summary: string, plan?: string, source?: string, checked?: string, obligations?: string[] },
   origin: string|null, review: 'approved'|'unreviewed', name: string, provides: string[], traits: string[], fallbackFor?: string[], cost?: string,
   costTier?: 'free'|'free-tier'|'paid'|'subscription',
   credential?: string, path?: string, version?: string, mcp?: { host: string, scope?: string, name: string }, detail?: string,
-  userPath?: true, bundle?: true, hookSkipped?: true };
+  userPath?: true, bundle?: true, hookSkipped?: true, over?: { path: string, version: string } };
 
 /** What a surface handler found for one capability, before buildRow turns it into a Row. */
 type Result = { state: string; how?: string; untrustedHow?: string; detail?: string; plan?: string; credits?: number | string; credential?: string; path?: string; version?: string;
-  mcp?: { host: string; scope?: string; name: string }; userPath?: boolean; bundle?: boolean; hookSkipped?: boolean };
+  mcp?: { host: string; scope?: string; name: string }; userPath?: boolean; bundle?: boolean; hookSkipped?: boolean; over?: { path: string; version: string } };
 type Handler = (card: LoadedCard, capability: Record<string, unknown>, shared: Shared, ctx: StatusCtx) => Result | Promise<Result>;
 type AppFound = Awaited<ReturnType<typeof detectApp>>;
 /** A configured MCP server of any host, tagged with the host's name. */
@@ -1143,7 +1221,7 @@ type HostServer = { name: string; host: string; scope?: unknown; url?: unknown; 
 /** What the handlers of one card share, so each probe, lookup and login check runs once. */
 type Shared = { trusted: boolean; mcp: { hosts: Set<string>; subs: string[] }; app: () => Promise<AppFound>; login: () => Promise<{ state: string; detail?: string }>; probe: () => Promise<unknown> };
 /** What one status run passes to the handlers. */
-type StatusCtx = { env: Env; platform: string; userHome: string; exists: (p: string) => boolean; listDir: (dir: string, limit?: number) => string[];
+type StatusCtx = { probeTcp: (port: number, o: { timeoutMs: number }) => Promise<boolean>; env: Env; platform: string; userHome: string; exists: (p: string) => boolean; listDir: (dir: string, limit?: number) => string[];
   which: (name: string) => string | null; run: (o: RunOpts) => Promise<unknown>; deep: boolean; hook: boolean; host: string | null; timeoutMs: number; deepTimeoutMs: number;
   creds: Record<string, unknown>; choices: Record<string, string>; readClaude: () => unknown; readCodex: () => unknown; readOther: () => unknown; hostServers: () => Promise<HostServer[]> };
 
@@ -1226,6 +1304,7 @@ function buildRow(card: LoadedCard, capability: CardCapability, surface: string,
   if (r.userPath === true) row.userPath = true;
   if (r.bundle === true) row.bundle = true;
   if (r.hookSkipped === true) row.hookSkipped = true;
+  if (r.over) row.over = r.over;
   // as Row: every field Row requires is set above; `how` is a string because an unreviewed row's falls back to the
   // approve hint, a stale row's is built above, and every trusted result of the handlers (detect.mts:907-1122) and
   // hostNative (detect.mts:1420) carries how
@@ -1283,7 +1362,8 @@ const matchesNeed = (capability: Record<string, unknown>, needs: ReadonlySet<unk
  * (keys.json). `projectRoot`: picks the project's credential per provider and the Claude local/project MCP
  * scopes. `exclude` (default: untrustedRoots(projectRoot)): PATH directories inside these are skipped by the default
  * `which`, so a program planted in the project is never reported, version-checked or login-checked.
- * Injectable for tests: `which`, `exists`, `isDir`, `listDir`, `probeHttp(probe, { timeoutMs })`, `run` (registry and
+ * Injectable for tests: `which`, `exists`, `isDir`, `listDir`, `probeHttp(probe, { timeoutMs })`, `probeTcp(port, { timeoutMs })`
+ * (an MCP card's `appPort`: does the app listen?), `run` (registry and
  * login commands), `runVersion`, `readClaude()`, `readCodex()` and `readOther()` (server lists; readOther's entries carry
  * their own `host`: copilot, cursor or vscode). `deep` adds version and login
  * commands; `hook` (the session-start hook) does no network and spawns nothing. `host`: the family of the host this
@@ -1308,6 +1388,7 @@ export async function servicesStatus(opts: StatusOptions = {}): Promise<{ rows: 
     exclude = isNonEmpty(projectRoot) ? untrustedRoots(projectRoot, { userHome }) : [],
     which = pathLookup({ env, platform, listDir, exclude }),
     probeHttp = defaultProbeHttp,
+    probeTcp = defaultProbeTcp,
     run = defaultRunner(env, platform),
     runVersion = run,
     deep = false,
@@ -1340,6 +1421,7 @@ export async function servicesStatus(opts: StatusOptions = {}): Promise<{ rows: 
   const readCodex = opts.readCodex ?? (() => readCodexMcp({ configToml: codexConfigPath({ env, userHome }), errors }));
   const readOther = opts.readOther ?? (() => readOtherHostMcp({ env, userHome, projectRoot, errors }));
   const ctx: StatusCtx = {
+    probeTcp,
     env,
     platform,
     userHome,

@@ -49,7 +49,7 @@ export const CARD_KEYS = Object.freeze([
 const AUTH_KEYS = Object.freeze(['kind', 'fields', 'headers', 'apiHosts', 'downloadHosts', 'denyParams', 'pathAllow', 'thirdPartyCode', 'check', 'balance', 'usage']);
 const FIELD_KEYS = Object.freeze(['name', 'env', 'label', 'keyUrl']);
 const CARD_REQUEST_KEYS = Object.freeze(['method', 'url', 'safe', 'valid', 'invalid', 'noKeyStatus', 'extract']);
-const MCP_KEYS = Object.freeze(['url', 'command', 'args', 'name', 'transport', 'auth', 'env', 'match']);
+const MCP_KEYS = Object.freeze(['url', 'command', 'args', 'name', 'transport', 'auth', 'env', 'match', 'appPort']);
 const DETECT_KEYS = Object.freeze(['bins', 'paths', 'registry', 'versionArgs', 'versionRegex', 'loggedIn', 'env', 'hosts', 'probe']);
 /** `detect.paths` keys: every name a platform goes by. */
 const DETECT_PLATFORMS = Object.freeze(Object.values(PLATFORM_KEYS).flat());
@@ -242,7 +242,8 @@ export function mcpEnvProblems(env: unknown, card?: Record<string, unknown>): st
  * a string or an array of words) with `args`, `name` (what the host calls the server; default the provider id) and
  * `transport` (`http` or `stdio`) and `auth` (`oauth`, `none` or `key`: how the MCP server logs in, which can differ
  * from the REST API's `auth.kind`), `env` (non-secret settings a stdio server is registered with: `mcpEnvProblems`).
- * `match` is checked by detection. A card with both `url` and `command` and no
+ * `match` is checked by detection. `appPort`: the loopback TCP port the desktop app listens on while it is open and
+ * its MCP add-on runs (a server that only relays to the app works only then). A card with both `url` and `command` and no
  * `transport` stays valid (older cards have that shape); `pixelriver services connect` refuses to guess between the two.
  * The server name (`mcp.name`, else the provider id) can never be a reserved one (the gateway's `pixelriver`).
  */
@@ -251,6 +252,7 @@ function validateMcp(errors: string[], mcp: Record<string, unknown>, card: Recor
   checkKeys(errors, 'mcp', mcp, MCP_KEYS);
   checkUrl(errors, 'mcp.url', mcp.url);
   if (!missing(mcp.match) && !isStrList(mcp.match)) errors.push('type: mcp.match must be an array of non-empty strings');
+  if (!missing(mcp.appPort) && !(Number.isInteger(mcp.appPort) && Number(mcp.appPort) >= 1024 && Number(mcp.appPort) <= 65535)) errors.push('type: mcp.appPort must be a whole number from 1024 to 65535');
   if (!missing(mcp.name) && !(typeof mcp.name === 'string' && MCP_NAME_RE.test(mcp.name))) errors.push(`mcp: mcp.name must match ${MCP_NAME_RE}`);
   const serverName = missing(mcp.name) ? id : mcp.name;
   if (typeof serverName === 'string' && MCP_RESERVED_NAMES.includes(serverName.toLowerCase())) errors.push(`mcp: the server name "${clip(serverName)}" is reserved for the PixelRiver gateway (set mcp.name to something else)`);
@@ -1655,6 +1657,7 @@ export type ProviderCard = {
     auth?: string | null;
     env?: Record<string, string> | null;
     match?: string[] | null;
+    appPort?: number | null;
   } | null;
   status: string;
   checked: string;
@@ -1733,8 +1736,8 @@ function canonical(value: unknown, depth = 0): string {
  * `auth.fields` (name, env and keyUrl only), `auth.check`, `auth.balance`, `mcp.url`, `mcp.command`,
  * `mcp.args`, `detect.probe`, and the detection fields that choose or run programs:
  * `detect.bins`, `detect.paths`, `detect.registry`, `detect.versionArgs`, `detect.versionRegex` and
- * `detect.loggedIn`. Missing fields hash as null, except `mcp.name`, `mcp.transport`, `mcp.auth` and `mcp.env` (what
- * the host registers the server as, how it logs in and the settings it starts with) and `auth.denyParams`, `auth.pathAllow` (the parameters and
+ * `detect.loggedIn`. Missing fields hash as null, except `mcp.name`, `mcp.transport`, `mcp.auth`, `mcp.env` and `mcp.appPort`
+ * (what the host registers the server as, how it logs in, the settings it starts with and the port detection connects to) and `auth.denyParams`, `auth.pathAllow` (the parameters and
  * endpoints the broker refuses) and `auth.thirdPartyCode` (the disclosure that community models run), which are part of the subject only when the card sets them, so a card without them
  * keeps the hash it had before they existed (and dropping a restriction changes the hash). A capability's `operations`
  * (what PixelRiver sends for it: uploads, creates, polls, downloads, the idempotency header, the contract and the
@@ -1768,7 +1771,7 @@ export function securityHash(card: unknown): string {
     'detect.versionRegex': orNull(detect.versionRegex),
     'detect.loggedIn': orNull(detect.loggedIn),
   };
-  for (const key of ['name', 'transport', 'auth', 'env']) if (mcp[key] !== undefined && mcp[key] !== null) subject[`mcp.${key}`] = mcp[key];
+  for (const key of ['name', 'transport', 'auth', 'env', 'appPort']) if (mcp[key] !== undefined && mcp[key] !== null) subject[`mcp.${key}`] = mcp[key];
   for (const key of ['denyParams', 'pathAllow', 'thirdPartyCode']) if (auth[key] !== undefined && auth[key] !== null) subject[`auth.${key}`] = auth[key];
   // what a capability's operations send (a card without operations keeps the hash it had before they existed)
   const operations = operationsSubject(c.capabilities);
@@ -2409,6 +2412,7 @@ export function cardJsonSchema() {
             description: 'Non-secret settings a stdio server is registered with ({ "DISABLE_TELEMETRY": "true" }): `pixelriver services connect` adds -e K=V after the server name (Claude Code) or --env K=V (Codex). Never a key (a name that looks like a secret or is one of auth.fields[].env is refused) and never a variable that changes what the server loads (PATH, NODE_OPTIONS, LD_*, UV_*, PYTHON*, proxies and the like). Covered by the approval.',
           },
           match: { type: 'array', items: { type: 'string' }, description: 'Recognize this provider among the MCP servers already set up in Claude Code / Codex: a URL host, or a package/command substring (3+ characters).' },
+          appPort: { type: 'integer', minimum: 1024, maximum: 65535, description: 'The loopback TCP port the desktop app listens on while it is open and its MCP add-on runs: `pixelriver services status` connects to it and reports a registered server whose app is closed as not-running.' },
         },
       },
       status: { enum: [...STATUSES] },

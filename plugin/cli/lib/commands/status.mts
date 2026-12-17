@@ -5,6 +5,9 @@ import { count, fail } from '../output.mts';
 import { findProjectRoot, readProject } from '../project.mts';
 import { unconfirmedLine } from '../machine-record.mts';
 import { startStatus } from '../game-start.mts';
+import { gameBriefText } from '../game-brief.mts';
+import { interview } from '../interview.mts';
+import { readInterviewMode } from '../interview-services.mts';
 import { HOOKS_STALE_MIN, hooksLine } from '../hooks/index.mts';
 import { activityText, durationText, readActivity } from '../activity.mts';
 import { FINISHING_ID, clip, computeProgress, dimLabel, forcedText, orchestrationText, unverifiedText } from '../progress.mts';
@@ -481,6 +484,9 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
   } catch {
     start = null; // a project.json that does not read is said by the lines below
   }
+  const gameBrief = start?.state === 'before' ? gameBriefText(s.root) : null;
+  const interviewMode = readInterviewMode(pixelriverHome(env));
+  const round = start?.state === 'before' ? interview(s.root, { env }) : null;
   // orientation first: where the game stands, whose move it is and what the agent does now; then one blank line;
   // then the diagnostics
   const lines = [
@@ -488,6 +494,8 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
     ...(p?.next ? [`next: ${clip(p.next, 100)}`] : []),
     // what the start owes, or the words it started on: where the game stands
     ...(start && start.state !== 'unrecorded' ? [start.line] : []),
+    ...(round ? ['Studio interview ' + round.state + '. Read this round with pixelriver home --wait-for ' + round.round + ' --json.']
+      : gameBrief ? ['Studio game brief saved. Read gameBrief in pixelriver status --json before the interview.'] : []),
     ...(turns.length ? [`${turnsLine(turns)} · pixelriver turn`] : []),
     ...(activity ? [`activity: ${activityText(activity)}`] : []),
     ...(owed ? [owedLine(owed, new Date())] : []),
@@ -512,5 +520,5 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
     'recent log:',
     ...(s.recentLog.length ? s.recentLog.map((e) => `  ${e}`) : ['  (empty)']),
   ];
-  return { data: { ...statusJson(s, p), start, style, ownerTurns: turns, homePage, activity, owed, namedSounds: sounds, editor: editorJson(editor), historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
+  return { data: { ...statusJson(s, p), start, interviewMode, ...(round ? { interview: round } : {}), ...(gameBrief ? { gameBrief } : {}), style, ownerTurns: turns, homePage, activity, owed, namedSounds: sounds, editor: editorJson(editor), historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
 }

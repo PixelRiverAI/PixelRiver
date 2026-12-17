@@ -23,7 +23,7 @@ export const benchCreate = function benchCreate(X, P) {
   const S = {
     open: false, draft: null, recipes: [], recipe: null, tiled: false, stages: [], fits: {}, tab: 'setup', sending: false, sent: null, listening: null, keys: {},
     /** The address's recipe last read: a change of it switches the draft's. */
-    asked: '',
+    asked: '', guide: null, excluded: new Set(),
   };
   const el = {
     root: h('form', { class: 'bn app bc', 'data-create': '', novalidate: true, autocomplete: 'off' }),
@@ -84,7 +84,7 @@ export const benchCreate = function benchCreate(X, P) {
   }
   const save = () => {
     if (!S.draft.recipe) {
-      K.store.set(BRIEF_KEY, { inputs: S.draft.inputs, refs: S.draft.refs });
+      K.store.set(BRIEF_KEY, { inputs: S.draft.inputs, refs: S.draft.refs, excluded: [...S.excluded] });
       return;
     }
     if (S.draft.from) {
@@ -209,7 +209,10 @@ export const benchCreate = function benchCreate(X, P) {
     keepSent();
     S.fits = {};
     S.tab = 'setup';
-    const saved = C.readDraft(K.store.get(BRIEF_KEY));
+    const stored = K.store.get(BRIEF_KEY);
+    const saved = C.readDraft(stored);
+    S.excluded = new Set(Array.isArray(stored?.excluded) ? stored.excluded.filter((v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)).slice(-24) : []);
+    S.guide = null;
     S.draft = { ...C.freshDraft(null, null), inputs: saved.inputs, refs: saved.refs };
     S.recipe = null;
     S.stages = [];
@@ -490,6 +493,7 @@ export const benchCreate = function benchCreate(X, P) {
     'animated-sprite': 'A small peach-coloured cat bouncing in a playful idle loop',
     'object-3d': 'An old cedar chest with brass corners and a curved lid',
     'character-3d': 'A forest scout in a teal hood and worn leather boots',
+    'animal-3d': 'A red fox with a white-tipped tail and black socks',
     custom: 'A seamless mossy cobblestone texture for a forest path',
   };
   function heading(r) {
@@ -556,6 +560,11 @@ export const benchCreate = function benchCreate(X, P) {
       '..141541445151..', '.14525144515251.', '.14551445515511.', '14554445555551..',
       '11151111111111..', '...1551..1551...', '..11111..11111..',
     ],
+    'animal-3d': [
+      '...........1..1.', '..........141141', '..........144441', '.1........143141',
+      '141.......144421', '.141111111144411', '..13333333344441', '..14444444444441',
+      '..14444444444441', '..15554444455551', '...15.15...15.15', '...15.15...15.15', '..111.11..111.11',
+    ],
     custom: [
       '...........2....', '..........232...', '.......2..232..2', '........2334332.', '.......23343332.',
       '.......233433332', '........2345432.', '.......2.232.2..', '.....1231..2....', '....1231........',
@@ -567,6 +576,7 @@ export const benchCreate = function benchCreate(X, P) {
     'animated-sprite': ['#48164f', '#fffbdd', '#ffbda5', '#ff7284', '#b63365'],
     'object-3d': ['#571f3a', '#fff19f', '#ffb547', '#cf6626', '#903521'],
     'character-3d': ['#101a38', '#fff89b', '#61f5b7', '#13b9a5', '#185272'],
+    'animal-3d': ['#2a1a12', '#fff1d6', '#ffd9a0', '#e0782d', '#9c4a1f'],
     custom: ['#7051db', '#fff8ff', '#eec7ff', '#c17aff', '#9153ed'],
   };
   function recipeArt(x) {
@@ -592,6 +602,7 @@ export const benchCreate = function benchCreate(X, P) {
   let adding = 0;
   function briefState() {
     if (!S.draft || S.draft.recipe || S.sent) return;
+    S.guide?.update(briefText());
     const send = el.view.querySelector('[data-fk="create-send"]');
     const meter = el.view.querySelector('.bc-count');
     if (send instanceof HTMLButtonElement) {
@@ -627,7 +638,7 @@ export const benchCreate = function benchCreate(X, P) {
     const box = h('div', { class: 'bc-composer bc-request' },
       h('textarea', { name: 'input.brief', value: S.draft.inputs.brief || '', 'data-fk': 'create-brief', 'aria-label': 'Describe your asset', rows: 3, maxlength: 600, spellcheck: 'true',
         placeholder: 'A lantern for the forest trail. Match the glow of the player’s torch and keep it readable at 32 × 32.' }),
-      linked,
+      linked, S.guide?.el,
       h('label', { class: 'bc-linkline' }, ic('link', 18),
         h('textarea', { name: 'input.links', value: S.draft.inputs.links || '', 'data-fk': 'create-links', 'aria-label': 'Asset links or file paths', rows: 1, placeholder: 'Paste asset links or file paths', maxlength: 600, spellcheck: 'false' })),
       h('div', { class: 'bc-sendrow' },
@@ -649,7 +660,9 @@ export const benchCreate = function benchCreate(X, P) {
     briefState();
     const box = el.view.querySelector('.bc-request');
     if (box instanceof HTMLElement) box.inert = true;
+    const art = S.guide?.selected();
     const out = await X.send({ action: 'workshop-request', kind: 'brief', 'input.brief': briefText(),
+      ...(art?.length ? { artRefs: JSON.stringify(art) } : {}),
       ...(draft.refs.length ? { refs: JSON.stringify(draft.refs.map((b) => b.word)) } : {}) });
     S.sending = false;
     if (box instanceof HTMLElement) box.inert = false;
@@ -1162,7 +1175,7 @@ export const benchCreate = function benchCreate(X, P) {
       }),
       attrs: { 'data-request': String(q.n), 'data-state': q.state, 'data-kind': 'run' },
     });
-    const banner = !S.listening && q.state === 'sent' ? NP.banner({ words: 'Agent not listening', help: 'Your agent has not picked up this request yet. It is saved, and reaches your agent when it checks again. If its chat is idle, tell it there: "check my Workshop requests".' }) : null;
+    const banner = !S.listening && q.state === 'sent' ? NP.banner({ words: 'Agent not listening', help: 'Your agent has not picked up this request yet. It is saved, and reaches your agent when it checks again.', say: 'check my Workshop requests' }) : null;
     NP.draw(pane, { cards: [card], banner });
   }
   function drawPanel() {
@@ -1418,6 +1431,14 @@ export const benchCreate = function benchCreate(X, P) {
     drawing = (async () => {
       do {
         more = false;
+        if (S.draft && !S.draft.recipe && !S.sent && !S.guide && P.artGuide) {
+          const excluded = S.excluded;
+          const guide = await P.artGuide(excluded, save);
+          if (S.excluded === excluded && S.open) {
+            S.guide = guide;
+            S.keys.stage = '';
+          }
+        }
         const shelf = S.draft && S.draft.recipe ? await P.shelf() : null;
         const all = shelf && shelf.shelf ? shelf.shelf.recipes : [];
         S.recipes = all;
@@ -1435,6 +1456,8 @@ export const benchCreate = function benchCreate(X, P) {
         S.recipe = recipe;
         S.stages = entry && recipe ? C.stagesOf(entry.steps, recipe.stageTitles) : [];
         if (S.sent) await follow();
+        // New request can replace the brief while the previous reply is still loading.
+        if (more) continue;
         if (!isOpen() || !S.draft) return;
         // A request without a recipe uses the full stage.
         el.root.toggleAttribute('data-choose', !S.recipe && !S.draft.recipe);
@@ -1544,6 +1567,7 @@ export const benchCreate = function benchCreate(X, P) {
     },
     leave() {
       S.open = false;
+      S.guide = null;
       S.keys = {};
       if (dlg && dlg.open) dlg.close();
     },

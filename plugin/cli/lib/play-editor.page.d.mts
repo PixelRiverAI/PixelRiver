@@ -4,6 +4,7 @@
 import type * as Gizmo from '../../kit/editor-gizmo.js';
 import type { PlaytestApi } from '../../kit/playtest-core.js';
 import type { ReviewKit } from './review-kit.page.mjs';
+import type { GameObject } from './game-object-data.d.mts';
 
 export type ObjectMenuPlaceFn = (o: { setting?: string; frame: { w: number; h: number }; margin?: number; panel?: boolean; fullscreen?: boolean }) => { place: 'game' | 'panel' | 'both'; auto: boolean; unfold: boolean };
 /**
@@ -76,12 +77,15 @@ export interface EditorHost {
   prefs: unknown;
   setPref?: (value: string | null) => void;
   panelShowing?: () => boolean;
+  panelHidden: () => boolean;
+  editorPad?: () => Gamepad | null;
   fullscreen?: () => boolean;
   unfoldPanel?: () => void;
   noteAbout?: (object: { id: string; type: string; typeLabel: string; label: string; at: { x: number; y: number; w: number; h: number; rotation: number }; props: unknown }, pin: number[] | null) => void;
   noteKey?: string;
   workshop?: {
     linked: (entity: string) => boolean;
+    comparison: (entity: string) => GameObject['comparison'];
     open: (entity: string) => void;
     selected: (entity: string | null) => void;
   };
@@ -94,6 +98,17 @@ export interface EditorTab {
   readonly title: string;
   readonly badge: number | string;
   readonly tone: string;
+}
+export type ProposalValue = string | number | boolean;
+export interface ProposalField {
+  type: string;
+  label: string;
+  value: ProposalValue;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: Array<{ label: string; value: ProposalValue }>;
 }
 /**
  * What the editor hands the window (./play-page.mts). `selected` is the game's own id of the selected object, and
@@ -109,6 +124,7 @@ export interface EditorApi {
   readonly onPause: (paused: boolean) => void;
   readonly setEdit: (on: boolean) => void;
   readonly active: () => boolean;
+  readonly setCameraKnob: (id: string, value: number, commit: boolean) => boolean;
   readonly pending: () => number;
   readonly applyAll: () => Promise<boolean>;
   readonly refresh: () => void;
@@ -120,6 +136,9 @@ export interface EditorApi {
   readonly selected: () => unknown;
   readonly sceneObjects: () => Array<{ id: string; label: string; type: string }>;
   readonly viewProps: (id: string) => Record<string, unknown> | null;
+  readonly proposalFields: () => Record<string, ProposalField>;
+  readonly applyProposal: (id: string, changes: Record<string, unknown>) => boolean;
+  readonly undoProposal: () => boolean;
   readonly inspect: (id: string) => boolean;
   readonly noteAbout: () => boolean;
   readonly menuPlace: () => { setting: string; place: 'game' | 'panel' | 'both' } | null;

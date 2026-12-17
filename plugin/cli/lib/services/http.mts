@@ -33,12 +33,14 @@ import type { Backends, CredentialMeta, ResolvedCredential } from './credentials
 import { renameWithRetry } from './fsutil.mts';
 import { NO_CREDITS_HOLD_MS, clearNoCredits, holdNoCredits, invalidKeyFix, isOutOfCredits, noCreditsFix, noCreditsHold, outOfCreditsSetting, showsCredit } from './credit-hold.mts';
 import { pixelriverHome } from './home.mts';
-import { appendSpend, assertNoLinkInChain, firstUse, readSpend } from './ledger.mts';
+import { allowanceOver, appendSpend, assertNoLinkInChain, creditsText, firstUse, readSpend } from './ledger.mts';
+import type { AllowanceOver } from './ledger.mts';
 import { parseDuration, visibleText } from './pages.mts';
 import { testKeystoreFile } from './keystore.mts';
 import { balanceCard, noteKeyUse, snapshotBalanceOnce } from './balances.mts';
 import { acquireSlots, matchRule, rangeProblems, slotPools, vendorConcurrency } from './limits.mts';
-import { priceCall, tablePrice, usageFields } from './pricing.mts';
+import { costsNothing, countedIn, creditUsd, priceCall, tableNames, tablePrice, usageFields } from './pricing.mts';
+import type { SpendUnit } from './pricing.mts';
 import { modelOf, readAssetMeta, recallTask, rememberTask, taskCandidates, taskCost, taskForRecord, taskIdOf, taskUploads, writeAssetMeta } from './provenance.mts';
 import type { TaskUpload } from './provenance.mts';
 import { hashBytes } from '../recipes/hash.mts';
@@ -369,6 +371,46 @@ export function noCreditsFailure(card: { id: string }, credential: string, statu
 }
 
 /**
+ * A paid call refused before it was sent because it would pass the game's budget allowance for `provider`
+ * (ledger.mts allowanceOver: nothing is left, or its estimate is more than what is left), as `allowance-used`. Also used
+ * by `pixelriver image`, whose `alternative` names a way that spends nothing. A call the budget could not count
+ * (`unpriced`) is not refused: it is sent with allowanceUncounted's warning.
+ */
+export function allowanceFailure(provider: string, over: AllowanceOver, { alternative = null }: { alternative?: string | null; capability?: string | null } = {}) {
+  const more = alternative ? `; ${alternative}` : '';
+  const amount = (n: number) => (over.unit === 'credits' ? `${creditsText(n)} credits` : `$${n}`);
+  const why = over.why === 'over' && over.estimate !== undefined
+    ? `; this call is estimated at ${amount(over.estimate)}, more than the ${amount(over.left)} left`
+    : ', so none is left';
+  const unpriced = over.unpriced ? ` (${over.unpriced} paid call${over.unpriced === 1 ? '' : 's'} had no price, so more may be used)` : '';
+  return brokerError('allowance-used', `${provider}: this game's spending allowance is ${amount(over.budget)} and ${amount(over.used)} of it is used${unpriced}${why}, so nothing was sent`, {
+    provider, unit: over.unit, budget: over.budget, used: over.used, left: over.left, ...(over.estimate !== undefined ? { estimate: over.estimate } : {}),
+    fix: `do not retry, and do not get round it with another paid service: tell the user what is used (pixelriver services spend) and ask whether to raise the allowance; with their yes, pixelriver project set services.${provider}.allowance.${over.unit}=<the new total>. Keep building with free sources and code meanwhile${more}`,
+  });
+}
+
+/**
+ * The warning a paid call carries when the game's budget for `provider` could not count it (allowanceOver's `unpriced`:
+ * no price in the budget's currency for the call to `capability`): it is sent all the same, and the user is told. Where
+ * the call has a price in another currency (a dollar budget on a credits service whose card states no dollar price of a
+ * credit) it names the budget to set instead. `unlisted` (`<method> <path>`): the call went to an address none of the
+ * card's capabilities lists, so PixelRiver may have no price for it. Also used by `pixelriver image`.
+ */
+export function allowanceUncounted(provider: string, over: AllowanceOver, { capability = null, unlisted = null }: { capability?: string | null; unlisted?: string | null } = {}): string {
+  if (unlisted) return `${provider}: this game has a spending budget for it, and ${provider}'s card does not list ${unlisted}, so PixelRiver may have no price for it and the budget may not count it. It was sent: tell the user`;
+  const word = (u: SpendUnit) => (u === 'credits' ? 'credits' : 'dollars');
+  const units = (over.units ?? [over.unit]).map(word).join(' or ');
+  const called = over.callUnits ?? [];
+  const what = `this call${capability ? ` (${capability})` : ''}`;
+  if (called.length) {
+    // a price in a currency the budget does not name: the budget to set instead, in the call's own currency
+    const noRate = (over.units ?? [over.unit]).includes('usd') && called.includes('credits') ? ' and its card states no dollar price of a credit' : '';
+    return `${provider}: this game's budget for it is in ${units}, and ${provider} prices ${what} in ${called.map(word).join(' or ')}${noRate}, so the budget did not count it. It was sent, and the budget will not stop calls like it: tell the user, and ask whether to set the budget in ${word(called[0])} (pixelriver project set services.${provider}.allowance.${called[0]}=<the amount>)`;
+  }
+  return `${provider}: this game has a spending budget for it, and PixelRiver has no price in ${units} for ${what}, so the budget did not count it. It was sent, and pixelriver services spend counts it among the unpriced calls: tell the user; where the card prices calls like it by something the request can say (pixelriver services show ${provider}: the cost note, such as a length asked for), send the next one with that`;
+}
+
+/**
  * The vendor refused the key (HTTP 401/403); the caller marks a stored credential invalid. Also used by `pixelriver image`.
  * With `resent`, another call got the refusal while this one waited to send a busy request again: it is not
  * sent again, and `status` is null.
@@ -460,10 +502,19 @@ export function endpointMatches(endpoints: unknown, method: string, pathname: st
 /**
  * Is this call a read the ledger never prices? A GET or HEAD whose capability's own `endpoints` do not name it:
  * the capability then came from the card's first one (or a --capability given for a download), and its cost note is
- * a generation's price, not a read's. A capability that lists the GET endpoint keeps its price.
+ * a generation's price, not a read's. A capability that lists the GET endpoint keeps its price. A call that stops or
+ * removes a job (stopsJob) is never priced either.
  */
 function unpricedRead(cap: any, method: string, url: URL) {
-  return (method === 'GET' || method === 'HEAD') && !endpointMatches(cap?.endpoints, method, url.pathname);
+  return ((method === 'GET' || method === 'HEAD') && !endpointMatches(cap?.endpoints, method, url.pathname)) || stopsJob(method, url);
+}
+
+/**
+ * Does this call stop or remove something rather than make it: a DELETE, or a request to a path that ends in `cancel`
+ * (Replicate's `POST /v1/predictions/<id>/cancel`)? It spends nothing: never priced, and never held to a budget.
+ */
+function stopsJob(method: string, url: URL) {
+  return method === 'DELETE' || /\/cancel\/?$/i.test(url.pathname);
 }
 
 /** The request URL: a path resolves against apiHosts[0] (https; http for a loopback host). Query pairs are appended. */
@@ -3099,6 +3150,46 @@ async function brokerCall({
   const bcard = balanceCard(card, cards) ?? card;
   // an upload the caller marks (`ledger.upload`) is free: no hold, no slot and no unclear mark
   const paid = cred && role === 'api' && method !== 'GET' && method !== 'HEAD' && !cardRequestEndpoint(bcard, method, url) && hint?.upload !== true;
+  // The game's budget allowance for this provider (services.<id>.allowance): a paid call that would pass it is refused
+  // before anything is sent or waited for, so keeping to the user's budget does not rest on the agent alone, and checked
+  // again right before the request leaves (budgetHold), since the calls ahead of it in the slot queue spend meanwhile. The
+  // polls and downloads of jobs already paid for still go. The estimate is the one the ledger will record, where the
+  // request alone gives it (a price table row, a per-call rate, the seconds or characters asked for); a call the ledger
+  // would count in none of the budget's currencies is sent with a warning (allowanceUncounted), since the budget could not
+  // see it (countedIn), where the card names the call as one it prices: a capability that lists no endpoints names every call sent under it, one
+  // that lists them names those and its price table's rows. A call to an endpoint its capability's list leaves out (the
+  // broker gave it the card's first capability) is sent with a warning too, as it may have no price. A call that spends nothing (free:
+  // one that stops or removes a job, or one the card prices at nothing, such as a job's status poll or download sent as a
+  // POST) is never held to the budget, nor by the no-credits hold below.
+  let estimate: Estimate = null;
+  if (paid) {
+    try {
+      estimate = priceCall({ capability: cap, payload, method, path: url.pathname });
+    } catch {
+      estimate = null; // no estimate: the call is counted only where its tokens are priced from the answer
+    }
+  }
+  const free = stopsJob(method, url) || costsNothing(estimate);
+  let budgetHold: (() => void) | null = null;
+  if (paid && !free && isNonEmpty(projectRoot)) {
+    const root = projectRoot;
+    const listed: unknown = cap?.endpoints;
+    const named = !(Array.isArray(listed) && listed.length) || endpointMatches(listed, method, url.pathname) || tableNames(field(field(cap, 'cost'), 'table'), { method, path: url.pathname });
+    const counted = named ? countedIn(cap, estimate) : null;
+    // a dollar budget counts this provider's credits at the dollar price of one its card states, where it states one
+    const rate = creditUsd(card);
+    // the warning of a call the budget could not count is said once: the check runs again before the call leaves
+    let warned = false;
+    budgetHold = () => {
+      const over = allowanceOver(root, card.id, { estimate, counted, creditUsd: rate });
+      if (over && over.why !== 'unpriced') throw allowanceFailure(card.id, over, { capability: cap?.id ?? null });
+      // a call to an address the card's capabilities leave out may have no price either, where the budget has room
+      const unseen = over ?? (named ? null : allowanceOver(root, card.id, { counted: [] }));
+      if (unseen && !warned) warnings.push(allowanceUncounted(card.id, unseen, { capability: cap?.id ?? null, unlisted: named ? null : `${method} ${url.pathname}` }));
+      if (unseen) warned = true;
+    };
+    budgetHold();
+  }
   // A credit provider's balance before the project's first paid call (`pixelriver services spend` reports the difference).
   // It runs before the call's own deadline starts, so it never eats into --timeout, and never while a hold is on.
   // paid is true only with a cred (it starts with `cred &&`)
@@ -3164,9 +3255,9 @@ async function brokerCall({
     const onNoCredits = cred && role === 'api' ? (status: number) => holdNoCredits(home, card.id, cred.name, now(), status) : null;
     const sentAt = now();
     const onKeyedSuccess = cred && role === 'api' ? (json: unknown) => creditEvidence({ home, card: bcard, cred, method, url, json, now }) : null;
-    // Only a request that can cost money is held (`paid`: not a GET or HEAD, not the check or balance endpoint): the
-    // status polls and downloads of jobs already paid for still go.
-    if (paid) {
+    // Only a request that can cost money is held (`paid`: not a GET or HEAD, not the check or balance endpoint, and not
+    // `free`): the status polls and downloads of jobs already paid for still go, and so does a cancel.
+    if (paid && !free) {
       // paid is true only with a cred
       const hold = noCreditsHold(home, card.id, cred!.name, now());
       if (hold) {
@@ -3174,6 +3265,8 @@ async function brokerCall({
         throw heldNoCredits(card, cred!.name, hold, now(), credit.policy, credit);
       }
     }
+    // the budget again: what the calls ahead of this one in the slot queue spent while it waited counts
+    budgetHold?.();
     // a call answered busy is not sent again on a key that died meanwhile: another call started the no-credits
     // hold (for a paid call), or got the key refused (the stored credential turned invalid after this call read it).
     // Null: send again.

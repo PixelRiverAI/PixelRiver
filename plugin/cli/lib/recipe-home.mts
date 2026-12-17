@@ -34,6 +34,7 @@
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pixelShortOf } from './compare.mts';
+import { beforeBuild } from './game-start.mts';
 import { errorMessage, isInt, isRecord } from './guards.mts';
 import { newestRunShot } from './home-data.mts';
 import { pictureInfo } from './picture-info.mts';
@@ -497,11 +498,15 @@ export const fileSrc = (slot: Slot | undefined) => (slot ? `f/${slot.n}?v=${slot
 // ------------------------------------------------------------------------------------------------- the Workshop's pictures
 
 /**
- * A picture the Workshop may show: a take a run of this game keeps (`run`, its run-relative `take`), or a result shipped
- * into the game (`path`, project-relative), each with the hash and size its run recorded. Only the server names one, from
- * a run it read: a page names a picture by its index alone.
+ * A picture the Workshop or interview may show. Only the server registers a picture, with the hash and size
+ * of the original bytes. A page asks for those bytes by their index alone.
  */
-export type PictureRef = { kind: 'take'; run: string; take: string; hash: string; bytes: number } | { kind: 'shipped'; path: string; hash: string; bytes: number } | { kind: 'kept'; path: string; hash: string; bytes: number };
+export type PictureRef = { kind: 'take'; run: string; take: string; hash: string; bytes: number }
+  | { kind: 'shipped'; path: string; hash: string; bytes: number }
+  | { kind: 'kept'; path: string; hash: string; bytes: number }
+  | { kind: 'draft'; path: string; hash: string; bytes: number };
+/** The interview borrows this registry for a target draft, checked again on every file request. */
+export const INTERVIEW_PICTURE = /^\.pixelriver\/drafts\/images\/[a-z\d][\w .-]{0,119}\.(?:png|jpg|jpeg|webp)$/i;
 /**
  * The files PixelRiver keeps under .pixelriver that the Workshop shows (a `kept` picture): a file the owner brought into
  * it (recipes/requests.mts writeBrought), a note request's pictures as sent and marked, and a run's copy of a file it
@@ -537,7 +542,8 @@ export function pictureFile(projectRoot: string, ref: PictureRef, as: ServedAs =
   if (safe(() => linkOnTheWay(root, rel), 'unknown') !== null) return { refused: 'through a link' };
   const st = safe(() => lstatSync(file), null);
   if (!st || !st.isFile()) return { refused: 'not there' };
-  if (ref.kind === 'take' && st.nlink !== 1) return { refused: 'not as the store kept it' };
+  if (ref.kind === 'draft' && !safe(() => beforeBuild(root, readProject(root)), false)) return { refused: 'interview closed' };
+  if ((ref.kind === 'take' || ref.kind === 'draft') && st.nlink !== 1) return { refused: 'not as the store kept it' };
   if (st.size !== ref.bytes) return { refused: 'changed' };
   return { file };
 }
@@ -549,6 +555,9 @@ function pictureRel(ref: PictureRef, as: ServedAs): string | { refused: string }
     if (!RUN_ID_RE.test(ref.run)) return { refused: 'not a run' };
     if (!KEPT_TAKE_RE.test(ref.take) || ref.take.split('/').some((s) => s === '..' || s === '.')) return { refused: 'not a kept take' };
     rel = `${RUNS_DIR.split(path.sep).join('/')}/${ref.run}/${ref.take}`;
+  } else if (ref.kind === 'draft') {
+    if (as !== 'picture' || typeof ref.path !== 'string' || !INTERVIEW_PICTURE.test(ref.path)) return { refused: 'not a target draft' };
+    rel = ref.path;
   } else if (ref.kind === 'kept') {
     if (typeof ref.path !== 'string' || !KEPT_PICTURE_RE.test(ref.path)) return { refused: 'not a file PixelRiver keeps for the Workshop' };
     rel = ref.path;

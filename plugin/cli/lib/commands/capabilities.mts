@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { capabilities, defaultServicesStatus, imagePolicy } from '../capabilities.mts';
 import { codexCliInfo, codexCliLine } from '../host.mts';
-import { MODEL_UNDISCOVERED, codexStatus } from '../image.mts';
+import { MODEL_UNDISCOVERED, codexStatus, imageChoiceOwed } from '../image.mts';
 import { usage } from '../output.mts';
 import { findProjectRoot } from '../project.mts';
 import type { PlaywrightScope } from '../resolve-playwright.mts';
@@ -68,6 +68,7 @@ export async function run(ctx: CommandContext & { env?: Record<string, string | 
     `  comfyui (127.0.0.1:8188):                ${yn(i.comfyui)}`,
     `  preferred: ${i.preferred ?? 'none'} (pixelriver image supports: ${i.supported.join(', ')}; ${models})`,
     ...(policy ? [policy] : []),
+    ...(i.openai && i.codex && i.preferred === null && imageChoiceOwed(findProjectRoot(cwd), { env }) ? ['  choice: not made: both can make pictures, so pixelriver image asks the user once (image-provider-unset); record it with pixelriver project set services.imageProvider=openai (or codex)'] : []),
     `  scope: ${i.scope === 'targets' ? 'targets only (PIXELRIVER_IMAGE_SCOPE=targets): --purpose asset is refused' : 'targets and assets'}`,
     `playwright: ${c.playwright.available ? `available (${playwrightWhere(c.playwright)})` : 'not found'}; chromium installed: ${yn(c.playwright.browserInstalled)}`,
   ];

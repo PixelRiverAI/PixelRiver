@@ -277,7 +277,7 @@ function defaultTempDirs(env = process.env) {
 }
 
 /** The version a plugin copy's manifest records (.claude-plugin/plugin.json, then .codex-plugin/plugin.json), or null. */
-function pluginVersion(pluginRoot: string): string | null {
+export function pluginVersion(pluginRoot: string): string | null {
   for (const manifest of ['.claude-plugin', '.codex-plugin']) {
     try {
       const parsed: unknown = JSON.parse(readFileSync(path.join(pluginRoot, manifest, 'plugin.json'), 'utf8'));
@@ -326,6 +326,40 @@ export function otherBareCli(own: string[], o: Parameters<typeof bareCli>[0]): {
   const cli = bare.cliPath;
   if (cli && own.some((c) => pathKey(realPath(c)) === pathKey(realPath(cli)))) return null;
   return bare;
+}
+
+/** What kind of copy a CLI is: a host's plugin cache install, a git checkout or worktree, or another folder (a package). */
+export function copyKind(cliPath: string): 'cache' | 'checkout' | 'other' {
+  return isCacheCopy(cliPath) ? 'cache' : inGitCheckout(cliPath) ? 'checkout' : 'other';
+}
+
+/**
+ * Another PixelRiver copy the machine runs besides the session's own: its plugin folder, its CLI, its manifest's version
+ * (null when unreadable), whether the stable launcher runs it (and is pinned there by PIXELRIVER_DEV_LAUNCHER=1), and
+ * the bare `pixelriver` that runs it (bareCli's file), if one does.
+ */
+export type OtherCopy = { root: string; cli: string; version: string | null; launcher: boolean; pinned: boolean; bare: string | null };
+
+/**
+ * The copies the stable launcher and a bare `pixelriver` run (bareCli) that are not one of `own` (the CLI files that
+ * count as the session's own), each once: compared with links resolved and, on Windows and macOS, case folded. A
+ * launcher whose copy is gone runs nothing and is left out.
+ */
+export function otherCopies(own: string[], o: Parameters<typeof bareCli>[0]): OtherCopy[] {
+  const mine = new Set(own.map((c) => pathKey(realPath(c))));
+  const found = new Map<string, OtherCopy>();
+  const add = (cli: string, part: Partial<OtherCopy>) => {
+    const key = pathKey(realPath(cli));
+    if (mine.has(key)) return;
+    const root = path.resolve(cli, '..', '..');
+    const had = found.get(key) ?? { root, cli, version: pluginVersion(root), launcher: false, pinned: false, bare: null };
+    found.set(key, { ...had, ...part });
+  };
+  const run = parseLauncher(homePaths(o.home).launcher);
+  if (run?.cliPath && existsSync(run.cliPath)) add(run.cliPath, { launcher: true, pinned: run.pinned });
+  const bare = bareCli(o);
+  if (bare?.cliPath) add(bare.cliPath, { bare: bare.file });
+  return [...found.values()];
 }
 
 /**

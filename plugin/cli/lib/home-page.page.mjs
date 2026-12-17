@@ -79,10 +79,24 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     wsLink.addEventListener('click', (ev) => {
       if (S.off) ev.preventDefault();
     });
+    let planner = null;
+    const getPlanner = () => planner ??= parts.newGame(K, parts.gameBriefKit, token, () => {
+      if (route.current() === '/new-game' || route.current() === '/new-game/style') route.go('/');
+    }, () => S.home?.title || S.title, () => S.home?.turns?.find((r) =>
+      r.state === 'waiting' && typeof r.to === 'string' && r.to.startsWith('/review/')),
+    () => S.home?.game?.target ? 'f/0?v=' + encodeURIComponent(S.home.game.target.at) : '',
+    { kit: reviewParts.noteKit, autoName: reviewParts.autoName, shell: boot.noteShell || null });
+    const planGame = () => { if (!S.off) route.go('/new-game'); };
+    const preferences = h('div', { hidden: true });
+    const settings = h('a', { class: 'home-wiki', href: '#/settings', 'aria-label': 'Settings', title: 'Settings' },
+      ic('more', 16), h('span', { class: 'home-wiki-l' }, 'Settings'));
+    const newGame = h('button', { type: 'button', class: 'home-wiki', 'aria-label': 'New game', title: 'New game', on: { click: planGame } },
+      ic('plus', 16), h('span', { class: 'home-wiki-l', text: 'New game' }));
     // the page's own scroll is Home's: back from the wiki, it returns to where the owner was
     if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
     fill(app,
-      h('header', { class: 'home-bar' }, h('div', { class: 'home-bar-in' }, h('div', { class: 'home-id' }, el.title), el.pills, el.agent, wikiLink, wsLink)),
+      h('header', { class: 'home-bar' }, h('div', { class: 'home-bar-in' }, h('div', { class: 'home-id' }, el.title), el.pills, el.agent, wikiLink, wsLink, newGame, settings)),
+      preferences,
       h('div', { class: 'home-col' }, el.notices, el.said, h('div', { class: 'st-grid' }, el.turn, el.game), el.studio, el.recent, el.sofar, el.keep),
       h('footer', { class: 'home-foot' }, h('b', { text: 'PixelRiver' }), h('span', { text: 'Local page on this computer' })),
       el.toasts, el.say);
@@ -137,10 +151,14 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       return wsMedia.modelAt(src);
     };
     const space = parts.studio(K, parts, {
+      planGame,
       title, token, mark: markCopy('-studio'), go: (to) => route.go(to), recent: el.recent, studio: el.studio, turn: el.turn, root: objectBox,
       play: openPlay, off: offText, media: { models: wsModels, modelAt: wsModelAt, artViewer: workshopParts.artViewer, colourKit: workshopParts.colourKit, clip: workshopParts.clip },
     });
-    const workshop = workshopParts.view(K, workshopParts, { root: workshopBox, token, title, mark: (suffix) => markCopy(suffix || '-ws'), off: offText, go: (to) => route.go(to), onLibrary: space.library, cover: space.cover, pollMs: boot.pollMs || 2000, modelAt: wsModelAt, note: { kit: reviewParts.noteKit, autoName: reviewParts.autoName, shell: boot.noteShell || null } });
+    const workshop = workshopParts.view(K, workshopParts, { root: workshopBox, token, title, mark: (suffix) => markCopy(suffix || '-ws'), off: offText, go: (to) => route.go(to), onLibrary: space.library, cover: space.cover, artGuide: space.artGuide, pollMs: boot.pollMs || 2000, modelAt: wsModelAt, note: { kit: reviewParts.noteKit, autoName: reviewParts.autoName, shell: boot.noteShell || null } });
+    const historyButton = h('button', { class: 'st-build', type: 'button', hidden: true, 'aria-haspopup': 'dialog', on: { click: () => openHistory() } });
+    document.querySelector('.pr-bar .pr-brand')?.append(historyButton);
+    let refreshHistory;
     /** The place on show, where the page itself was scrolled when the owner left it, and what had the focus there. */
     let shownPlace = 'app';
     let homeY = 0;
@@ -211,6 +229,11 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     };
     /** Show one of the page's places: the page itself (`app`), a review or the wiki; leaving one closes it. The place it was before when it is Home again after another, else ''. */
     function showPlace(place, path = '') {
+      const prefs = path === '/settings';
+      preferences.hidden = !prefs;
+      app.querySelector('.home-col').toggleAttribute('hidden', prefs);
+      if (!prefs) planner?.hideSettings();
+      if (path !== '/new-game') planner?.close();
       const back = shownPlace !== 'app' && place === 'app' ? shownPlace : '';
       shownPlace = place;
       app.hidden = place !== 'app';
@@ -280,6 +303,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       const min = Math.floor(Math.max(0, now() - t) / 60000);
       if (min < 1) return 'asked just now';
       if (min < 60) return 'asked ' + min + ' min ago';
+      if (min >= 48 * 60) return 'asked ' + Math.floor(min / 1440) + ' days ago';
       return 'asked ' + Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : '') + ' ago';
     }
     const notice = (kind, text) => h('div', { class: 'notice has-ic ' + kind, role: kind === 'err' ? 'alert' : 'status' }, ic(kind === 'err' ? 'alert-circle' : 'alert', 16), h('p', { text }));
@@ -288,13 +312,13 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     // -------------------------------------------------------------------------------------------- Play
     /** Is a press that starts Play still on its way? */
     const opening = () => S.sending || (S.launch && S.launch.state === 'opening');
-    async function openPlay(object = '') {
+    async function openPlay(object = '', version = '', historyKey = '') {
       if (opening() || S.off) return;
       S.sending = true;
       draw();
       let out = null;
       try {
-        const res = await fetch(window.location.pathname, { method: 'POST', body: new URLSearchParams({ token, action: 'open-play', ...(object ? { object } : {}) }), credentials: 'same-origin', headers: { accept: 'application/json' } });
+        const res = await fetch(window.location.pathname, { method: 'POST', body: new URLSearchParams({ token, action: 'open-play', ...(object ? { object } : {}), ...(version ? { version } : {}), ...(historyKey ? { historyKey } : {}) }), credentials: 'same-origin', headers: { accept: 'application/json' } });
         out = (res.headers.get('content-type') || '').includes('application/json') ? await res.json() : { ok: false, error: res.status === 410 ? 'Home has stopped. Ask your agent for Home to bring it back.' : 'Home could not start Play. Tell your agent: let me play.' };
       } catch {
         out = { ok: false, error: 'Home could not be reached. Tell your agent: let me play.' };
@@ -317,6 +341,115 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       return h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : '') + (busy ? ' is-busy' : ''), type: 'button', disabled: busy || Boolean(S.off), 'data-fk': fk, on: { click: () => openPlay() } }, busy ? null : ic('play', 14), busy ? 'Opening' : label);
     }
 
+    // The same live session follows the owner between Studio and Workshop.
+    function buildLabel(p) {
+      if (p.state === 'building') return 'Building ' + (p.build + 1);
+      if (p.state === 'failed') return 'Build failed';
+      if (p.steering?.pauseRequested) return 'Pause requested';
+      return S.home.agent?.state === 'coding' ? 'Next ' + (p.build + 1) : '';
+    }
+    function openHistory() {
+      const live = () => S.home?.game.play;
+      if (!live()?.historyKey || refreshHistory) return;
+      const dialog = h('dialog', { class: 'sheet sheet-md st-history', 'aria-labelledby': 'st-history-title' });
+      const close = () => dialog.close();
+      const cards = h('div', { class: 'st-versions' });
+      const current = h('strong');
+      const result = h('p', { role: 'status', hidden: true });
+      const log = h('div', { class: 'st-directions', 'aria-live': 'polite' });
+      const draft = h('textarea', { rows: 2, maxlength: boot.noteShell.limits.text, 'aria-label': 'Direction for your agent', placeholder: 'What should change next?', on: {
+        input: () => { if (!draft.value) target = live()?.historyKey; ready(); },
+        keydown: (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && !ev.repeat) { ev.preventDefault(); send.click(); } },
+      } });
+      let target = live().historyKey, selected = live().build, compare = false, confirm = 0, busy = false, last = '';
+      const button = (text, click, disabled = false) => h('button', { class: 'btn', type: 'button', text, disabled, on: { click } });
+      const send = button('Send direction', () => submit('direction'));
+      send.classList.add('btn-primary');
+      const state = button('', () => submit(live().steering.pauseRequested ? 'resume' : 'pause'));
+      const retarget = button('', () => { target = live().historyKey; ready(); });
+      function ready() {
+        const p = live();
+        const stale = p?.historyKey !== target;
+        const blocked = busy || !p?.historyKey || !!S.off;
+        draft.readOnly = busy;
+        retarget.hidden = !stale || !p?.historyKey;
+        retarget.textContent = 'Use draft on build ' + p?.build;
+        state.textContent = p?.steering?.pauseRequested ? 'Request resume' : 'Request pause';
+        state.disabled = blocked || stale;
+        send.disabled = state.disabled || !draft.value.trim();
+      }
+      async function submit(mode, version = 0) {
+        if (busy || S.off || !live()?.historyKey || (!version && target !== live().historyKey)) return;
+        const body = new URLSearchParams({ token, action: version ? 'history-restore' : 'history-steer',
+          historyKey: live().historyKey, ...(version ? { version: String(version) } : { mode, text: draft.value.trim() }) });
+        busy = true;
+        confirm = 0;
+        result.hidden = true;
+        refresh();
+        let out;
+        try {
+          const res = await fetch(location.pathname, { method: 'POST', body, credentials: 'same-origin', headers: { accept: 'application/json' } });
+          out = await res.json();
+        } catch { /* Keep the draft when delivery is uncertain. */ }
+        if (out?.ok && !version) draft.value = '';
+        result.textContent = out?.ok ? (version ? 'Requested a playable copy of build ' + version + '.' : 'Saved in Editor notes.') : out?.error || 'Could not confirm delivery. Check the Editor before retrying.';
+        result.hidden = false;
+        await poll();
+        busy = false;
+        refresh();
+      }
+      function refresh() {
+        const p = live();
+        if (!draft.value) target = p?.historyKey;
+        ready();
+        const key = JSON.stringify([p, busy, selected, compare, confirm, opening(), S.off]);
+        if (key === last) return;
+        last = key;
+        current.textContent = offText() || (!p?.historyKey ? 'No active Play session' : ['Build ' + p.build, buildLabel(p)].filter(Boolean).join(' · '));
+        if (!p?.historyKey) { fill(cards); fill(log); return; }
+        const versions = p.versions;
+        const now = versions.find((v) => v.n === p.build);
+        const pick = versions.find((v) => v.n === selected) || versions[0];
+        const other = pick === now ? versions.find((v) => v.n !== pick.n) : now;
+        const locked = busy || !!S.off || opening() || p.state === 'building';
+        const picker = h('select', { class: 'btn', 'aria-label': 'Saved version', on: { change: () => {
+          selected = Number(picker.value); confirm = 0; refresh();
+        } } }, versions.map((v) => h('option', { value: v.n, selected: pick === v, text: 'Build ' + v.n + (v === now ? ' · Current' : '') })));
+        function card(v) {
+          const copy = v !== now && confirm === v.n;
+          return h('article', null,
+            v.thumb ? h('img', { src: v.thumb, alt: 'Game capture for build ' + v.n }) : null,
+            h('strong', null, 'Build ' + v.n, v === now ? ' · Current' : ''),
+            h('small', null, new Date(v.builtAt).toLocaleString(), v.restored ? ' · Copy of build ' + v.restored : ''),
+            v.request ? h('p', null, h('b', null, 'Prior request '), v.request) : null,
+            v.verification ? h('p', null, v.verification) : null,
+            v.changes?.length ? h('details', null, h('summary', null, 'Changed files (' + v.changes.length + ')'), v.changes.map((file) => h('code', { text: file }))) : null,
+            copy ? h('p', null, 'Create a new playable copy of build ' + v.n + '? Source files stay unchanged.') : null,
+            h('div', { class: 'st-history-row' },
+              copy ? button('Cancel', () => { confirm = 0; refresh(); }) : button('Play', () => { close(); openPlay('', String(v.n), p.historyKey); }, locked),
+              v === now ? null : button(copy ? 'Confirm copy' : 'Restore as new', () => {
+                if (copy) submit('restore', v.n);
+                else { confirm = v.n; refresh(); }
+              }, locked)));
+        }
+        fill(cards, h('div', { class: 'st-history-row' }, current, picker, other ? button(compare ? 'Single view' : 'Compare', () => { compare = !compare; confirm = 0; refresh(); }) : null),
+          h('div', { class: 'st-build-cards' }, card(pick), compare && other ? card(other) : null));
+        fill(log, p.steering.directions.map((entry) => h('p', null,
+          h('b', null, entry.status === 'sent' ? 'Queued' : entry.status === 'question' ? 'Needs reply' : entry.status === 'wontfix' ? 'Declined' : 'Received'),
+          ' · ', entry.mode === 'direction' ? '' : entry.mode === 'pause' ? 'Pause · ' : 'Resume · ', entry.text)));
+      }
+      fill(dialog, K.sheetHead({ title: 'Build history', id: 'st-history-title', close }),
+        h('div', { class: 'sheet-body' }, cards, result,
+          h('div', { class: 'st-steer' }, h('strong', null, 'Steer your agent'), draft,
+            h('div', { class: 'st-history-row' }, send, state, retarget),
+            h('small', null, 'Pause takes effect at the next safe checkpoint. Gameplay and running jobs continue. Spending limits stay in place.'), log)));
+      document.body.append(dialog);
+      refreshHistory = refresh;
+      dialog.addEventListener('close', () => { refreshHistory = null; dialog.remove(); }, { once: true });
+      refresh();
+      dialog.showModal();
+    }
+
     // -------------------------------------------------------------------------------------------- parts
     function drawHead(D) {
       const n = D ? D.turns.length : 0;
@@ -324,6 +457,17 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       // the wiki names the tab after what it shows
       if (shownPlace === 'app') document.title = (n ? '(' + n + ') ' : '') + title;
       space.update(n);
+      const p = D?.game.play;
+      historyButton.hidden = !p?.historyKey;
+      if (p?.historyKey) {
+        const phase = buildLabel(p);
+        const label = ['Build ' + p.build, phase].filter(Boolean).join(' · ');
+        historyButton.title = label + ' · Build history and agent controls';
+        historyButton.setAttribute('aria-label', historyButton.title);
+        historyButton.disabled = !!S.off;
+        fill(historyButton, ic('history', 15), h('span', null, 'Build ' + p.build), phase ? h('b', null, phase) : null);
+      }
+      refreshHistory?.();
       part('title', title, () => { el.title.textContent = title; });
       part('pills', D && [D.stage.label, D.clock, D.style && D.style.name], () => fill(el.pills, D ? [h('span', { class: 'pill pill-lg', text: D.stage.label }), D.clock ? h('span', { class: 'pill pill-lg', title: 'Hours and minutes used of the time set for this build', text: D.clock }) : null, D.style ? h('span', { class: 'pill pill-lg', title: 'The art style this game is made in', text: 'Style: ' + D.style.name }) : null] : []));
       part('agent', [D && D.agent, S.off], () => {
@@ -362,15 +506,18 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       const place = typeof row.to === 'string' && (row.to.indexOf('/review/') === 0 || row.to.indexOf('/workshop/') === 0) && row.state === 'waiting' ? row.to : null;
       // a question about how close a scene is has no window here: the agent asked it in chat
       if (row.kind === 'decide' && row.state === 'waiting') lines.push(IN_CHAT);
+      // a row waiting over a day: the game may have moved past it
+      if (row.old) lines.push('Old: the game may have moved past this. Ask your agent whether it still needs it.');
       const button = place ? row.button || 'Open it' : canPlay && row.state === 'waiting' ? row.button || 'Play it' : canPlay && row.state === 'building' ? 'Building' : null;
-      return { id: row.id, kind: row.kind, title: row.title, long: typeof row.long === 'string' && row.long ? row.long : null, lines, button, place, disabled: row.state === 'building', quiet: row.state === 'closed' || row.state === 'failed' };
+      return { id: row.id, kind: row.kind, old: Boolean(row.old), title: row.title, long: typeof row.long === 'string' && row.long ? row.long : null, lines, button, place, disabled: row.state === 'building', quiet: row.state === 'closed' || row.state === 'failed' || Boolean(row.old) };
     }
     /** The button of a row whose review opens in this page. */
     const placeButton = (r, filled) => h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : ''), type: 'button', disabled: Boolean(S.off), 'data-fk': 'row-' + r.id, on: { click: () => route.go(r.place) } }, r.button);
 
     function drawTurn(D) {
       const rows = D.turns.map((r) => rowView(r, D));
-      const first = rows.findIndex((r) => r.button && !r.disabled);
+      // the one filled button is the next thing to do: never an old row's (the game may have moved past it)
+      const first = rows.findIndex((r) => r.button && !r.disabled && !r.old);
       part('turn', [rows, first, D.nothing, opening(), S.off], () => K.keepFocus(el.turn, () => {
         el.turn.classList.toggle('is-wait', rows.length > 0);
         const head = h('h2', { class: 'home-h', id: 'home-turn' }, 'Your turn', rows.length ? h('span', { class: 'home-count', 'aria-label': rows.length + ' waiting', text: String(rows.length) }) : null);
@@ -408,18 +555,23 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
         made.frame.classList.toggle('is-alone', !both);
         return made;
       });
-      part('under', [g.target && 1, g.capture && 1, g.look && g.look.text, g.play, waitsOnMark, rowHasButton, opening(), S.off], () => K.keepFocus(el.under, () => {
+      part('under', [g.target && 1, g.capture && 1, g.look && g.look.text, g.capture && g.capture.behind, g.play, waitsOnMark, rowHasButton, opening(), S.off], () => K.keepFocus(el.under, () => {
         const kids = [];
         if (g.target && g.capture) kids.push(h('p', { class: 'home-score' }, g.look ? g.look.text + ' ' : null, h('span', { class: 'muted', text: 'Drag to compare.' })));
+        // a picture older than the build Play runs says so, and what brings it up to date
+        if (g.capture && g.capture.behind) kids.push(h('p', { class: 'home-words home-behind', text: g.capture.behind }));
         if (!g.target) kids.push(h('p', { class: 'home-words', text: waitsOnMark ? 'No look picked yet. It is the picture you choose above.' : 'No look picked yet.' }));
         if (g.play.can) {
           const failed = g.play.state === 'failed';
           // starting Play builds the game again, so a failed build leaves nothing to press until one succeeds
           const note = failed ? 'The newest build failed. Your agent is on it. Play comes back when it builds.' : g.play.text;
+          const versions = g.play.versions || [];
           kids.push(h('div', { class: 'home-play' },
             g.play.state === 'building' ? h('button', { class: 'btn btn-lg', type: 'button', disabled: true, text: 'Building' })
               : failed ? h('button', { class: 'btn btn-lg', type: 'button', disabled: true }, ic('play', 14), g.play.label)
                 : playButton(g.play.label, { filled: !rowHasButton, fk: 'play' }),
+            versions.length ? h('button', { type: 'button', class: 'btn', disabled: Boolean(S.off),
+              'aria-haspopup': 'dialog', on: { click: openHistory } }, ic('history', 16), 'Build history') : null,
             note ? h('p', { text: note }) : null));
         } else {
           kids.push(h('p', { class: 'home-words', text: g.play.text }));
@@ -471,11 +623,13 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       el.turn.hidden = el.game.hidden = !D;
       el.keep.hidden = !D || D.built;
       drawWikiLink();
+      newGame.disabled = Boolean(S.off);
       if (S.off) wsLink.setAttribute('aria-disabled', 'true');
       else wsLink.removeAttribute('aria-disabled');
       // an open review and the wiki follow the page's state (Home stopped, a newer link)
       review.refresh();
       wiki.refresh();
+      planner?.refreshTarget();
       if (!D) return;
       drawGame(D, drawTurn(D));
       drawTrail(D);
@@ -614,6 +768,12 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     setInterval(draw, 20000);
 
     // the page's places: Home itself, a review in its place, and the wiki (an address that names none falls back to Home)
+    const showPlanner = () => {
+      if (S.off) return false;
+      showPlace('app', '/new-game');
+      draw();
+      getPlanner().open();
+    };
     route = K.router({
       '/': () => {
         const back = showPlace('app');
@@ -633,6 +793,13 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
           say('Home');
         }
       },
+      '/settings': () => {
+        if (S.off) return false;
+        showPlace('app', '/settings');
+        getPlanner().settings(preferences);
+      },
+      '/new-game': showPlanner,
+      '/new-game/style': showPlanner,
       '/review/:id': (p) => {
         // Stay on the bench for a review reached inside Workshop. A standalone
         // review link still opens Home's focused pick or approval page.

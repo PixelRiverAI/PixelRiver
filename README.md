@@ -31,7 +31,8 @@ codex plugin add pixelriver@pixelriver
 ```
 
 Start a new session, open `/hooks` and trust each PixelRiver entry: Codex runs a plugin's hooks only after you trust
-them.
+them. The screen lists events, not plugins: open each event with entries to review; PixelRiver's entries run
+`pixelriver.mjs" hook <event>` (`pixelriver.cmd` on Windows), 9 in all.
 
 **GitHub Copilot CLI** (experimental):
 
@@ -100,11 +101,10 @@ The [guide](docs/guide.md) also covers the zip install, the first game, costs an
 
 ## What it does
 
-1. **An interview** turns a rough idea ("a cozy farming game but in space") into a design: core loop, scope, playtime,
-   a time budget, controls for every input device, art and audio direction.
-2. **The look is yours to pick.** While the look is open, a style round shows up to 4 named art styles in the Style
-   Browser, then **target images** (generated in-game mockups, or with no image key one gameplay frame drawn in code)
-   set the visual bar.
+1. **An interview** turns a rough idea ("a cozy farming game but in space") into a design for the core loop,
+   playtime, time budget, controls, art and sound.
+2. **The look is yours to pick.** Browse styles, choose a mock screenshot of your game and mark the details
+   you want to keep or change. Your agent uses these targets to plan and check the finished game.
 3. **A game wiki** in the repository (`pixelriver/wiki/`) keeps design and decisions across sessions. Agents read the
    page that owns a file before they change it and write back what they learn.
 4. **Starter projects** (Phaser, three.js, canvas, and Babylon.js Lite as a preview; Vite and TypeScript) come with
@@ -119,6 +119,55 @@ The [guide](docs/guide.md) also covers the zip install, the first game, costs an
 Open **Studio** (`pixelriver home`) to see the latest build and decisions waiting for you. Play the game
 in **Editor** (`pixelriver play`) and open **[Workshop](#workshop)** to see how the agent made an asset.
 Press Ctrl+K (⌘K on Mac) to jump between views. Connect is a separate local page for entering service keys.
+
+**Plan a new game.** Tell your agent “Let’s build a game” in a new folder. Your agent opens
+a guided interview in Studio. On your first visit, **Settings** opens so you can connect services
+or continue without a key. Reopen it from the top bar to change generation preferences.
+
+Start with your **Idea**. Answer three **Questions** one at a time. The **Clarity** meter
+tracks how much of the brief you’ve covered. Choose **Ask me more** to keep going. Set how
+the game plays in **Play**, browse the **Style** gallery, then choose the finish and first
+playthrough length independently in **Quality & length**. Every game supports keyboard and
+mouse, gamepad and touch, including the menus.
+
+In **Style**, open **Have something else in mind?** above the gallery. Describe a look
+or add up to three pictures you can share. **Create style with ImageGen** asks your
+coding agent for a gameplay image and a short description. If your agent has stopped
+listening, paste **Copy resume prompt** into its chat. Try **Generate another** to compare
+looks. **Use this style** adds the main target and its description to your draft. This
+needs a host with built-in ImageGen. It never uses a paid API key.
+
+In **Art & Sound Direction**, describe the sound and pick the main gameplay screenshot.
+Upload a reference, use an existing draft or request a paid OpenAI image with **Generate**.
+Mark details to keep or change and try a variation. After you choose a frame, your agent
+can suggest more targets, like the pilot, a rival ship or a boss. You choose which to create.
+You can also skip images or ask your agent to draw a frame in code.
+
+Click the sparkle beside a field for **AI fill**. Your coding agent uses the existing text
+and game brief to suggest three options. Pick one, ask for more or keep your own words.
+At any step, use **Agent chat** to talk through a choice or ask for edits. For example,
+“Make this playable in three minutes and pick a camera.” Preview the changes or let your
+agent apply them to the draft with **Auto-apply edits**. You can undo them.
+
+Check your brief in **Review**. **Send to agent** asks for a design. The design review
+shows your chosen gameplay image when available. Request changes or give the go-ahead
+in your own words.
+
+Prefer to stay in your coding agent? Choose **Studio → Settings → Interview mode → In agent**. The default,
+**PixelRiver**, works across agent hosts. You can still open **New game** yourself, or export
+a new idea from an existing game.
+
+**Edit on the stage.** Click again to select an object behind another. Use **W** to move, **E** to
+rotate and **R** to scale when the object supports those tools. The eye beside **Menu** hides the
+selection card. Ctrl+B (⌘B on Mac) toggles the properties panel independently. For games with camera
+controls, **Look around** explores the level temporarily and **Player camera** changes the view in play.
+
+**Direct the next change.** Press F2 on a selected object and ask for a change. An agent can propose
+editable values in Notes. Review the before and after, choose **Apply in game**, then **Undo** or
+**Keep changes**. **Steer** sends a direction or a request to pause or resume development. Click the
+build number to revisit an earlier version or build in the background while you keep playing.
+In Studio or Workshop, the build number opens **Build history**. Compare saved versions side by
+side, play one, restore it as a new copy or send your agent a direction for the current build.
 
 <img src="docs/img/pixelriver-at-a-glance.svg" alt="Studio shows the build and decisions. Editor runs the game. Workshop lets you inspect and direct changes to assets. Your AI agent gets skills, the CLI, checks and recipes. Your game gets a starter, the playtest kit in development, a wiki and asset receipts. The style atlas and services support all three.">
 
@@ -141,6 +190,22 @@ instructions. **Ask about this step** includes the selected step with your note.
 **Change just one instance.** Open the second turbine from Editor and propose a new **Powered speed**.
 The agent gets the selected instance and the old and new values. To test the speed live, choose
 **Return to Editor** and adjust it there. The game stays open while you review.
+
+**Review a set.** Compare a character's idle, run and jump animations together. Mark each **Keep**
+or **Revise**, then choose **Draft request**. **Suggest changes** offers editable ideas for the
+selected view. Review the draft before sending it.
+
+**See who uses an asset.** Open **Connections** on a tileset to see the levels that use it, the
+placements your agent recorded and the steps to check. Choose one level under **Scope** to keep
+the other maps intact. The agent gets that choice alongside the selected tile.
+
+**Try both versions in play.** When your agent has wired two choices to an object, pause in Editor,
+select the object and choose **Compare versions**. Press **A** and **B** to switch on the same frame.
+Keep the revision as one undoable edit or cancel to restore the starting version.
+
+**Give new art a reference.** Open a view in Workshop and choose **Use as style reference**.
+Future briefs suggest matching examples. Select a suggestion to leave it out. Open a second sprite
+and choose **Compare with pinned art** to check the colors, frame size and timing.
 
 **Start from a reference.** In **Assets**, choose **Ask agent** and use **Link assets** to attach one
 or more examples. The agent picks the steps and can offer choices in Workshop. Filter the timeline by
@@ -202,7 +267,7 @@ PixelRiver detects the folder and picks the path:
 
 | Folder | What happens |
 |---|---|
-| Blank, or only notes/images/docs | **New game**: interview (at most 3 questions at a time, each with a proposed default) → style round (when the look is open) → target images → wiki → milestone plan → build until the game matches what was agreed |
+| Blank, or only notes/images/docs | **New game**: guided Studio interview (or chat with your agent) → style round (when the look is open) → target images → wiki → milestone plan → build until the game matches what was agreed |
 | Existing game code | **Onboard**: survey the project, run it, write the wiki from evidence, then suggest 3–5 ranked next steps |
 | Already a PixelRiver project | **Resume**: do what you asked (wiki first), or summarize where things stand and propose the next step |
 
@@ -311,6 +376,8 @@ on the other copy runs it until you remove that copy, and the agent tells you. T
 
 ```text
 pixelriver turn | turn wait                what waits on you (a round to mark, a pick, a key page, …); block until you answer anything
+pixelriver home --interview [--plan file]  open the Studio interview with an optional proposal
+pixelriver home --wait-for round [--timeout 90s]   read the reply or resume the wait
 pixelriver home [--new-link] | home stop   open Studio to see what needs you, the current build and recent activity, or stop it
 pixelriver detect | init | status          classify the folder; create pixelriver/ and .pixelriver/; one-screen orientation (--line, --tasklist)
 pixelriver project set <key>=<value>       update pixelriver/project.json (title, stack, traits, budget, stage, the ship.* waivers, …)
@@ -318,6 +385,7 @@ pixelriver capabilities [--host]           image options and Playwright; the hos
 pixelriver budget                          the time budget: minutes used and left, phase, quality floor, caps
 pixelriver scaffold <stack>                copy a starter game (phaser, three, canvas, babylon) with the playtest kit;
                                            in a new game, once its build has started (pixelriver status: start)
+pixelriver editor open <file.river.json>   tune a phone export on desktop and save an edits file for review on the phone
 pixelriver editor | editor knobs <file>    what the game declares to the editor (the Play window's Tweaks); a file of plain constants made live knobs
 pixelriver playtest <url|dir>              build, serve, play headless → .pixelriver/playtest/<ts>/report.json + PNGs
 pixelriver playtest install-browser        install the Chromium build the game's own Playwright needs (never a bare npx install)
@@ -353,7 +421,9 @@ pixelriver ship-check [--finishing]        the production build: no kit, no Pixe
 ```
 
 Image generation uses the OpenAI key from the vault (`pixelriver keys add openai`) or `OPENAI_API_KEY`, else Codex's
-image tool (inside Codex, the agent's own image tool needs no key). Keys are never written to files or game code.
+image tool (inside Codex, the agent's own image tool needs no key). When both a key and Codex can make pictures, the
+agent asks you once per game which to use and records it as `services.imageProvider` (a hands-off build uses the key).
+Keys are never written to files or game code.
 `--purpose target` (default) is for target frames and references; `--purpose asset` is for in-game art and is refused
 when `PIXELRIVER_IMAGE_SCOPE=targets`: the skills then draw in-game art in code instead.
 
@@ -397,18 +467,22 @@ pixelriver mcp                         the gateway MCP server (Codex)
   (`pixelriver services connect`, after the user's yes); on Copilot the agent shows the entry to add by hand.
 - **The Codex gateway.** Codex's shell sandbox has no network, so the plugin starts an MCP server (`services_status`,
   `service_http`, `keys_add`, `keys_wait`) that runs the broker outside the sandbox. It adds checks: approved cards
-  only, files only inside the project, and no outside URL a vendor could fetch. On Windows `keys_add` opens the key
-  page in the user's browser itself (for an approved card). Elsewhere it gives the agent an absolute command (Node and
-  `$PIXELRIVER_HOME/bin/pixelriver.mjs` by full path) for the user to run in a terminal outside Codex, and `keys_wait`
-  reports the result. Every command a PixelRiver message or page asks the user to run is absolute: `pixelriver` is not
-  on the user's PATH, and Command Prompt would run a `pixelriver.cmd` planted in the current folder.
+  only, files only inside the project, and no outside URL a vendor could fetch. Codex asks before each `service_http`
+  call; once a budget is set, the guide shows the Codex setting that stops that prompt. On Windows `keys_add` opens the
+  key page in the user's browser itself (for an approved card). Elsewhere it gives the agent an absolute command (Node
+  and `$PIXELRIVER_HOME/bin/pixelriver.mjs` by full path) for the user to run in a terminal outside Codex, and
+  `keys_wait` reports the result. Every command a PixelRiver message or page asks the user to run is absolute:
+  `pixelriver` is not on the user's PATH, and Command Prompt would run a `pixelriver.cmd` planted in the current folder.
 - **Bake-offs.** When two or more sources could make an aspect (enemy sprites, an SFX set), a blind review picks the
   winner: a model judge, fresh agent sessions, or the user in Studio. The pick is recorded in
   `pixelriver/project.json` and the wiki.
 - **Licenses and spend.** `pixelriver services licenses` previews credits and flags shipped assets without
   commercial clearance. Add `--write` to update `CREDITS.md` and copy available OFL and Apache licenses for
   recorded npm fonts to `public/licenses/`. `pixelriver services spend` shows calls and spend against each
-  service's allowance.
+  service's allowance. Once a service's budget is used up, PixelRiver refuses further paid calls to it until you
+  raise the budget. A paid call the budget cannot count (PixelRiver has no way to price it) still goes, with a
+  warning. A call priced by the tokens its answer reports still goes, and counts if the answer reports
+  them; cancelling a job, and checking on or downloading one already paid for, are never refused.
 
 PixelRiver's test suite passes on Windows 11 and on Linux (Ubuntu 24.04, Node 24 and 26). Games have been built end to
 end only on Windows, and macOS is not tested yet: please report what you find. On Linux without a Secret Service
@@ -457,7 +531,7 @@ Known gaps:
 - **The Play window** (`pixelriver play`) lets a game load and reach only its own files. A script, font or data file
   the game asks another host for is blocked there (the window says what it blocked), so the game must bundle it. It
   records the game's input from the game's load (keys, pointer, touch, gamepad and the game's menus, never typed text)
-  and keeps it with each note in `.pixelriver/play/` on your computer, beside the build that note was played on (at
+  and keeps it with recorded notes in `.pixelriver/play/` on your computer, beside the build that note was played on (at
   most five builds and 2 GB per session), so `pixelriver play replay` can run it again.
 - **Receipts.** Each command that makes or changes an asset (`pixelriver image`, `http --out`, `sprite clean`,
   `sprite frames`, `sprite scale`, `sprite place`, `model optimize`, `model mark`, `model pack`, `model states`,

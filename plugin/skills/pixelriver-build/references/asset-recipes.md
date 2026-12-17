@@ -6,8 +6,8 @@ receipt of every value; it is neither a style's recipe (`pixelriver guide recipe
 for a pick, cleans the pick to its size in game pixels, checks it, shows it at game scale on a capture, and waits for
 approval before it ships; with `sizes` it also makes exact enlargements of it (the size set, below). The shipped
 `animated-sprite` recipe makes one clip of a sprite: a sheet and its frame data (below). The shipped `object-3d` and
-`character-3d` recipes make a 3D model as a GLB through Meshy, Tripo or your agent in Blender; the character ships
-with its animation states file beside it (below). The shipped `custom` recipe makes any asset no other recipe makes:
+`character-3d` recipes make a 3D model as a GLB through Meshy, Tripo or your agent in Blender, and `animal-3d` a
+four-legged animal; the character and the animal ship with their animation states file beside them (below). The shipped `custom` recipe makes any asset no other recipe makes:
 one agent step, any tool (below).
 
 **Every asset file the game ships (a picture, a sprite, a model, a clip, a sound) is made by a recipe run**, and
@@ -34,8 +34,14 @@ they leave the game).
      game's own recipe, below).
   4. None fits: run `custom` (No recipe fits, below), and say so in the Decision ("custom: no recipe makes
      <what>"); its run drafts the game's own recipe (`pixelriver recipe capture <asset>`), so the next one has one.
-  A 3D aspect: `object-3d` (one object) or `character-3d` (rigged and animated) when it makes the model; their
-  Meshy, Tripo and Blender ways are candidates, not yet proven by a live run (`recipe show` marks them).
+  Before a `custom` run takes the place of a recipe that makes the kind (you read one in step 1 and it lacks
+  something: a body it cannot rig, a step it cannot take), tell the owner in chat before anything is spent: the recipe
+  you read, what it lacks for this asset, and what the custom run will do instead (its tool, its steps, the checks it
+  skips). Write the same in the Decision. Never make the recipe's runs after the files exist to fill the Workshop:
+  a run records how its file was made.
+  A 3D aspect: `object-3d` (one object), `character-3d` (a biped, rigged and animated) or `animal-3d` (four legs,
+  rigged and animated) when it makes the model; their Meshy, Tripo and Blender ways are candidates, not yet proven by a
+  live run (`recipe show` marks them). A body neither rigs (a bird, a snake, many legs) has no recipe yet: `custom`.
 - `pixelriver recipe show <id> [--preset <name>]`: the strip a person reviews. Each stage and step in words (the
   command it runs, the agent work it hands out, a pick), which steps can spend, the variants (another way to do a
   step: painted or drawn) with the one a run would take here and why, or what each lacks ("not ready here: it needs a
@@ -75,7 +81,8 @@ they leave the game).
 - **Which variant runs:** the one asked for (`--variant <step>=<id>`, which wins over the preset), else the preset's,
   else the first listed that is ready here, a proven one before a candidate. Ready, per step, for every step the run
   reaches with that choice:
-  - a painting (`image`): the provider its option or the project names, else an OpenAI key, else Codex; an edit (a
+  - a painting (`image`): the provider its option or the project names, else an OpenAI key, else Codex (with both
+    usable and none named, the run is refused, `image-provider-unset`, until the user chooses); an edit (a
     reference image is sent) needs an OpenAI key;
   - `model.optimize`: glTF-Transform in the game; `model.shot` and `rig.check`: Playwright and its Chromium for the
     game;
@@ -208,11 +215,17 @@ prompt and a why.
 ## No recipe fits: `custom`
 
 - `pixelriver recipe run custom --input brief="<what it is and shows>" --input kind="<the kind of thing>" --input
-  tool=<the tool> --name "<what>" --out asset=<path in the game>`: it spends nothing itself (no `--trial` or
-  `--production`). `tool` is the capability on a provider or host card that makes it where one does (`blender.mcp`,
-  `codex-native-image.host`, `meshy.3d-gen-mcp`, `fl-studio.cli`, `agent.code-2d`: `pixelriver services show
-  <provider>` lists them), and the record carries that card's licence; words alone ("a pixel editor") leave the
-  licence not known.
+  tool=<the tool> --name "<what>" --out asset=<path in the game>`. `tool` is the capability on a provider or host card
+  that makes it where one does (`blender.mcp`, `codex-native-image.host`, `meshy.3d-gen-mcp`, `fl-studio.cli`,
+  `agent.code-2d`: `pixelriver services show <provider>` lists them), and the record carries that card's licence;
+  words alone ("a pixel editor") leave the licence not known.
+- **A tool that can spend** (a paid API, Meshy or Tripo credits) holds the run to a paid recipe's rules: `--trial` or
+  `--production`, the core-loop gate, and a 3D tool's art trial. When a recipe on the shelf makes its thing with that
+  tool (`character-3d` and `object-3d` call Meshy and Tripo, and any paid 3D maker counts; `sprite` and
+  `animated-sprite` paint through `pixelriver image`, whose only paid painter is `openai.image-gen`, so another
+  provider's image generator, as a bake-off may pick, is not held to them), the run is refused (`recipe-fits`) until
+  you tell the owner why that recipe does not fit and say it in the run: `--input why="<the recipe you read and what
+  it lacks>"`. A re-roll of its `make` step takes `--trial` or `--production` too.
 - Its one step, `make`, is agent work: make the file with whatever does it best (your host's own image tool, Blender
   through its MCP, a desktop app, your own code, `pixelriver image` or `http --out` into `.pixelriver/`), then
   `pixelriver recipe submit <run> make --file file=<path> --how "<one step: the tool and what you did>"` (one `--how`
@@ -514,12 +527,22 @@ variant of the rig's card, and refuses clips asked of another. A role the provid
 it takes in one call, is refused before the run is made, naming the roles it has; so are `faces` outside the model's
 range and a brief that makes the prompt longer than the provider takes. Drafted states need `idle` among the roles:
 roles with no `idle` are refused before the run is made, naming the `states` step's other variants (`written`).
-Both cards rig a biped.
+Both cards rig a biped in `character-3d`.
+
+**`animal-3d`**: a four-legged animal, the character's steps with its own concept and rig. Inputs `brief`, `height`
+(0.02 to 20 m, to the top of its head), `faces`, `clips` (`idle`, `walk`, `run`, `die`: Meshy's library has no
+attack or hit clip for a four-legged rig), `look`, `reference`. The concept stands square on four legs, three
+quarters from the front, so the subject check reads no arms; `front` names the view its face looks out of. The rig is
+Meshy's with `body` quadruped (no bone names or finger bones then) or your agent's four-legged armature in Blender;
+the clips are Meshy's quadruped library clips (wolf clips, which Meshy's docs say play on any quadruped rig) or your
+agent's in Blender. Presets `default`, `meshy` and `blender`, all candidates; the model may also come from Tripo
+(`--variant model=tripo`), rigged by Meshy after. The result `animal` ships the GLB with its states file beside it.
 
 ```
 pixelriver recipe run object-3d --input brief="a brass lantern with a ring handle" --input height=0.4 --input faces=4000 --input holds=grip --trial --out object=public/models/lantern.glb
 pixelriver recipe run character-3d --preset meshy --input brief="<the character>" --input height=1.8 --input faces=12000 --input "clips=idle,walk,run,attack,hit,die" --trial --out character=public/models/hero.glb
 pixelriver recipe run character-3d --preset blender --input brief="<the character>" --input height=1.8 --input faces=12000 --input "clips=idle,walk,attack" --trial --out character=public/models/hero.glb
+pixelriver recipe run animal-3d --preset meshy --input brief="<the animal>" --input height=0.6 --input faces=8000 --input "clips=idle,walk,run,die" --trial --out animal=public/models/fox.glb
 ```
 
 ## Wiring a character into a three.js game

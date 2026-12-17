@@ -110,7 +110,7 @@ import { takeWordFor } from '../recipes/take-files.mts';
 import { checkEntry, lostDoor, skipNeedsOwner } from '../recipes/entry.mts';
 import { askedSkip, candidatesOf, checkName, chooseSource, forkBase, madeBy, MAX_SUBMISSIONS, readGraph, submissionsLeft, takesOf, throughRef } from '../recipes/takes.mts';
 import { DEFAULT_WAIT_S, runningStep, secondsWords, startWorker, wantsWorker, watchRun, workerWords } from '../recipes/worker.mts';
-import { cardsOf, firstModel, paidSteps, priceSteps, refResolves, spendData, spendDoor, spendLines, spendRefusal, unnamedImage } from '../recipes/spend.mts';
+import { cardsOf, firstModel, paidSteps, priceSteps, refResolves, spendData, spendDoor, spendLines, spendRefusal, toolSteps, unnamedImage } from '../recipes/spend.mts';
 import { balanceReader, readBalances } from '../recipes/pricing.mts';
 import type { BalanceReader } from '../recipes/pricing.mts';
 import type { PaidStep } from '../recipes/spend.mts';
@@ -2001,8 +2001,12 @@ async function rerollForm(ctx: Ctx, root: string, env: Env): Promise<CommandResu
   const cur = openRun(root, run, { sound: true });
   const misfit = rerollMisfit(cur.model, cur.view, step);
   if (misfit) throw refuse(`the re-roll is not taken: ${misfit}`, 'recipe-reroll', `pixelriver recipe status ${run} shows the run`);
-  // agent work whose submissions were used up: a new round, folded at once (nothing runs but the agent)
+  // agent work whose submissions were used up: a new round, folded at once (nothing runs but the agent); one whose tool
+  // can spend (toolSteps) passes the door a paid attempt passes first: --trial or --production, and the gates
   if (cur.model.steps.get(step)?.kind === 'agent') {
+    const tools = toolSteps(root, cur.model.recipe, { variants: cur.header.variants, inputs: cur.header.inputs, runs: (s) => s.id === step, env });
+    ctx.stderr.write((tools.length ? spendLines(tools) : []).map((l) => `recipe reroll ${run}: ${l}\n`).join(''));
+    attemptDoor(root, cur, tools, ctx.flags, env, `the re-roll of step ${step}`, `pixelriver recipe reroll ${run} ${step}`);
     const choice = writeChoice(root, run, { kind: 'reroll', step, by: 'agent', via: 'cli' });
     return choiceResult(root, run, choice, await foldNow(ctx, root, run, env), env, `new round of agent work at step ${step}`);
   }

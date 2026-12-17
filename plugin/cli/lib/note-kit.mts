@@ -5,6 +5,7 @@
 // (./note-kit.page.mjs, typed by ./note-kit.page.d.mts), sent as source text inside a page's one script and run with
 // the review kit and what the page gives it (`host`).
 import { noteStatus } from './play.mts';
+import { isRecord } from './guards.mts';
 import type { editorNoteInput, PlayNote } from './play.mts';
 import { MARK_INK } from './play-review.mts';
 import { noteRecording } from './play-recording.mts';
@@ -131,7 +132,7 @@ export function noteSummary(note: PlayNote) {
     frame: Boolean(note.frame),
     size: note.size ?? null,
     subject: note.subject ?? null,
-    thread: (note.thread ?? []).map((m) => ({ at: m.at, status: m.status ?? null, say: m.say ?? '', item: m.item ?? null, rev: m.rev ?? 1 })),
+    thread: (note.thread ?? []).map((m) => ({ at: m.at, status: m.status ?? null, say: m.say ?? '', item: m.item ?? null, rev: m.rev ?? 1, ...(isRecord(m.proposal) ? { proposal: m.proposal } : {}) })),
     // changes and files: written together, only as editorNoteInput's lists (play.mts:1111, through play-page.mts:629), not
     // checked here
     // the note's input recording status (play-recording.mts): a playtest window shows a chip for an available one

@@ -230,14 +230,18 @@ export const PAGE_CALL_MS = 5000;
  */
 export async function tickUntil(page: Page, ready: () => unknown, { maxMs = 20_000, stepMs = 200, callMs = PAGE_CALL_MS } = {}) {
   const until = Date.now() + maxMs;
-  const capMs = (most: number) => Math.max(1000, Math.min(most, until - Date.now()));
-  for (;;) {
-    if (await capped(page.evaluate(ready).catch(() => false), capMs(callMs), false)) return true;
+  const capMs = (most: number) => Math.max(1, Math.min(most, until - Date.now()));
+  // A zero load wait still reads the initial frame once. Otherwise every call
+  // shares the load deadline, including a last poll after a short sleep.
+  do {
+    const readMs = maxMs === 0 ? Math.min(1000, callMs) : capMs(callMs);
+    if (await capped(page.evaluate(ready).catch(() => false), readMs, false)) return true;
     if (Date.now() >= until) return false;
     await capped(callKit(page, 'tick', [1], capMs(CALL_TIMEOUT_MS)).catch(() => null), capMs(CALL_TIMEOUT_MS) + 100, null);
     if (Date.now() >= until) return false;
     await sleep(Math.min(stepMs, Math.max(0, until - Date.now())));
-  }
+  } while (Date.now() < until);
+  return false;
 }
 
 /**

@@ -224,6 +224,7 @@ export const workshopView = function workshopView(K, parts, host) {
   const look = parts.look(X, parts.artViewer, parts.colourKit);
   const bench = parts.bench(X, { artViewer: parts.artViewer, colourKit: parts.colourKit, logic: parts.benchLogic(L), panel: (C) => parts.benchPanel(C, parts.notesPanel, dock.stepTools), note: host.note || null, host: { title: () => host.title(), mark: () => host.mark('-bn') } });
   const create = parts.benchCreate(X, {
+    artGuide: host.artGuide,
     choices: dock.choices,
     logic: parts.createLogic(L), bench: parts.benchLogic(L), notes: parts.notesPanel, artViewer: parts.artViewer, colourKit: parts.colourKit, host: { title: () => host.title(), mark: () => host.mark('-bc') },
     field: (f, pre, id) => dock.field(f, pre, id),

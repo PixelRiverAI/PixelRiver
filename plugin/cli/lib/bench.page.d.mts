@@ -6,6 +6,7 @@ import type { NoteKitFn } from './note-kit.page.mjs';
 import type { WorkshopLogic, WsDecision } from './workshop-logic.page.mjs';
 import type { WsBrought, WsCell, WsContext, WsFailed, WsDockAnswer, WsLane, WsRequestView, WsReviewAnswer, WsTake, WsThing, WsThingAnswer } from './workshop.page.mjs';
 import type { BenchPanelFn } from './bench-panel.page.mjs';
+import type { ReviewView } from './review-media.page.mjs';
 
 /** A stage's mark on the strip: done, at work now, not yet, failed, the owner's pick, skipped. */
 export type BenchMark = 'done' | 'now' | 'not' | 'fail' | 'you' | 'skip';
@@ -28,6 +29,8 @@ export type BenchRequest = WsRequestView;
 export interface BenchTarget {
   readonly run: string; readonly step: string; readonly take: string | null;
   readonly spriteFrame?: number; readonly modelClip?: string; readonly modelTimeMs?: number;
+  /** The viewer's skeleton or weights view on show when the note was made, and the joint selected in it. */
+  readonly modelView?: 'skeleton' | 'weights'; readonly modelJoint?: string;
   readonly pose?: { readonly url: string; readonly w: number; readonly h: number };
   readonly stage: string; readonly tag: string; readonly name: string; readonly result: boolean;
 }
@@ -58,7 +61,9 @@ export interface BenchLogic {
   firstStage(T: WsThing, lane: WsLane | null): string;
   waiting(dec: WsDecision | null): 'pick' | 'approval' | null;
   takeWord(t: Pick<WsTake, 'holder' | 'step' | 'output' | 'attempt' | 'index'> | null): string | null;
-  noteFields(at: Pick<BenchTarget, 'run' | 'step' | 'take' | 'spriteFrame' | 'modelClip' | 'modelTimeMs'> & { readonly result?: boolean }, body: { get(name: string): string | null }): Record<string, string>;
+  noteFields(at: Pick<BenchTarget, 'run' | 'step' | 'take' | 'spriteFrame' | 'modelClip' | 'modelTimeMs' | 'modelView' | 'modelJoint'> & { readonly result?: boolean }, body: { get(name: string): string | null }): Record<string, string>;
+  /** What a note on a model is made on: `t` with the take on show and the viewer's pose (freezePose), or `t` without one. */
+  modelTarget(t: BenchTarget, take: string | null, pose: ReturnType<NonNullable<ReviewView['freezePose']>>): BenchTarget;
   crispScale(w: number, h: number, room: number): number;
   pickedFrom(T: WsThing, lane: WsLane | null, col: number): { readonly col: number; readonly cell: WsCell; readonly lane: WsLane | null } | null;
   runBrief(q: { readonly inputs?: Readonly<Record<string, string>> | null }): string;

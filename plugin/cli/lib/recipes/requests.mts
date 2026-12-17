@@ -66,6 +66,10 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isoDateTime } from '../dates.mts';
 import { isRecord } from '../guards.mts';
+import { checkObjectScope, currentArt, readObjectScope } from '../object-scope.mts';
+import { isArtReference } from '../art-references.mts';
+import type { ArtReference } from '../art-references.mts';
+import type { ObjectScope } from '../game-object-data.d.mts';
 import { CliError, count } from '../output.mts';
 import { linkBelowScratch, linkOnTheWay, toPosix } from '../paths.mts';
 import { autoNameText, MAX_NOTE_ITEMS, MAX_NOTE_NAME, MAX_NOTE_TEXT, parseNoteForm, quoted, writeJsonAtomic } from '../play.mts';
@@ -212,6 +216,9 @@ export type RunRequestAsk = {
   name?: string | null;
   /** run, continue: recipe inputs by name. A brief carries only the owner's description in inputs.brief. */
   inputs?: Readonly<Record<string, string>>;
+  /** A game-object brief may limit which uses can change. A malformed form value must never widen the scope. */
+  objectScope?: unknown;
+  artRefs?: unknown;
   /**
    * reroll, fork: the run; continue: none (the take names it); run: the run asked for again (a whole run: its inputs,
    * name, preset, variants and rail options are carried, and a typed value wins).
@@ -264,6 +271,9 @@ export type RunRequestAsk = {
   /** note: the model action on screen and the time from its start, in whole milliseconds. */
   modelClip?: string | null;
   modelTimeMs?: string | null;
+  /** note: the model viewer's view on show (`skeleton` or `weights`) and the joint selected in it, by its name. */
+  modelView?: string | null;
+  modelJoint?: string | null;
   /** note: `result` for a note written on the run's result (it is filed there, not on its step's stage); else none. */
   stage?: string | null;
 };
@@ -273,11 +283,18 @@ export type NotePicture = { hash: string; bytes: number; w: number; h: number };
 export type NotePointMark = { shape: string; box: number[]; points?: number[][] };
 /** A point of a note request: change or keep, its tags, its words, and where its mark is (none: a point without a mark). */
 export type NotePoint = { mode: 'change' | 'keep'; tags: string[]; text: string; where: string | null; shape: string | null; mark?: NotePointMark };
-type NoteMoment = { spriteFrame?: number; modelClip?: string; modelTimeMs?: number };
-/** Keep the animation reference together in the agent's JSON and the Workshop's note cards. */
+/** The model viewer's views a note can be made in: the skeleton drawn over the model, or the mesh painted by its weights. */
+const MODEL_VIEWS = ['skeleton', 'weights'] as const;
+type ModelView = typeof MODEL_VIEWS[number];
+const isModelView = (v: unknown): v is ModelView => MODEL_VIEWS.some((m) => m === v);
+type NoteMoment = { spriteFrame?: number; modelClip?: string; modelTimeMs?: number; modelView?: ModelView; modelJoint?: string };
+/** Keep the animation reference and the view it was seen in together in the agent's JSON and the Workshop's note cards. */
 export function noteMoment(n?: NoteMoment | null): NoteMoment {
   if (n?.spriteFrame !== undefined) return { spriteFrame: n.spriteFrame };
-  return n?.modelClip !== undefined ? { modelClip: n.modelClip, modelTimeMs: n.modelTimeMs } : {};
+  return {
+    ...(n?.modelClip !== undefined ? { modelClip: n.modelClip, modelTimeMs: n.modelTimeMs } : {}),
+    ...(n?.modelView !== undefined ? { modelView: n.modelView, ...(n.modelJoint !== undefined ? { modelJoint: n.modelJoint } : {}) } : {}),
+  };
 }
 /**
  * What a note request says: its name (`named`: the owner gave it, else it was made from the words; none in a note sent
@@ -343,6 +360,9 @@ export type RunRequestFile = {
   bring?: Record<string, string>;
   /** run, brief: the owner's references. */
   refs?: RequestRef[];
+  /** The choice and catalog revision reviewed when the owner sent this game-object brief. */
+  objectScope?: ObjectScope;
+  artRefs?: ArtReference[];
   /** run: the look to match. */
   like?: RequestLike | null;
   withdrawnAt?: string;
@@ -633,6 +653,11 @@ function briefInputs(v: unknown): { brief: string } | null {
   if (!isRecord(v) || Object.keys(v).length !== 1 || !Object.hasOwn(v, 'brief') || typeof v.brief !== 'string') return null;
   const brief = v.brief.trim();
   return brief && brief.length <= MAX_REQUEST_TEXT && !NOTE_UNFIT_RE.test(brief) ? { brief } : null;
+}
+
+function validArtRefs(v: unknown): v is ArtReference[] {
+  return Array.isArray(v) && v.length > 0 && v.length <= 3 && v.every(isArtReference)
+    && new Set(v.map((r) => r.digest)).size === v.length;
 }
 
 /** The exact labels sent to the page. Whitespace is trimmed once when parsing the CLI option. */
@@ -1382,6 +1407,15 @@ function noteFields(root: string, ask: RunRequestAsk): Omit<RunRequestFile, 'n' 
     moment.spriteFrame = Number(ask.spriteFrame);
     if (!hasSpriteFrame(root, take, moment.spriteFrame)) return refuse('recipe-request-frame', 'That frame is missing from this take.');
   }
+  if (ask.modelView != null || ask.modelJoint != null) {
+    if (!take || ask.spriteFrame != null || !isModelView(ask.modelView) || (ask.modelJoint != null && !modelClipName(ask.modelJoint))) {
+      return refuse('recipe-request-frame', 'Choose the skeleton or weights view of a model, and a joint by its name.');
+    }
+    const facts = noteOutputs(root, take).find((o) => o.name === take.output)?.facts;
+    if (!isRecord(facts) || facts.kind !== 'mesh') return refuse('recipe-request-frame', 'That take is no model.');
+    moment.modelView = ask.modelView;
+    if (ask.modelJoint != null) moment.modelJoint = ask.modelJoint;
+  }
   const { name: said, points, frame, marked } = notePoints(ask, null);
   const noted: NoteSaid = keptNoted({ ...noteName(said, points, `Note on ${s.title}`), stage: onResult ? 'result' : s.stage, ...moment, points, clean: null, marked: null });
   return { kind: 'note', recipe: header.recipe.id, run, step, preset: null, aspect: null, stopAt: null, name: null, inputs: dict<string>(), set: dict<string>(), variants: dict<string>(), crosses: [], take, input: null, noted, pictures: { frame, marked } };
@@ -1705,6 +1739,10 @@ function requestFile(root: string, n: number): { file: RunRequestFile; thread: R
   const note = nullOr(raw.note, (s) => s.length <= MAX_NOTE && !NOTE_UNFIT_RE.test(s));
   const take = raw.take === null || raw.take === undefined ? null : isRecord(raw.take) ? storedTake(raw.take) : undefined;
   const inputs = kind === 'brief' ? briefInputs(raw.inputs) : safeMap(raw.inputs ?? {});
+  // History stays readable after a catalog change. Only sending a new request needs a current revision.
+  const objectScope = kind === 'brief' && raw.objectScope !== undefined ? readObjectScope(raw.objectScope) : null;
+  if (raw.objectScope !== undefined && !objectScope) return { problem: 'its game object scope does not check out' };
+  if (raw.artRefs !== undefined && (kind !== 'brief' || !validArtRefs(raw.artRefs))) return { problem: 'its art references do not check out' };
   const set = safeMap(raw.set ?? {});
   const variants = safeMap(raw.variants ?? {});
   const crosses = crossesOf(raw.crosses ?? []);
@@ -1750,6 +1788,8 @@ function requestFile(root: string, n: number): { file: RunRequestFile; thread: R
       ...(rev > 1 && typeof raw.editedAt === 'string' ? { rev, editedAt: raw.editedAt } : {}),
       ...(bring ? { bring } : {}),
       ...(refs.length ? { refs } : {}),
+      ...(objectScope ? { objectScope } : {}),
+      ...(raw.artRefs ? { artRefs: raw.artRefs } : {}),
       ...(like ? { like } : {}),
     },
   };
@@ -1772,6 +1812,11 @@ function notedOf(v: unknown): NoteSaid | undefined {
     moment.modelClip = v.modelClip;
     moment.modelTimeMs = v.modelTimeMs;
   } else if (v.spriteFrame !== undefined) moment.spriteFrame = v.spriteFrame;
+  if (v.modelView !== undefined || v.modelJoint !== undefined) {
+    if (v.spriteFrame !== undefined || !isModelView(v.modelView) || (v.modelJoint !== undefined && !modelClipName(v.modelJoint))) return undefined;
+    moment.modelView = v.modelView;
+    if (v.modelJoint !== undefined) moment.modelJoint = v.modelJoint;
+  }
   if (!Array.isArray(v.points) || v.points.length > MAX_NOTE_ITEMS) return undefined;
   const points: NotePoint[] = [];
   for (const p of v.points) {
@@ -2067,6 +2112,8 @@ export function claimRunRequests(projectRoot: string, fit: (recs: readonly RunRe
 /** A request's kind as the page sent it, refused when it is none. */
 function kindOf(ask: unknown): RequestKind {
   if (!isRecord(ask)) refuse('recipe-request-kind', 'That request does not read.');
+  if (ask.objectScope !== undefined && ask.kind !== 'brief') refuse('recipe-request-input', 'Only a brief can specify which objects to change.', undefined, 'objectScope');
+  if (ask.artRefs !== undefined && ask.kind !== 'brief') refuse('recipe-request-input', 'Only a brief can include pinned art.', undefined, 'artRefs');
   return (REQUEST_KINDS as readonly unknown[]).includes(ask.kind) ? (ask.kind as RequestKind) : refuse('recipe-request-kind', 'That request does not read.', `a request is one of ${REQUEST_KINDS.join(', ')}`);
 }
 
@@ -2079,7 +2126,15 @@ function requestFields(root: string, ask: RunRequestAsk, kind: RequestKind, pric
     const inputs = briefInputs(ask.inputs);
     if (!inputs) return refuse('recipe-request-input', `Describe the asset in one line of up to ${MAX_REQUEST_TEXT} characters.`, 'A brief needs one plain text description.', 'brief');
     if (ask.recipe || ask.run || ask.step) return refuse('recipe-request-recipe', 'Your agent chooses the recipe and steps for a brief.');
-    return { kind, recipe: null, run: null, step: null, preset: null, aspect: null, stopAt: null, name: null, inputs, set: dict<string>(), variants: dict<string>(), crosses: [], take: null, input: null, refs: refsOf(root, ask.refs, things) };
+    const objectScope = ask.objectScope === undefined ? null : readObjectScope(ask.objectScope);
+    if (ask.objectScope !== undefined && !objectScope) refuse('recipe-request-input', 'Check which objects to change and try again.', undefined, 'objectScope');
+    if (objectScope) {
+      const problem = checkObjectScope(root, objectScope);
+      if (problem !== null) refuse('recipe-request-input', problem, undefined, 'objectScope');
+    }
+    const art = ask.artRefs;
+    if (art !== undefined && (!validArtRefs(art) || !currentArt(root, art))) return refuse('recipe-request-input', 'Check the pinned art. A reference is missing or has changed.', undefined, 'artRefs');
+    return { kind, recipe: null, run: null, step: null, preset: null, aspect: null, stopAt: null, name: null, inputs, set: dict<string>(), variants: dict<string>(), crosses: [], take: null, input: null, refs: refsOf(root, ask.refs, things), ...(objectScope ? { objectScope } : {}), ...(art ? { artRefs: art } : {}) };
   }
   return kind === 'reroll' ? { ...rerollFields(root, ask), ...(priced ? { price: null } : {}) } : kind === 'fork' ? forkFields(root, ask, priced, env) : newRunFields(root, ask, kind, priced, env, things, ops);
 }
@@ -2597,6 +2652,8 @@ export function runRequestView(r: RunRequest) {
     // a new run that starts part way: what it brings for each input; the owner's references and the look to match
     bring: r.bring ? { ...r.bring } : null,
     refs: (r.refs ?? []).map((x) => x.word),
+    ...(r.objectScope ? { objectScope: { ...r.objectScope } } : {}),
+    ...(r.artRefs ? { artRefs: r.artRefs.map((ref) => ({ ...ref })) } : {}),
     like: r.like?.word ?? null,
     input: r.input,
     take: r.take,
@@ -2698,17 +2755,26 @@ export function requestCommand(r: Pick<RunRequestFile, 'n' | 'kind' | 'recipe' |
 export const hasCommand = (r: Pick<RunRequestFile, 'kind'>) => r.kind !== 'note' && r.kind !== 'brief';
 
 /** What a request asks, in a few words: "fork run <id> at step clean". */
-export function requestWhat(r: Pick<RunRequestFile, 'kind' | 'recipe' | 'run' | 'step' | 'take' | 'name' | 'approval' | 'noted' | 'bring'>): string {
+export function requestWhat(r: Pick<RunRequestFile, 'kind' | 'recipe' | 'run' | 'step' | 'take' | 'name' | 'approval' | 'noted' | 'bring' | 'objectScope'>): string {
   const of = r.name ? ` (${quoted(r.name, 60)})` : '';
   if (r.kind === 'approval') return `change who approves the art to ${r.approval ? `${APPROVAL_ASKED[r.approval.mode].what}${r.approval.words !== null ? ` ${quoted(r.approval.words, MAX_APPROVAL_ASK_WORDS)}` : ''}` : 'a rule it does not name'}`;
   switch (r.kind) {
     case 'reroll': return `re-roll step ${r.step ?? ''} of run ${r.run ?? ''}${of}`;
-    case 'brief': return 'an asset from the owner\'s brief';
+    case 'brief': {
+      const s = r.objectScope;
+      if (!s) return 'an asset from the owner\'s brief';
+      if (s.scope === 'all') return `change all uses of ${s.object}`;
+      return `change ${s.object} only ${s.scope === 'instance' ? 'at placement' : 'in'} ${quoted(s.target, 120)}`;
+    }
     case 'fork': return `fork run ${r.run ?? ''} at step ${r.step ?? ''}${of}`;
     case 'continue': return `a new run of recipe ${r.recipe} from step ${r.step ?? ''}, with take ${r.take ? takeWordOf(r.take) : ''}${of}`;
     case 'note': {
       const at = r.noted?.modelTimeMs !== undefined ? `, clip ${JSON.stringify(r.noted.modelClip)} at ${r.noted.modelTimeMs} ms` : r.noted?.spriteFrame ? `, frame ${r.noted.spriteFrame}` : '';
-      return `a note on ${r.noted?.stage === 'result' ? `the result of run ${r.run ?? ''} (step ${r.step ?? ''})` : `step ${r.step ?? ''} of run ${r.run ?? ''}`}${r.take ? `, take ${takeWordOf(r.take)}` : ''}${at}${r.noted ? ` (${quoted(r.noted.name, MAX_NOTE_NAME)})` : ''}`;
+      // what the owner looked at: the mesh painted by a joint's weights (or by its faults), or the skeleton
+      const joint = r.noted?.modelJoint !== undefined ? JSON.stringify(r.noted.modelJoint) : null;
+      const seen = r.noted?.modelView === 'weights' ? (joint ? `, seen in the skin weights of joint ${joint}` : ', seen in the skin weight faults (vertices weighted to no joint, weights not adding up to 1)')
+        : r.noted?.modelView === 'skeleton' ? (joint ? `, joint ${joint} selected on the skeleton` : ', with the skeleton shown') : '';
+      return `a note on ${r.noted?.stage === 'result' ? `the result of run ${r.run ?? ''} (step ${r.step ?? ''})` : `step ${r.step ?? ''} of run ${r.run ?? ''}`}${r.take ? `, take ${takeWordOf(r.take)}` : ''}${at}${seen}${r.noted ? ` (${quoted(r.noted.name, MAX_NOTE_NAME)})` : ''}`;
     }
     default: return `a new run of recipe ${r.recipe}${r.step !== null && r.bring ? ` from step ${r.step}` : ''}${of}`;
   }
@@ -2748,7 +2814,7 @@ export function briefNext(r: Pick<RunRequestFile, 'n' | 'refs'>): string {
 }
 
 /** One request as the agent reads it: what, the options asked, the note (quoted), the rule first when it is unset, the command. */
-function requestText(r: RunRequest, ruleUnset: boolean): string {
+function requestText(r: RunRequest, ruleUnset: boolean, impact?: string): string {
   const lines = [`Run request ${r.n}, sent ${r.sentAt.slice(0, 16).replace('T', ' ')}: ${requestWhat(r)}`];
   if (r.kind === 'note') return [...lines, ...noteLines(r)].join('\n');
   const asked = [
@@ -2778,6 +2844,7 @@ function requestText(r: RunRequest, ruleUnset: boolean): string {
   }
   if (r.note) lines.push(`  The owner's note: ${quoted(r.note, MAX_NOTE)}`);
   if (r.kind === 'brief') {
+    if (impact) lines.push(`  ${impact}`);
     const answer = [...r.thread].reverse().find((m) => m.answer !== undefined);
     if (answer) lines.push(`  The owner chose ${quoted(answer.answer)} in response to ${quoted(answer.say, MAX_SAY)}. See pixelriver recipe requests --json for the full thread.`);
     if (ruleUnset) lines.push('  Ask the owner in chat who approves the art and record their rule before starting a run.');
@@ -2850,7 +2917,7 @@ const takenBackText = (r: RunRequest) => `Run request ${r.n} (${requestWhat(r)})
  * game has no art approval rule its runs would pass (the command reads it: approval.mts approvalSetting), so each request
  * that starts a run says to ask the owner first (RULE_FIRST_LINE).
  */
-export function runRequestHandOverText(recs: readonly RunRequest[], { ruleUnset = false }: { ruleUnset?: boolean } = {}): string {
+export function runRequestHandOverText(recs: readonly RunRequest[], { ruleUnset = false, impact }: { ruleUnset?: boolean; impact?: (r: RunRequest) => string | undefined } = {}): string {
   const asked = recs.filter((r) => !r.withdrawnAt);
   const back = recs.filter((r) => r.withdrawnAt);
   const head = `Run requests from the owner: ${[asked.length ? `${asked.length} new` : '', back.length ? `${back.length} taken back` : ''].filter(Boolean).join(', ')}.`;
@@ -2858,7 +2925,7 @@ export function runRequestHandOverText(recs: readonly RunRequest[], { ruleUnset 
     head,
     ...(asked.length ? [REQUEST_OWNER_LINE, NO_CONSENT_LINE] : []),
     '',
-    ...asked.map((r) => requestText(r, ruleUnset)),
+    ...asked.map((r) => requestText(r, ruleUnset, impact?.(r))),
     ...back.map(takenBackText),
     '',
     asked.length
@@ -3107,9 +3174,19 @@ export function parseRunRequestForm(form: URLSearchParams): RunRequestAsk {
     for (const [k, v] of form) if (k.startsWith(p) && k.length > p.length) out[k.slice(p.length)] = v;
     return out;
   };
+  const context = (key: string): unknown => {
+    const values = form.getAll(key);
+    if (!values.length) return undefined;
+    if (values.length !== 1) return null;
+    try { return JSON.parse(values[0]); } catch { return null; }
+  };
+  const objectScope = context('objectScope');
+  const artRefs = context('artRefs');
   return {
     kind: one('kind') ?? '', recipe: one('recipe'), preset: one('preset'), name: one('name'), run: one('run'), step: one('step'),
     take: one('take'), input: one('input'), note: one('note'), inputs: prefixed('input.'), set: prefixed('set.'), variants: prefixed('variant.'),
+    ...(objectScope !== undefined ? { objectScope } : {}),
+    ...(artRefs !== undefined ? { artRefs } : {}),
     // an approval request's answer
     mode: one('mode'), words: one('words'),
     // a new run: the run of the thing it is asked from (part way), and a path a result goes to
@@ -3123,6 +3200,8 @@ export function parseRunRequestForm(form: URLSearchParams): RunRequestAsk {
     ...(form.has('spriteFrame') ? { spriteFrame: one('spriteFrame') } : {}),
     ...(form.has('modelClip') ? { modelClip: one('modelClip') } : {}),
     ...(form.has('modelTimeMs') ? { modelTimeMs: one('modelTimeMs') } : {}),
+    ...(form.has('modelView') ? { modelView: one('modelView') } : {}),
+    ...(form.has('modelJoint') ? { modelJoint: one('modelJoint') } : {}),
   };
 }
 

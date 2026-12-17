@@ -7,6 +7,10 @@ the game's size: the skill's Write it down.
 
 ## 1. The round, in order
 
+- **Studio picks first.** Read the submitted brief and follow `pixelriver-target-art`
+  references/game-targets.md §4 for any chosen images. Inspect the picked gameplay screen before
+  writing the art direction. Carry it into the lock, the plan and the design review. Only make
+  or review frames for open decisions below. Leave optional subjects the creator skipped alone.
 - `art/direction.md`, the frames (if wanted and possible) and every other page and the plan. Until the lock,
   `art/direction.md` says under Target frames: "Pending lock (round 1)" with the draft paths, and under Look
   breakdown: "Pending the target pick";
@@ -30,15 +34,21 @@ the game's size: the skill's Write it down.
   inside a parent repository); a `git init` that printed "Reinitialized existing" did not: stage
   only your files. Otherwise too, stage only your own files (same policy as
   `pixelriver-build`, Commits). If the commit fails (e.g. no git identity), skip it and say so;
-- end with the read-back: pitch, loop, scope, time budget and playtime, the content roster with
+- prepare the read-back with the pitch, loop, scope, time budget and playtime, the content roster with
   counts, the feel contract rows, palette, audio, stack and orientation, milestones, one line on the editor: with
   the playtest kit (phaser, three, canvas) what it lets the owner do (tune feel values live in the play window,
   place and edit things with Play | Edit, Keep changes writes them into the game), else that there is none yet;
   under a `bakeoff` sourcing mode or a `human` or `both` reviewer, one line on which aspects get no bake-off and
   why; after an MCP
   connection, one line: its tools load only in a new session (start one and say "continue":
-  the `pixelriver` skill resumes the plan), else work needing it waits. At most 3
-  questions with defaults: "Does this match? Yes, or tell me what to change." and, numbered
+  the `pixelriver` skill resumes the plan), else work needing it waits.
+- **Studio.** Finish any pending look review first (§4). Save the current design and use the
+  [Studio review](interview-guide.md#review-and-resume) for the read-back. Show the first playable
+  milestone and what a win feels like before the details. Invite changes or a go-ahead in their
+  own words. For a plan-only request, ask for design feedback alone. For written direction only,
+  if a waiver is still needed, invite them to state whether to skip target images as well.
+  Wait for this round. Never ask for a second vote in chat on a settled choice.
+- **In agent.** At most 3 questions with defaults: "Does this match? Yes, or tell me what to change." and, numbered
   frames only, the frame pick if still open. While the round is unsent, ask no frame
   question in chat: below "Does this match?", the read-back's last line repeats its link line
   (`**[Your turn: mark …](<url>)**`) alone, nothing after it. End your turn. Their yes starts the build (§4).
@@ -131,13 +141,25 @@ a choice they handed you ("you decide") settles that choice. Messages they type 
 your running turn: read each against what is open, and take no build step on one that is not their go-ahead.
 `pixelriver status` has a `start:` line with what is still owed.
 
-- **The look first.** The build waits for the lock (`pixelriver-target-art`): every round they send gets its summary,
+**A Studio reply** counts only from `pixelriver home --wait-for <round> --json` for the actual
+review you sent, with the same design and brief. Require `state: sent`, `decision: accept` and
+the owner's typed `feedback` clearly asking you to build. Quote those words exactly. A click,
+an accepted design without a build request, a saved brief, a prior project record or an initial
+interview answer supplies no go-ahead. `revise` means update the affected pages and send a fresh
+review, even if their note mentions building. Recheck the current round before recording an
+approval. If the words leave a choice open, clarify only that choice. This answer cannot authorize
+spending, unattended work or host workflows.
+
+- **The look first.** Keep the lock from the Studio picks unless a later choice changes it.
+  The build waits for the lock (`pixelriver-target-art`): every look review round they send gets its summary,
   then new versions with their notes applied and the screens not shown yet, or the lock of what they picked, with its
   Game Targets linked to `plan.md` tasks. A round they have not sent: end your message with its link line and wait.
   They answered in chat: lock what they picked. An SVG lead (no image key) locks after the M1 scaffold: its round
   summary, after their send or their answer in chat, is enough to start. They want
   no target images ("no images, just build it"): `pixelriver project set look=waived --user-approved "<their words>"`,
   never because generation is not set up or an answer is slow.
+  A Studio setting alone gives no waiver. Use their own explicit words from chat or the matching
+  accepted review. Set the waiver in its own command before the build start.
 - Once locked, read `pixelriver-target-art` references/matching-the-look.md, fill the `## Look breakdown` (each
   Decision names the asset recipe and preset that make the aspect, `pixelriver recipe list --makes <kind>`, or
   `custom` where none does) and put the bake-offs it calls for as the first tasks of the art-trial milestone in `plan.md` (add it

@@ -9,7 +9,8 @@
   "inputs": [
     { "name": "brief", "type": "text", "summary": "what the asset is and shows, and what must read in the game" },
     { "name": "kind", "type": "text", "example": "a tiling ground texture", "summary": "what kind of thing it is, in a few words: a background, a tiling texture, a UI icon, a sound, a font, a 3D prop" },
-    { "name": "tool", "type": "text", "example": "blender.mcp", "summary": "the tool that makes it: a capability id when one fits (pixelriver services list names them: blender.mcp, agent.code-2d), whose licence the record takes; else words, and the licence is not known" }
+    { "name": "tool", "type": "text", "example": "blender.mcp", "summary": "the tool that makes it: a capability id when one fits (pixelriver services list names them: blender.mcp, agent.code-2d), whose licence the record takes; else words, and the licence is not known" },
+    { "name": "why", "type": "text", "optional": true, "example": "character-3d rigs only two legs; this walks on four", "summary": "why no recipe on the shelf fits: the recipe you read and what it lacks. A run whose tool can spend and that another recipe calls needs it, and the owner reads it in the run" }
   ],
   "steps": [
     {
