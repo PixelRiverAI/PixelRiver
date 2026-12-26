@@ -120,7 +120,7 @@ async function scriptedShoot({ root, cwd, env, script: scriptFile, shot, gameCro
   root: string; cwd: string; env: Record<string, string | undefined>; script: string; shot: string | null; gameCrop: number[] | null;
   target: { url: string | null; preview: boolean }; candidates: Array<{ label: string; model: string }>; runShot?: ShotRunner;
 }) {
-  const { checkKitTarget, resolveKitTarget, runScript, servesFiles } = await import('../kit-driver.mts');
+  const { checkKitTarget, resolveKitTarget, runScript, servesFiles, startLimit } = await import('../kit-driver.mts');
   const { parseJsonText, parseScript } = await import('../scenario-spec.mts');
   const raw = parseJsonText(readFileSync(path.resolve(root, scriptFile), 'utf8'), scriptFile);
   const runs = candidates.map((c) => {
@@ -146,7 +146,7 @@ async function scriptedShoot({ root, cwd, env, script: scriptFile, shot, gameCro
         const outDir = path.join(path.dirname(c.model), '..', 'closeup-run');
         let shotAt: { img: ReturnType<typeof decodePng> } | { why: string };
         try {
-          const at = stoppedShot(await run(browser, kit.url, script, { outDir, seed: script.seed ?? 1, staticBuild: servesFiles(kit), audio: false, at: { shot: name, onShot: () => ({}) } }), name);
+          const at = stoppedShot(await run(browser, kit.url, script, { outDir, seed: script.seed ?? 1, staticBuild: servesFiles(kit), audio: false, readyMs: startLimit(root), at: { shot: name, onShot: () => ({}) } }), name);
           shotAt = 'file' in at ? { img: decodePng(readFileSync(at.file)) } : at;
         } finally {
           try {

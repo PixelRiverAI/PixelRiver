@@ -70,14 +70,14 @@ const TONES = Object.freeze({ done: ['', 'check'], warn: ['k-warn', 'alert'], er
  * under them. It ends with the sentence every closing screen ends with, unless `next` is false (a page that asks for
  * a reload or another try is not closed).
  */
-export function renderMessagePage({ title, message, tone = 'closed', commands = [], note = null, next = true }: { title: string; message: string; tone?: 'done' | 'warn' | 'error' | 'closed'; commands?: Array<{ label: string; text: string }>; note?: string | null; next?: boolean }): string {
+export function renderMessagePage({ title, message, tone = 'closed', commands = [], note = null, next = true, fresh = false }: { title: string; message: string; tone?: 'done' | 'warn' | 'error' | 'closed'; commands?: Array<{ label: string; text: string }>; note?: string | null; next?: boolean; fresh?: boolean }): string {
   const [variant, icon] = Object.hasOwn(TONES, tone) ? TONES[tone] : TONES.closed;
   // the check of a finished page draws itself once
   const glyph = tone === 'done' ? iconSvg(icon, 28).replace('<path ', '<path class="draw" ') : iconSvg(icon, 28);
   const extra = [...commands.map((c) => `<p class="muted">${visibleHtml(c.label)}</p><pre>${visibleHtml(c.text)}</pre>`), note ? `<div class="notice warn">${visibleHtml(note)}</div>` : ''].join('');
   return htmlPage({
     title: `PixelRiver: ${title}`,
-    body: `<section class="closing${variant ? ` ${variant}` : ''}"><div class="closing-icon">${glyph}</div><h1>${visibleHtml(title)}</h1><p class="closing-lead">${visibleHtml(message)}</p>${extra ? `<div class="closing-body">${extra}</div>` : ''}${next ? CLOSING_NEXT : ''}</section>`,
+    body: `<section class="closing${variant ? ` ${variant}` : ''}"><div class="closing-icon">${glyph}</div><h1>${visibleHtml(title)}</h1><p class="closing-lead">${visibleHtml(message)}</p>${extra ? `<div class="closing-body">${extra}</div>` : ''}${fresh ? '<p><a href="./">Open a fresh form</a></p>' : ''}${next ? CLOSING_NEXT : ''}</section>`,
   });
 }
 

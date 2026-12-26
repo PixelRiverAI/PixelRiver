@@ -9,6 +9,8 @@
 //     project.json cannot hand one provider's key to another provider's program; `--app` looks up and starts
 //     only programs named by seed or approved cards (a path the user recorded with `pixelriver services app-path` is
 //     checked again first: a local, non-link file named like the card's program, outside the project);
+//   - a key that can spend goes to no program where nobody's words let the service be paid and nobody is there to ask
+//     (paid-words.mts, `paid-call-unapproved`): PixelRiver cannot see what the program sends with it;
 //   - only the named credentials' fields are injected, into a copy of the env (the parent env is never changed);
 //   - the program is an absolute path: a bare name is looked up on PATH only (never the current directory),
 //     skipping PATH directories inside the project or its git work trees, including the main repository of a
@@ -31,6 +33,7 @@ import { readAppPaths } from './apppaths.mts';
 import { credentialForProvider, readCredentials, resolveCredentialWithReason } from './credentials.mts';
 import { detectApp as defaultDetectApp, pathLookup, untrustedRoots } from './detect.mts';
 import { credentialFailure } from './http.mts';
+import { canBill, paidCallError, paidWordsFor } from './paid-words.mts';
 import { makeRedactor } from './redact.mts';
 import { RELAY_WHERE, approveRelay, ownerApproves, relayOr } from './relay.mts';
 import { inCodex } from './sandbox.mts';
@@ -41,7 +44,7 @@ import type { EventEmitter } from 'node:events';
 import type { Readable } from 'node:stream';
 
 type Env = Record<string, string | undefined>;
-type Cards = { providers: Map<string, LoadedCard> };
+type Cards = { providers: Map<string, LoadedCard>; seeds?: Map<string, LoadedCard> };
 type DetectOpts = NonNullable<Parameters<typeof defaultDetectApp>[1]>;
 /** Where output goes: anything with `write`; one that can report an error has both `on` and `removeListener` (runChild calls both). */
 type Sink = { write(chunk: unknown): unknown; once?(event: string, listener: () => void): unknown } & ({ on?: undefined; removeListener?: undefined } | ListenedSink);
@@ -228,6 +231,18 @@ async function injectionFor(names: string[], { cards, home, env, backends, proje
   const secrets: Array<{ name: string; value: string }> = [];
   const same = (a: string, b: string) => (platform === 'win32' ? a.toUpperCase() === b.toUpperCase() : a === b);
   const gated = names.map((name) => gate(name, { cards, home, env, projectRoot }));
+  for (const { card, credential } of gated) {
+    const meta = readCredentials(home)[credential];
+    const plan = typeof meta?.plan === 'string' ? meta.plan : null;
+    if (!card.capabilities.some((c) => canBill(card, c, { plan, seeds: cards.seeds }))) continue;
+    const said = paidWordsFor(projectRoot, card.id, { env, home });
+    if (said.words === 'no') {
+      throw paidCallError(card, said, {
+        subject: `the program would get the owner's ${oneLine(card.name ?? card.id, 80)} key and could spend with it`, root: projectRoot, done: 'nothing was run',
+        instead: `read, poll and download with pixelriver http ${card.id} GET <url>, which is never held, and make the rest with what costs nothing (free sources, code)`,
+      });
+    }
+  }
   for (const { card, credential, fields } of gated) {
     const res = await resolveCredentialWithReason({ name: credential, cards, home, env, backends, expectProvider: card.id });
     if (!res.resolved) throw credentialFailure(card, credential, res, Object.hasOwn(readCredentials(home), credential), { home, env, projectRoot });
@@ -461,9 +476,9 @@ type BrokerRunOptions = {
  *
  * Throws `CliError(message, 1|2, { error: { code, message, fix? } })` with code `nothing-to-inject`,
  * `target-invalid`, `unknown-provider`, `not-keyed`, `unreviewed-card`, `no-env`, `not-connected`,
- * `provider-mismatch`, `credential-unavailable`, `env-conflict`, `not-installed`, `app-bundle`, `command-invalid`,
- * `command-not-found`, `batch-refused` or `spawn-failed`; nothing is read from a key store before the program
- * is found and every gate has passed.
+ * `provider-mismatch`, `paid-call-unapproved`, `credential-unavailable`, `env-conflict`, `not-installed`, `app-bundle`,
+ * `command-invalid`, `command-not-found`, `batch-refused` or `spawn-failed`; nothing is read from a key store before the
+ * program is found and every gate has passed.
  * @returns the child's exit code (128 + n when a signal ended it)
  */
 export async function brokerRun({

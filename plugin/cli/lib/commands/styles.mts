@@ -7,7 +7,7 @@
 //                                                         own style (project.json `style`); a name in quotes finds
 //                                                         the style someone names in words (its name, another name
 //                                                         of it, or a search word the atlas never shows)
-//   pixelriver styles use <id> [--from pick|picture|named] [--why "<reasons>"]
+//   pixelriver styles use <id> [--from pick|picture|named|agent] [--why "<reasons>"]
 //                                                         record the game's style: project.json `style` and the
 //                                                         `- Style:` line on art/direction.md (../game-style.mts)
 //   pixelriver styles guess <picture> [--top <n> | --compare <id>[,<id>…] | --family <f>]
@@ -234,6 +234,10 @@ function show(ctx: Ctx, rest: string[]): CommandResult {
     "prompt block (the style's words for the Style: part of an image prompt):",
     `  ${e.prompt}`,
     `avoid: ${e.avoid}`,
+    'what an interface in this style can be made of (what the menus are comes from the game: pixelriver guide interface-design):',
+    `  ${e.ui.direction}`,
+    `  lettering: ${e.ui.type}`,
+    `  example colours: plate ${e.ui.plate}, ink ${e.ui.ink}, accent ${e.ui.accent}, signal ${e.ui.signal}`,
     e.subs.length ? `sub-styles: ${e.subs.join(', ')}` : null,
     `neighbours: ${e.neighbours}`,
     `confidence: ${e.confidence}`,
@@ -243,7 +247,10 @@ function show(ctx: Ctx, rest: string[]): CommandResult {
     `references (for a person to look up; never put a title in a prompt): ${e.refs.join('; ')}`,
   ];
   // the search words are never shown, so the JSON leaves them out as the text does
-  const { search: _hidden, ...style } = e;
+  // and the interface's example game (its title, readouts and layout, for the Style Browser's picture) stays out too
+  const { search: _hidden, ui, ...shown } = e;
+  const { direction, type, plate, ink, accent, signal } = ui;
+  const style = { ...shown, ui: { direction, type, plate, ink, accent, signal } };
   return { data: { style, pictures, ...(game ? { game } : {}) }, text: lines.filter((l) => l !== null).join('\n') };
 }
 
@@ -266,7 +273,7 @@ function projectWasWords(how: 'kept' | 'set' | 'replaced', before: GameStyle | n
 }
 
 /**
- * `pixelriver styles use <id> [--from pick|picture|named] [--why "<reasons>"]`: the game's style, recorded in
+ * `pixelriver styles use <id> [--from pick|picture|named|agent] [--why "<reasons>"]`: the game's style, recorded in
  * project.json (`style`) and on art/direction.md (`- Style: <id> (<name>)` under `## Style`, with `, <how it was
  * chosen>: <why>` after it when there is a why), with a Decision line in the wiki log when either changed. Run again
  * with the same style it changes nothing; `--from` and `--why` left out keep an earlier record's of the same style (a
@@ -274,9 +281,9 @@ function projectWasWords(how: 'kept' | 'set' | 'replaced', before: GameStyle | n
  */
 async function use(ctx: Ctx, rest: string[]): Promise<CommandResult> {
   const [id, ...extra] = rest;
-  if (id === undefined || extra.length) usage('usage: pixelriver styles use <id> [--from pick|picture|named] [--why "<reasons>"] (pixelriver styles list prints the ids)');
+  if (id === undefined || extra.length) usage('usage: pixelriver styles use <id> [--from pick|picture|named|agent] [--why "<reasons>"] (pixelriver styles list prints the ids)');
   const fromText = valueFlag(ctx.flags, 'from', `how the style was chosen: ${STYLE_FROM.join(', ')}`);
-  if (fromText !== undefined && !isFrom(fromText)) usage(`--from takes one of: ${STYLE_FROM.join(', ')} (pick: in the Style Browser; picture: matched to the creator's picture; named: the creator named it)`);
+  if (fromText !== undefined && !isFrom(fromText)) usage(`--from takes one of: ${STYLE_FROM.join(', ')} (pick: in the Style Browser; picture: matched to the creator's picture; named: the creator named it; agent: your own pick, in a build that asks nothing)`);
   const from: StyleFrom | undefined = fromText;
   const whyGiven = valueFlag(ctx.flags, 'why', 'the reasons in a line: --why "<why this style, and how the game departs from it>"');
   const why = whyGiven === undefined ? undefined : whyText(whyGiven);
@@ -422,9 +429,9 @@ async function browse(ctx: Ctx, rest: string[]): Promise<CommandResult> {
     before.state === 'unreadable' ? `warning: .pixelriver/styles/review.json was no style review (${before.why}): a new review replaced it` : null,
     before.state === 'ok' && before.review.status === 'sent' ? `a new review: the one before was sent (${count(before.review.picks.length, 'pick')})` : null,
     ...(before.state === 'ok' && kept ? before.notes.map((n) => `warning: review.json was changed by hand: ${n}`) : []),
+    'next: pixelriver turn wait (in the background)',
     'link line (the last line of your message, alone, bold):',
     linkLine,
-    'next: pixelriver turn wait (in the background)',
   ].filter((l) => l !== null).join('\n');
   const data = {
     review: review.id, status: review.status, max: review.max, note: review.note, kept, abilities, draft: review.draft, suggested: review.suggested,

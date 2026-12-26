@@ -206,7 +206,8 @@ export function sameBuild(a: string, b: string) {
   }
 }
 
-function pidAlive(pid: unknown) {
+/** Is a process with this id alive (a signal-0 probe: it kills nothing)? */
+export function pidAlive(pid: unknown) {
   if (!isInt(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);

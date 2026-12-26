@@ -120,9 +120,10 @@ threats in the murk.
   material with `onBeforeCompile`, or a short-range spot placed so it only reaches the character.
 - **Ambient and probes**: `scene.environment` from `PMREMGenerator` (an HDRI from Poly Haven or `RoomEnvironment`)
   with `scene.environmentIntensity` for fill; `LightProbe` with `LightProbeGenerator` for per-area ambient.
-- **Shadows**: `renderer.shadowMap.type = THREE.PCFSoftShadowMap`; directional map 2048-4096 with the shadow camera
-  fitted tightly to the play area and following the player; `shadow.bias` -0.0001 to -0.001 and `shadow.normalBias`
-  0.01-0.05; the `CSM` addon for cascades. Avoid shadowed `PointLight`s.
+- **Shadows**: `renderer.shadowMap.type = THREE.PCFShadowMap`, already soft (`PCFSoftShadowMap` is gone from
+  three.js), or `VSMShadowMap` for a wide blur; directional map 2048-4096 with the shadow camera fitted tightly to
+  the play area and following the player; `shadow.bias` -0.0001 to -0.001 and `shadow.normalBias` 0.01-0.05; the
+  `CSM` addon for cascades. Avoid shadowed `PointLight`s.
 - **Baking**: bake lightmaps and AO in Blender (Cycles bake to a second UV set) by script with `pixelriver run --app
   blender`; load as `material.lightMap` and `aoMap` with `texture.channel = 1`. Contact shadows for characters:
   a blurred dark decal under the feet if shadow maps are too coarse.

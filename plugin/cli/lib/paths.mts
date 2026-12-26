@@ -3,7 +3,6 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { argWord } from './output.mts';
 
 export const CLI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLUGIN_ROOT = path.resolve(CLI_ROOT, '..');
@@ -39,20 +38,6 @@ export function toPosix(p: string) {
 }
 
 /**
- * The `next:` line for a direct command (`pixelriver image`, `pixelriver http --out`, `sprite clean|frames|scale`,
- * `model optimize`, `fl render`) that wrote into the game outside a
- * recipe run: the first of `files` inside `root` and not under `.pixelriver/` or `pixelriver/`. Such a file has only a
- * one-step receipt; an asset the game ships is made by a recipe run, or gets one drafted from it. Null when no file is
- * in the game.
- */
-export function outsideRunNext(root: string, files: readonly string[]): string | null {
-  const rel = files.map((f) => path.relative(root, path.resolve(root, f))).find((r) => isInsideRel(r) && !['.pixelriver', 'pixelriver'].includes(r.split(/[\\/]/)[0].toLowerCase()));
-  if (rel === undefined) return null;
-  const shown = toPosix(rel);
-  return `next: ${shown} is in the game outside a recipe run, recorded as a one-step receipt: an asset the game ships is made by a recipe run (pixelriver recipe list; none fits: pixelriver recipe run custom), or draft one from it with pixelriver recipe capture ${argWord(shown)}`;
-}
-
-/**
  * Is `rel` (a `path.relative(base, file)` result) a path inside `base`? A name that merely starts with two
  * dots (`..foo`, `..art.png`) is inside; only `..` itself, `..<sep>…` and an absolute result (another drive)
  * are outside, and an empty result is `base` itself, not something inside it.
@@ -67,6 +52,17 @@ export function isInsideRel(rel: string, api: typeof path.posix = path) {
 /** Whether file names differing only in case are one file on `platform`'s usual file systems: Windows and macOS. */
 export function foldsCase(platform: string = process.platform) {
   return platform === 'win32' || platform === 'darwin';
+}
+
+/** The folders and files of a game whose changes the wiki owners and the owner hook look at (wiki-owners.mts). */
+export const WATCHED: readonly string[] = Object.freeze(['src', 'public', 'index.html']);
+
+/** A project-relative posix path for `file` (absolute, or relative to `base`); null when it is outside the project. */
+export function projectRel(projectRoot: string, file: string, base: string = projectRoot) {
+  const abs = path.resolve(base, String(file));
+  const rel = path.relative(projectRoot, abs);
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+  return toPosix(rel);
 }
 
 /**
@@ -146,3 +142,14 @@ export function linkBelowScratch(p: string) {
   }
   return false;
 }
+
+/** The folders of `.pixelriver/` that hold quick pictures (`pixelriver look`, `pixelriver playtest step`, the warm browser behind both). */
+export const QUICK_DIRS: readonly string[] = Object.freeze(['look', 'step', 'warm']);
+const QUICK_PATH_RE = new RegExp(String.raw`[^\s\`'"()<>,;]*\.pixelriver[\\/]+(?:${QUICK_DIRS.join('|')})[\\/][^\s\`'"()<>,;]*`, 'i');
+/**
+ * The first path of a text that names a quick picture, as written (slashes either way, absolute or not), or null. Such a
+ * picture is no evidence: it proves nothing about a clean run, and its folder goes as newer ones are made.
+ */
+export const quickPictureIn = (text: string): string | null => QUICK_PATH_RE.exec(text)?.[0] ?? null;
+/** What to cite instead of a quick picture. */
+export const QUICK_PICTURE_FIX = 'a quick picture that is deleted as newer ones are made, so no evidence: take it with pixelriver playtest script or a scenario screenshot and cite that';

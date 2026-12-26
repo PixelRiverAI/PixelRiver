@@ -414,10 +414,11 @@ export const measureHold = function measureHold(P, opts = {}) {
     const step = Math.max(1, Math.floor(g.pts.length / 1500));
     const pts = [...main.pts, ...(twoHanded && support ? support.pts : [])];
     for (let i = 0; i < g.pts.length; i += step) pts.push(toW(g.pts[i]));
-    const shot = P.renderFramed(pts, { fill: opts.fill || 0.6 });
-    out.tile = shot.lit || null;
-    if (shot.lit) out.tileIndex = (H.tiles || (H.tiles = [])).push(shot.lit) - 1;
-    if (shot.error) out.tileError = shot.error;
+    const shot = P.renderFramed(pts, { fill: opts.fill || 0.6, body: [...holder.meshes, held] });
+    const lit = shot.drawn === false ? null : shot.lit;
+    out.tile = lit || null;
+    if (lit) out.tileIndex = (H.tiles || (H.tiles = [])).push(lit) - 1;
+    if (shot.error || shot.drawn === false) out.tileError = shot.error || 'the close-up shows neither the hand nor the held item (the game draws in passes of its own, or something stands in front)';
   }
   return out;
 };

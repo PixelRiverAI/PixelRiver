@@ -188,8 +188,8 @@ const refuse = (error: string): Answer => ({ ok: false, error });
 /** The pending review an answer from the page is for, or the refusal the page shows (in the owner's words). */
 function pendingReview(root: string): { review: StylesReview } | { refusal: Answer } {
   const review = readStylesReview(root);
-  if (!review) return { refusal: refuse('There is no style review to answer. Ask your agent to open the Style Browser again.') };
-  if (review.status !== 'pending') return { refusal: refuse('These picks were already sent. Ask your agent to open the Style Browser again to change them.') };
+  if (!review) return { refusal: refuse('There is no style review to answer. Reopen the Style Browser through Agent Chat.') };
+  if (review.status !== 'pending') return { refusal: refuse('These picks were already sent. Reopen the Style Browser through Agent Chat to change them.') };
   return { review };
 }
 

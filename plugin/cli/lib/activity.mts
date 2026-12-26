@@ -31,6 +31,7 @@ import { redactKeyShapes } from './key-shapes.mts';
 import { ASYNC_QUESTION_TOOL_RE, isQuestionToolName } from './owner-words.mts';
 import { owedAnswer } from './question-wait.mts';
 import { gateRunOf, stripInert } from './hooks/pre-tool.mts';
+import { watchEnded } from './listening.mts';
 import { ensureScratch, writeJsonAtomic } from './services/ledger.mts';
 import { linkBelowScratch } from './paths.mts';
 
@@ -39,14 +40,14 @@ export const TIMES_FILE = path.join('.pixelriver', 'hooks', 'command-times.json'
 export type ActivityState = 'coding' | 'running' | 'waiting-on-owner' | 'idle';
 /** The states, in the pinned shape. */
 export const ACTIVITY_STATES: readonly ActivityState[] = Object.freeze(['coding', 'running', 'waiting-on-owner', 'idle']);
-/** `coding` that no hook refreshed for this long reads as idle. */
+/** `coding` that no hook refreshed for this long reads as idle; so do the helpers of an ended turn, whose own calls refresh it. */
 export const IDLE_AFTER_MS = 10 * 60_000;
 /**
  * A `running` command whose end no hook saw for this long (an interrupted turn: no Stop follows an Esc) reads as idle;
  * so does `coding` while helpers work (nothing the main agent does fires a hook while it waits on them).
  */
 export const RUNNING_STALE_MS = 60 * 60_000;
-/** A helper whose SubagentStop no hook saw stops counting after this long. */
+/** A helper whose SubagentStop no hook saw stops counting after this long, however lively the rest is. */
 const HELPERS_STALE_MS = 3 * 3600_000;
 /** The longest command text kept. */
 export const COMMAND_MAX = 80;
@@ -67,9 +68,9 @@ const VALUE = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|]+)`;
 /**
  * A shell call still running: its label, when it began, the last run's duration, and whether a later result outlived it.
  * A background call (`background`) is pending only until its launch returns: never shown as running, but a prompt that
- * asks to approve it names it.
+ * asks to approve it names it. `about`: what the call does in the agent's own words, where the host sends them.
  */
-type Pending = { command: string; startedAt: string; etaSec?: number; outlived?: boolean; background?: boolean };
+type Pending = { command: string; about?: string; startedAt: string; etaSec?: number; outlived?: boolean; background?: boolean };
 /** What the owner has to do at a terminal prompt. */
 export type Wait = 'approve' | 'question';
 /**
@@ -77,7 +78,7 @@ export type Wait = 'approve' | 'question';
  * the helper whose prompt waits, when a helper's notification said so).
  */
 export type ActivityRecord = {
-  state: ActivityState; startedAt?: string; at: string; command?: string; etaSec?: number;
+  state: ActivityState; startedAt?: string; at: string; command?: string; about?: string; etaSec?: number;
   pending?: Record<string, Pending>; helpers?: Record<string, string>;
   wait?: Wait; tool?: string; agent?: string; question?: string; session?: string; side?: SideRecord;
 };
@@ -158,6 +159,20 @@ export function questionText(line: unknown): string | null {
   return s.length > QUESTION_MAX ? `${s.slice(0, QUESTION_MAX - 1)}…` : s;
 }
 
+/** What marks text as code rather than words: a shell's operators, a flag, a path or a call. */
+const CODE_RE = /[{}$;|<>\\=]|&&|(?:^|\s)--?[a-z]|\w\(|\w\/\w+[/.]/i;
+
+/**
+ * A shell call in words, as the owner reads it: the description the agent gave the call (Claude Code's Bash and
+ * PowerShell `description`), on one line, secrets masked, at most COMMAND_MAX characters. Undefined for none, and for
+ * one that is code itself.
+ */
+export function stepWords(description: unknown): string | undefined {
+  const s = questionText(description)?.replace(/\.$/, '');
+  if (!s || CODE_RE.test(s)) return undefined;
+  return s.length > COMMAND_MAX ? `${s.slice(0, COMMAND_MAX - 1)}…` : s;
+}
+
 /** The words that name a command for its timing: up to three words before the first option, path or quote. */
 export function commandKey(label: unknown) {
   const words: string[] = [];
@@ -184,7 +199,7 @@ function pendingFrom(v: unknown): Record<string, Pending> | undefined {
   for (const [k, p] of Object.entries(v)) {
     if (!isRecord(p) || typeof p.command !== 'string' || !isTime(p.startedAt)) continue;
     const etaSec = positive(p.etaSec);
-    out[k] = { command: p.command, startedAt: p.startedAt, ...(etaSec ? { etaSec } : {}), ...(p.outlived === true ? { outlived: true } : {}), ...(p.background === true ? { background: true } : {}) };
+    out[k] = { command: p.command, ...(str(p.about) ? { about: str(p.about) } : {}), startedAt: p.startedAt, ...(etaSec ? { etaSec } : {}), ...(p.outlived === true ? { outlived: true } : {}), ...(p.background === true ? { background: true } : {}) };
   }
   return out;
 }
@@ -197,7 +212,7 @@ function recordFrom(v: unknown): Omit<ActivityRecord, 'side'> | null {
   const pending = pendingFrom(v.pending);
   const etaSec = positive(v.etaSec);
   const wait = v.wait === 'approve' || v.wait === 'question' ? v.wait : undefined;
-  const fields = { startedAt: isTime(v.startedAt) ? v.startedAt : undefined, command: str(v.command), etaSec, wait, tool: str(v.tool), agent: str(v.agent), question: str(v.question), session: str(v.session) };
+  const fields = { startedAt: isTime(v.startedAt) ? v.startedAt : undefined, command: str(v.command), about: str(v.about), etaSec, wait, tool: str(v.tool), agent: str(v.agent), question: str(v.question), session: str(v.session) };
   return {
     state: v.state,
     at: v.at,
@@ -270,7 +285,9 @@ export function readActivity(root: string, { now }: { now?: Date | number } = {}
   const { pending: _pending, helpers: helperMap, side, ...fields } = a;
   let out: ActivityView = { ...fields, elapsedSec: Math.max(0, Math.round((t - started) / 1000)) };
   const quiet = t - Date.parse(a.at);
-  const helpers = helperMap ? Object.values(helperMap).filter((h) => t - Date.parse(h) <= HELPERS_STALE_MS).length : 0;
+  // an ended turn waits on helpers no longer than something is heard of them, nor once its session closed
+  const gone = a.state === 'waiting-on-owner' && !a.wait && (quiet > IDLE_AFTER_MS || watchEnded(root, Date.parse(a.at), t));
+  const helpers = helperMap && !gone ? Object.values(helperMap).filter((h) => t - Date.parse(h) <= HELPERS_STALE_MS).length : 0;
   if (helpers) out.helpers = helpers;
   // a gate run with a fresh heartbeat (one small file): the agent waits on its own gate, not on the owner
   const run = liveGateRun(root, { now: t });
@@ -319,11 +336,23 @@ export function waitWhat(w: { wait?: Wait; command?: string; tool?: string }) {
   return `approve ${w.command || w.tool || 'a tool call'}`;
 }
 
+/** The types of the host's running tasks that are helpers of the agent (Claude Code's `background_tasks`). */
+export const HELPER_TASKS: ReadonlySet<unknown> = new Set(['subagent', 'workflow']);
+
+/**
+ * How many helpers an ended turn waits on in place of the owner: they are still at work and the turn ended on no
+ * question, so the end of one wakes the agent. 0 when it is the owner it waits on, and once nothing is heard of them
+ * (readActivity).
+ */
+export const awaitedHelpers = (a: ActivityView): number => (a.state === 'waiting-on-owner' && !a.wait && !questionText(a.question) ? a.helpers ?? 0 : 0);
+const atWork = (n: number) => `${n} helper${n === 1 ? '' : 's'} at work`;
+
 const upperFirst = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 /**
  * One phrase: "coding", "running npm test for 3 min (took about 5 min last time)", "waiting on you for 12 min",
- * "waiting on you: approve git push in the terminal (6 min)", "gate running since 14:05 (…)", "idle for 25 min".
+ * "waiting on you: approve git push in the terminal (6 min)", "2 helpers at work" (awaitedHelpers), "gate running since
+ * 14:05 (…)", "idle for 25 min".
  * Empty for no activity.
  */
 export function activityText(a: ActivityView | null) {
@@ -333,7 +362,7 @@ export function activityText(a: ActivityView | null) {
   // an ended turn while its own gate runs, or a quiet session while a gate runs: the agent waits on its gate
   if (a.gate && ((a.state === 'waiting-on-owner' && a.ownGate) || a.state === 'idle')) return a.gate;
   if (a.state === 'running') return `running ${a.command || 'a command'} for ${durationText(a.elapsedSec)}${took}`;
-  if (a.state === 'waiting-on-owner') return `waiting on you for ${durationText(a.elapsedSec)}`;
+  if (a.state === 'waiting-on-owner') return awaitedHelpers(a) ? atWork(awaitedHelpers(a)) : `waiting on you for ${durationText(a.elapsedSec)}`;
   if (a.state === 'idle') return a.stale === 'running' ? `idle: no word from ${a.command || 'the last command'} for ${durationText(a.elapsedSec)}` : `idle for ${durationText(a.elapsedSec)}`;
   const helpers = a.helpers ?? 0;
   return helpers > 0 ? `coding (${helpers} helper${helpers === 1 ? '' : 's'} working)` : 'coding';
@@ -345,23 +374,56 @@ export const QUIET_AFTER_MS = 10 * 60_000;
 /**
  * The agent's state in the owner's words, for a page the owner reads: `{ state, text, quiet }`, or null with no
  * activity record. `state` is `coding`, `running`, `waiting` (on the owner) or `quiet`; `text` is "Your agent is
- * coding" (with helpers: "Your agent is coding with 2 helpers"), "Running npm test · 3 min (about 5 min last time)",
- * "Waiting on you · 12 min", "Waiting on you · approve git push in your terminal · 6 min", "Gate running since 14:05
+ * coding" (with helpers: "Your agent is coding with 2 helpers"), "Run the unit tests · 3 min (about 5 min last time)"
+ * (the step in the agent's words, else "Running a command": never the command itself; `step` is those words),
+ * "Waiting on you · 12 min", "Waiting on you · approve git push in your terminal · 6 min", "2 helpers at work"
+ * (awaitedHelpers), "Gate running since 14:05
  * (…)" or "Quiet · 25 min"; `quiet` is true once nothing was heard for QUIET_AFTER_MS, when the owner should look at
  * the chat (never at a terminal prompt or while the gate runs: saying "continue" there is no answer).
  */
-export function ownerActivity(a: ActivityView | null): { state: 'coding' | 'running' | 'waiting' | 'quiet'; text: string; quiet: boolean } | null {
+export function ownerActivity(a: ActivityView | null): { state: 'coding' | 'running' | 'waiting' | 'quiet'; text: string; quiet: boolean; step?: string } | null {
   if (!a) return null;
   if (a.state === 'waiting-on-owner' && a.wait) return { state: 'waiting', text: `Waiting on you · ${waitWhat(a)} ${chatWait(a) ? 'in chat' : 'in your terminal'} · ${durationText(a.elapsedSec)}`, quiet: false };
   if (a.gate && ((a.state === 'waiting-on-owner' && a.ownGate) || a.state === 'idle')) return { state: 'running', text: upperFirst(a.gate), quiet: false };
   if (a.state === 'running') {
     const last = a.etaSec ? ` (about ${durationText(a.etaSec)} last time)` : '';
-    return { state: 'running', text: `Running ${a.command || 'a command'} · ${durationText(a.elapsedSec)}${last}`, quiet: false };
+    const step = a.about ? upperFirst(a.about) : 'Running a command';
+    return { state: 'running', text: `${step} · ${durationText(a.elapsedSec)}${last}`, quiet: false, step };
   }
+  if (awaitedHelpers(a)) return { state: 'coding', text: atWork(awaitedHelpers(a)), quiet: false };
   if (a.state === 'waiting-on-owner') return { state: 'waiting', text: `Waiting on you · ${durationText(a.elapsedSec)}`, quiet: false };
   if (a.state === 'idle') return { state: 'quiet', text: `Quiet · ${durationText(a.elapsedSec)}`, quiet: a.elapsedSec * 1000 >= QUIET_AFTER_MS };
   const helpers = a.helpers ?? 0;
   return { state: 'coding', text: helpers > 0 ? `Your agent is coding with ${helpers} helper${helpers === 1 ? '' : 's'}` : 'Your agent is coding', quiet: false };
+}
+
+/**
+ * How what the owner sends now reaches the main agent, for a page that says so:
+ * - `listening`: a wait listens (listening.mts) and hands it over as it is sent;
+ * - `prompt`: the agent waits on the owner at a prompt (`what`, waitWhat's words; `chat` when it is answered in chat), and
+ *   nothing reaches it before that answer;
+ * - `busy`: a PixelRiver watch runs (listening.mts watchAlive: Claude Code's monitor) and the agent is in a turn: the
+ *   watch's line reaches it when the step it is on ends (a host hands its agent nothing in the middle of a step: neither a
+ *   notification nor the owner's own chat message). `stepSec` is how long it has been on that step (since the last hook
+ *   event). A turn an Esc ended fires no Stop, so it reads as a long step too, and the watch's line wakes it;
+ * - `waking`: a watch runs and the turn has ended (the session's own gate may run): the watch's line wakes it;
+ * - `away`: no watch (another host, a closed session): nothing reaches it until the owner tells it in its chat.
+ */
+export type Reach =
+  | { how: 'listening' }
+  | { how: 'prompt'; what: string; chat: boolean }
+  | { how: 'busy'; stepSec: number }
+  | { how: 'waking' }
+  | { how: 'away' };
+
+/** How the owner's notes reach the agent now (Reach), from whether a wait listens, whether a watch runs, and readActivity. */
+export function reachOf({ listening, watch, activity: a, now }: { listening: boolean; watch: boolean; activity: ActivityView | null; now?: Date | number }): Reach {
+  if (listening) return { how: 'listening' };
+  if (a?.state === 'waiting-on-owner' && a.wait) return { how: 'prompt', what: waitWhat(a), chat: chatWait(a) };
+  if (!watch) return { how: 'away' };
+  const inTurn = a !== null && (a.state === 'coding' || a.state === 'running' || (a.state === 'idle' && (a.stale === 'coding' || a.stale === 'running')));
+  if (!a || !inTurn) return { how: 'waking' };
+  return { how: 'busy', stepSec: Math.max(0, Math.round((nowMs(now) - Date.parse(a.at)) / 1000)) };
 }
 
 function writeTimes(root: string, times: Times) {
@@ -478,7 +540,7 @@ function eventActivity({ event, payload = {}, result = null, prev, times, now, q
   const build = (base: ActivityRecord): ActivityRecord => {
     // a background call waits only for its launch to return: it never reads as running
     const running = Object.values(pending).filter((p) => !p.background).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))[0];
-    const head: ActivityRecord = running ? { state: 'running', command: running.command, startedAt: running.startedAt, ...(running.etaSec ? { etaSec: running.etaSec } : {}), at } : base;
+    const head: ActivityRecord = running ? { state: 'running', command: running.command, ...(running.about ? { about: running.about } : {}), startedAt: running.startedAt, ...(running.etaSec ? { etaSec: running.etaSec } : {}), at } : base;
     return { ...head, ...withPending(), ...withHelpers() };
   };
   /**
@@ -544,7 +606,8 @@ function eventActivity({ event, payload = {}, result = null, prev, times, now, q
       if (!command) return build(coding());
       const background = input.run_in_background === true || input.mode === 'async' || input.detach === true;
       const known = times[commandKey(command)];
-      pending[pendingKey(payload, command)] = { command, startedAt: at, ...(!background && known?.sec > 0 ? { etaSec: known.sec } : {}), ...(background ? { background: true } : {}) };
+      const about = stepWords(input.description);
+      pending[pendingKey(payload, command)] = { command, ...(about ? { about } : {}), startedAt: at, ...(!background && known?.sec > 0 ? { etaSec: known.sec } : {}), ...(background ? { background: true } : {}) };
       const keep = Object.entries(pending).sort((a, b) => Date.parse(a[1].startedAt) - Date.parse(b[1].startedAt)).slice(-MAX_PENDING);
       pending = Object.fromEntries(keep);
       return build(coding());
@@ -565,9 +628,15 @@ function eventActivity({ event, payload = {}, result = null, prev, times, now, q
       return build(coding());
     case 'Stop':
       pending = {};
+      // the host names what still runs: with no helper among it, one whose end no hook saw is gone
+      if (Array.isArray(payload.background_tasks) && !payload.background_tasks.some((t) => isRecord(t) && HELPER_TASKS.has(t.type)))
+        for (const k of Object.keys(helpers)) delete helpers[k];
       // a blocked stop (hands-off: the build goes on) is no end of the turn
       return build(result?.decision === 'block' ? coding() : { state: 'waiting-on-owner', startedAt: at, at, ...(question ? { question } : {}), ...withSession() });
     case 'SessionStart':
+      // a compaction goes on from where the session was: one mid-turn is at work, and after the turn (Claude Code
+      // compacts an idle session before its prompt cache expires, or the owner's /compact) the record stays as it was
+      if (payload.source === 'compact' && prev && prev.state !== 'coding' && prev.state !== 'running') return null;
       pending = {};
       if (payload.source !== 'compact') for (const k of Object.keys(helpers)) delete helpers[k];
       return build(payload.source === 'compact' ? coding() : { state: 'idle', startedAt: at, at });

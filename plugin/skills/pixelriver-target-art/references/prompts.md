@@ -12,7 +12,7 @@ a background's "low detail, low contrast" applies only to the band behind the pl
 3. Mood / concept images
 4. Sprite asset
 5. Background layer
-6. UI element
+6. A part of the interface
 7. Prompts for helpers and workflows that make assets
 8. Backgrounds, UI and placing a generated asset
 
@@ -26,8 +26,8 @@ into a frame before the user chose it.
 ```text
 In-game screenshot of a <2D/3D> <genre> web game, gameplay mid-action, realtime rendered engine
 screenshot. Camera: <e.g. top-down with a slight tilt / side-on 2D / third-person behind and above>.
-HUD drawn in the frame with legible text: <e.g. top-left lives as 3 frog icons, top-right
-"LETTERS 4/9" counter, bottom-center storm timer bar>, all within a safe margin from the edges.
+What tells the player where they stand, drawn in the frame with legible text: <each readout from
+ui/flow.md, the thing in this world that carries it and its value now>, within a safe margin.
 Palette: <#0E2A2F deep teal water as the background>, <#1F5C4A lily pads>, <#FF8A1F the frog, the
 warmest and brightest thing on screen>, <#F6E7B0 letters>, <#7FE3FF lightning and danger>,
 <#E8F1F2 UI text>. Style: <flat shapes with 2 px dark outlines, 3-tone cel shading, light from the
@@ -78,9 +78,11 @@ gap, and a prompt that only drops them comes out flat and evenly lit. Say what t
 the light source, its direction and its colour; the materials and how worn they are; the camera's
 height and distance; how full the scene is and where the detail sits.
 
-A title frame's composition line is the game's title layout: the user's, the target's, or the one
-dealt when nothing settled it (`pixelriver-polish` references/ui-system.md §6), so the target and the
-build agree.
+**Title, pause and settings frames** are pictures of this world at that moment, in the game's own camera, light and
+hand. Say what the place or thing is (the idea on `ui/flow.md`), what in it starts the game, and what one touches to go
+on, start over, leave or change the loudness, each readable at once. What the user settled wins. "UI", "menu screen",
+"buttons" and "panel" tend to bring back the card every game has: leave them out, and add "no floating boxes, no dimmed
+background" to `Avoid:`.
 
 ## 2. State paragraphs (examples)
 
@@ -89,10 +91,6 @@ Each goes FIRST, before the shared block, and could only describe its own state.
 - **Core gameplay:** "The frog is mid-leap between two sinking lily pads, rain streaking past, a
   lightning flash lighting the water pale cyan for an instant; a lit mailbox pad glows orange two
   pads ahead; ripples show where a pad just went under. Tense, quick, a heartbeat from falling."
-- **Title screen:** "Title screen: the live pond in calm evening drizzle, pads drifting; the frog
-  sits under a leaf umbrella on one pad at the right, warm lantern light around it; the game logo
-  'POND POST' in hand-lettered type low on the left over the water; the start prompt 'Press Space'
-  small on the frog's own pad; cozy and inviting, before the storm."
 - **Late-game state:** "District 3 at the storm's peak: flooded rooftops replace lily pads, the
   sky is bruised red-violet, a mailbox beacon blinks on a chimney, debris floats in fast current;
   the frog is small against the chaos. Desperate, nearly there."
@@ -129,32 +127,34 @@ at night with soft rain ripples>, low detail and low contrast so gameplay sprite
 values below <40%> luminance, palette <#0E2A2F, #133A40, #1F5C4A>. No characters, no UI, no text.
 ```
 
-## 6. UI element (`--purpose asset --transparent --size 1024x1024`)
+## 6. A part of the interface (`--purpose asset --transparent --size 1024x1024`)
 
 ```text
-Game UI panel frame: <rounded rectangle with a leaf-vein border>, flat, <#10171A fill at 80%
-opacity, #3E8E6B border>, centered, transparent background, empty center for text added by the
-game, no text, no icons.
+<The thing from this world that this part is, alone>, <the state it is in>, seen as in the game: <camera, light, hand>.
+Colors: <from the palette>. <Where words or a value go>: left clear, the text is added by the game. Transparent
+background, no text, nothing else in the picture.
 ```
 
 ## 7. Prompts for helpers and workflows that make assets
 
-Every helper or workflow prompt that makes, cleans or places assets (an asset family, a bake-off
-candidate, a sprite or background batch) carries the path of its wiki brief, written first with
-`pixelriver wiki brief <area> --for assets --out .pixelriver/briefs/<name>.md` (the area is `art`, `audio` or
-the family's page; `--for assets` adds the art direction, the asset pages and the target-frame
-paths), and tells the helper to read it before its first call. Where `--for assets` is unknown, the
-prompt names `pixelriver wiki brief art --out .pixelriver/briefs/<name>.md` at least (it quotes the art
-learnings and every open question within its budget; never all of learnings.md): a helper that skips
-the learnings repeats a recorded tool workaround or style mistake. The rest of the prompt follows pixelriver-build
-references/orchestration.md §5: the family and its owned files, the notes file
-(`.pixelriver/notes/asset-<family>.md`), the time box, bare `pixelriver` or the stable launcher, and the shared
-style block above in every image prompt. PixelRiver's own asset workflow adds the brief itself.
+Every prompt that makes, cleans or places assets carries:
+
+- **What finished looks like for this family**, in three or four lines: what the target frame shows that a first try
+  will miss ("the walls: courses of stone with chipped edges and moss at the foot, no two alike"), and the instruction
+  to open the result beside the target and improve the weakest part before reporting. Without it a helper stops at
+  simple and correct.
+- **Its wiki brief's path**, written first with `pixelriver wiki brief <area> --for assets --out
+  .pixelriver/briefs/<name>.md` (the area is `art`, `audio` or the family's page), to be read before the first call: a
+  helper that skips the learnings repeats a recorded mistake.
+- **The shared style block** above in every image prompt, the family and the files it owns, its notes file
+  (`.pixelriver/notes/asset-<family>.md`) and its time box (pixelriver-build references/orchestration.md §5).
+
+On Claude Code, `/pixelriver:asset-fanout` adds the brief itself.
 
 ## 8. Backgrounds, UI and placing a generated asset
 
-- Backgrounds: no `--transparent`; parallax layers as separate images. UI: panels and icons with
-  transparent backgrounds; text is always rendered by the game, never baked into an image.
+- Backgrounds: no `--transparent`; parallax layers as separate images. Interface
+  parts: transparent backgrounds; text is always rendered by the game, never baked into an image.
 - Ship it into the game's asset folder (e.g. `public/assets/sprites/`) as a recipe run's `--out` (`custom` when no
   recipe makes it: `pixelriver guide asset-recipes`), display at the on-screen size
   from `art/direction.md`, and check integration in a screenshot: no halo or opaque box, right scale

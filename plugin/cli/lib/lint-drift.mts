@@ -171,7 +171,7 @@ export function missingPathTest(where: { root: string; wikiDir: string }) {
 }
 
 /**
- * code-path-missing (a warning while building, an error at Finishing): a path whose top folder is in the project
+ * code-path-missing (a record: lint keeps it a warning, wiki.mts RECORD_RULES): a path whose top folder is in the project
  * (`src/world/boneyard.ts`, `public/fonts/x.txt`) that exists nowhere. Managed blocks, TODO(pixelriver) lines, paths the
  * text says are gone (claimedPaths), deprecated pages, globs and placeholders (`src/*.ts`, `<name>.png`), `.pixelriver/`,
  * `dist/` and paths outside the project are not checked (codePathClaims, missingPathTest).
@@ -699,7 +699,7 @@ export function valueCheck<D extends { value: number | null; saved?: boolean }>(
 export const unitContext = (row: { unit?: string | null; value?: string | null }, name: string) => `${row.unit ?? ''} ${row.value ?? ''} ${name}`;
 
 /**
- * tuning-drift (a warning while building, an error at Finishing): a feel row's value differs from the number its
+ * tuning-drift (a record: lint keeps it a warning, wiki.mts RECORD_RULES): a feel row's value differs from the number its
  * constant has in src/. tuning-unnamed (a warning while building, an error at Finishing; an onboarded game: a warning):
  * feel rows that name no constant src/ defines, one finding per page; a row that says "not in code: <why>" is answered.
  * fact-duplicated (a warning): constants given a value on two pages, one finding per page that repeats them.

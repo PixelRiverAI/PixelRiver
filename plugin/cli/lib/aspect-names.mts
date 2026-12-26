@@ -4,6 +4,8 @@
 
 /** The kinds of an audio bake-off (bakeoff.json `kind`, or its candidates' kinds). */
 export const AUDIO_KINDS = Object.freeze(['sfx-gen', 'music-gen', 'voice-tts']);
+/** Capability kinds that generate images. */
+export const IMAGE_KIND_RE = /^(?:image-gen|image-edit|sprite|texture)/;
 
 /**
  * Audio aspects by name (a whole word between dashes): `sfx`, `jump-sfx`, `menu-music`, `music`, `bgm`, `voice`,

@@ -40,6 +40,8 @@
     "Plugin hooks run only after the user trusts them in /hooks. After a PixelRiver update, trust any PixelRiver hook /hooks shows as untrusted or modified (codex-cli 0.153.1 asks again only for changed definitions; newer Codex asks after any plugin change).",
     "On Windows Codex runs each hook's commandWindows, in cmd.exe or PowerShell (codex-cli 0.153.1 uses PowerShell 7): PixelRiver's form (C:\\Windows\\System32\\cmd.exe /d /c call \"<plugin>/bin/pixelriver.cmd\" ...) parses in cmd.exe, PowerShell 7 and Windows PowerShell 5.1.",
     "update_plan is opt-in from 0.152.0: [tools.update_plan] enabled = true in config.toml.",
+    "Start Codex in the game's own folder: its sandbox lets commands write only there. Open Studio with the gateway tool studio_open, and never add PixelRiver's own folder to writable_roots.",
+    "Approval requests wait for the user unless they chose Approve for me (/permissions, or approvals_reviewer = \"auto_review\" in config.toml); a running task keeps the setting it started with. pixelriver guide host-codex says what needs no approval.",
     "No variable exposes the session's effort: the configured default is read from config.toml; the hooks show the model each hook payload names.",
     "The manifest names pixelriver-services as onboardingSkill (extensions.com.openai.onboardingSkill); the codex-cli 0.153.1 binary has no such key and ignores it, so there setup starts from the pixelriver skill."
   ],

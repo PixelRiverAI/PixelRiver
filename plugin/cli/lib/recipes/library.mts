@@ -27,7 +27,7 @@
 // Where one hash has several receipts, the newest made before the asset's record (or its own receipt) is taken. A
 // record whose run is not on this machine is compared with the hash the record itself pins (`recordMatches`). The
 // store's size is counted by `stat` alone (`store`): nothing clears the kept copies yet.
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { errorCode, isInt, isRecord } from '../guards.mts';
 import { foldCase } from '../paths.mts';
@@ -45,8 +45,10 @@ import { hashFile } from './hash.mts';
 import { MOVES_FILE, readMoves } from './moves.mts';
 import type { MoveEntry } from './moves.mts';
 import { listCommittedOnly, listRuns, readRun, RUN_ID_RE, RUNS_DIR } from './receipts.mts';
+import { committedRunDir } from './committed.mts';
 import { bodyOf, pinnedRecipe } from './run-header.mts';
-import { stepType } from './step-types.mts';
+import type { OutsideWork } from './outside-work.mts';
+import { HAND_STEP, stepType } from './step-types.mts';
 import type { RunEvent, RunState, StepState } from './receipts.mts';
 
 export type AssetState = 'in the game' | 'draft' | 'retired' | 'missing';
@@ -65,6 +67,8 @@ export type LibraryReceipt = {
   /** The output's path as the receipt names it (a moved asset's older receipts name its old path); null outside the project. */
   path: string | null;
   hash: string; sealed: boolean | null;
+  /** Work recorded with `pixelriver made` (a `hand` receipt): what it says made the file; absent for any other. */
+  work?: OutsideWork;
   /** What is wrong with its run: a damage code of the run's log, or `unsealed`; empty for a sound run. */
   problems: string[];
 };
@@ -245,6 +249,7 @@ function outputsOf(root: string, run: RunState, problems: string[], cards: () =>
       if (!done || isEvidence(run, attempt.started)) continue;
       const provider = isRecord(done.provider) ? done.provider : null;
       const at = str(done.finishedAt) ?? done.at;
+      const work = outsideWork(stepTypeOf(run, attempt.started), attempt.started?.who, done.details);
       const read = attempt.started?.inputs;
       const inputs = (Array.isArray(read) ? read : []).flatMap((i) => (isRecord(i) && typeof i.hash === 'string' ? [i.hash] : []));
       for (const o of Array.isArray(done.outputs) ? done.outputs : []) {
@@ -260,6 +265,7 @@ function outputsOf(root: string, run: RunState, problems: string[], cards: () =>
           capability: str(provider?.capability),
           output: o.name,
           ...(isInt(o.index) ? { index: o.index } : {}),
+          ...(work ? { work } : {}),
           path: where,
           hash: o.hash,
           sealed: run.sealed,
@@ -274,6 +280,12 @@ function outputsOf(root: string, run: RunState, problems: string[], cards: () =>
     }
   }
   return out;
+}
+
+/** What a `hand` step's finish says of the work (`pixelriver made`); null for any other step. */
+export function outsideWork(type: string | null, who: unknown, details: unknown): OutsideWork | null {
+  if (type !== HAND_STEP || !isRecord(details)) return null;
+  return { tool: str(details.tool), script: str(details.script), by: who === 'person' ? 'person' : 'agent', brought: details.brought === true };
 }
 
 /** A receipt as the Library's data shows it (without the fields it uses for grouping). */
@@ -448,6 +460,42 @@ function trailBack(key: string, moves: MoveEntry[]): { from: string[]; retire: M
     cur = keyOf(m.from);
   }
   return { from, retire };
+}
+
+/** A JSON string that is a path in one of the game's asset folders (services/licenses.mts ASSET_DIRS), as a log line holds it. */
+const NAMED_PATH_RE = /"(?:\.\/)*((?:public|src|assets)\/(?:[^"\\]|\\.)*)"/gi;
+
+/**
+ * Which of `files` (project paths in the asset folders) the Library may know: every path that a run's log, the moves log,
+ * an image sidecar or a provenance record's own place names. A look for the names alone, with no run verified, so a hook
+ * can ask about a file just made in a fraction of the time libraryData takes in a game with hundreds of runs; a file not
+ * among them is one libraryData does not list either. All of them when a log cannot be read: libraryData says why.
+ */
+export function maybeListed(projectRoot: string, files: readonly string[]): string[] {
+  const root = path.resolve(projectRoot);
+  const { provenanceDir, scratchAssetsMetaDir, imagesMetaDir } = projectPaths(root);
+  const named = new Set<string>();
+  const look = (file: string) => {
+    let text: string;
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch (err) {
+      if (errorCode(err) === 'ENOENT') return;
+      throw err;
+    }
+    for (const m of text.matchAll(NAMED_PATH_RE)) named.add(foldCase(m[1]));
+  };
+  try {
+    const runs = listRuns(root).map((id) => path.join(root, RUNS_DIR, id));
+    const committed = listCommittedOnly(root).flatMap((id) => committedRunDir(root, id) ?? []);
+    for (const dir of [...runs, ...committed]) look(path.join(dir, 'events.jsonl'));
+    look(path.join(root, MOVES_FILE));
+    for (const file of jsonFilesUnder(imagesMetaDir)) look(file);
+  } catch {
+    return [...files];
+  }
+  const recorded = (rel: string) => [provenanceDir, scratchAssetsMetaDir].some((dir) => existsSync(`${path.join(dir, ...rel.split('/'))}.json`));
+  return files.filter((f) => named.has(foldCase(JSON.stringify(f).slice(1, -1))) || recorded(f));
 }
 
 /**

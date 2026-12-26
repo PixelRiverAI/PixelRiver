@@ -300,7 +300,7 @@ export const WORKSHOP_CSS = `<style>
 .ws-rcard .ncard-top{align-items:center}
 .ws-rcard .ncard-name{margin-top:0}
 .ws-rcard .ncard-meta{flex-wrap:wrap;gap:4px 8px;margin-top:-2px}
-.ws-rcard .ncard-meta .btn{min-height:22px;padding:0 8px;font-size:var(--fs-micro)}
+.ws-rcard .ncard-meta .btn{min-height:24px;padding:0 8px;font-size:var(--fs-micro)}
 .ws-rcard .ws-chips{display:flex;flex-wrap:wrap;gap:4px}
 .ws-rplan li{height:20px;padding:0 7px;font-size:var(--fs-micro)}
 .ws-rplan .ws-paid{width:12px;height:12px}
@@ -310,7 +310,8 @@ export const WORKSHOP_CSS = `<style>
 .ws-inchat{display:inline-flex;align-items:center;gap:5px;margin:2px 0 0;color:var(--tgt);font-size:var(--fs-small);font-weight:600;white-space:normal}
 .ws-dock.k-compare .ws-dock-body{grid-template-columns:minmax(0,1fr)}
 /* a request opened, and the brief: the run dock's own height whatever they hold (a long thread scrolls inside) */
-.ws-dock.k-request,.ws-dock.k-brief{--dock-h:var(--run-h);height:var(--run-h)}
+.ws-dock.k-request{--dock-h:var(--run-h)}
+.ws-dock.k-brief{--dock-h:var(--run-h);height:var(--run-h)}
 .ws-dock.k-request .ws-dock-body,.ws-dock.k-brief .ws-dock-body{flex:1;min-height:0;overscroll-behavior:contain}
 .ws-dock.k-request .ws-dock-body{grid-template-columns:minmax(0,1fr);align-content:start}
 .ws-dreq{max-width:72ch}
@@ -359,6 +360,16 @@ export const WORKSHOP_CSS = `<style>
 /* the tip: every long form, by hover, focus, a tap of a mark or a long press */
 .ws-tip{position:fixed;z-index:1000;width:max-content;max-width:240px;padding:6px 9px;border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--surface-3);color:var(--text);font:400 var(--fs-small)/1.4 var(--font-ui);box-shadow:var(--shadow-md);pointer-events:none;overflow-wrap:anywhere}
 .ws-tip[hidden]{display:none}
+.ws-tip.is-itemized{padding:10px 12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ws-tip.is-itemized>div:first-child{font-weight:600;color:var(--text);margin-bottom:5px}
+.ws-tip-step{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding-block:2px}
+.ws-tip-step b{font-weight:600;color:var(--text);text-align:right}
+.ws-tip-step+div:not(.ws-tip-step){border-top:1px solid var(--line-strong);padding-top:6px;margin-top:5px}
+.ws-tip.is-cost{pointer-events:auto;max-height:min(360px,calc(100dvh - 16px));overflow:auto;overscroll-behavior:contain}
+:is(#bc-estimate,#bc-earlier)[data-tip],.ws-kv [data-fk=price][data-tip]{border-radius:var(--r-sm);cursor:help}
+:is(#bc-estimate,#bc-earlier,.ws-kv [data-fk=price])[data-tip]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+:is(#bc-estimate,#bc-earlier,.ws-kv [data-fk=price])[data-tip]:hover b{text-decoration:underline dotted;text-underline-offset:3px}
+.ws-kv [data-fk=price] .ws-paid{margin-right:6px;vertical-align:middle}
 /* the request sheet */
 .ws-sheet{width:min(520px,calc(100vw - 32px));padding:0;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface-1);color:var(--text);box-shadow:var(--shadow-lg)}
 .ws-sheet::backdrop{background:var(--overlay)}
@@ -435,7 +446,7 @@ export const WORKSHOP_CSS = `<style>
 /* Kept: the options the source run set, each with its drop cross */
 .ws-kept{display:flex;flex-wrap:wrap;gap:6px;min-width:0;padding-top:4px}
 .ws-rsheet .ws-kchip{height:26px;padding:0 2px 0 8px;font-size:var(--fs-small)}
-.ws-kdrop{display:inline-grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--muted);cursor:pointer}
+.ws-kdrop{display:inline-grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:var(--r-sm);background:none;color:var(--muted);cursor:pointer}
 .ws-kdrop:hover{background:var(--surface-3);color:var(--text)}
 .ws-kdrop:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .ws-srow{position:relative;display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 14px}
@@ -529,19 +540,17 @@ export const WORKSHOP_CSS = `<style>
 .ws-rule-marks .ws-mark{width:18px;height:18px}
 .ws-rule-then{width:1px;height:14px;margin:0 3px;background:var(--line-strong)}
 .ws-mark.m-own{border:1.5px solid var(--line-strong);color:var(--muted)}
-.ws-rule-aspects{margin:0 0 0 8px;color:var(--muted);font-size:var(--fs-small)}
-.ws-rule-send{display:inline-flex;align-items:center;gap:6px;margin-right:auto;color:var(--muted);font-size:var(--fs-small)}
+.ws-rule-aspects{overflow-wrap:anywhere;margin:0 0 0 8px;color:var(--muted);font-size:var(--fs-small)}
 .ws-rule-why{color:var(--faint);font-size:var(--fs-small)}
 .ws-rule-why:empty{display:none}
 .ws-rule-asks{display:grid;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
 .ws-rule-asks[hidden]{display:none}
 .ws-rule-asks-h{margin:0;font-size:var(--fs-small)}
 .ws-rule-earlier{display:grid;gap:8px}
-.ws-rule-earlier>summary{cursor:pointer;color:var(--muted);font-size:var(--fs-small)}
+.ws-rule-earlier>summary{line-height:24px;cursor:pointer;color:var(--muted);font-size:var(--fs-small)}
 .ws-rule-earlier[open]{gap:8px}
 @media (max-width:760px){
 .ws-rule .ws-rule-words{display:none}
-.ws-rule-send{flex-basis:100%}
 }
 @media (max-width:1179px){
 .ws-page{padding:16px 16px 32px}
@@ -583,7 +592,7 @@ export const WORKSHOP_CSS = `<style>
 .ws-rday>.ws-eyebrow{margin:0 0 8px}
 .ws-rrows{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface-1);overflow:hidden}
 .ws-rrow{display:grid;grid-template-columns:40px minmax(140px,1.2fr) minmax(130px,1fr) minmax(90px,130px) minmax(160px,1.3fr) minmax(80px,120px) 84px 12px;grid-template-areas:"pic name recipe dots state cost when go";align-items:center;gap:6px 16px;min-height:56px;padding:7px 14px;color:var(--text);text-decoration:none;box-shadow:inset 3px 0 var(--r-ink,transparent)}
-.ws-rrow+.ws-rrow{border-top:1px solid var(--line-soft)}
+:is(.ws-rrows,.ws-rkids)>*+*{border-top:1px solid var(--line-soft)}
 .ws-rrow:hover{background:var(--hover)}
 .ws-rrow:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .ws-rrow.t-warn{--r-ink:var(--edt)}.ws-rrow.t-info{--r-ink:var(--info)}
@@ -591,7 +600,7 @@ export const WORKSHOP_CSS = `<style>
 .ws-rico{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:var(--r-sm);background:var(--surface-2);color:var(--muted)}
 .ws-rico.t-warn{color:var(--edt)}.ws-rico.t-info{color:var(--info)}
 .ws-rname{grid-area:name;display:flex;flex-direction:column;gap:2px;min-width:0}
-.ws-rname b{font-size:var(--fs-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ws-rname b.ws-brand{font-size:var(--fs-ui);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ws-rsub{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--muted);font-size:var(--fs-small);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ws-rrecipe{grid-area:recipe;display:flex;align-items:center;gap:6px;min-width:0;font-size:var(--fs-small);font-weight:600}
 .ws-rrtitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -616,13 +625,13 @@ export const WORKSHOP_CSS = `<style>
 .ws-rwhen{grid-area:when;color:var(--muted);font-size:var(--fs-small);white-space:nowrap;text-align:right}
 .ws-rgo{grid-area:go;display:flex;color:var(--faint)}
 .ws-rview button{flex:none;white-space:nowrap}
-.ws-rgrp+.ws-rgrp{border-top:1px solid var(--line-soft)}
 button.ws-rline{width:100%;border:0;background:none;font:inherit;text-align:left;cursor:pointer}
 button.ws-rline:hover{background:var(--hover)}
 .ws-rline .ws-rgo svg{transition:transform var(--t-fast) var(--ease)}
 .ws-rgrp.is-open>.ws-rline{background:var(--surface-2)}
 .ws-rgrp.is-open>.ws-rline .ws-rgo{color:var(--muted)}
-.ws-rgrp.is-open>.ws-rline .ws-rgo svg{transform:rotate(90deg)}
+.ws-rgrp.is-open>.ws-rline .ws-rico{background:var(--surface-1)}
+.ws-rgrp.is-open>.ws-rline .ws-rgo svg{transform:rotate(180deg)}
 .ws-rkids{border-top:1px solid var(--line-soft)}
 .ws-rkids[hidden]{display:none}
 .ws-rkids .ws-rpic{position:relative;left:28px}.ws-rkids .ws-rname{padding-left:28px}

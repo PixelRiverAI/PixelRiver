@@ -59,7 +59,7 @@ import type { ContractSource, OperationLookup } from '../recipes/contracts.mts';
 import { checkName } from '../recipes/takes.mts';
 import { RUN_ID_RE } from '../recipes/run-events.mts';
 import { skipFace, skipNeedsOwner, skipUnit } from '../recipes/entry.mts';
-import { cardsOf, imageRef, optionsInForce, paidSteps, planCostOf, priceSteps, spendData, spendLines, spendOf, toolSteps, unnamedImage } from '../recipes/spend.mts';
+import { cardsOf, imageRef, optionsInForce, paidRefusal, paidSteps, paintLookup, planCostOf, priceSteps, spendData, spendLines, spendOf, toolSteps } from '../recipes/spend.mts';
 import type { RunModel } from '../recipes/takes.mts';
 import type { PlannedRun } from './recipe-run.mts';
 import type { PaidStep } from '../recipes/spend.mts';
@@ -624,23 +624,25 @@ async function dryRun(root: string | null, cwd: string, recipe: Recipe, preset: 
   const noneReady = choice.steps.some((c) => c.variant === null);
   if (!noneReady) {
     // the provider a painting that names none would use now: said where it can be told (Codex when no OpenAI key is usable)
-    const unnamed = await unnamedImage(root ?? cwd, recipe, { variants, options, env, home: pixelriverHome(env) });
+    const painting = await paintLookup(root ?? cwd, recipe, { variants, options, env, home: pixelriverHome(env), aspect: planned?.spec.aspect ?? null });
     let priced: PaidStep[];
     if (planned) {
       // the run planned is priced as its spend door prices it (spend.mts spendOf), never gated: a dry run starts nothing
-      const at = spendOf(root ?? cwd, planned.spec, { home: pixelriverHome(env), unnamed, operations });
+      const at = spendOf(root ?? cwd, planned.spec, { home: pixelriverHome(env), ...painting, operations });
       priced = at.paid;
       first = at.model;
     } else {
       // the inputs given are refused here as recipe run refuses them at its start (an input a step reads against a table)
       if (given !== null) checkInputs(recipe, variants, options, inputs, null, src);
-      priced = priceSteps(root ?? cwd, paidSteps(recipe, { variants, options, contracts: src }), recipe, { variants, options, cards: cardsOf(root, pixelriverHome(env)), unnamed, contracts: src, inputs });
+      priced = priceSteps(root ?? cwd, paidSteps(recipe, { variants, options, contracts: src }), recipe, { variants, options, cards: cardsOf(root, pixelriverHome(env)), ...painting, contracts: src, inputs });
     }
     // a service step's provider balance, read once per provider where its card can (pricing.mts): said, never a refusal
     ({ paid, lines: balances } = await readBalances(priced, balance ?? balanceReader({ root, home: pixelriverHome(env), env, cwd })));
     // agent work whose tool can spend: said as that, never as a paid step of the run's own
     paid = [...paid, ...toolSteps(root ?? cwd, recipe, { variants, inputs, env, ...(first ? { runs: (st: RecipeStep) => first?.steps.get(st.id)?.state !== 'skipped' } : {}) })];
   }
+  // what the owner's words do not let be paid: a run of it is refused as things stand
+  const unsaid = paid.length ? paidRefusal(root ?? cwd, paid, { env, home: pixelriverHome(env), aspect: planned?.spec.aspect ?? null }) : null;
   const stages: Array<{ stage: string; steps: Array<{ id: string; variant: string | null; why: VariantWhy | null; does: string; others: Array<{ id: string; ready: boolean | null; lacks: Lack | null }> }> }> = [];
   /** A step's variant and why in words (`variant x, first ready; y not ready`), or why none of its variants is in force. */
   const variantText = (sid: string): string => {
@@ -671,6 +673,7 @@ async function dryRun(root: string | null, cwd: string, recipe: Recipe, preset: 
     ...stages.map((st) => `stage ${e(st.stage)}: ${st.steps.map((x) => `${x.id}${variantText(x.id)}: ${x.does}${x.others.flatMap((o) => (o.lacks ? [`; variant ${o.id} is not ready here: it needs ${e(o.lacks.needs)}`] : [])).join('')}`).join('; ')}`),
     // the plan's cost in the words every place says it (spend.mts planCostOf), then each step that can spend
     ...(noneReady ? [] : [`cost: ${planCostOf(paid).words}`, ...spendLines(paid)]),
+    ...(unsaid ? [`a run of it is refused as things stand: ${unsaid.message}`] : []),
     ...balances,
     ...readinessLines(recipe.id, choice),
     ...(paid.some((p) => p.tool === undefined) ? [`a run of it is --trial or --production; a production run waits for the core-loop gate${recipe.makes.kind === 'mesh' ? ', names its --aspect and waits for that aspect\'s art trial' : ''} (pixelriver gates)`] : []),

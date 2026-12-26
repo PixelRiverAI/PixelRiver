@@ -11,7 +11,8 @@ import { pixelriverHome } from './services/home.mts';
 import { INSTALL_BROWSER_COMMAND, PLAYWRIGHT_INSTALL_STEPS, resolvePlaywright as defaultResolvePlaywright } from './resolve-playwright.mts';
 import type { PlaywrightScope } from './resolve-playwright.mts';
 import { browserProblem, chromiumState, gameFolderFor, gameSubfolders } from './browser-install.mts';
-import { MODEL_UNDISCOVERED, cachedImageModels, codexStatus, imageChoiceOwed, imageScope, projectImageProvider, resolveOpenAIKey } from './image.mts';
+import { MODEL_UNDISCOVERED, cachedImageModels, chosenImageProvider, codexBillsKey, codexStatus, gameImageProvider, imageScope, pictureMaker, resolveOpenAIKey } from './image.mts';
+import type { Account } from './image-choice.mts';
 
 const COMFYUI_URL = 'http://127.0.0.1:8188/system_stats';
 
@@ -68,38 +69,37 @@ async function servicesSummary({ env, cwd, servicesStatus, exclude }: { env: Rec
 
 /**
  * The project's image policy, as `pixelriver image` applies it when no --provider is passed: `provider` is
- * services.imageProvider, `stop` is a "stop" out-of-credits policy for OpenAI (services.openai.onOutOfCredits, else
- * services.onOutOfCredits; `stopKey` names the one that decided: OpenAI only, no automatic switch to Codex), and
+ * services.imageProvider, else the user's choice for every game (`account`: that one decided), `stop` is a "stop"
+ * out-of-credits policy for OpenAI (services.openai.onOutOfCredits, else services.onOutOfCredits; `stopKey` names the
+ * one that decided: OpenAI only, no automatic switch to Codex), and
  * `error` says why the policy cannot be used (`pixelriver image` then refuses without --provider). Never throws.
  * @param root the project root
  */
-export function imagePolicy(root: string): { provider?: string; stop: boolean; stopKey?: string; error?: string } {
+export function imagePolicy(root: string, account: Account = {}): { provider?: string; account?: true; stop: boolean; stopKey?: string; error?: string } {
   const setting = outOfCreditsSetting(root, 'openai');
   const stop = setting.policy === 'stop';
   const how = stop ? { stopKey: setting.key } : {};
   try {
     // an unreadable project.json: pixelriver image's OpenAI key lookup refuses it (projectImageProvider alone says nothing)
     if (existsSync(path.join(root, PROJECT_FILE))) readProject(root);
-    return { provider: projectImageProvider(root), stop, ...how };
+    const named = gameImageProvider(root, account);
+    const everywhere = named === undefined ? chosenImageProvider(root, account) : undefined;
+    return { provider: named ?? everywhere, ...(everywhere ? { account: true as const } : {}), stop, ...how };
   } catch (err) {
     return { stop, ...how, error: String(errorMessage(err) ?? err).slice(0, 300) };
   }
 }
 
 /**
- * `image.preferred` (see capabilities): what `pixelriver image` picks under `policy`, else the best provider it supports
- * that is usable here (Gemini and ComfyUI are detected, but pixelriver image does not call them).
+ * `image.preferred` (see capabilities): what `pixelriver image` would use with no --provider (image.mts pictureMaker),
+ * or null where it asks or refuses (Gemini and ComfyUI are detected, but pixelriver image does not call them).
  * `lookupFailed`: the OpenAI key lookup threw (an unreadable keys.json…), which pixelriver image runs first unless
- * the project names codex, so it refuses.
+ * Codex was chosen, so it refuses.
  */
-function preferredImage(policy: ReturnType<typeof imagePolicy>, { openai, codex, lookupFailed, owed }: { openai: boolean; codex: boolean; lookupFailed: boolean; owed: boolean }) {
-  if (policy.error) return null;
-  // both usable and the user has not chosen: pixelriver image asks (image-provider-unset), it picks neither
-  if (policy.provider === undefined && owed && openai && codex) return null;
-  if (policy.provider === 'codex') return codex ? 'codex' : null;
-  if (lookupFailed) return null;
-  if (policy.provider === 'openai' || policy.stop) return openai ? 'openai' : null;
-  return openai ? 'openai' : codex ? 'codex' : null;
+function preferredImage(root: string, policy: ReturnType<typeof imagePolicy>, { openai, codex, codexKey, lookupFailed }: { openai: boolean; codex: boolean; codexKey: boolean; lookupFailed: boolean }, account: Account) {
+  if (policy.error || (lookupFailed && policy.provider !== 'codex')) return null;
+  const maker = pictureMaker(root, { openai, codex, codexKey }, account);
+  return maker === 'openai' || maker === 'codex' ? maker : null;
 }
 
 /**
@@ -113,12 +113,9 @@ function preferredImage(policy: ReturnType<typeof imagePolicy>, { openai, codex,
  * Windows sandbox must be on (the text form says why a Codex that was found is not usable). `image.model` / `image.fastModel` are
  * the PIXELRIVER_IMAGE_MODEL pin, else the models in the discovery cache (`modelCache` in .pixelriver/services-state.json),
  * else "discovered on first use": no network call is ever made here. `image.preferred` is what `pixelriver image` would
- * use with no --provider under the project's `imagePolicy`: the named provider, or OpenAI only under "stop" (null
- * when that one is not usable here); with no policy, the best provider pixelriver image supports that is usable here
- * (openai > codex), else null (`gemini` and `comfyui` only say whether those were found); null when both are usable
- * and the user has not chosen (image.mts imageChoiceOwed: pixelriver image asks); null too
- * when the policy or the OpenAI key lookup cannot be read (pixelriver image refuses then). The --json shape is pinned, so
- * the policy itself is shown only in the text form.
+ * use with no --provider (image.mts pictureMaker), null where it would ask or refuse (`gemini` and `comfyui` only say
+ * whether those were found), and null when the policy or the OpenAI key lookup cannot be read. The --json shape is
+ * pinned, so the policy itself is shown only in the text form.
  *   `home`, `cards` and `backends` are the vault's inputs (default: the PixelRiver home of `env`, the loaded provider cards,
  *   the OS key store / env / secret manager backends).
  */
@@ -164,7 +161,8 @@ export async function capabilities({
   } catch {
     comfyui = false;
   }
-  const preferred = preferredImage(imagePolicy(root), { openai, codex, lookupFailed, owed: imageChoiceOwed(root, { env, ...(home ? { home } : {}) }) });
+  const codexKey = codex && await codexBillsKey({ env, cwd, which });
+  const preferred = preferredImage(root, imagePolicy(root, { env, home }), { openai, codex, codexKey, lookupFailed }, { env, home });
 
   // a game folder with a package.json: its own Playwright first, as install-browser and playtest look it up
   const gameDir = gameFolderFor(cwd);

@@ -25,7 +25,7 @@ checks a gameplay frame against it; a frame whose black lifts to grey under the 
 ## 3. Bloom in Phaser 4
 
 ```ts
-this.cameras.main.setBackgroundColor(PALETTE.bg);           // first: opaque, or ADD sprites draw dark boxes
+this.cameras.main.setBackgroundColor('#05060d');            // first: opaque, or ADD sprites draw dark boxes
 const [bloom] = Phaser.Actions.AddEffectBloom(this.cameras.main, { threshold: 0.55, blurRadius: 3, blendAmount: 0.8 });
 ```
 

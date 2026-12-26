@@ -1,22 +1,25 @@
-// `pixelriver scaffold`: copy a vetted starter game (plugin/templates/games/<stack>/) into the project root,
-// filling __SLUG__ / __TITLE__ / __PORT__, plus the playtest kit (plugin/kit/ -> src/playtest/) for the
-// stacks with a kit binding (phaser, three, canvas; babylon has none yet and keeps its own dev-only
-// test hook). The starters' Credits screen shows the PixelRiver credit badge: the scaffold copies the official badges
-// unaltered from plugin/brand/ into public/pixelriver/ (credit.mts), and writes the Game Code notice (PIXELRIVER-NOTICE.md)
-// beside the kit, or in src/ for babylon. Never touches AGENTS.md or CLAUDE.md, and in .pixelriver/ writes only the
-// starter record of a scaffold before pixelriver init (STARTER_RECORD); in pixelriver/ it only adds the template's
-// example scenarios to pixelriver/scenarios/ when that folder has none, and the done audit's scripts
-// (pixelriver/audit/behaviour.json, touch.json) that are not there yet. It writes .gitignore and .gitattributes (LF line ends,
-// binary assets) and merges the missing entries into ones the project already has, never overwriting them, and
-// .claude/launch.json (the game's dev server for hosts that start a preview from it) when there is none.
+// `pixelriver scaffold`: copy a starter into the project root, filling __SLUG__ / __TITLE__ / __PORT__: the toolkit every
+// stack shares (plugin/templates/toolkit/: input, screens and focus, touch, saving, sound, scaling and juice as behaviour,
+// with no sample game and no made screens) and what is the stack's own (plugin/templates/games/<stack>/), plus the
+// playtest kit (plugin/kit/ -> src/playtest/) for the stacks with a kit binding (phaser, three, canvas; babylon has none
+// yet and keeps its own dev-only test hook). Every public release shows the PixelRiver credit badge: the scaffold copies
+// the official badges unaltered from plugin/brand/ into public/pixelriver/ (credit.mts), and writes the Game Code notice
+// (PIXELRIVER-NOTICE.md) beside the kit, or in src/ for babylon. Never touches AGENTS.md or CLAUDE.md, and in .pixelriver/
+// writes only the starter record of a scaffold before pixelriver init (STARTER_RECORD); in pixelriver/ it only adds the
+// starter's example scenarios (marked `"example": true`: example-scenarios.mts) to pixelriver/scenarios/ when that folder has none,
+// and the done audit's scripts (pixelriver/audit/behaviour.json, touch.json) that are not there yet. It writes
+// .gitignore and .gitattributes (LF line ends, binary assets) and merges the missing entries into ones the project
+// already has, never overwriting them, and .claude/launch.json (the game's dev server for hosts that start a preview
+// from it) when there is none.
 // --orientation and --pixel-art rewrite the VIEW literals of src/core/constants.ts (`orientation: 'any',`,
 // `pixelArt: false,`, `pixelShort: 360,`) and record orientation, pixelArt and pixelShort in pixelriver/project.json; the phone
 // sizes of pixelriver/scenarios/*.json and pixelriver/audit/*.json follow the orientation. Without a stack (setView) the same flags
 // set only the view of the game here, before or after its scaffold, and copy no template file.
 // Existing template files, src/ or package.json are a conflict that needs --force, unless they are the same stack's
-// starter as an earlier scaffold wrote it, every file unchanged (STARTER_RECORD): the scaffold after init writes over it.
+// starter as an earlier scaffold wrote it, every file unchanged (STARTER_RECORD): the scaffold after init writes over it,
+// its README too, and removes what this version's starter no longer has, by name.
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { BRAND_ROOT, CREDIT_TEXT, GAME_BRAND_DIR, LICENSE_TITLE, NOTICE_FILE, README_GAME_CODE_LINE, STARTER_BADGES } from './credit.mts';
 import { CliError, count as countOf } from './output.mts';
@@ -32,13 +35,14 @@ const STACK_ENGINES: Readonly<Record<string, string>> = Object.freeze({ phaser: 
 export const PORT_MIN = 5200;
 export const PORT_MAX = 5899;
 
-/** Where each template's example core loop lives (the file the agent replaces first). */
-export const CORE_LOOP: Record<string, string> = {
-  phaser: 'src/scenes/PlayScene.ts',
-  three: 'src/game/play.ts',
-  canvas: 'src/game/board.ts',
-  babylon: 'src/game/play.ts',
-};
+/** Where the placeholder game lives (the file the agent replaces first). */
+export const CORE_LOOP = 'src/game/game.ts';
+
+/** The folder of the templates root that holds what the stacks share, and its entries that are no file of the game. */
+const TOOLKIT = 'toolkit';
+const TOOLKIT_APART = /^(?:README\.md$|audit\/|scenarios\/)/;
+/** The line of a stack's README the toolkit's README takes the place of. */
+const TOOLKIT_README_LINE = '<!-- toolkit/README.md -->';
 
 const STACK_LABEL: Record<string, string> = {
   phaser: 'Phaser + Vite + TypeScript (2D action / arcade / platformer)',
@@ -375,6 +379,31 @@ export function listTemplateFiles(dir: string) {
 }
 
 /**
+ * Every file a stack's starter gives a game: its path there and the template file it comes from, the toolkit's or the
+ * stack's own, which wins.
+ */
+export function starterSources(stack: string, templatesRoot = TEMPLATES_ROOT): Map<string, string> {
+  const out = new Map<string, string>();
+  const shared = path.join(templatesRoot, TOOLKIT);
+  if (existsSync(shared)) for (const rel of listTemplateFiles(shared)) if (!TOOLKIT_APART.test(rel)) out.set(rel, path.join(shared, rel));
+  const own = path.join(templatesRoot, 'games', stack);
+  for (const rel of listTemplateFiles(own)) out.set(rel, path.join(own, rel));
+  return out;
+}
+
+/** A starter's text file as the game gets it, before its placeholders are filled: the stack's README holds the toolkit's. */
+export function starterText(rel: string, source: string, templatesRoot = TEMPLATES_ROOT): string {
+  const text = readFileSync(source, 'utf8');
+  if (rel !== 'README.md' || !text.includes(TOOLKIT_README_LINE)) return text;
+  return text.replace(TOOLKIT_README_LINE, () => readFileSync(path.join(templatesRoot, TOOLKIT, 'README.md'), 'utf8').trim());
+}
+
+/** Where the example scenarios (`scenarios`) or the done audit's scripts (`audit`) of a stack come from, in order. */
+function starterFolders(kind: 'scenarios' | 'audit', stack: string, templatesRoot: string): string[] {
+  return [path.join(templatesRoot, TOOLKIT, kind), ...(kind === 'scenarios' ? [path.join(templatesRoot, kind, stack)] : [])];
+}
+
+/**
  * The "Dev port" row of the wiki's tech/stack.md (in the folder project.json `paths.wiki` names, else pixelriver/wiki),
  * when it holds a port in range.
  */
@@ -477,9 +506,6 @@ function viewAssignments(project: ReturnType<typeof readProject>, view: ReturnTy
 const reorientedNote = (files: string[], orientation: unknown) =>
   `Moved the phone sizes of ${countOf(files.length, 'existing file')} to ${phoneSizes(orientation)} (orientation ${orientation ?? 'any'}): ${files.join(', ')}; lists with other phone sizes are left as written.`;
 
-/** The next step that hands the Credits screen to the game. */
-const CREDITS_STEP = `Fill CREDITS in src/core/constants.ts (Title > Credits) with the people who made the game and the credit lines pixelriver services licenses lists; keep the "${CREDIT_TEXT}" badge last, under Tools: every public release shows it on its credits page (${LICENSE_TITLE}).`;
-
 /**
  * The starter's credit badges (credit.mts STARTER_BADGES) as the scaffold writes them into GAME_BRAND_DIR: created, kept
  * (already there, the same bytes) or overwritten (there and different: a conflict without --force). A badge missing
@@ -500,6 +526,9 @@ function badgePlan(root: string): Array<{ rel: string; bytes: Buffer; action: 'c
     return { rel, bytes, action: readFileSync(dest).equals(bytes) ? 'keep' : 'overwrite' };
   });
 }
+
+/** The next step for the credits, which the game makes itself. */
+const CREDITS_STEP = `Fill CREDITS in src/core/constants.ts with the people who made the game and the credit lines pixelriver services licenses lists, and give the game a credits page of its own that ends with the "${CREDIT_TEXT}" badge (creditBadge in src/ui/credit.ts), never on the title: every public release shows it (${LICENSE_TITLE}).`;
 
 /** The links (paths.mts linkOnTheWay) on the way to any of `rels` below `root`, each once, in order. */
 function linksOnTheWay(root: string, rels: string[]): string[] {
@@ -526,8 +555,8 @@ function projectFolderWrites(root: string, stack: string, templatesRoot: string)
   const scenarios = toPosix(path.join('pixelriver', 'scenarios'));
   const audit = toPosix(AUDIT_DIR);
   return [
-    ...[...names(path.join(templatesRoot, 'scenarios', stack)), ...names(path.join(root, 'pixelriver', 'scenarios'))].map((f) => `${scenarios}/${f}`),
-    ...[...names(path.join(templatesRoot, 'audit')), ...names(path.join(root, AUDIT_DIR))].map((f) => `${audit}/${f}`),
+    ...[...starterFolders('scenarios', stack, templatesRoot), path.join(root, 'pixelriver', 'scenarios')].flatMap(names).map((f) => `${scenarios}/${f}`),
+    ...[...starterFolders('audit', stack, templatesRoot), path.join(root, AUDIT_DIR)].flatMap(names).map((f) => `${audit}/${f}`),
   ];
 }
 
@@ -555,9 +584,9 @@ function writeStarterRecord(root: string, stack: string, rels: string[]) {
  * The starter of this folder when every file its record (STARTER_RECORD) names still holds the bytes the scaffold wrote,
  * else null: no record, one that does not read as one (a link, not JSON, an unknown stack, a hash that is no sha256), or
  * a starter file changed or removed (the owner began the game: the folder is scanned whole). `untouched(rel)`: the file
- * is one of the starter's. `engine`: the engine pixelriver/project.json gets for the stack.
+ * is one of the starter's, `files` all of them. `engine`: the engine pixelriver/project.json gets for the stack.
  */
-export function untouchedStarter(root: string): { stack: string; engine: string; untouched: (rel: string) => boolean } | null {
+export function untouchedStarter(root: string): { stack: string; engine: string; files: string[]; untouched: (rel: string) => boolean } | null {
   const file = path.join(root, ...STARTER_RECORD.split('/'));
   let data: unknown;
   try {
@@ -583,7 +612,7 @@ export function untouchedStarter(root: string): { stack: string; engine: string;
     }
   }
   const names = new Set(entries.map(([rel]) => rel));
-  return { stack, engine: STACK_ENGINES[stack], untouched: (rel) => names.has(rel) };
+  return { stack, engine: STACK_ENGINES[stack], files: [...names], untouched: (rel) => names.has(rel) };
 }
 
 /**
@@ -607,6 +636,16 @@ function onlyStarterFiles(root: string, rel: string, untouched: (rel: string) =>
     }
     return st.isDirectory() ? onlyStarterFiles(root, r, untouched) : st.isFile() && untouched(r);
   });
+}
+
+/** Delete a file below `root`, and the folders it leaves empty. */
+function removeWithEmptyFolders(root: string, rel: string) {
+  rmSync(path.join(root, ...rel.split('/')), { force: true });
+  for (let dir = path.posix.dirname(rel); dir !== '.'; dir = path.posix.dirname(dir)) {
+    const abs = path.join(root, ...dir.split('/'));
+    if (!existsSync(abs) || readdirSync(abs).length) return;
+    rmdirSync(abs);
+  }
 }
 
 /** The note for a game without a recorded orientation: how to lock one. */
@@ -655,16 +694,19 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   if (finalPort === undefined) [finalPort, portSource] = [randomPort(rand), 'random'];
 
   // --- plan ------------------------------------------------------------------------------------
-  const files = listTemplateFiles(templateDir).filter((rel) => !PROTECTED.has(rel.split('/')[0].toLowerCase()));
+  const sources = starterSources(stack, templatesRoot);
+  const files = [...sources.keys()].sort().filter((rel) => !PROTECTED.has(rel.split('/')[0].toLowerCase()));
   // Some packagers drop dotfiles; a game project always gets a .gitignore and a .gitattributes (LF line ends).
   for (const dot of Object.keys(DOTFILE_DEFAULTS).reverse()) if (!files.includes(dot)) files.unshift(dot);
+  // the starter an earlier scaffold wrote here, every file still as written: its files are no one's work
+  const own = untouchedStarter(root);
   const conflicts: string[] = [];
   for (const g of GUARDED) if (existsSync(path.join(root, g))) conflicts.push(g === 'src' ? 'src/' : g);
   const plan = files.map((rel) => {
     const exists = existsSync(path.join(root, rel));
     let action = 'create';
     if (exists && MERGE_LINES.has(rel)) action = 'merge';
-    else if (exists && KEEP_EXISTING.has(rel)) action = 'keep';
+    else if (exists && KEEP_EXISTING.has(rel) && !own?.untouched(rel)) action = 'keep';
     else if (exists) action = 'overwrite';
     if (action === 'overwrite' && !conflicts.includes(rel) && !(rel.startsWith('src/') && conflicts.includes('src/'))) conflicts.push(rel);
     return { rel, action };
@@ -672,12 +714,17 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   // the credit badges, copied unaltered from the plugin's brand folder (one source: never a copy kept in the template)
   const badges = badgePlan(root);
   for (const b of badges) if (b.action === 'overwrite') conflicts.push(b.rel);
+  const kitRels = KIT_ENGINES.includes(stack) ? [...kitFilesFor(stack), KIT_MANIFEST, NOTICE_FILE].map((f) => `${DEFAULT_KIT_DIR}/${f}`) : [`src/${NOTICE_FILE}`];
+  // what that starter had and this one has not (another version of it, or another stack's): left there, the build fails on it
+  const written = new Set([...files, ...badges.map((b) => b.rel), ...kitRels, LAUNCH_FILE]);
+  const removed = (own?.files ?? []).filter((rel) => !written.has(rel)).sort();
   // nothing is written through a link: a cloned or unpacked folder may hold one that points out of it (a .gitignore
   // linked to ~/.ssh/config, a dangling README.md linked to a shell startup file); refused by name, --force or not
   const links = linksOnTheWay(root, [
     ...plan.filter((p) => p.action !== 'keep').map((p) => p.rel),
     ...badges.filter((b) => b.action !== 'keep').map((b) => b.rel),
-    ...(KIT_ENGINES.includes(stack) ? [...kitFilesFor(stack), KIT_MANIFEST, NOTICE_FILE].map((f) => `${DEFAULT_KIT_DIR}/${f}`) : [`src/${NOTICE_FILE}`]),
+    ...kitRels,
+    ...removed,
     ...projectFolderWrites(root, stack, templatesRoot),
     ...(hasProject ? [] : [STARTER_RECORD, '.pixelriver/.gitignore']),
   ]);
@@ -689,9 +736,8 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
       { links },
     );
   }
-  // the same stack's starter an earlier scaffold wrote, every file still as written (the scaffold before pixelriver init,
-  // run again after it): its files are no one's work, so writing over them is no conflict and needs no --force
-  const own = untouchedStarter(root);
+  // the same stack's (the scaffold before pixelriver init, run again after it): writing over it is no conflict and needs
+  // no --force
   if (own && own.stack === stack) {
     const mine = (rel: string) => (rel === 'src/' ? onlyStarterFiles(root, 'src', own.untouched) : own.untouched(rel));
     conflicts.splice(0, conflicts.length, ...conflicts.filter((c) => !mine(c)));
@@ -708,9 +754,7 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   // Files already in src/ that the template does not provide (reported after a --force scaffold).
   const strays = [];
   if (force && existsSync(path.join(root, 'src')) && statSync(path.join(root, 'src')).isDirectory()) {
-    const templateSrc = new Set(files.filter((f) => f.startsWith('src/')));
-    if (KIT_ENGINES.includes(stack)) for (const f of [...kitFilesFor(stack), KIT_MANIFEST, NOTICE_FILE]) templateSrc.add(`${DEFAULT_KIT_DIR}/${f}`);
-    else templateSrc.add(`src/${NOTICE_FILE}`);
+    const templateSrc = new Set([...files, ...kitRels, ...removed]);
     for (const f of listTemplateFiles(path.join(root, 'src'))) if (!templateSrc.has(`src/${f}`)) strays.push(`src/${f}`);
   }
 
@@ -723,8 +767,9 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   const notes = [];
   const viewChanged = [];
   const viewMissing = [];
+  for (const rel of removed) removeWithEmptyFolders(root, rel);
   for (const { rel, action } of plan) {
-    const src = path.join(templateDir, rel);
+    const src = sources.get(rel);
     const dest = path.join(root, rel);
     if (action === 'keep') {
       kept.push(rel);
@@ -732,8 +777,8 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
     }
     const isText = TEXT_EXT.has(path.extname(rel).toLowerCase());
     let content;
-    if (!existsSync(src)) content = DOTFILE_DEFAULTS[rel];
-    else content = isText ? fillPlaceholders(rel, readFileSync(src, 'utf8'), vars) : readFileSync(src);
+    if (src === undefined) content = DOTFILE_DEFAULTS[rel];
+    else content = isText ? fillPlaceholders(rel, starterText(rel, src, templatesRoot), vars) : readFileSync(src);
     if (rel === '.gitignore') content = withLines(String(content), DEFAULT_GITIGNORE);
     if (rel === CONSTANTS_FILE && isText) {
       const v = applyViewOptions(String(content), view);
@@ -793,11 +838,11 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   const notice = kit ? kit.notice : { file: `src/${NOTICE_FILE}`, action: writeNotice(path.join(root, 'src'), 'starter') };
   if (notice.action === 'created') created.push(notice.file);
   else if (notice.action === 'updated') overwritten.push(notice.file);
-  const scenarios = kit ? installSampleScenario(root, stack, { templatesRoot }) : [];
+  const scenarios = kit ? installSampleScenario(root, starterFolders('scenarios', stack, templatesRoot)) : [];
   created.push(...scenarios);
   // the done audit's scripts for the starter's screens (they run on the production build, no kit needed; not babylon:
   // `playtest script` has no WebGPU browser yet, so a Babylon Lite game would only show its WebGPU notice)
-  const audit = stack === 'babylon' ? [] : installAuditScripts(root, { templatesRoot });
+  const audit = stack === 'babylon' ? [] : installAuditScripts(root, starterFolders('audit', stack, templatesRoot));
   created.push(...audit);
   const behaviour = audit.find((f) => f === toPosix(BEHAVIOUR_SCRIPT)) ?? null;
   const touch = audit.find((f) => f === toPosix(TOUCH_SCRIPT)) ?? null;
@@ -805,6 +850,7 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   // both phone sizes, for 'any'; a changed lock moves the old one)
   const fresh = new Set([...scenarios, ...audit]);
   const reoriented = hasProject ? reorientProjectFiles(root, recordedOrientation(project), view.orientation).filter((f) => !fresh.has(f)) : [];
+  if (own?.untouched(LAUNCH_FILE)) rmSync(path.join(root, LAUNCH_FILE), { force: true }); // written anew: this name, this port
   const launch = writeLaunchConfig(root, slug, finalPort);
   if (launch.action === 'created') created.push(LAUNCH_FILE);
   else if (launch.action === 'kept') kept.push(LAUNCH_FILE);
@@ -835,7 +881,7 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   if (PIXELRIVER_RE.test(finalTitle)) notes.push('The title contains "pixelriver" (kept with --force): production builds must not contain that string, so rename the game before shipping.');
   if (finalTitle === TEMP_TITLE) notes.push(`No title given: the game is "${TEMP_TITLE}" until you pass --title or set GAME.title in src/core/constants.ts.`);
   if (!inRange(finalPort)) notes.push(`Port ${finalPort} (${portSource}) is outside ${PORT_MIN}-${PORT_MAX}; other agents' games may collide with it.`);
-  if (kept.includes('README.md')) notes.push(`Kept the existing README.md; the template guide is ${toPosix(path.join(templateDir, 'README.md'))}. Where the game's source is published, its README says it holds PixelRiver Game Code: "${README_GAME_CODE_LINE}"`);
+  if (kept.includes('README.md')) notes.push(`Kept the existing README.md; the template guide is ${toPosix(path.join(templateDir, 'README.md'))} with ${toPosix(path.join(templatesRoot, TOOLKIT, 'README.md'))}. Where the game's source is published, its README says it holds PixelRiver Game Code: "${README_GAME_CODE_LINE}"`);
   if (strays.length) {
     notes.push(`src/ also holds ${countOf(strays.length, 'file')} the template did not write (${strays.slice(0, 5).join(', ')}${strays.length > 5 ? ', …' : ''}); delete any left over from an earlier stack.`);
   }
@@ -850,7 +896,6 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   }
   if (reoriented.length) notes.push(reorientedNote(reoriented, view.orientation));
 
-  const coreLoop = CORE_LOOP[stack];
   const phone = phoneSizes(view.orientation);
   const rotateCard = view.orientation === 'landscape' || view.orientation === 'portrait'
     ? `; run phone-${view.orientation === 'landscape' ? 'portrait' : 'landscape'} only to confirm the rotate card shows`
@@ -869,6 +914,7 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
   // sets no stage) means nothing has started the build by its skill yet
   const before = project ? stageBeforeBuild(project.stage) : null;
   const startBuild = before ? `${START_BUILD}: M1 runs by it (${toPosix(PROJECT_FILE)} ${before === 'unset' ? 'has no stage yet' : 'still says stage=interviewing'})` : null;
+  const readToolkit = `Read README.md, then put the game where it says: its rules in files that import no engine, with a test in Node; the game in place of the placeholder in ${CORE_LOOP}; an interface of its own, drawn from this game's world and target pictures (pixelriver guide interface-design) and wired by src/ui/menu.ts, so that on every device the player can pause, go on, start over and leave, and reach loudness, mute, reduced motion and the controls`;
   const next = [
     ...(initFirst ? [initFirst] : []),
     ...(startBuild ? [startBuild] : []),
@@ -879,15 +925,15 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
     ...(kit
       ? [
           `npm run dev   (http://localhost:${finalPort}/ ; dev build with the playtest kit, window.__playtest)`,
-          `Read README.md, then replace the example core loop (${coreLoop}) with the game; keep the screens, settings, pause and restart wiring, the playtest kit (the loop, definePlaytest, random, emit) and its editor surface (README.md, The editor surface: the feel values as knobs in defineKnobs, each placed kind of thing an entity type with its items, readouts, labelled test actions), replacing the example's declarations with the game's as you build, never dropping them (pixelriver guide pixelriver-editor).`,
+          `${readToolkit}; its feel values as knobs and each placed kind of thing as an entity type as you build (pixelriver guide pixelriver-editor).`,
           CREDITS_STEP,
           scenarios.length
-            ? `pixelriver scenario run --all   (${scenarios.join(', ')} pass${scenarios.length === 1 ? 'es' : ''}; replace example-win.json with the game's own scenarios, one per Asked-for item; keep one-press-one-action.json green and point its counter at the game's main action; keep card-no-skip.json green and point it at the game's end card${scenarios.some((f) => f.endsWith('/end-card-through-pause.json')) ? "; keep end-card-through-pause.json green (Esc between a run's end and its end card is refused) and point its \"win\" step at the game's own end of a run" : ''}${scenarios.some((f) => f.endsWith('/editor-surface.json')) ? "; keep editor-surface.json green and point its editor steps at the game's own knobs, entity types, items and test actions" : ''}${scenarios.some((f) => f.endsWith('/input-devices.json')) ? `; keep input-devices.json green (a touch tap and pad A each drive the main action at ${phone}) and volume-slider.json (the pad steps a focused slider)` : ''})`
+            ? `pixelriver scenario run --all   (${scenarios.join(', ')} pass; write the game's own, one per Asked-for item, and point these at the game's own events as they come; each says "example": true: once the running game refuses a name one uses, it leaves the gate by itself with a note, so drop that field from the ones you point at the game's own)`
             : 'Write scenarios in pixelriver/scenarios/ (one per Asked-for item), then: pixelriver scenario run --all',
         ]
       : [
           `npm run dev   (http://localhost:${finalPort}/ ; dev build with the test hook)`,
-          `Read README.md, then replace the example core loop (${coreLoop}) with the game; keep the screens, settings, pause and restart wiring.`,
+          `${readToolkit}.`,
           CREDITS_STEP,
           `No playtest kit here (it has no Babylon Lite binding yet): verify with pixelriver playtest (it re-runs WebGPU games in a WebGPU-capable browser) and the dev-only window.__pixelriver test hook${hasProject ? `; write "${KIT_NA_BABYLON}" in pixelriver/wiki/tech/verification.md` : ''}`,
         ]),
@@ -909,11 +955,12 @@ export function scaffold(cwd: string, { stack, title, port, force = false, orien
     slug,
     port: finalPort,
     portSource,
-    coreLoop,
+    coreLoop: CORE_LOOP,
     created,
     overwritten,
     merged,
     kept,
+    removed,
     project: projectUpdate ? { file: toPosix(PROJECT_FILE), changed: projectUpdate.changed } : null,
     kit: kit ? { dir: kit.dir, engine: kit.engine } : null,
     credit: { badges: badges.map((b) => b.rel), notice: notice.file },
@@ -1009,15 +1056,14 @@ const BEHAVIOUR_SCRIPT = path.join(AUDIT_DIR, 'behaviour.json');
 const TOUCH_SCRIPT = path.join(AUDIT_DIR, 'touch.json');
 
 /**
- * Copy each templates/audit/*.json the PixelRiver project does not have into pixelriver/audit/ (the done audit's checks for the
- * starter's title, settings, pause, URL handling, pad and touch). Never overwrites.
+ * Copy each audit script of `folders` (templates/toolkit/audit/) the PixelRiver project does not have into
+ * pixelriver/audit/: the done audit's checks for the title, settings, pause, URL handling, pad and touch. Never overwrites.
  * @returns the files written (posix, project-relative)
  */
-function installAuditScripts(root: string, { templatesRoot = TEMPLATES_ROOT }: { templatesRoot?: string } = {}): string[] {
-  const src = path.join(templatesRoot, 'audit');
-  if (!existsSync(src) || !existsSync(path.join(root, PROJECT_FILE))) return [];
+function installAuditScripts(root: string, folders: readonly string[]): string[] {
+  if (!existsSync(path.join(root, PROJECT_FILE))) return [];
   const written = [];
-  for (const name of readdirSync(src).filter((f) => f.endsWith('.json')).sort()) {
+  for (const src of folders.filter((f) => existsSync(f))) for (const name of readdirSync(src).filter((f) => f.endsWith('.json')).sort()) {
     const dest = path.join(root, AUDIT_DIR, name);
     if (existsSync(dest)) continue;
     mkdirSync(path.dirname(dest), { recursive: true });
@@ -1045,6 +1091,7 @@ export function formatScaffold(r: ReturnType<typeof scaffold>) {
   }
   if (r.created.length) lines.push(`created ${countOf(r.created.length, 'file')}: ${summarize(r.created)}`);
   if (r.overwritten.length) lines.push(`overwrote ${countOf(r.overwritten.length, 'file')}: ${summarize(r.overwritten)}`);
+  if (r.removed.length) lines.push(`removed ${countOf(r.removed.length, 'file')} of the starter that was here, unchanged since it was scaffolded and not in this one: ${r.removed.join(', ')}`);
   if (r.merged.length) lines.push(`merged: ${r.merged.join(', ')}`);
   if (r.kept.length) lines.push(`kept existing: ${r.kept.join(', ')}`);
   if (r.project) lines.push(`pixelriver/project.json: ${r.project.changed.length ? `set ${r.project.changed.join(', ')}` : 'unchanged'}`);

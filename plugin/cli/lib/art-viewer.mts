@@ -48,7 +48,7 @@ export const ART_VIEWER_CSS = `.av{display:grid;grid-template-columns:auto minma
 .av-marks[hidden]{display:none}
 .av-gsplit{position:relative;display:inline-flex}
 .av-gsplit>.av-grid{border-top-right-radius:0;border-bottom-right-radius:0}
-.av-gsplit>.av-gcaret{width:18px;margin-left:-1px;border-top-left-radius:0;border-bottom-left-radius:0}
+.av-gsplit>.av-gcaret{width:30px;margin-left:-1px;border-top-left-radius:0;border-bottom-left-radius:0}
 .av-marks .btn[aria-pressed="true"]{border-color:var(--accent-line);color:var(--accent-text)}
 .av-marks .av-grid.is-idle{opacity:.55}
 .av-gmenu{position:absolute;z-index:30;top:calc(100% + 6px);right:0;display:flex;flex-direction:column;min-width:112px;padding:4px;border-radius:var(--r-md);background:var(--surface-1);box-shadow:0 0 0 1px var(--line-strong),var(--shadow-md)}

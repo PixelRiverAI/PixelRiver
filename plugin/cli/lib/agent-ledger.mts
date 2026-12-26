@@ -22,9 +22,10 @@ import { fail } from './output.mts';
 import { linkBelowScratch, toPosix } from './paths.mts';
 import { ensureScratch } from './services/ledger.mts';
 import { memoAppend, memoRead, type FileMemo } from './file-memo.mts';
+import { lastProcessStart } from './hooks/index.mts';
 
 export const LEDGER_FILE = path.join('.pixelriver', 'agents.jsonl');
-/** Notes unchanged this long (minutes) at box end: the helper is treated as dead (pixelriver-build references/budget-mode.md). */
+/** Notes unchanged this long (minutes) at box end: a helper the host does not track is treated as dead (pixelriver-build references/orchestration.md §6). */
 export const QUIET_MINUTES = 5;
 /** Undone helpers older than this (minutes) are left out of the status lines (a dead session long ago). */
 export const LEDGER_HORIZON_MINUTES = 24 * 60;
@@ -33,8 +34,9 @@ export const MAX_BOX_MINUTES = 240;
 /** A host start this close (minutes, either side) to an open run of the same name with no agentId is that run. */
 export const JOIN_MINUTES = 60;
 /**
- * A run the host tracks (it has an agentId) is running until SubagentStop closes it: past its box it is over-box, and
- * dead only once it is this many minutes past its box (or twice its box, the longer) with no fresh notes.
+ * A run the host tracks (it has an agentId) is at work until SubagentStop closes it: past its box it is over-box, however
+ * long that lasts. It is dead only when a host process has started since the run did (the session that ran it may be gone
+ * and never report its end), once it is this many minutes past its box (or twice its box, the longer) with no fresh notes.
  */
 export const TRACKED_DEAD_MINUTES = 60;
 
@@ -433,8 +435,9 @@ function notesMtime(root: string, notes: unknown) {
  * One helper's state on its box and notes: `running` (inside its box, notes fresh), `quiet` (inside its box, notes
  * unchanged QUIET_MINUTES or more), `over-box` (box ended, notes still changing), `dead` (box ended and notes unchanged
  * QUIET_MINUTES or more, or none written), `done`; with the status text that says what to do. A run the host tracks (an
- * agentId: SubagentStop closes it) is running inside its box whatever its notes say, over-box past it, and dead only
- * TRACKED_DEAD_MINUTES (or its box again) past it with no fresh notes. A caller's run may say "no notes" with null.
+ * agentId: SubagentStop closes it) is running inside its box whatever its notes say and over-box past it: the host has
+ * reported no end, so it may still be at work and its text never asks for its work to be started again. It is dead only
+ * when TRACKED_DEAD_MINUTES says so. A caller's run may say "no notes" with null.
  */
 export function agentState(root: string, rec: Omit<StartedRun, 'notes'> & { notes?: string | null }, now: Date = new Date()) {
   const t = now.getTime();
@@ -454,10 +457,11 @@ export function agentState(root: string, rec: Omit<StartedRun, 'notes'> & { note
     // the host closes it when it ends (SubagentStop): its notes are not its pulse
     if (box === null || ranMin <= box) return { ...base, state: 'running', text: `${who}: running, ${ranMin} of ${box ?? '?'} min (the host reports its end), ${notesText}` };
     const ended = ranMin - box;
-    if (ended > Math.max(TRACKED_DEAD_MINUTES, box) && quietFor >= QUIET_MINUTES) {
-      return { ...base, state: 'dead', boxEndedMin: ended, text: `${who}: box ended ${ended} min ago and the host never reported its end, ${notesText}: if it finished, pixelriver agent done ${rec.name}; else treat as dead and relaunch the missing items under the same name` };
+    const restarted = Date.parse(lastProcessStart(root) ?? '') > started;
+    if (restarted && ended > Math.max(TRACKED_DEAD_MINUTES, box) && quietFor >= QUIET_MINUTES) {
+      return { ...base, state: 'dead', boxEndedMin: ended, text: `${who}: the session that ran it has restarted and its end was never reported (box ended ${ended} min ago), ${notesText}: use what its notes hold, do only what is missing, then pixelriver agent done ${rec.name}` };
     }
-    return { ...base, state: 'over-box', boxEndedMin: ended, text: `${who}: box ended ${ended} min ago and the host has reported no end yet (a session that restarted never will), ${notesText}: use what its notes hold now; wait for its report only while its notes still change` };
+    return { ...base, state: 'over-box', boxEndedMin: ended, text: `${who}: still out after ${ranMin} min (time box ${box}), the host has reported no end${restarted ? ' (a session that restarted never will)' : ''}, ${notesText}: use what its notes hold now; if its report arrived, pixelriver agent done ${rec.name}` };
   }
   // a quiet, over-box or dead helper may simply have finished with no `pixelriver agent done` (a helper whose work
   // was committed would read as dead): marking it done comes first, relaunching only when it did not finish

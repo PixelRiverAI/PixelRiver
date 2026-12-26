@@ -77,8 +77,8 @@ export interface NotesPanel {
   stamp(sentAt: unknown, rev: number, editedAt: unknown, now: number): HTMLElement;
   /** A reply's mark beside its state: `before edit` for a reply on an earlier revision of the note, then `more`; null for neither. */
   replyRef(rev: number | null | undefined, noteRev: number | null | undefined, more?: string | null): string | null;
-  /** `say`: what to type in the agent's chat, shown open with a Copy button. */
-  banner(o: { readonly words: string; readonly help: KitChild; readonly say?: string }): HTMLElement;
+  /** `say`: what to type in the agent's chat, shown open with a Copy button after `lead`; `tone` 'info': nothing is wrong. */
+  banner(o: { readonly words: string; readonly help: KitChild; readonly say?: string; readonly lead?: string; readonly tone?: 'warn' | 'info' }): HTMLElement;
   empty(o: { readonly say?: string | null; readonly keys?: readonly (readonly [string, string?])[] }): HTMLElement;
   draw(box: HTMLElement, list: NotesPanelList): void;
   card(s: NotesPanelCard): HTMLElement;

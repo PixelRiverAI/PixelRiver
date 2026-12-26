@@ -62,7 +62,7 @@ export const workshopLogic = function workshopLogic() {
   /** What a request asks, in one or two words: the verb of the button it was asked from. */
   const KIND_WORDS = { brief: 'Asset request', run: 'New run', reroll: 'More takes', fork: 'Redo', continue: 'Use take', approval: 'Approval rule' };
   /** A request's lane, named by what was asked ("Redo asked"), never a bare verb that reads as a run's name. */
-  const askedWords = (kind) => (KIND_WORDS[kind] || 'Request') + ' asked';
+  const askedWords = (kind) => (kind === 'brief' ? KIND_WORDS.brief : (KIND_WORDS[kind] || 'Request') + ' asked');
   /**
    * What each answer to "who approves the art" does to the art, as the engine decides it (recipes/approval.mts
    * whoApproves): who approves the results of a run of work, the first and the next ones (`you`, `agent`, or `own`: as
@@ -73,7 +73,7 @@ export const workshopLogic = function workshopLogic() {
     early: {
       marks: ['you', 'agent', 'agent', 'agent'],
       line: 'You approve the first of each kind. Your agent approves the rest.',
-      long: 'A result waits for you until you have approved one of its kind (the same recipe, preset, settings and art aspect) that went in the game; your agent approves the ones after it. One you set aside makes that kind yours again. A run with no art aspect, one started at a step or with a file brought, and a failed check always wait for you.',
+      long: 'Once your first approved result goes into the game, your agent reviews matches with the same art aspect, recipe, preset, variant and settings. Setting one aside starts review again. Partial runs, brought files, missing art aspects and failed checks still require your review.',
     },
     none: {
       marks: ['agent', 'agent', 'agent', 'agent'],
@@ -218,7 +218,7 @@ export const workshopLogic = function workshopLogic() {
     empty: { words: 'Write your rule', long: 'Write your rule in your own words' },
     same: { words: 'No change', long: 'That is your rule already' },
     open: { words: 'Request open', long: 'You asked your agent for a rule already: take that request back first' },
-    unreadable: { words: 'Rule unreadable', long: 'Your approval rule does not read: ask your agent in chat' },
+    unreadable: { words: 'Rule unreadable', long: 'Check the unreadable approval rule in Agent Chat' },
   };
   /**
    * Whether the approval sheet may send an answer, as the request store would take it (requests.mts approvalFields): null
@@ -482,8 +482,8 @@ export const workshopLogic = function workshopLogic() {
    */
   function costWords(paid, accounts) {
     const named = (accounts || []).filter(Boolean);
-    if (!paid) return { paid: false, words: 'free', long: 'Nothing it makes again can spend' };
-    return { paid: true, words: named.join(', '), long: 'Can spend' + (named.length ? ' · ' + named.join(', ') : '') + ': what it makes again can use a paid service' + (named.length ? ' (your ' + named.join(' or ') + ' account)' : '') + ', and your agent says what it can spend first' };
+    if (!paid) return { paid: false, words: 'free', long: 'No charge for these steps' };
+    return { paid: true, words: named.join(', '), long: (named.length ? named.join(' or ') : 'Paid service') + ' · Review the price with your agent before rerunning' };
   }
   /**
    * What a run says of money in a list, as costWords says a request's: one that can still spend (`paid`) the paid mark
@@ -493,7 +493,7 @@ export const workshopLogic = function workshopLogic() {
   function spendWords(paid, spent, known) {
     const named = (spent || []).filter(Boolean);
     const was = named.length ? 'Spent at ' + named.join(' and ') : '';
-    if (paid) return { paid: true, words: '', long: 'Can spend' + (known ? '' : ' · not checked') + (was ? ' · ' + was : '') };
+    if (paid) return { paid: true, words: '', long: (known ? 'Charges possible' : 'Cost not checked') + (was ? ' · ' + was : '') };
     if (named.length) return { paid: true, words: named.join(', '), long: was };
     return { paid: false, words: 'free', long: 'Spends nothing' };
   }
@@ -1098,6 +1098,13 @@ export const workshopLogic = function workshopLogic() {
   }
 
   // -------------------------------------------------------------------------------------------- meshes and candidates
+  /** Who picks among a run's takes, in the sheet that asks who approves. */
+  const PICKS_BY = { agent: 'Your agent picks the takes', 'stand-in': 'Your agent picks the takes for you', person: 'You pick the takes' };
+  /** The glyph that stands for a kind of file where it has no picture: a sound's wave, a model's cube; any other a file's. */
+  const KIND_GLYPHS = { image: 'image', mesh: 'cube', audio: 'wave', video: 'film' };
+  const kindGlyph = (kind) => (Object.hasOwn(KIND_GLYPHS, kind) ? KIND_GLYPHS[kind] : 'file');
+  /** What kind of file a take is, as the pages draw it: what it measured, else a picture where it has one, else a file. */
+  const takeKind = (t) => (t.mesh ? 'mesh' : (t.measured && t.measured.kind) || (t.src || !t.output ? 'image' : 'file'));
   /**
    * What a take's tile shows: a mesh by its run's shot (`shot`), or the mesh mark before there is one (`mesh`); a file
    * that is no picture by its file tile (`file`); else its picture (`picture`, null when it is not served).
@@ -1154,8 +1161,8 @@ export const workshopLogic = function workshopLogic() {
    */
   function costMark(paid, services) {
     const named = (services || []).filter((s) => typeof s === 'string' && s);
-    if (!paid) return { paid: false, words: 'free', long: 'Free: nothing it makes can spend' };
-    return { paid: true, words: named.join(', '), long: 'Can spend · ' + (named.length ? named.join(', ') : 'a paid service') };
+    if (!paid) return { paid: false, words: 'free', long: 'No charge' };
+    return { paid: true, words: named.join(', '), long: (named.join(', ') || 'Paid service') + ' · Review charges in chat' };
   }
   /**
    * The words of each cost a plan can have (a `cost`'s state: spend.mts COST_WORDS, which the CLI's dry run says too;
@@ -1173,8 +1180,10 @@ export const workshopLogic = function workshopLogic() {
     if (!cost || typeof cost !== 'object' || !Object.hasOwn(COST_WORDS, cost.cost)) return null;
     const names = (Array.isArray(cost.names) ? cost.names : []).filter((s) => typeof s === 'string' && s);
     const said = typeof cost.words === 'string' && cost.words ? cost.words : COST_WORDS[cost.cost] + (cost.cost === 'can-spend' && names.length ? ': ' + names.join(', ') : '');
-    const long = typeof cost.long === 'string' && cost.long ? cost.long
-      : cost.cost === 'free' ? 'Free: no step of it can spend money' : cost.cost === 'own-tool' ? 'Own tool: your agent\'s own image tool (Codex) paints it and spends no money' : 'Can spend: ' + (names.length ? 'a paid call to your ' + names.join(' or ') + ' account' : 'a paid call');
+    // Keep the CLI's short words for callers. Desktop shows the coin and describes the charge on focus or hover.
+    const long = cost.cost === 'can-spend' ? (names.join(' or ') || 'Paid service') + ' · Review charges in chat'
+      : cost.cost === 'free' ? 'No charge'
+      : typeof cost.long === 'string' && cost.long ? cost.long : 'Your agent uses its own image tool at no charge';
     return { state: cost.cost, paid: cost.cost === 'can-spend', own: cost.cost === 'own-tool', words: said, names, long };
   }
   /** The toast after a request is sent: "Asked · free", or the paid mark with the services; the long form for a screen reader. */
@@ -1316,9 +1325,9 @@ export const workshopLogic = function workshopLogic() {
     const steps = price && typeof price === 'object' && Array.isArray(price.steps) ? price.steps.filter((s) => s && typeof s.step === 'string' && typeof s.label === 'string') : null;
     if (!steps) return null;
     // no facts kept: what it can spend is not looked up, so it is said as what may spend: the mark, "not checked" in its tip
-    if (price.at === null) return { paid: true, known: false, words: '', long: 'Can spend · not checked: what it can spend was not looked up yet · balance not read' };
-    const by = typeof price.at === 'string' ? '\nBy what was ready ' + when(price.at, now) : '';
-    if (!steps.length) return { paid: false, known: true, words: 'free', long: 'No step of it can spend' + by + '\nBalance not read' };
+    if (price.at === null) return { paid: true, known: false, words: '', long: 'Cost not checked · Balance not read' };
+    const by = typeof price.at === 'string' ? '\nService status from ' + when(price.at, now) : '';
+    if (!steps.length) return { paid: false, known: true, words: 'free', long: 'No charge' + by + '\nBalance not read' };
     const groups = [];
     for (const s of steps) {
       const key = typeof s.provider === 'string' ? s.provider : '';
@@ -1328,15 +1337,38 @@ export const workshopLogic = function workshopLogic() {
     }
     const figures = groups.map((g) => ({ key: g.key, ...figureOf(g.steps) }));
     const many = figures.length > 1;
-    const lines = steps.map((s) => s.step + (s.provider ? ' · ' + s.provider : '') + ': ' + s.label + (s.calls > 1 ? ' · ' + s.calls + ' calls' : ''));
+    const lines = steps.map((s) => {
+      const provider = s.provider === 'codex' && s.label === 'Codex plan' ? ''
+        : cap(s.provider).replace(/^Openai\b/, 'OpenAI').replace(/^Elevenlabs\b/, 'ElevenLabs');
+      const step = cap(s.step) + (provider ? ' · ' + provider : '');
+      return step + '\t' + s.label + (s.calls > 1 ? ' · ' + s.calls + ' calls' : '');
+    });
     // a provider by its name alone ("openai (or codex when…)" is "openai"; its phrase stays in the tip)
     const named = (f) => ((many || !f.number) && !f.free && f.key ? f.key.split(' (')[0] + ' ' : '') + f.figure;
     return {
       paid: figures.some((f) => !f.free),
       known: figures.every((f) => f.number || f.free),
       words: figures.map(named).join(' + '),
-      long: 'Can cost, by step:\n' + lines.join('\n') + by + '\nBalance not read',
+      long: 'Estimate by step\n' + lines.join('\n') + by + '\nBalance not read',
     };
+  }
+  /** A request's saved estimate, with its services named even when there is only one. */
+  function receiptCost(price, now) {
+    const line = priceLine(price, now);
+    if (!line || price.at === null) return { state: 'unpriced', text: 'Cost unknown', paid: true };
+    if (!line.paid) return price.steps.length ? { state: 'own-tool', text: 'Agent’s own tool · No charge' }
+      : { state: 'free', text: 'Free' };
+    const parts = [];
+    for (const provider of new Set(price.steps.map((s) => s.provider))) {
+      const group = figureOf(price.steps.filter((s) => s.provider === provider));
+      if (group.free) continue;
+      const name = provider === 'openai (or codex when no OpenAI key is usable)' ? 'OpenAI or Codex'
+        : provider === 'openai' ? 'OpenAI' : provider === 'elevenlabs' ? 'ElevenLabs' : cap(provider);
+      const amount = group.number ? 'Est. ' + group.figure.replace(/ credits · (\$[\d.,]+)/, ' credits (≈ $1)')
+        : group.figure === 'not known' ? 'Cost unknown' : group.figure;
+      parts.push((name ? name + ' · ' : '') + amount);
+    }
+    return { state: 'can-spend', paid: true, text: parts.join(' + '), long: line.long };
   }
   /**
    * A service step's job at the provider (its newest attempt's), as its row says it: a state, a tone, a mark, at most
@@ -1389,22 +1421,21 @@ export const workshopLogic = function workshopLogic() {
   /** Whether a lane's wait on the owner is kept on its own page, from what the river has: a take of it that is a mesh. */
   const laneOnPage = (lane) => Boolean(lane && lane.standing && lane.standing.who === 'owner' && lane.standing.review && lane.cells.some((c) => c && c.takes.some((t) => t.mesh)));
   /**
-   * A run's decision as its dock offers it: the review (`id`, `kind` pick or approval, its `data` when the page read it),
-   * its state (wait, sent, done, ended, blind), where it is decided (`place`: in the dock, or on its own page), the steps
-   * whose panel shows it and the one the dock opens on (`home`), a failed check, what the owner chose when it is recorded
+   * A run's decision as its dock offers it: the review (`id`: the one that waits first, unless one is named; `kind` pick
+   * or approval, its `data` when the page read it), its state (wait, sent, done, ended, blind), where it is decided
+   * (`place`: in the dock, or on its own page), the steps whose panel shows it and the one the dock opens on (`home`), a failed check, what the owner chose when it is recorded
    * (`chosen`: a take's key, or approved / set-aside), the actions in order (`redo` the fork at the step that made the
    * result, `approve`, `aside`, `page` the full page, `pick`), the status it says (null: the run's own) and the Approve
    * words. `sent`: what the owner sent from the page for it and the page has not read back yet (a take's key, approved or
    * set-aside): it is recorded. Null where the run waits on no decision of the owner's.
    */
-  function decisionOf(dock, review, sent) {
-    const id = reviewOf(dock);
+  function decisionOf(dock, review, sent, id = reviewOf(dock)) {
     if (!id) return null;
     const wait = (dock.waits || []).find((w) => w.review === id) || null;
     const kind = id.indexOf('take-') === 0 ? 'pick' : 'approval';
     const data = review && review.id === id ? review : null;
     const said = sent && (!data || data.state === 'wait') ? sent : null;
-    const open = (id === dock.reviews.pick || id === dock.reviews.approval) && !said;
+    const open = Boolean(id === dock.reviews.pick || id === dock.reviews.approval || (wait && wait.what === 'approval')) && !said;
     const state = said ? 'sent' : data ? data.state : open ? 'wait' : 'sent';
     const steps = dock.steps || [];
     const last = steps.length ? steps[steps.length - 1].id : null;
@@ -1510,7 +1541,7 @@ export const workshopLogic = function workshopLogic() {
     const table = PRESET_TIPS[recipe === 'object-3d' || recipe === 'character-3d' || recipe === 'animal-3d' ? '3d' : recipe];
     const head = typeof preset.summary === 'string' ? preset.summary.split(/[:;]/)[0].trim() : '';
     const said = table && Object.hasOwn(table, preset.name) ? table[preset.name] : head && head.split(/\s+/).length <= 8 ? cap(head) : cap(preset.name);
-    return said + (preset.paid === true ? ' · can spend' : ' · free');
+    return said + (preset.paid === true ? ' · paid service' : ' · free');
   }
   /** What a recipe makes, in at most six words: the shipped recipes' own, else what its `makes` says before a colon, else its kind. */
   const MAKES_WORDS = { sprite: '2D pixel sprite · PNG', 'animated-sprite': 'Sprite clip · sheet + frame data', 'object-3d': '3D prop · GLB, real height', 'character-3d': 'Rigged 3D character · GLB + clips', 'animal-3d': 'Rigged 3D animal · GLB + clips' };
@@ -1524,7 +1555,7 @@ export const workshopLogic = function workshopLogic() {
   /** A service's state: ready, what it lacks (a key, else a setup), or not checked; and its tip in at most eight words with the setup command. */
   function serviceWords(u) {
     const need = u.state === 'ready' ? 'ready' : u.state === 'missing' ? (u.fix && u.fix.indexOf('keys add') >= 0 ? 'no key yet' : 'not set up') : 'not checked';
-    return { need, long: u.name + ': ' + (u.paid ? 'can spend' : 'free') + ', ' + need + (u.fix ? ' · ' + u.fix : '') };
+    return { need, long: u.name + ' · ' + (u.paid ? 'paid service' : 'free') + ' · ' + need + (u.fix ? ' · ' + u.fix : '') };
   }
   /** A way's readiness in one or two words: ready, needs key, not set up, not checked. */
   const wayNeed = (w) => (w.ready === true ? 'ready' : w.ready === false ? (w.fix && w.fix.indexOf('keys add') >= 0 ? 'needs key' : 'not set up') : 'not checked');
@@ -1560,7 +1591,7 @@ export const workshopLogic = function workshopLogic() {
   return {
     shelfOrder, presetOrder, doerOf, stageWho, STAGE_TIPS, stageTip, PRESET_TIPS, presetTip, makesWords, serviceWords, wayNeed, hereLinks, stepLine, optionValue,
     reviewOf, keptOnPage, laneOnPage, decisionOf,
-    tileOf, isCandidate, candidateWords, crossLine, priceLine, jobWords, presetFirst,
+    tileOf, kindGlyph, takeKind, PICKS_BY, isCandidate, candidateWords, crossLine, priceLine, receiptCost, jobWords, presetFirst,
     STAND, WAIT_WORDS, REQUEST_WORDS, KIND_WORDS, askedWords, stepAsks, redoStart, picksWaiting, remakeFrom, planStages, costWords, spendWords, WHO, byWords, MAX_TAKES,
     RULE_WORDS, APPROVAL_CHOICES, ruleWords, approvalFields,
     RULE_DOES, ruleChosen, RULE_SEND_WHY, ruleSend,

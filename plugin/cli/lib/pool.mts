@@ -134,6 +134,27 @@ export function pagesAtOnce(cpus: number = os.availableParallelism()): number {
   return cpus >= 4 ? Infinity : 1;
 }
 
+/** From this share of the CPU in use by other programs on, the machine is busy: a run that only ran out of time there proves nothing. */
+export const BUSY_SHARE = 0.5;
+
+/**
+ * The share of the machine's CPU in use over `ms` (0 to 1), from the counters the OS keeps per logical CPU (os.cpus);
+ * null when they do not move or cannot be read. Asked while nothing of the caller's own runs (between two scenarios
+ * run alone), it is what the other programs on the machine use.
+ */
+export async function cpuInUse(ms = 1000, { cpus = os.cpus, sleep = (n: number) => new Promise<void>((r) => setTimeout(r, n)) }: { cpus?: () => ReadonlyArray<{ times: Record<string, number> }>; sleep?: (ms: number) => Promise<unknown> } = {}): Promise<number | null> {
+  const read = () => cpus().reduce((sum, c) => {
+    const all = Object.values(c.times).reduce((n, t) => n + t, 0);
+    return { all: sum.all + all, idle: sum.idle + c.times.idle };
+  }, { all: 0, idle: 0 });
+  const before = read();
+  await sleep(ms);
+  const after = read();
+  const all = after.all - before.all;
+  if (!(all > 0)) return null;
+  return Math.min(1, Math.max(0, 1 - (after.idle - before.idle) / all));
+}
+
 /** The most pages one capture (a playtest's other sizes and smoke paths, a critic packet's sizes) drives at once. */
 export const MAX_CAPTURE_PAGES = 2;
 /** A first session whose captures took longer than this on average runs the rest in turns. */

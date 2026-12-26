@@ -1,0 +1,26 @@
+{
+  "name": "input-devices",
+  "example": true,
+  "proves": "Template example (keep it; point \"pressed\" at the game's main-action event): at the phone size of the recorded orientation a tap starts one run and a tap on the touch control acts once; then the pad (an emulated standard one) pauses with Start and resumes with A, and that A, still held, acts only once it is released and pressed again",
+  "seed": 1,
+  "sizes": "phone-landscape,phone-portrait",
+  "steps": [
+    { "tap": "[data-action=\"play\"]", "frames": 2 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }], "counters": { "run_start": 1 }, "countersAtMost": { "run_start": 1 } } },
+    { "tap": "[data-touch=\"action\"]", "frames": 10 },
+    { "expect": { "counters": { "pressed": 1 }, "countersAtMost": { "pressed": 1 } } },
+    { "pad": { "press": ["start"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "pause" }] } },
+    { "pad": { "hold": ["a"], "frames": 20 } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }], "countersAtMost": { "pressed": 1 } } },
+    { "pad": "release" },
+    { "tick": 60 },
+    { "pad": { "press": ["a"], "frames": 10 } },
+    { "pad": "disconnect" }
+  ],
+  "expect": {
+    "state": [{ "path": "game.scene", "op": "==", "value": "play" }],
+    "counters": { "run_start": 1, "pressed": 2 },
+    "countersAtMost": { "run_start": 1, "pressed": 2 }
+  }
+}

@@ -40,12 +40,14 @@ export const BENCH_CSS = `<style>
 .bn-top .pill{height:26px;padding:0 11px}
 .bn-runchip{gap:6px;color:var(--muted);cursor:pointer}
 .bn-runchip{flex:0 1 auto;min-width:0}
-.bn-runchip b{flex:0 1 auto;min-width:0;color:var(--text);font-weight:600;max-width:200px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bn-runchip b{flex:0 1 auto;min-width:0;color:var(--text);font-weight:600;max-width:440px;line-height:1.5;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .bn-runchip>:not(b){flex:none}
 .bn-mid>:not(.bn-runchip){flex:none}
-/* the bar's three groups at least 12 px apart at every width: the middle centred while there is room, then the run
-   chip's name yields first (an ellipsis), never the groups at its sides */
-@media (min-width:901px){.bn:not(.bc)>.bn-top.shell-top{grid-template-columns:minmax(max-content,1fr) minmax(0,auto) minmax(max-content,1fr);column-gap:12px}}
+/* the way back, the state and the run at the left, what can be done at the right (the product bar above holds the game's
+   name): at least 12 px apart at every width, and the run chip's name yields first (an ellipsis) */
+.bn>.bn-top.shell-top{grid-template-columns:minmax(0,1fr) auto;column-gap:12px;min-height:var(--top-h)}
+.bn>.bn-top>.bn-mid{justify-self:stretch;justify-content:flex-start}
+.bn-mid>.bn-back{margin-left:-8px;padding:0 8px;color:var(--bar-text);font-weight:600}
 .bn-rtag{white-space:nowrap}
 .bn-runchip:hover{box-shadow:inset 0 0 0 1px var(--line-field)}
 /* beside the decision: checks that never ran (the warning tone) and why only the person may decide (the refusal's), each
@@ -58,9 +60,15 @@ export const BENCH_CSS = `<style>
 .bn-tip p{margin:0}
 .bn-off{flex:none}
 .bn-picks-by{color:var(--muted);font-size:var(--fs-small);white-space:nowrap}
+.bn-verdict{display:grid;justify-items:center;gap:1px;line-height:1.05}
+.bn-top .bn-word{min-width:0;max-width:min(30vw,260px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bn-verdict small{display:block;line-height:1.35;max-width:min(30vw,260px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
+.bn-decision-word.is-warning{color:var(--edt);max-width:min(16vw,210px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-small)}
+@media(max-width:760px){.bn-decision-word.is-warning{position:absolute;max-width:1px;clip-path:inset(50%)}}
 .bn-top .top-actions .btn-quiet{color:var(--bar-text);font-weight:600}
 .bn-top .btn:not(.btn-primary):not(.btn-ghost):not(.btn-quiet){background:var(--bar-fill);border-color:var(--bar-line);color:var(--bar-strong)}
-.bn-top .tsep{background:var(--bar-line);height:22px;margin:0 2px}
+/* it only breaks the phone's bar into its two rows (below) */
+.bn-top .tsep{display:none}
 /* the bar gives way a step at a time while the thing's name shows less than its floor (the bench's fitTop, data-fit):
    the why to its mark, the WORKSHOP badge, Studio and Assets into the menu, the state to its mark */
 .bn-top[data-fit] .top-actions :is(.bn-nc,.bn-why) span{display:none}
@@ -80,7 +88,7 @@ export const BENCH_CSS = `<style>
 .bn-sbox>.bn-strip:is([data-fade="l"],[data-fade="r"],[data-fade="lr"]){-webkit-mask-image:linear-gradient(to right,transparent 0,transparent calc(var(--fl,0px) * .75),#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent calc(100% - var(--fr,0px) * .75),transparent 100%);mask-image:linear-gradient(to right,transparent 0,transparent calc(var(--fl,0px) * .75),#000 var(--fl,0px),#000 calc(100% - var(--fr,0px)),transparent calc(100% - var(--fr,0px) * .75),transparent 100%)}
 /* the arrows take room of their own at the strip's ends while it scrolls, so they never cover a chip; the one with
    nothing past it stays in its place, faded */
-.bn-cue{flex:none;display:grid;place-items:center;width:22px;height:22px;margin:0 4px;padding:0;border:0;border-radius:50%;background:var(--surface-2);box-shadow:0 0 0 1px var(--line-strong),var(--shadow-sm);color:var(--text);cursor:pointer}
+.bn-cue{flex:none;display:grid;place-items:center;width:26px;height:26px;margin:0 2px;padding:0;border:0;border-radius:50%;background:var(--surface-2);box-shadow:0 0 0 1px var(--line-strong),var(--shadow-sm);color:var(--text);cursor:pointer}
 .bn-cue.is-l{margin-left:0}
 .bn-cue.is-r{margin-right:0}
 .bn-cue.is-end{opacity:.35;cursor:default;box-shadow:0 0 0 1px var(--line)}
@@ -107,6 +115,7 @@ export const BENCH_CSS = `<style>
 .bn-gndpop .av-grounds{display:flex;align-items:center;gap:6px}
 /* Set aside's ask: a small popover under its button */
 .bn-ask{position:fixed;z-index:60;display:grid;gap:8px;width:300px;max-width:calc(100vw - 16px);margin:0;padding:10px;border-radius:var(--r-md);background:var(--chrome);box-shadow:0 0 0 1px var(--line-strong),var(--shadow-md);color:var(--text)}
+.bn-ask-name{font-size:var(--fs-small);overflow-wrap:anywhere}
 .bn-ask input{width:100%;min-width:0;height:var(--h-md);margin:0;padding:0 10px;border:1px solid var(--line-field);border-radius:var(--r-sm);background:var(--surface-1);color:var(--text);font:inherit}
 .bn-ask input:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .bn-ask-row{display:flex;justify-content:flex-end;gap:8px}
@@ -142,7 +151,12 @@ export const BENCH_CSS = `<style>
 .bn-vtools .av-top:not(:has(>:not([hidden]):not(:empty))){display:none}
 .bn-vtools .av-grounds{gap:5px}
 .bn-vtools .av-sw{width:26px;height:26px}
-.bn-vtools [data-fk="art-fit"],.bn-vtools [data-fk="art-one"]{display:none}
+.bn:not(.bc) .av-zoom :is([data-fk="art-fit"],[data-fk="art-one"]){padding:0 8px}
+.bn-viewpop .av-zoom{flex-wrap:wrap;gap:6px;min-width:0}
+.bn:not(.bc) :is(.av-gcaret,.av-ucaret,.bn-mtoggle){min-width:28px}
+.bn:not(.bc) .bn-mtoggle{min-height:28px}
+/* room around the touch-high controls */
+@media (pointer:coarse){.bn{--tools-h:48px}}
 .bn-vtools .av-k{min-width:38px}
 /* one height across the strip row: the chips', every control's at its end (the views' switch included) */
 .bn-tools .bn-gndbtn,.bn-vtools .btn,.bn-viewbtn{height:var(--bn-chip-h);min-width:var(--bn-chip-h)}
@@ -173,12 +187,14 @@ export const BENCH_CSS = `<style>
 .bn-pickb>.bn-art{right:6px;bottom:6px;width:20px;height:20px}
 /* views of one thing: named thumbs, no number and no pick ring */
 .bn-vi{flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:0;border:0;background:none;color:var(--muted);font-size:var(--fs-small);font-weight:600;cursor:pointer}
-.bn-vf{display:grid;place-items:center;width:88px;height:64px;border-radius:var(--r-md);overflow:hidden;opacity:.8;${CHECKER(12)};box-shadow:0 0 0 1px var(--pane-line);transition:opacity var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease)}
+.bn-vi[data-said] .bn-vf>:first-child{opacity:.45}
+.bn-vn{max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bn-vf{position:relative;display:grid;place-items:center;width:88px;height:64px;border-radius:var(--r-md);overflow:hidden;opacity:.8;${CHECKER(12)};box-shadow:0 0 0 1px var(--pane-line);transition:opacity var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease)}
 .bn-vf .ws-pic{background:transparent}
 .bn-vi:hover .bn-vf{opacity:1}
 .bn-vi.is-on{color:var(--text)}
 .bn-vi.is-on .bn-vf{opacity:1;box-shadow:0 0 0 2px var(--accent-line)}
-.bn-film{flex:none;display:flex;align-items:center;justify-content:center;gap:12px;height:100px;padding:0 16px;border-top:1px solid var(--line);background:var(--chrome);overflow-x:auto}
+.bn-film{flex:none;display:flex;align-items:center;justify-content:safe center;gap:12px;height:100px;padding:0 16px;border-top:1px solid var(--line);background:var(--chrome);overflow-x:auto}
 .bn-film[hidden]{display:none}
 .bn-fi{position:relative;flex:none;display:grid;place-items:center;width:72px;height:72px;padding:0;border-radius:var(--r-md);overflow:hidden;opacity:.8;${CHECKER(12)};box-shadow:0 0 0 1px var(--pane-line);cursor:pointer;transition:opacity var(--t-fast) var(--ease),box-shadow var(--t-fast) var(--ease)}
 .bn-fi:hover,.bn-fi.is-picked{opacity:1}
@@ -187,6 +203,7 @@ export const BENCH_CSS = `<style>
 .bn-fi .ws-pic{background:transparent}
 .bn-fi .fi-num{left:4px;bottom:4px}
 .bn-pk{position:absolute;right:4px;top:4px;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--acc);color:var(--acc-ink)}
+.bn-pk.is-aside{background:var(--edt);color:var(--edt-ink)}
 .bn-empty{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--muted);font-weight:600}
 .bn-file{display:grid;place-items:center;gap:14px}
 /* The source is a fixed reference. All art tools still operate on the actual clean output. */
@@ -207,6 +224,13 @@ export const BENCH_CSS = `<style>
 .bn-3d{position:absolute;inset:0;display:flex;flex-direction:column}
 .bn-3d>:first-child{flex:1 1 auto;min-height:0}
 .bn-3d .rv-ctl{position:absolute;left:50%;bottom:12px;transform:translateX(-50%)}
+/* a sound: its waveform and its controls as one card (two of them side by side in Compare) */
+.bn-sound{display:flex;flex-direction:column;width:min(100% - 32px,760px);height:min(100% - 24px,340px);border-radius:var(--r-lg);overflow:hidden;box-shadow:0 0 0 1px var(--pane-line)}
+.bn-sound>.rv-audio{position:relative;inset:auto;flex:1 1 auto;min-height:0;padding:0}
+.bn-sound .rv-wavebox{height:100%;border-radius:0;box-shadow:none}
+/* the facts line keeps its own room under the sound */
+.bn-view:has(>.bn-sound){padding-bottom:34px}
+.bn-cmpc>.bn-sound{width:min(38vw,420px);height:200px}
 .bn-camera:not(:empty){position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;padding:5px;gap:5px;border-radius:var(--r-lg);background:var(--glass);border:1px solid var(--line);white-space:nowrap}
 .bn-camera .btn,.bn-camera select{height:32px;padding:0 10px}
 .bn-camera select{border:1px solid var(--line-strong);color:var(--text);background:var(--surface-1);border-radius:var(--r-md);cursor:pointer;font:600 var(--fs-small) var(--font-ui)}
@@ -226,7 +250,7 @@ export const BENCH_CSS = `<style>
 .bn-index{margin-left:8px;font:600 var(--fs-ui) var(--font-code)}
 .bn-ms{margin:0 6px;color:var(--muted);font-size:var(--fs-small);min-width:46px}
 .bn-poses{position:relative;overflow-x:auto;scrollbar-width:thin;padding-top:2px;padding-bottom:14px;justify-content:safe center;gap:8px}
-.bn-poses input{flex:1;accent-color:var(--accent)}
+.bn-poses input{min-height:24px;flex:1;accent-color:var(--accent)}
 .bn-pose{position:relative;flex:1 0 60px;max-width:120px;min-width:0;height:90px;display:grid;place-items:center;grid-template-rows:minmax(0,1fr) 16px;padding:3px 2px;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);color:var(--muted);font:500 var(--fs-micro)/1 var(--font-code);cursor:pointer}
 .bn-pose canvas{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;image-rendering:pixelated}
 .bn-pose:hover{background:var(--surface-2);border-color:var(--line-strong);color:var(--text)}
@@ -254,6 +278,15 @@ export const BENCH_CSS = `<style>
  .bn:not(.bc):has(.v3d-character){grid-template-rows:auto var(--tools-h) minmax(0,1fr) 24dvh}
  .bn-stage:has(.v3d-character) .bn-film{height:60px}
  .bn-stage:has(.v3d-character) .bn-fi{width:46px;height:46px}
+ /* named thumbs: lower, their names always in sight */
+ .bn-film:has(.bn-vi){height:76px}
+ .bn-stage:has(.bn-film:not([hidden]) .bn-vi) .bn-facts{bottom:86px}
+ .bn-vf{height:44px;grid-template:100%/100%}.bn-vf>:first-child{transform:scale(.68)}
+ .bn-stage:has(.v3d-character) .bn-film:has(.bn-vi){height:60px}
+ .bn-stage:has(.v3d-character) .bn-vf{width:56px;height:30px}.bn-stage:has(.v3d-character) .bn-vf>:first-child{transform:scale(.46)}
+ /* the film names the part: a posed model takes the facts line's room */
+ .bn-stage:has(.v3d-character):has(.bn-film:not([hidden]) .bn-vi) .bn-facts{display:none}
+ .bn-stage:has(.bn-film:not([hidden]) .bn-vi) .bn-3d>.rv-ctl:has(.v3d-review){margin-bottom:8px}
 }
 /* a check's measures over the stage's top right corner (the ruler's foot and the facts stay clear), one column edge for each part */
 .bn-meas{position:absolute;right:var(--bn-r);top:16px;z-index:4;display:grid;grid-template-columns:16px auto auto auto;column-gap:10px;row-gap:2px;max-width:calc(100% - 2 * var(--bn-r));margin:0;padding:8px 40px 8px 12px;list-style:none;border-radius:var(--r-md);background:var(--glass);box-shadow:var(--pop),inset 0 0 0 1px var(--line);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
@@ -265,7 +298,7 @@ export const BENCH_CSS = `<style>
 .bn-fhead b{font-weight:700}
 .bn-fnum{padding-left:22px;color:var(--text);font-variant-numeric:tabular-nums}
 .bn-fwhy{padding-left:22px;color:var(--muted);font-size:var(--fs-small)}
-.bn-fwhy summary{width:max-content;cursor:pointer;color:var(--accent-text);font-weight:600}
+.bn-fwhy summary{line-height:26px;width:max-content;cursor:pointer;color:var(--accent-text);font-weight:600}
 .bn-fwhy summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
 .bn-fwhy p{margin-top:4px;line-height:1.45}
 .bn-meas li,.bn-checks li{display:grid;grid-template-columns:16px minmax(56px,auto) minmax(48px,auto) auto;align-items:center;gap:10px;min-height:26px;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -295,14 +328,16 @@ export const BENCH_CSS = `<style>
 .bn-ml{color:var(--faint,var(--muted));font:400 var(--fs-small)/1 var(--font-code)}
 .bn-meas .is-no .bn-mv,.bn-checks .is-no .bn-mv{color:var(--rej)}
 /* create's Takes: 1 to the recipe's number, one chosen */
-.bc-tchips{display:inline-flex;gap:4px}
+.bc-tchips{flex-wrap:wrap;display:inline-flex;gap:4px}
 .bc-tchip{min-width:30px;height:28px;padding:0 8px;border-radius:var(--r-sm);background:var(--well);box-shadow:inset 0 0 0 1px var(--line);color:var(--muted);font:600 var(--fs-ui)/1 var(--font-code);cursor:pointer;transition:box-shadow var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
 .bc-tchip:hover{color:var(--text);box-shadow:inset 0 0 0 1px var(--line-field)}
 .bc-tchip.is-on{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-line);color:var(--text)}
 /* a pick: the takes large in a row, each with its number and at ×1 and ×2 */
-.bn-pickset{width:100%;max-height:100%;padding:30px 12px 60px;text-align:center;overflow:auto}
-.bn-pickset h2{margin:0;font-size:clamp(18px,2vw,26px);line-height:1.25;letter-spacing:-.02em}
-.bn-pickset p{margin:6px 0 28px;color:var(--muted)}
+.bn-pickset{scroll-padding:16px 0 74px;width:100%;max-height:100%;padding:30px 12px 60px;text-align:center;overflow:auto}
+.bn-pickset h2{margin:0 0 16px;font-size:clamp(18px,2vw,26px);line-height:1.25;letter-spacing:-.02em}
+.bn-pickset p{margin:4px 0 12px;color:var(--muted)}
+.bn-pickset .bn-alert{color:var(--edt)}
+.bn-pickb:disabled{cursor:default;opacity:.56}
 .bn-picks{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:center;gap:26px}
 .bn-pickc{display:flex;flex-direction:column;align-items:center;gap:12px}
 .bn-pickb{position:relative;display:grid;place-items:center;padding:0;overflow:hidden;border-radius:var(--r-lg);${CHECKER(24)};box-shadow:0 0 0 1px var(--pane-line);cursor:pointer;transition:box-shadow var(--t-fast) var(--ease)}
@@ -368,7 +403,7 @@ export const BENCH_CSS = `<style>
 .bn-record-row::before{content:"";position:absolute;top:4px;left:-4px;width:7px;height:7px;border-radius:50%;background:var(--accent-text);box-shadow:0 0 0 3px var(--surface-1)}
 .bn-record-row h4{margin:0;font-size:var(--fs-micro);color:var(--muted);text-transform:uppercase;letter-spacing:.09em}
 .bn-record-row small{color:var(--muted);font-size:var(--fs-small)}
-.bn-check-value{display:flex;align-items:center;gap:6px;line-height:1.7;color:var(--muted)}
+.bn-check-value{flex-wrap:wrap;overflow-wrap:anywhere;display:flex;align-items:center;gap:6px;line-height:1.7;color:var(--muted)}
 .bn-check-value b{margin-left:auto;color:var(--text);font-variant-numeric:tabular-nums}
 .bn-check-value .ic{color:var(--acc)}
 .bn-check-value.is-no,.bn-check-value.is-no :is(.ic,b){color:var(--rej)}
@@ -400,6 +435,10 @@ export const BENCH_CSS = `<style>
 .bn-motion .bn-repeat[open]{padding-bottom:12px}
 .bn-motion .ws-eyebrow{display:none}
 .bn-action-slot:not(:has(.bn-acts-list)){display:none}
+.bn-action-slot>summary{padding-block:6px;cursor:pointer;color:var(--muted);font-size:var(--fs-small)}
+.bn-front-status{position:absolute;z-index:3;inset:12px auto auto 12px;display:flex;align-items:center;gap:6px;pointer-events:none;padding:6px 10px;background:var(--glass);border-radius:var(--r-md);color:var(--edt);font-weight:600}
+@media(max-width:1250px){.bn-front-status{top:68px;font-size:var(--fs-small)}}
+@media(min-width:901px){.bn:has(.bn-play:not([hidden]) [data-fk="bench-frame-note"]) [data-fk="bench-note"]{display:none}}
 .bn-actions{min-width:0;padding:10px;border-radius:var(--r-lg);border:1px solid var(--line);background:var(--surface-1)}
 .bn-acts-head,.bn-acts-list button{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;justify-content:space-between;color:var(--muted);font-size:var(--fs-small)}
 .bn-acts-head{padding-bottom:9px}
@@ -437,7 +476,10 @@ export const BENCH_CSS = `<style>
   .ws-dock.k-request:has(.ws-question,.ws-answered) .ws-dreq{max-width:none}
 }
 .ws-qerr{color:var(--rej)}
-.bn-intro .bn-note-head{margin:16px var(--bn-sec-x) 0}
+.bn-intro .bn-note-head{flex-wrap:wrap;margin:16px var(--bn-sec-x) 0}
+.bn-note-head .btn{margin-left:auto}
+.bn .ncard .reply:focus{outline:2px solid var(--focus);outline-offset:2px}
+.bn-snap .shead .name-input:not(:focus):placeholder-shown{max-width:clamp(110px,17vw,220px)}
 .bn-note-empty{padding:var(--bn-sec-x)}
 .bn-review.is-stage .bn-preview{flex-wrap:nowrap;padding:4px 0}
 .bn-review.is-stage .bn-preview span{margin:0}
@@ -487,8 +529,10 @@ export const BENCH_CSS = `<style>
 .bn-rrow.is-on{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-line)}
 .bn-rthumb{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:var(--r-md);overflow:hidden;${CHECKER(8)};box-shadow:inset 0 0 0 1px var(--pane-line)}
 .bn-rthumb .ws-pic{background:transparent}
+.bn-rthumb .ws-filetile{border:0}
 .bn-rmain{flex:1 1 auto;display:flex;flex-direction:column;gap:3px;min-width:0}
 .bn-rname{display:flex;align-items:center;gap:7px;font-weight:600}
+.bn-rname b{font-weight:700}
 .bn-rname .pill{height:20px;padding:0 8px}
 .bn-rstate{color:var(--muted);font-size:var(--fs-small);font-weight:600}
 .bn-rstate.t-info{color:var(--info)}.bn-rstate.t-acc{color:var(--acc)}.bn-rstate.t-rej{color:var(--rej)}
@@ -502,8 +546,13 @@ export const BENCH_CSS = `<style>
 /* The brief uses the whole stage. A new run from a specific asset keeps its setup panel. */
 .bn .grow{flex:1 1 auto}
 .bc-mid{gap:var(--sp-2);min-width:0}
-.bc .bn-top.shell-top{grid-template-columns:auto minmax(0,1fr) auto;column-gap:16px}
+.bc-mid>.bc-last{min-width:0;flex:0 1 auto}
+.bc-last span{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+@media(max-width:680px){.bc-last span,.bc-last .ic{display:none}}
+.bc-restore{color:var(--accent-text);text-decoration:underline;margin-left:4px}
+.bc-methods{display:contents}
 .bc-make{gap:8px;min-height:42px;font-size:14px}
+.bc-make[aria-disabled=true]{cursor:progress}
 .bc-make .kbd{background:transparent;border-color:currentColor;color:inherit;opacity:.8}
 .bc-cost{display:inline-flex;align-items:center;margin-left:2px;padding:0 6px;height:18px;border-radius:var(--r-pill);background:rgba(255,255,255,.16);font:600 var(--fs-micro)/18px var(--font-ui)}
 .bc-cost.is-paid{padding:0 3px;background:transparent}
@@ -533,12 +582,13 @@ export const BENCH_CSS = `<style>
 .bc-sbox{position:relative;display:inline-flex;flex:none}
 .bc-menu{position:fixed;left:var(--mx,0);top:calc(var(--my,0px) + 6px);z-index:30;display:none;flex-direction:column;align-items:stretch;min-width:150px;padding:4px;border-radius:var(--r-md);background:var(--surface-1);box-shadow:0 0 0 1px var(--line-strong),var(--shadow-md)}
 .bc-menu::before{content:"";position:absolute;left:0;right:0;top:-7px;height:7px}
-.bc-sbox:hover .bc-menu,.bc-sbox:has(:focus-visible) .bc-menu,.bc-sbox.is-open .bc-menu{display:flex}
+.bc-sbox.is-open .bc-menu{display:flex}
 .bc-caret{display:inline-grid;place-items:center;flex:none;width:20px;height:100%;margin:0 -8px 0 -3px;color:var(--muted)}
 .bc-caret:hover{color:var(--text);background:var(--line)}
 .bc-menu{width:max-content}
 .bc-mi{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px 0 8px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--text);font:600 var(--fs-small)/1 var(--font-ui);text-align:left;white-space:nowrap;cursor:pointer}
-.bc-mi:hover,.bc-mi:focus-visible{background:var(--surface-2);outline:none}
+.bc-mi:hover,.bc-mi:focus-visible{background:var(--surface-2)}
+.bc-mi:focus-visible{outline:2px solid var(--accent-text);outline-offset:-2px}
 .bc-mi.is-on{color:var(--accent-text)}
 .bc-mi.is-off{align-items:flex-start;height:auto;min-height:30px;padding-top:8px;padding-bottom:8px;color:var(--faint,var(--muted));white-space:normal;cursor:default}
 .bc-mi.is-off:hover{background:transparent}
@@ -598,8 +648,9 @@ export const BENCH_CSS = `<style>
 .bc-hint{margin-left:auto;color:var(--muted);font-size:var(--fs-small)}
 .bc-ref{position:relative;display:grid;place-items:center;width:64px;height:64px;margin:0;border-radius:var(--r-md);overflow:hidden;${CHECKER(8)};box-shadow:inset 0 0 0 1px var(--pane-line)}
 .bc-ref .ws-pic{background:transparent}
-.bc-x{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:var(--glass);color:var(--text);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;opacity:0;transition:opacity var(--t-fast) var(--ease)}
+.bc-x{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:var(--glass);color:var(--text);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;opacity:0;transition:opacity var(--t-fast) var(--ease)}
 .bc-ref:hover .bc-x,.bc-x:focus-visible{opacity:1}
+@media(hover:none){.bc-ref .bc-x{opacity:1}}
 .bc-add{border-style:dashed;background:var(--surface-2);color:var(--text)}
 .bc-add:hover,.bc-add.is-over{border-color:var(--accent-line);color:var(--text)}
 .bc-zones{display:flex;flex-wrap:wrap;align-items:stretch;justify-content:center;gap:var(--bn-stage-gap)}
@@ -625,15 +676,21 @@ export const BENCH_CSS = `<style>
 .bc-got .av-mk[data-ruler="bottom"],.bc-frame .av-mk[data-ruler="bottom"]{margin-bottom:28px}
 .bc-arrow{color:var(--muted)}
 .bc-model{position:relative;width:360px;height:300px;overflow:hidden}
-.bc-fit{display:inline-flex;align-items:center;gap:8px;height:32px;margin:0;padding:0 14px 0 10px;border-radius:var(--r-pill);background:var(--surface-1);box-shadow:inset 0 0 0 1px var(--line);font:600 var(--fs-ui)/1 var(--font-code);font-variant-numeric:tabular-nums}
+.bc-fit{display:inline-flex;align-items:center;gap:8px;min-height:32px;max-width:100%;overflow-wrap:anywhere;margin:0;padding:4px 14px 0 10px;border-radius:var(--r-pill);background:var(--surface-1);box-shadow:inset 0 0 0 1px var(--line);font:600 var(--fs-ui)/1 var(--font-code);font-variant-numeric:tabular-nums}
 .bc-fit.is-ok{box-shadow:inset 0 0 0 1px var(--acc-line);color:var(--text)}
 .bc-fit.is-miss{box-shadow:inset 0 0 0 1px var(--rej-line);color:var(--rej);font-family:var(--font-ui)}
 .bc-fit.is-wait{color:var(--muted)}
 .bc-fit.is-warn{box-shadow:inset 0 0 0 1px var(--edt-line);color:var(--edt)}
 .bc-fit.is-warn .ic,.bc-fit.is-miss .ic{flex:none}
-.bc-stage .bn-facts{bottom:16px}
+.bc-stage .bn-facts{position:static;flex:none;margin:0 var(--bn-x) 14px;overflow:hidden}
+.bc-stage .bn-facts:empty{display:none}
+.bc-first.is-sent{width:min(100%,420px)}
 .bc-sentbox{display:flex;flex-direction:column;align-items:center;gap:var(--bn-stage-gap);margin:auto 0}
 .bc-sentbox>.bc-zones{margin:0}
+.bc-receipt{display:grid;justify-items:start;gap:14px;width:min(100%,420px);margin-inline:auto;padding:18px 0;border-top:1px solid var(--line)}
+.bc-receipt .bc-costline{font-size:var(--fs-ui);line-height:1.55}
+.bc-receipt .bc-costline+.bc-costline{font-size:var(--fs-small);margin-top:3px}
+.bc-receipt .btn{min-height:36px}
 .bc-with{display:inline-flex;align-items:center;gap:8px;margin:0;color:var(--muted);font-size:var(--fs-small);font-weight:600}
 /* A brief and its asset references. */
 .bc[data-choose] .bc-stage{background:radial-gradient(ellipse at 50% 31%,var(--accent-soft),transparent 65%),var(--stage)}
@@ -643,12 +700,21 @@ export const BENCH_CSS = `<style>
 .bc-hero .ic:first-child{margin-top:32px;color:var(--edt)}
 .bc-hero .ic:last-child{margin-bottom:36px}
 .bc-chead{margin:0;color:var(--text);font:700 clamp(23px,3vw,36px)/1.25 var(--font-brand);letter-spacing:-.035em;word-spacing:-.18em;text-align:center}
+.bc-chead+.bc-composer{margin-top:28px}
 .bc-sub{margin:12px 0 28px;color:var(--muted);font-size:var(--fs-read);text-align:center;text-wrap:balance}
 .bc-help{margin:16px 0 0;color:var(--muted);font-size:var(--fs-ui);text-align:center;text-wrap:balance}
 .bc-composer.bc-request{padding:22px;gap:16px;grid-template-columns:minmax(0,1fr);border-radius:var(--r-lg);box-shadow:var(--shadow-md),0 0 50px var(--accent-soft)}
 .bc-request textarea{padding:0;border:0;outline:none;box-shadow:none;background:transparent;color:var(--text);width:100%;min-width:0;max-height:32vh;font:inherit;resize:none;field-sizing:content}
 .bc-request>textarea{font:400 var(--fs-title)/1.55 var(--font-ui);min-height:96px;resize:vertical}
 .bc-request textarea::placeholder{color:var(--muted);opacity:1}
+.bc-paths>summary{display:flex;align-items:center;gap:6px;width:max-content;max-width:100%;min-height:28px;list-style:none;cursor:pointer;color:var(--muted);font-size:var(--fs-ui)}
+.bc-paths>summary::-webkit-details-marker{display:none}
+.bc-paths[open]>summary>.ic:last-child{transform:rotate(180deg)}
+.bc-paths[open]>summary{margin-bottom:6px}
+.bc-paths>summary:hover{color:var(--text)}
+.bn .nunheard:has(.nunheard-line[aria-expanded=false]) .nunheard-say{display:none}
+.bn-pickset details{margin:0 auto 14px;max-width:62ch;overflow-wrap:anywhere}
+.bn-pickset summary{cursor:pointer;color:var(--edt);line-height:26px}
 .bc-linkline{display:flex;gap:8px;align-items:center;padding:10px 12px;color:var(--muted);background:var(--well);border-radius:var(--r-md);border:1px solid var(--line)}
 .bc-linkline:focus-within{border-color:var(--accent-line);color:var(--accent-text)}
 .bc-sendrow,.bc-pactions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -659,7 +725,7 @@ export const BENCH_CSS = `<style>
 .bc-said{margin:0 0 8px;color:var(--text);font-size:var(--fs-read);overflow-wrap:anywhere}
 .bc-linked-list{display:flex;flex-wrap:wrap;gap:8px}
 .bc-linked{display:flex;align-items:center;gap:8px;min-width:0;max-width:min(310px,100%);padding:4px;border-radius:var(--r-md);color:var(--text);background:var(--surface-2);border:1px solid var(--line)}
-.bc-linked-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bc-linked-name{padding-right:6px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bc-pactions{justify-content:space-between;position:sticky;bottom:-18px;padding:14px 0;background:var(--surface-1);color:var(--muted)}
 .bc-pitem[aria-pressed="true"]{position:relative;box-shadow:inset 0 0 0 2px var(--accent-line);background:var(--accent-soft)}
 .bc-pitem[aria-pressed="true"]::after{content:'✓';position:absolute;right:6px;top:6px;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--accent-ink)}
@@ -668,24 +734,24 @@ export const BENCH_CSS = `<style>
 .bc-pane .ws-sgrows{gap:var(--bn-row-gap)}
 .bc-pane .ws-sgrows>.ws-sfield{grid-template-columns:var(--bn-label-w) minmax(0,1fr)}
 .bc-pane .ws-sfield input:not([type="radio"]):not([type="checkbox"]),.bc-pane .ws-qpick,.bc-pane .ws-pchip{height:var(--bn-ctl-h)}
-.bc-ways{display:flex;flex-direction:column;gap:6px}
-.bc-way{display:grid;grid-template-columns:28px minmax(0,1fr) auto 16px;align-items:center;gap:7px 10px;width:100%;padding:10px;border:0;border-radius:var(--r-lg);background:var(--surface-1);box-shadow:inset 0 0 0 1px var(--line);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:box-shadow var(--t-fast) var(--ease),background var(--t-fast) var(--ease)}
-.bc-way:hover{box-shadow:inset 0 0 0 1px var(--line-field)}
-.bc-way.is-on{background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--surface-1);box-shadow:inset 0 0 0 1px var(--accent-line)}
-.bc-wayi{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);background:var(--well);color:var(--muted)}
-.bc-way.is-on .bc-wayi{color:var(--accent-text,var(--text))}
+.bc-ways{display:flex;flex-direction:column;gap:3px}
+.bc-way{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:3px 10px;width:100%;padding:8px 10px;border:0;border-radius:var(--r-md);background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.bc-way:hover{background:var(--surface-1)}
+.bc-way.is-on{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-line)}
 .bc-wayn{display:contents}
-.bc-wayn b{grid-area:1/2}
+.bc-wayn b{grid-area:1/2;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
 .bc-way .bc-cost,.bc-paid{grid-area:1/3}
-.bc-paid,.bc-readiness{display:inline-flex;gap:5px;align-items:center;font-size:var(--fs-micro)}
-.bc-paid{color:var(--edt)}
-.bc-readiness{grid-area:3/2/4/-1;color:var(--muted)}
-.bc-way .bc-radio{grid-area:1/4}
-.bc-wayn b{display:-webkit-box;font-weight:600;line-height:1.3;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.bc-wayn span{grid-area:2/2/3/-1;color:var(--muted);font-size:var(--fs-small);white-space:normal;overflow-wrap:anywhere}
+.bc-paid,.bc-readiness{display:inline-flex;gap:5px;align-items:center;font-size:var(--fs-small)}
+.bc-paid{color:var(--edt);width:24px;height:24px;justify-content:center;border-radius:50%}
+.bc-way:focus-visible .bc-paid,.bc-way:hover .bc-paid,.bc-paid:focus-visible,.bc-paid:hover{background:var(--surface-3);box-shadow:0 0 0 1px currentColor}
+.bc-pane :focus{scroll-margin-block:6px}
+@media(forced-colors:active){.bc-paid .ws-paid{border:1px solid ButtonText}}
+.bc-readiness{grid-area:2/2/3/-1;color:var(--muted)}
+.bc-way .bc-radio{grid-area:1/1}
+.bc-wayn span{grid-area:3/2/4/-1;color:var(--muted);font-size:var(--fs-small);white-space:normal;overflow-wrap:anywhere}
 .bc-radio{display:grid;place-items:center;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line-field)}
 .bc-way.is-on .bc-radio{background:var(--accent);color:var(--accent-ink);box-shadow:none}
-.bc-more>summary{display:flex}
+.bc-more>summary{min-height:28px;align-items:center;display:flex}
 .bc-more[open]>summary{margin-bottom:var(--bn-row-gap)}
 .bc-crow{display:grid;grid-template-columns:40px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:48px}
 .bc-crow>.ws-pic{border-radius:var(--r-sm);${CHECKER(8)}}
@@ -708,16 +774,39 @@ export const BENCH_CSS = `<style>
 .bc-outk{color:var(--muted);font-size:var(--fs-small);font-weight:600}
 .bc-costline{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--muted);font-size:var(--fs-small);overflow-wrap:anywhere}
 .bc-costline:empty{display:none}
-.bc-costline b{color:var(--text);font-weight:600}
+.bc-identified{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+.bc-owner{color:var(--muted);font-size:var(--fs-small);overflow-wrap:anywhere}
+.bc-identified>.bc-costline:nth-child(2){margin-left:auto}
+.bc-identified>.bc-costline:nth-child(3){flex-basis:100%}
+#bc-earlier{border-top:1px solid var(--line);padding-top:6px}
+@media (min-width:560px) and (max-width:900px) and (max-height:580px){
+.bc-panel>.insp-foot:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,28%);padding-block:6px;gap:4px 12px}
+.bc-panel>.insp-foot>*{grid-column:1}
+.bc-panel>.insp-foot>.bc-make{grid-column:2;grid-row:1/3;align-self:center}
+#bc-earlier{padding-top:4px}
+}
+@media (min-width:680px) and (max-width:900px) and (max-height:500px){
+.bc-panel.npanel:has(>.insp-foot:not([hidden])){display:grid;grid-template: auto minmax(0,1fr) / minmax(0,1fr) max(348px,48%)}
+.bc-panel>.insp-foot:not([hidden]){display:flex;grid-column:2;grid-row:1/-1;max-height:none;border-top:none;border-left:1px solid var(--line);gap:4px;justify-content:safe center}
+.bc-panel>.insp-foot>.bc-make{align-self:stretch;flex:0 0 auto}
+}
+.bc-costline b{color:var(--text);font-weight:600;min-width:0}
+.bc-costline:has(.ws-paid){flex-wrap:nowrap;align-items:baseline}
+.bc-costline .ws-paid{align-self:flex-start;flex:none}
 .bc-costline .ws-goes{margin-left:auto}
 .bc-err{margin:0;color:var(--rej);font-size:var(--fs-small)}
 .bc-err[hidden]{display:none}
 /* the pickers: the Library's things, a thing's takes by run */
-.bc-picker{width:min(600px,calc(100vw - 32px));max-height:min(640px,calc(100dvh - 48px));padding:16px 18px 18px;overflow:auto}
+.bc-picker{scroll-padding:12px 0 64px;width:min(600px,calc(100vw - 32px));max-height:min(640px,calc(100dvh - 48px));padding:16px 18px 18px;overflow:auto}
 .bc-phead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
 .bc-pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
-.bc-pitem{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;padding:10px 8px 8px;border:0;border-radius:var(--r-md);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line);color:var(--text);font:600 var(--fs-small)/1.2 var(--font-ui);cursor:pointer}
-.bc-pitem:hover{box-shadow:inset 0 0 0 1px var(--accent-line)}
+.bc-pgrid+.btn{display:block;margin:12px auto 0}
+.bc-pgrid>.bc-pempty{grid-column:1/-1}
+.bc-pitem{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;padding:10px 8px 8px;border:0;border-radius:var(--r-md);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line);color:var(--text);font:600 var(--fs-small)/1.4 var(--font-ui);cursor:pointer}
+.bc-pitem:enabled:hover{box-shadow:inset 0 0 0 1px var(--accent-line)}
+.bc-pitem:disabled{cursor:default;background:var(--surface-1);color:var(--muted)}
+.bc-pitem:disabled .ws-pic{opacity:.5}
+.bc-pitem.is-missing{box-shadow:inset 0 0 0 1px var(--rej)}
 .bc-pitem>span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bc-pitem>.bc-pname{display:-webkit-box;white-space:normal;text-align:center;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .bc-pitem>.bc-pstage{margin-top:-3px;color:var(--muted);font-weight:500}
@@ -733,16 +822,16 @@ export const BENCH_CSS = `<style>
 .bn-tools{padding:0 10px}
 .bc .bn-tools{overflow-x:auto;scrollbar-width:none}
 .bc .bn-tools::-webkit-scrollbar{display:none}
-.bn-top{grid-template-columns:auto minmax(0,1fr) auto;padding:0 10px;gap:8px}
-.bn:not(.bc)>.bn-top{column-gap:12px}
-.bn-top .shell-title,.bn-top .stamp,.bn-l,.bn-top .tsep{display:none}
+.bn-top{padding:0 10px}
+.bn-top .shell-title,.bn-top .stamp,.bn-l{display:none}
 .bn-top .top-actions{gap:6px}
-.bn-mid{justify-content:flex-start}
-.bn-runchip b{max-width:110px}
 :is(.bn-nc,.bn-why) span,.bn-picks-by{display:none}
 .bn-top .btn{padding:0 10px}
 .bn-picks{gap:16px}
 .bn-cmp{gap:20px}
+/* two sounds on a phone: play and the time */
+.bn-cmpc>.bn-sound{height:150px}
+.bn-cmpc .rv-ctl-in>:is(:nth-child(2),:nth-child(3),:nth-child(n+5)){display:none}
 }
 .bc[data-choose]{grid-template-columns:minmax(0,1fr);grid-template-rows:var(--top-h) minmax(0,1fr);grid-template-areas:"top" "stage"}
 .bc[data-choose] .bn-tools,.bc[data-choose] .bn-panel{display:none}
@@ -755,9 +844,14 @@ export const BENCH_CSS = `<style>
 .bc-make .kbd,.bc-mid .pill{display:none}
 .bc[data-choose] .bn-top .bn-l{display:inline}
 }
+@media (min-width:560px) and (max-width:900px) and (max-height:580px){
+.bc-receipt{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:7px 0}
+.bc-receipt>.btn{grid-column:2;grid-row:1/3;align-self:center}
+}
 @media (max-width:700px){
 .bc-hero canvas{height:60px}
 .bc-hero{margin-bottom:12px}
+.bc-chead+.bc-composer{margin-top:20px}
 .bc-sub{margin:10px 0 20px;font-size:var(--fs-ui)}
 .bc-composer.bc-request{padding:14px;gap:12px}
 .bc-request textarea{font-size:var(--fs-long)}
@@ -786,9 +880,9 @@ export const BENCH_CSS = `<style>
 .bn-navi{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:var(--r-sm);color:var(--text);font-weight:600;text-decoration:none}
 .bn-navi:hover,.bn-navi:focus-visible{background:var(--surface-2)}
 @media (max-width:560px){
+.bn-top :is(.bn-word,.bn-verdict small){max-width:52vw}
 .bn-top .btn{height:34px;padding:0 9px}
 .bn:not(.bc) .bn-back,.bn:not(.bc)>.bn-top>.bn-id{display:none}
-.bn:not(.bc)>.bn-top.shell-top{grid-template-columns:minmax(0,1fr) auto}
 .bn-nav{display:inline-flex}
 /* two rows: the name, its run and its state's mark with the menu above; the decision that waits under them, at the right */
 .bn:not(.bc){grid-template-rows:auto var(--tools-h) minmax(0,1fr) 42dvh}

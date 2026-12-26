@@ -46,6 +46,7 @@ export const MEDIA_CSS = `<style>
 .rv-3d.v3d-character{position:relative}
 .v3d-rig,.v3d-bones,.v3d-front{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .v3d-front text{fill:var(--accent-text);font:700 var(--fs-small) var(--font-ui)}
+.v3d-marker{position:absolute;left:0;top:0;padding:2px 7px;pointer-events:none;white-space:nowrap;color:var(--text);background:var(--chrome);border:1px solid var(--line-strong);border-radius:var(--r-sm);font:600 var(--fs-small) var(--font-ui)}
 /* Keep a bright skeleton with a dark outline over the mesh, independent of the page theme. */
 .v3d-rig{--bone:${TOKENS.dark.live};--joint:${TOKENS.dark.gold};--outline:${TOKENS.dark.bg}}
 .v3d-bones path{fill:none;stroke-linecap:round}

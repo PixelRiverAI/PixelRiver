@@ -1,0 +1,6 @@
+Finish the selected source for {{brief}}
+Direction from the game: {{look}}
+Each thing the brief names gets one row, and each state it names one cell, all cells of a row the same size. Draw the things as this world has them, not as boxes. What stays put is registered exactly from cell to cell. A state shows in what the thing does (its shape, place or light), so it is told apart without colour and at the smallest size. Where a word or a value goes stays clear, and the script names that rectangle.
+
+Write a reproducible local .mts script that takes the chosen PNG and exports one transparent PNG of exactly {{size}} total pixels into .pixelriver/drafts/. Use the source directly where it fits and redraw missing parts in code. Keep live text, numbers and input glyphs out of the artwork. Respect integral pixel grids. Record named rectangles and insets in pixels in the script. If the requested geometry cannot fit, report the conflicting dimensions before submitting.
+Inspect at the shipped size over both light and dark play. Fix any bleed, poor contrast or jitter. Submit --file image=<png> --file script=<script> using the command on the run. Only the finished PNG ships. Hand the developer the rectangles and anchors for the game renderer.

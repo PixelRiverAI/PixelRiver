@@ -8,7 +8,7 @@
 //   `permissionDecision: "deny"` with `permissionDecisionReason`, Stop/SubagentStop `decision: "block"` with `reason`.
 //   Codex takes additionalContext only on SessionStart, PreToolUse, PostToolUse, UserPromptSubmit and SubagentStart, so
 //   Stop context becomes a block reason there and SubagentStop context is dropped. Claude TaskCompleted blocks by exit 2.
-//   Notification and PostToolUseFailure (Claude Code only; Codex ignores the keys) print nothing: the hook only records
+//   Notification and PostToolUseFailure (Claude Code only) print nothing: the hook only records
 //   that a prompt waits, was answered, or that a call ended in a failure.
 // - Copilot CLI: stdout is one JSON object: `additionalContext`, preToolUse `permissionDecision`/`permissionDecisionReason`,
 //   agentStop/subagentStop `decision`/`reason`. A preToolUse hook that exits non-zero denies the tool: always exit 0.
@@ -25,6 +25,7 @@ import { linkBelowScratch } from '../paths.mts';
 export const HANDLER_FILES: Readonly<Record<string, string>> = Object.freeze({
   SessionStart: 'session-start.mts',
   PreToolUse: 'pre-tool.mts',
+  PermissionRequest: 'permission-request.mts',
   PostToolUse: 'post-tool.mts',
   UserPromptSubmit: 'prompt-submit.mts',
   SubagentStart: 'subagent-start.mts',
@@ -45,6 +46,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const EVENT_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   sessionstart: 'SessionStart',
   pretooluse: 'PreToolUse',
+  permissionrequest: 'PermissionRequest',
   posttooluse: 'PostToolUse',
   userpromptsubmit: 'UserPromptSubmit',
   userpromptsubmitted: 'UserPromptSubmit',
@@ -97,8 +99,8 @@ const isSet = (env: Env | undefined, name: string) => {
 };
 
 /**
- * Which host ran the hook: the `--host` flag (hooks.json's Windows form, commandWindows, passes --host codex; the
- * Copilot hook file passes its own), else Codex by the markers only Codex hooks carry (the payload's turn_id,
+ * Which host ran the hook: the `--host` flag (Claude Code's and Copilot's hook files pass their own, Codex's its Windows
+ * form, commandWindows), else Codex by the markers only Codex hooks carry (the payload's turn_id,
  * the PLUGIN_ROOT it sets for plugin hooks), else the host card detectHost picks from the environment (host.mts
  * detectHostCard, strong markers only: CLAUDECODE before Codex's own CODEX_SESSION_ENV variables, as in `pixelriver
  * capabilities --host`), else Claude Code. A user-set CODEX_HOME or an inherited CODEX_THREAD_ID is configuration, not
@@ -237,10 +239,16 @@ function claudeCodexOutput(host: string, event: string, result: HookResult, { co
   } else if (event === 'PreToolUse') {
     if (deny) Object.assign(specific, { permissionDecision: 'deny', permissionDecisionReason: reason });
     if (context) specific.additionalContext = context;
+  } else if (event === 'PermissionRequest') {
+    // only ever a refusal: an approval is the user's, or Codex's reviewer's
+    if (deny) specific.decision = { behavior: 'deny', message: reason };
   } else if (event === 'Stop' || event === 'SubagentStop') {
     if (block) Object.assign(out, { decision: 'block', reason });
     else if (context && host === 'codex' && event === 'Stop') Object.assign(out, { decision: 'block', reason: context });
     else if (context && host !== 'codex') specific.additionalContext = context;
+  } else if (event === 'UserPromptSubmit' && block) {
+    // the message never reaches the agent; both hosts show the reason to the user (prompt-submit.mts homeWord)
+    Object.assign(out, { decision: 'block', reason });
   } else if (context && (host !== 'codex' || CODEX_CONTEXT.has(event))) {
     specific.additionalContext = context;
   }
@@ -274,7 +282,7 @@ function copilotOutput(event: string, { context, reason, deny, block }: Parts): 
 /**
  * `.pixelriver/hooks/heartbeat.json`: `{ "<Event>": { "at": ISO, "host": "...", "hosts": { "<host>": ISO } } }`, written by
  * every dispatched hook. `at`/`host` are the event's last run; `hosts` keeps each host's last run, so a
- * Claude Code run never stands in for Codex (Claude Code and Codex share a project and hooks/hooks.json). A SessionStart
+ * Claude Code run never stands in for Codex (Claude Code and Codex share a project). A SessionStart
  * also records `sessions: { "<host>": { "source"?: "...", "sessionAt"?: ISO } }`: each host's source (startup, resume,
  * clear, compact, fork; none when the payload names none) and when its session started, which a compaction, a resume
  * or a fork keeps (CONTINUING_SOURCES: the session goes on, so it takes the same host's start). The last run's `source` and `sessionAt` are also at the top, so
@@ -373,6 +381,11 @@ export function processStartedAt(root: string, host: string, session: string | n
   return info?.processAt ?? null;
 }
 
+/** When a host process last started in this project, whatever host and session (SessionStart's `processAt`), or null when none is recorded. */
+export function lastProcessStart(root: string): string | null {
+  return Object.values(sessionsOf(readHeartbeat(root).SessionStart)).flatMap((s) => (s.processAt ? [s.processAt] : [])).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null;
+}
+
 /**
  * Record that `event` ran under `host` now. Best effort: an unwritable folder never fails the hook. A SessionStart
  * records `host`'s session in `sessions`: its `source` and `sessionAt` (now, or after a compaction, resume or fork the start `host`
@@ -435,7 +448,7 @@ export async function writeHeartbeat(root: string, { event, host, now = new Date
  */
 export const HOOK_RUNS_FILE = path.join('.pixelriver', 'hooks', 'runs.jsonl');
 export const HOOK_RUNS_MAX_BYTES = 256 * 1024;
-/** A start older than this with no end was cut off (the longest hook timeout, 15 s, and room to write the end). */
+/** A start older than this with no end was cut off (a hook process ends itself within half of that: hook.mts HOOK_DEADLINE_MS). */
 export const CUT_OFF_AFTER_MS = 30_000;
 /** Cut-off runs this recent are reported. */
 export const CUT_OFF_WINDOW_MIN = 24 * 60;
@@ -530,7 +543,7 @@ export function hooksStatus(root: string, { now = new Date(), host }: { now?: Da
   return { lastEvent, host: by, at, ageMin: ageMin(at), ...(last ? { cutOff: { count: cut.length, event: last.event, ageMin: ageMin(last.start) } } : {}) };
 }
 
-const TRUST_HINT = 'if the host asks, trust the PixelRiver hooks (under Codex in /hooks; after an update, trust any it shows as changed); they also stay off where the host finds a Node older than 24 (node --version)';
+const TRUST_HINT = 'if the host asks, trust the PixelRiver hooks (under Codex in /hooks; after an update, trust any it shows as changed); they also stay off where the host finds a Node older than 24 (node --version), and in a Claude Code older than 2.1.139 (claude --version)';
 /** What the status lines print about the hooks. */
 export const NO_HOOKS_LINE = `no PixelRiver hook has run here: ${TRUST_HINT}`;
 

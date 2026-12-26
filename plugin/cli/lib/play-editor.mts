@@ -23,7 +23,7 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { GIZMO_EXPORTS } from '../../kit/editor-gizmo.js';
+import { AXIS, GIZMO_EXPORTS } from '../../kit/editor-gizmo.js';
 import { TOKENS } from './ui-kit.mts';
 import { editorApp, objectMenuBarPlace, objectMenuCardPlace, objectMenuPlace } from './play-editor.page.mjs';
 
@@ -50,7 +50,7 @@ export const EDITOR_CSS = `<style>
    red = errors. Type colours only identify things. Density: rows 30 px, labels and units in the small size, numbers,
    hex values and curve names in the code face, names and text values in the sans, controls 26 px high. Hover means
    "you can do something here": a row's tools (pin, hide, reset, the grip) show on hover or keyboard focus only. */
-.epane{display:flex;flex-direction:column;min-height:100%;--ex:#e5484d;--ey:#30a46c;--ez:#3e63dd}
+.epane{display:flex;flex-direction:column;min-height:100%}
 .ebody{flex:1 1 auto;display:flex;flex-direction:column;padding:0 0 12px;animation:efade .16s ease-out}
 @keyframes efade{from{opacity:0;transform:translateY(3px)}}
 /* sections: a knob set, Pinned, a group of buttons, the readouts */
@@ -195,7 +195,7 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .evec-cell:hover{border-color:var(--line)}
 .evec-cell:focus-within{border-color:var(--accent-line);background:var(--surface);box-shadow:0 0 0 3px var(--accent-soft)}
 .evec-cell b{flex:none;width:16px;text-align:center;font:600 var(--fs-micro)/1.2 var(--mono);cursor:ew-resize;color:var(--muted)}
-.evec-cell b.ax-x{color:var(--ex)}.evec-cell b.ax-y{color:var(--ey)}.evec-cell b.ax-z{color:var(--ez)}
+.evec-cell b.ax-x{color:${AXIS.x}}.evec-cell b.ax-y{color:${AXIS.y}}.evec-cell b.ax-z{color:${AXIS.z}}
 .evec-cell .enum{width:auto;height:24px;flex:1 1 auto;min-width:0;padding:0 6px 0 0;background:transparent;border:0;box-shadow:none}
 .erange{position:relative;flex:1 1 auto;height:20px;min-width:96px}
 .erange input{position:absolute;inset:0;width:100%;margin:0;background:none;pointer-events:none;-webkit-appearance:none;appearance:none}
@@ -229,6 +229,15 @@ textarea.etext{height:auto;min-height:52px;padding:6px 8px;resize:vertical;line-
 .ecurve .arm{stroke:var(--muted);stroke-width:.8}
 .ecurve .knob{fill:var(--surface);stroke:var(--accent-text);stroke-width:1.8;cursor:grab;transition:r var(--t-fast) var(--ease)}
 .ecurve .knob:hover{r:4.6}
+.ecurve-editor{display:grid;gap:8px;width:100%;min-width:0}
+.ecurve-editor>.esel{justify-self:end}
+.ecurve-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ecurve-fields label{display:grid;gap:3px;min-width:0}
+.ecurve-fields .enum{width:100%;min-width:0}
+.ectl.egrad-tools{flex-wrap:wrap}
+.egrad-tools .esel{width:auto;flex:1 1 80px}
+.egrad-tools .enum{width:62px}
+.egrad-tools .btn{min-width:28px;min-height:28px;padding:4px}
 .egrad{position:relative;height:22px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);cursor:copy;margin-bottom:12px}
 .egrad-stop{position:absolute;top:18px;width:12px;height:12px;margin-left:-6px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid var(--surface);box-shadow:0 0 0 1px var(--line-strong),0 1px 2px rgba(0,0,0,.2);cursor:ew-resize;touch-action:none}
 .egrad-stop.sel{box-shadow:0 0 0 2px var(--accent-line),0 1px 2px rgba(0,0,0,.2)}
@@ -284,7 +293,7 @@ button.ecap:hover,button.ecap[aria-pressed=true]{color:var(--accent-text);backgr
 .eitem .faint{color:var(--muted);font:400 var(--fs-small)/1.2 var(--mono)}
 .esave{display:flex;align-items:center;gap:8px;padding:4px 0}
 .esave-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-.esave-text b{font-weight:600;font-size:var(--fs-small)}
+.esave-text b{font-weight:600;font-size:var(--fs-small);overflow-wrap:anywhere}
 /* Live: buttons as chips, numbers as rows */
 .echips{display:flex;flex-wrap:wrap;gap:5px;padding-bottom:2px}
 .eact{display:inline-flex;align-items:center;gap:5px;max-width:100%;height:26px;padding:0 10px 0 8px;border-radius:var(--r-md);background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);color:var(--text);font-size:var(--fs-small);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:box-shadow var(--t-fast) var(--ease),background var(--t-fast) var(--ease),transform var(--t-press) var(--ease),color var(--t-fast) var(--ease)}
@@ -314,6 +323,33 @@ button.ecap:hover,button.ecap[aria-pressed=true]{color:var(--accent-text);backgr
 .ebar-text span{color:var(--muted);font-weight:400}
 .ebar-acts{display:flex;align-items:center;gap:8px}
 .ebar-acts .linkbtn{margin-left:11px}
+@media (max-height:650px) and (min-width:600px) and (max-width:960px){
+  .ebar{flex-direction:row;align-items:center;padding:5px 12px;gap:6px;flex-wrap:wrap}
+  .ebar-line{flex:1}
+  .ebar-text span{display:none}
+}
+@media (max-height:470px) and (max-width:960px){
+  .ebar{position:static}
+}
+@media (forced-colors:active){
+  .epane :is(button,input,textarea,select,[tabindex]):focus-visible,
+  .epane .enumw:focus-within{outline:2px solid Highlight;outline-offset:1px}
+  .epane :is(.eswitch,.edial,.egrad-stop,.erange-track,.erange-fill,.egrad,.erng){forced-color-adjust:none}
+  .epane .eswitch{background:Canvas;outline:1px solid ButtonText}
+  .epane .eswitch::after{background:ButtonText}
+  .epane .eswitch[aria-checked=true]{background:Highlight}
+  .epane .eswitch[aria-checked=true]::after{background:HighlightText}
+  .epane .erng::-webkit-slider-runnable-track{background:ButtonText}
+  .epane .erng::-moz-range-track{background:ButtonText}
+  .epane .erange-track{background:ButtonText}
+  .epane .erange-fill{background:Highlight}
+  .epane :is(.erng,.erange input)::-webkit-slider-thumb{forced-color-adjust:none;background:Highlight;outline:1px solid ButtonText}
+  .epane :is(.erng,.erange input)::-moz-range-thumb{forced-color-adjust:none;background:Highlight;outline:1px solid ButtonText}
+  .epane :is(.erng,.eswitch):disabled{opacity:1;outline-color:GrayText}
+  .epane :is(.eseg button[aria-pressed=true],.egrad-stop.sel){outline:2px solid Highlight}
+  .epane .ecurve .knob{fill:Canvas;stroke:Highlight}
+  .epane .ecurve .path,.epane .ecurve .arm{stroke:ButtonText}
+}
 .ebar.done .ebar-dot{background:var(--acc);box-shadow:0 0 0 3px var(--acc-soft)}
 .ebar.fail .ebar-dot{background:var(--rej-edge);box-shadow:0 0 0 3px var(--rej-soft)}
 .echg{display:flex;flex-direction:column;gap:8px;padding:10px}
@@ -323,6 +359,9 @@ button.ecap:hover,button.ecap[aria-pressed=true]{color:var(--accent-text);backgr
 .echg-line{display:flex;align-items:baseline;gap:6px;min-height:22px;font-size:var(--fs-small);color:var(--muted);min-width:0}
 .echg-line b{color:var(--text);font-weight:600;flex:none;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .echg-line .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:var(--fs-small)}
+.echg-knob{flex-wrap:wrap;row-gap:1px}
+.echg-value{font-family:var(--mono);overflow-wrap:anywhere}
+.echg-color{display:inline-block;vertical-align:-2px;width:12px;height:12px;margin-right:4px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--line-strong)}
 .echg-line .op{flex:none;height:16px;padding:0 5px;border-radius:var(--r-sm);font-size:var(--fs-micro);font-weight:600;letter-spacing:.03em;text-transform:uppercase;line-height:16px;background:var(--well)}
 .echg-line .op.add{background:var(--acc-soft);color:var(--acc)}.echg-line .op.del{background:var(--rej-soft);color:var(--rej)}
 .echg-title{display:flex;align-items:center;gap:8px;padding:2px 2px 0;font-weight:600}

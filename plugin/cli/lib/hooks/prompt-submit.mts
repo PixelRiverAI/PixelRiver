@@ -5,7 +5,10 @@
 // no network; null (nothing added) outside those stages, for an acknowledgement ("ok, keep going"), a turn the host
 // started itself, or PixelRiver's own keep-going text that Copilot feeds back as a prompt. A prompt that reads as the owner's
 // verdict ("combat still isn't fun", "happy with the music") also gets the exact `pixelriver wiki verdict` command, and while
-// plan tasks are open a request or a question gets "back to <next task>": a side request never ends the build.
+// plan tasks are open a request or a question gets "back to <next task>": a side request never ends the build. While the
+// owner's pause stands (../owner-hold.mts) nobody is sent back to the build: a message they type comes with how to end it
+// (or, while a pause or a resume they asked for in the Play window or Home is not carried out yet, with that request), and
+// a turn the host starts by itself (a background task that ended, a monitor's line) with that it starts nothing new.
 // The owner's words that are no request come first (hooks/owner-words.mts): another session's message that
 // quotes the owner is recorded as "Relayed <time> from <name>", a prompt that answers the last question as "Answer
 // <time>", each with the `pixelriver wiki decision` command that files it; an answer that also asks for a change ("no, and
@@ -25,7 +28,8 @@ import { readWikiPage, wikiRootFor } from '../wiki.mts';
 import { clip, planOutline } from '../progress.mts';
 import { askedItems, coveringPages, isRequestPrompt, recordRequest, requestCoverage } from '../wiki-request.mts';
 import { RESET_AFTER, areaState, readVerdicts, verdictLike } from '../verdicts.mts';
-import { CONTINUATION_LEAD, hookStage, noteOwnerWrote } from './stop.mts';
+import { CONTINUATION_LEAD, hookStage } from './stop.mts';
+import { noteOwnerWrote } from '../listening.mts';
 import { isOwnStopReason, isOwnerMessage } from '../question-wait.mts';
 import { OWNER_WORDS_STAGES, answeredRequestLine, ownerWordsOnPrompt } from './owner-words.mts';
 import { captureTranscript, markCaptured, noteTranscript } from '../wiki-capture.mts';
@@ -35,10 +39,13 @@ import { leaseResume } from '../build-lease.mts';
 import { linkBelowScratch } from '../paths.mts';
 import { ensureScratch } from '../services/ledger.mts';
 import { count } from '../output.mts';
+import { holdPromptLine, holdTurnLine, readHold, requestLine } from '../owner-hold.mts';
 import { peerMessageOf } from '../owner-words.mts';
 import { editsCounts, editsPromptLine, waitingEdits } from './edit-requests.mts';
 import { runRequestsCounts, runRequestsPromptLine, waitingRunRequests } from './run-requests.mts';
-import { unansweredNotesLine, unansweredPlayNotes } from '../turns.mts';
+import { standingRequest, unansweredNotesLine, unansweredPlayNotes } from '../turns.mts';
+import { approvalsNotice, approvalsTip, takeDeclined } from '../codex-approvals.mts';
+import { HOME_ASKED_REASON, homeAskedContext, isHomeWord, openHomeForOwner } from '../home-open.mts';
 
 /** What the readiness line last said on a task notification (said again only when it changes). */
 export const TRACKS_STATE = path.join('.pixelriver', 'hooks', 'tracks.json');
@@ -81,6 +88,9 @@ const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** What the dispatcher (hooks/index.mts) hands this hook. */
 type PromptCtx = {
   event: string; host?: string; payload: unknown; root: string | null; project: Record<string, unknown> | null; now?: Date;
+  env?: Record<string, string | undefined>;
+  /** A test's stand-in for the open of the owner's `home` (home-open.mts openHomeForOwner). */
+  deps?: { openHome?: typeof openHomeForOwner };
   /** The owner's first message since an asynchronous question tool's questions (the dispatcher marks it: question-wait.mts). */
   questionReply?: { tool: string; count: number };
 };
@@ -119,7 +129,9 @@ const readPage = (wikiRoot: string, rel: string) => {
 };
 
 /**
- * The context lines for a recorded request.
+ * The context lines for a recorded request: where it is recorded, the pages and the plan lines that already cover it (a
+ * miss says nothing), and how to file it: after the work when this turn finishes it, as a plan task first when not, so a
+ * wish left for later is never lost to a compaction.
  */
 export function requestContext({ rec, pages, cover, stage }: {
     rec: { written: boolean; time: string | null; heading: string; redacted?: number }; pages: Array<{ path: string; title: string }>;
@@ -128,18 +140,16 @@ export function requestContext({ rec, pages, cover, stage }: {
   const at = rec.time ? `--at "${rec.time}"` : '"<the request, word for word>"';
   const lines = [
     `PixelRiver: this request is ${rec.written ? 'now recorded' : 'already recorded'} word for word in pixelriver/sources/brief.md ("${rec.heading}")${rec.redacted ? `, with ${count(rec.redacted, 'value')} that looked like a key replaced by [redacted…] (a key goes in through pixelriver keys add <name>, never into the wiki)` : ''}.`,
-    pages.length ? `Wiki pages that cover it: ${pages.map((p) => `${p.path} (${clip(p.title, 40)})`).join(', ')}.` : 'No wiki page matches its words.',
-    cover.asked ? `design/scope.md:${cover.asked.line} Asked for already has it: "${clip(cover.asked.text, 100)}".` : 'No "(later request)" Asked-for line in design/scope.md matches it yet.',
-    cover.task ? `plan.md:${cover.task.line} has a matching task${cover.task.closed ? ' (closed)' : ''}: "${clip(cover.task.claim, 100)}".` : 'No plan task matches it yet.',
+    ...(pages.length ? [`Wiki pages that cover it: ${pages.map((p) => `${p.path} (${clip(p.title, 40)})`).join(', ')}.`] : []),
+    ...(cover.asked ? [`design/scope.md:${cover.asked.line} Asked for already has it: "${clip(cover.asked.text, 100)}".`] : []),
+    ...(cover.task ? [`plan.md:${cover.task.line} has a matching task${cover.task.closed ? ' (closed)' : ''}: "${clip(cover.task.claim, 100)}".`] : []),
   ];
   if (!cover.asked || !cover.task) {
-    lines.push(`Before building it: pixelriver wiki request ${at} --task "<task> — accept: <in-game observable>" [--milestone M<n>] writes the Asked-for line and the plan task (a look request gets a pixelriver compare axis with numbers); then tell the user in one line what was planned. A message that asks for no change: pixelriver wiki request ${at} --na "<why>".`);
+    // a tune only while nothing covers the request yet: an Asked-for line without its task is a change still to plan
+    const tune = !cover.asked && !cover.task ? ', or --tune "<what> <old> → <new>" for a changed value' : '';
+    lines.push(`If this turn finishes it, build it now and file it after; if not, file it first, so it is not lost: pixelriver wiki request ${at} --task "<task> — accept: <in-game observable>"${tune} (--na "<why>" when it asks for no change).`);
   }
-  // a tune only while nothing covers the request yet: an Asked-for line without its task is a change still to plan
-  if (!cover.asked && !cover.task) {
-    lines.push(`A tune (a value: higher, faster, louder, a colour) needs no plan task: change the value and its feel row, then pixelriver wiki request ${at} --tune "<what> <old> → <new>".`);
-  }
-  if (stage === 'done') lines.push('It comes after done: it becomes a new milestone (pixelriver wiki request adds M<n+1>), checked again before done (a look request: one scoped critic re-score or a pixelriver compare re-measure).');
+  if (stage === 'done') lines.push('It comes after done: it becomes a new milestone (pixelriver wiki request adds M<n+1>), checked again before done (a look request: one target check of the targets it touches, pixelriver targets packet --ids <ids>).');
   const text = lines.join('\n');
   return text.length <= CONTEXT_MAX ? text : `${text.slice(0, CONTEXT_MAX - 1)}…`;
 }
@@ -157,11 +167,14 @@ export function verdictContext({ guess, time, rejections }: { guess: { area: str
   return lines.join('\n');
 }
 
-/** "back to <task>" after a side request or question while the plan still has open tasks (building and finishing). */
+/**
+ * "back to <task>" after a side request or question while the plan still has open tasks (building and finishing); a
+ * message that asks to pause gets the pause instead, which only the agent can tell from its words.
+ */
 export function resumeContext(outline: { current: { id: string } | null; next: string | null }, stage: string) {
   if (stage === 'done' || !outline.current || !outline.next) return null;
   const where = outline.current.id === 'Finishing' ? 'Finishing' : outline.current.id;
-  return `PixelRiver: a side request never ends the build: after answering it, say "back to ${clip(outline.next, 80)}" (${where}) and carry on with it in the same turn.`;
+  return `PixelRiver: a side request never ends the build: after answering it, say "back to ${clip(outline.next, 80)}" (${where}) and carry on with it in the same turn. If they asked to pause or stop instead: pixelriver hold "<their words>", then stop.`;
 }
 
 /** A question during the build (no change asked: wiki-request.mts isRequestPrompt leaves it out), not a host turn. */
@@ -183,12 +196,13 @@ export async function ownerEditsLine(root: string, prompt: string | null, { home
     if (peerMessageOf(prompt)) return null;
     const edits = await waitingEdits(root);
     const runs = await waitingRunRequests(root);
-    const notes = (await unansweredPlayNotes(root, { home, now }))?.notes.length ?? 0;
+    const owed = await unansweredPlayNotes(root, { home, now });
+    const notes = owed?.notes.length ?? 0;
     if (!edits.length && !runs.length && !notes) return null;
     // a take-back the agent is not told of is counted apart: it asks nothing
     const { asked, back } = editsCounts(edits);
     const r = runRequestsCounts(runs);
-    return [edits.length ? editsPromptLine(asked, back) : '', runs.length ? runRequestsPromptLine(r.asked, r.back) : '', notes ? unansweredNotesLine(notes) : ''].filter(Boolean).join('\n');
+    return [edits.length ? editsPromptLine(asked, back) : '', runs.length ? runRequestsPromptLine(r.asked, r.back) : '', notes ? unansweredNotesLine(notes, owed?.latest ?? null) : ''].filter(Boolean).join('\n');
   } catch {
     return null; // a hook never breaks a session
   }
@@ -204,16 +218,70 @@ function withLine(r: { context: string } | null, line: string | null): { context
 }
 
 /**
- * The request handling below, plus the readiness line on a host's task notification, and on a prompt the owner typed
- * the line for their wiki edit requests that wait.
+ * On Codex, with the user's own message (codex-approvals.mts): the notice for a hands-off build whose approval requests
+ * wait for them, or a game's one tip about it in any other build, and the requests turned down while they were away.
  */
-export async function handle(ctx: PromptCtx): Promise<{ context: string } | null> {
+function codexApprovals({ root, project, payload, host, now }: PromptCtx): { lines: string[]; systemMessage?: string } {
+  if (!root || host !== 'codex' || !isFields(payload) || !isOwnerMessage(promptOf(payload))) return { lines: [] };
+  const about = { root, project, host, payload, now: now instanceof Date ? now : new Date() };
+  const notice = approvalsNotice(about);
+  const tip = approvalsTip(about);
+  const declined = takeDeclined(root);
+  const lines = [notice?.context, tip].filter((l): l is string => typeof l === 'string');
+  if (declined.length) {
+    const said = declined.slice(-5).map((d) => `"${d}"`).join('; ');
+    lines.push(`PixelRiver: while the user was away it turned down ${count(declined.length, 'approval request')} (${declined.length > 5 ? 'the last: ' : ''}${said}). They are here now: tell them, and ask again for what the build still needs, work not committed yet first.`);
+  }
+  return { lines, ...(notice ? { systemMessage: notice.systemMessage } : {}) };
+}
+
+/**
+ * The owner typed `home` as their whole message: open the game's Home page now (a fresh entry, even with a tab open) and,
+ * where the host can stop a message (Claude Code, Codex), keep it from the agent, with the reason the owner sees. Where it
+ * cannot (Copilot), or Home did not open, the agent is told instead. Never a request, a verdict or an answer: nothing is
+ * recorded in the brief. Null for any other message.
+ */
+async function homeWord(ctx: PromptCtx): Promise<PromptResult | null> {
+  const { root, project, payload } = ctx ?? {};
+  const prompt = promptOf(payload);
+  if (!root || !project || !isHomeWord(prompt) || !isOwnerMessage(prompt)) return null;
+  const open = typeof ctx.deps?.openHome === 'function' ? ctx.deps.openHome : openHomeForOwner;
+  const r = await open(root, { asked: true, env: ctx.env ?? process.env });
+  noteOwnerWrote(root, ctx.now instanceof Date ? ctx.now : new Date());
+  // a stopped message gives the agent nothing (an empty context prints none)
+  if (r.result !== 'failed' && ctx.host !== 'copilot') return { context: '', decision: 'block', reason: HOME_ASKED_REASON };
+  return { context: homeAskedContext(r) };
+}
+
+/**
+ * The request handling below, plus the readiness line on a host's task notification, and on a prompt the owner typed
+ * the line for their wiki edit requests that wait. The owner's `home` comes first (homeWord).
+ */
+/** What the hook answers: context for the agent, a line for the owner, or (the owner's `home`) a stopped message. */
+type PromptResult = { context: string; systemMessage?: string; decision?: 'block'; reason?: string };
+
+export async function handle(ctx: PromptCtx): Promise<PromptResult | null> {
+  const home = await homeWord(ctx);
+  if (home) return home;
   const r = await handleRequest(ctx);
   const { root, project, payload } = ctx ?? {};
   if (!root || !project) return r;
   // the owner wrote: the listen holds count again (stop.mts recordListenHold)
-  if (isOwnerMessage(promptOf(payload))) noteOwnerWrote(root, ctx.now instanceof Date ? ctx.now : new Date());
-  if (!isTaskNotification(promptOf(payload))) return withLine(r, await ownerEditsLine(root, promptOf(payload)));
+  const typed = isOwnerMessage(promptOf(payload));
+  const at = ctx.now instanceof Date ? ctx.now : new Date();
+  if (typed) noteOwnerWrote(root, at);
+  const hold = readHold(root);
+  if (!isTaskNotification(promptOf(payload))) {
+    const line = await ownerEditsLine(root, promptOf(payload));
+    const codex = codexApprovals(ctx);
+    // a pause asked for and not made yet, or a resume: beside their message, which may take it back
+    const request = typed ? standingRequest(root, at) : null;
+    const stands = request && (request.mode === 'resume') === (hold !== null) ? `PixelRiver: ${requestLine(request, at)}` : null;
+    const out = withLine(r, [stands ?? (hold ? (typed ? holdPromptLine : holdTurnLine)(hold, at) : null), line, ...codex.lines].filter(Boolean).join('\n') || null);
+    return out && codex.systemMessage ? { ...out, systemMessage: codex.systemMessage } : out;
+  }
+  // the tracks' line (commit this one now) waits until the pause is over: nothing marks it as said
+  if (hold) return withLine(r, holdTurnLine(hold, at));
   const now = ctx.now instanceof Date ? ctx.now : new Date(typeof ctx.now === 'number' && Number.isFinite(ctx.now) ? ctx.now : Date.now());
   let notice = null;
   try {
@@ -265,8 +333,9 @@ async function handleRequest(ctx: PromptCtx): Promise<{ context: string } | null
       if (answered) parts.push(answeredRequestLine(rec.time ?? rec.heading, answered.question));
     }
     if (guess) parts.push(verdictContext({ guess, time: rec?.time ?? null, rejections: areaState(readVerdicts(root), guess.area).rejections }));
-    // "back to <task>" goes to the session that drives the build (build-lease.mts); another session is told who does
-    const back = leaseResume(root, payload, resumeContext(outline, stage), { now });
+    // "back to <task>" goes to the session that drives the build (build-lease.mts); another session is told who does;
+    // nobody goes back to a build the owner paused or asked to pause
+    const back = readHold(root) || standingRequest(root, now)?.mode === 'pause' ? null : leaseResume(root, payload, resumeContext(outline, stage), { now });
     if (back) parts.push(back);
     if (backfill) parts.push(backfill);
     if (!parts.length) return null;

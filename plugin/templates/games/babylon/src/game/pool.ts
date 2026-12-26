@@ -1,9 +1,8 @@
 // Part of PixelRiver (Pixel River Inc.), PixelRiver License 1.1: use inside your game; credit required. https://pixelriver.ai
-// Pooled physics props. Babylon Lite meshes must be added before registerScene, and removeFromScene
-// disposes a mesh for good, so props are created hidden up front and reused: spawn() shows a mesh
-// and gives it a Havok body (createPhysicsAggregate); despawn() removes the body, releases its shape
-// and hides the mesh (setSubtreeVisible, never a bare mesh.visible write). A full pool recycles its
-// oldest prop.
+// What comes and goes in play (crates, shots, debris), with a Havok body for as long as it is there. Give it the meshes,
+// made hidden before stage.open(): one that is made in play is built then, which stops the frame, and removeFromScene()
+// ends a mesh for good. spawn() shows one and gives it a body, despawn() takes the body away and hides it, and a pool with
+// none left takes its oldest back.
 
 import {
   createPhysicsAggregate,

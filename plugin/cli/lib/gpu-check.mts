@@ -5,16 +5,23 @@
 // SwiftShader passes it. So one browser on the machine's GPU (when it has one) replays what the SwiftShader run
 // captured, and a frame with detail on SwiftShader that goes blank on the GPU (or a scenario that fails only there)
 // fails the run. Under PIXELRIVER_PLAYTEST_GPU=1 the run itself is on the GPU, so the extra browser is SwiftShader and the
-// comparison runs the other way. The run's own captures and reports stay as they are: the extra browser's frames only
-// feed this comparison, in the run's gpu/ (or swiftshader/) folder under names of their own (<shot>-gpu.png,
+// comparison runs the other way. The scenario gate takes that software replay only of a scenario one of whose GPU frames
+// looks blank by itself (ownFrames), of one whose last comparison failed or is owed, and of each scenario once at
+// Finishing, for players without a graphics card: the run is already on the hardware players use, and a software replay
+// of everything beside each gate took longer than the gate. A frame looked at by itself is 'looked', never 'ok': a blank
+// scene under a HUD passes that look, so it neither clears nor stands for a comparison. The run's own captures and reports stay as they are: the extra browser's frames only feed this comparison, in
+// the run's gpu/ (or swiftshader/) folder under names of their own (<shot>-gpu.png,
 // gpu-shot-1.png), so a capture:<shot> reference never resolves to one. Eval runs (PIXELRIVER_TEST=1) get the check; only
 // node --test leaves it out.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { closesPromptly } from './browser-close.mts';
 import { errorMessage, field } from './guards.mts';
+import { findProjectRoot } from './project-root.mts';
 import { decodePng, detailTiles, frameDetail } from './png.mts';
 import { glErrors, mergeWarnings, probeRenderer } from './page-watch.mts';
 import { toPosix } from './paths.mts';
+import { meantCommand } from './scenario-runs.mts';
 import type { Browser, BrowserType } from 'playwright';
 
 type GpuMode = 'auto' | 'off' | 'gpu-run' | 'test';
@@ -34,9 +41,13 @@ type Compared = { ref: Detail; gpu: Detail; blank: boolean; tiles?: undefined; u
  */
 type PairIn = { label: string; ref: string; gpu: string; group?: string; region?: Region | null; looks?: number; lookMs?: number; cut?: boolean };
 /** A frame comparePairs compared. */
-type Pair = { label: string; group?: string; ref: Detail; gpu: Detail; tiles?: Counts; refFile: string; gpuFile: string; looks?: number; lookMs?: number; why?: undefined };
-/** An entry comparePairs did not compare, or a replay that was owed. */
-type NotCompared = { label: string; why: string; group?: string; suspect?: string; owed?: unknown; refFile?: string; gpuFile?: string; looks?: number; lookMs?: number };
+type Pair = { label: string; group?: string; size?: string; ref: Detail; gpu: Detail; tiles?: Counts; refFile: string; gpuFile: string; looks?: number; lookMs?: number; why?: undefined };
+/**
+ * An entry comparePairs did not compare, or a replay that was owed: then `pictures` are the card's own that nothing was
+ * compared with (those that look blank by themselves, `flat`, else its first) and `gpuFile` the first of them. `size`: a
+ * size other than the scenario's first. `stands`: its size was compared, or looked at, before on the same files.
+ */
+export type NotCompared = { label: string; why: string; group?: string; size?: string; suspect?: string; owed?: unknown; noSoftware?: true; stands?: true; refFile?: string; gpuFile?: string; pictures?: Array<{ label: string; file: string; flat?: true }>; looks?: number; lookMs?: number };
 /** What a gpuCheck report lists for one frame. */
 type ShotRow = { label: string; ref: Detail; gpu: Detail; tiles?: Counts; refFile?: string | null; gpuFile?: string | null; looks?: number; lookMs?: number };
 type Warnings = ReadonlyArray<object | null | undefined>;
@@ -65,6 +76,13 @@ export const SAME_SHARE = 0.02;
  */
 export const FLAT_TILE_SHARE = 0.5;
 export const MIN_FLAT_TILES = 6;
+/**
+ * A frame looks blank by itself (no reference beside it) when its whole detail is under MIN_DETAIL, or when this share
+ * of its tiles hold next to none (under EMPTY_TILE): a flat canvas under a HUD's text. A calm screen of the game's own (a
+ * title on one colour) looks the same, so the frame is flagged, never failed, and one software replay decides.
+ */
+export const EMPTY_SHARE = 0.75;
+export const EMPTY_TILE = 0.005;
 /**
  * The tiles that differ stand for the frame when they are at least this share of its tiles; fewer, and the frame is
  * judged whole. Two renderers that draw a scene the same almost everywhere (pixel art, a 2D canvas, a kit-stepped frame)
@@ -219,17 +237,18 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s
  * a note that never makes a run red. The browser is closed through its handle either way. `launch` replaces
  * `chromium.launch` (tests: a spoofed GPU). `reverse` (PIXELRIVER_PLAYTEST_GPU=1): the extra browser is SwiftShader and its
  * renderer is not probed; the caller checks that the run's own browser is on hardware (onMainGpu). `noHardware`: the
- * machine has no hardware GPU to check on (the probe's answer), where the other `why`s may pass by next run.
+ * machine has no hardware GPU to check on (the probe's answer), where the other `why`s may pass by next run. `dir`: the
+ * game's folder, whose record its processes go on while it is open (browser-close.mts).
  * @param launchOpts Playwright launch options (launchOptions('webgl', { gpu: true }) plus a timeout)
  */
-export async function withGpuBrowser(chromium: Pick<BrowserType, 'launch'>, launchOpts: object, run: (browser: Browser, renderer: Renderer | null) => Promise<any>, { launch, reverse = false }: { launch?: (o: object) => Promise<Browser>; reverse?: boolean } = {}): Promise<{ renderer?: Renderer; value?: any; why?: string; noHardware?: boolean; ms: number }> {
+export async function withGpuBrowser(chromium: Pick<BrowserType, 'launch'>, launchOpts: object, run: (browser: Browser, renderer: Renderer | null) => Promise<any>, { launch, reverse = false, dir = null }: { launch?: (o: object) => Promise<Browser>; reverse?: boolean; dir?: string | null } = {}): Promise<{ renderer?: Renderer; value?: any; why?: string; noHardware?: boolean; ms: number }> {
   const started = Date.now();
   const ms = () => Date.now() - started;
   const what = reverse ? 'SwiftShader' : 'GPU';
   let browser = null;
   try {
     try {
-      browser = await (launch && !reverse ? launch(launchOpts) : chromium.launch(launchOpts));
+      browser = closesPromptly(await (launch && !reverse ? launch(launchOpts) : chromium.launch(launchOpts)), { root: dir === null ? null : findProjectRoot(dir) });
     } catch (err) {
       return { why: `the ${what} browser did not start: ${clip(firstLine(err), 160)}`, ms: ms() };
     }
@@ -325,6 +344,39 @@ export function lookJudge(refFiles: string[] | null | undefined, { limit = Infin
       }
     },
   };
+}
+
+/** Does a frame look blank by itself (EMPTY_SHARE)? */
+export function looksBlank(frame: Frame): boolean {
+  if (frameDetail(frame, null).detail < MIN_DETAIL) return true;
+  const tiles = (detailTiles(frame, frame, null) ?? []).filter((t) => t.a.n);
+  return tiles.length > 0 && tiles.filter((t) => ratio(t.a) < EMPTY_TILE).length >= EMPTY_SHARE * tiles.length;
+}
+
+/** The frames of a run on the GPU looked at by themselves: how many, of how many scenarios, and the ones that look blank. */
+export type OwnFrames = { frames: number; scenarios: number; flat: Array<{ label: string; group: string }> };
+
+/** Look at each frame of a GPU run by itself (looksBlank); one that cannot be read counts as blank, so a replay looks at it. */
+export function ownFrames(list: ReadonlyArray<{ label: string; group: string; file: string }>): OwnFrames {
+  const flat = list.filter((f) => {
+    try {
+      return looksBlank(decodePng(readFileSync(f.file)));
+    } catch {
+      return true;
+    }
+  });
+  return { frames: list.length, scenarios: new Set(list.map((f) => f.group)).size, flat: flat.map(({ label, group }) => ({ label, group })) };
+}
+
+/** "1 of the run's 9 frames looks blank by itself on the GPU (title logo)". */
+export function flatText(own: OwnFrames) {
+  const n = own.flat.length;
+  return `${n} of the run's ${plural(own.frames, 'frame')} ${n === 1 ? 'looks blank by itself' : 'look blank by themselves'} on the GPU (${own.flat.slice(0, 6).map((f) => f.label).join(', ')}${n > 6 ? ` and ${n - 6} more` : ''})`;
+}
+
+/** The gpuCheck of a gate that ran on the GPU with no frame that looks blank: no software replay ran, so no verdict ('looked'). */
+export function ownCheck(own: OwnFrames, renderer: Renderer | null, ms: number) {
+  return { status: 'looked', reverse: true as const, renderer: renderer?.webgl ?? null, own, ms };
 }
 
 /** Each frame of a comparison by label: 'fine', 'blank', or 'unsure' (not compared as a suspect: it looked blank there). */
@@ -463,40 +515,50 @@ export function gpuOnlyGlErrors(gpuWarnings: Warnings | null | undefined, refWar
  * retake a Playwright with no page clock could not hold (kit-driver NO_PAGE_CLOCK).
  */
 const REPLAY_ENV = /ERR_CONNECTION_REFUSED|ECONNREFUSED|connection refused|browser has been closed|the dev server stopped answering|\(the dev server (?:reloaded|restarted)|net::ERR_|ran past the [\d.]+ s cap per call|no frame finished|paints no frames|\btimed out\b|took longer|exceeded|the GPU retake holds the page's time|holds the page's time with Playwright's page clock/i;
+/** The skip of a page that answered nothing while it started (kit-driver waitForKit, openKitPage). */
+const STUCK_START = /stopped answering while it started/i;
+/** What is said of a page that answered nothing on the graphics card. */
+const STUCK_WHY = 'its page answered nothing at all there: an endless loop, or one very long task, in the code that ran last';
 
 /**
  * A GPU replay that failed or could not run where the SwiftShader run of the same scenario passed: the game's (a page
  * error, the kit missing because the page threw before it was defined, a step or expectation that fails only on
  * hardware) unless it reads as the machine's (a server gone, a stall or time-out beside other runs). The game's is a
- * failure of the check: players with a GPU get a broken game. null when it is no GPU-only failure.
+ * failure of the check: players with a GPU get a broken game. null when it is no GPU-only failure. A page that answered
+ * nothing once its time ran out (`stuck`) is a suspect whatever the machine did: it is taken again alone, with more time,
+ * and only one that answers nothing there too is a failure (scenarios.mts retakeSuspects).
  * @param res the GPU replay
  * @param ref the SwiftShader result
  */
-export function gpuOnlyFailure(res: { status?: string; skipCategory?: string; reason?: string; error?: string; reloaded?: string; pageErrors?: string[] } | null | undefined, ref: { status?: string } | null | undefined): { environment: boolean; why: string; pageErrors: string[] } | null {
+export function gpuOnlyFailure(res: { status?: string; skipCategory?: string; reason?: string; error?: string; reloaded?: string; pageErrors?: string[]; stuck?: boolean } | null | undefined, ref: { status?: string } | null | undefined): { environment: boolean; why: string; pageErrors: string[]; stuck?: true } | null {
   if (!res || res.status === 'pass' || ref?.status !== 'pass') return null;
   const full = String(res.reason ?? res.error ?? 'it failed').replace(/\s+/g, ' ').trim();
-  const why = clip(full, 160);
+  const stuck = res.stuck === true || (res.status === 'skipped' && STUCK_START.test(full));
+  const why = stuck ? STUCK_WHY : clip(full, 160);
   // the whole reason is read (a long step name can push "(the dev server reloaded" past the clip)
   const machine = REPLAY_ENV.test(full) || res.reloaded === 'dev-server';
-  const environment = res.status === 'skipped' ? res.skipCategory === 'environment' || machine : machine;
-  return { environment, why, pageErrors: (res.pageErrors ?? []).slice(0, 3).map((e) => clip(String(e).split('\n')[0], 160)) };
+  const environment = !stuck && (res.status === 'skipped' ? res.skipCategory === 'environment' || machine : machine);
+  return { environment, why, ...(stuck ? { stuck: true as const } : {}), pageErrors: (res.pageErrors ?? []).slice(0, 3).map((e) => clip(String(e).split('\n')[0], 160)) };
 }
 
 /** "1 frame that looked blank and 1 scenario that failed only on the GPU were not compared". */
 function owedWhy(owed: NotCompared[]) {
   const frames = owed.filter((n) => n.suspect === 'blank').length;
   const fails = owed.filter((n) => n.suspect === 'failure').length;
-  const rest = owed.length - frames - fails;
-  const parts = [frames ? `${plural(frames, 'frame')} that looked blank` : null, fails ? `${fails === 1 ? 'steps' : `${fails} scenarios`} that failed only on the GPU` : null, rest ? `${plural(rest, 'run')} the GPU did not finish` : null].filter(Boolean);
+  const late = owed.filter((n) => n.noSoftware);
+  const slow = new Set(late.map((n) => n.group ?? n.label)).size;
+  const rest = owed.length - frames - fails - late.length;
+  const parts = [frames ? `${plural(frames, 'frame')} that looked blank` : null, fails ? `${fails === 1 ? 'steps' : `${fails} scenarios`} that failed only on the GPU` : null, slow ? `${plural(slow, 'scenario')} too slow for software` : null, rest ? `${plural(rest, 'run')} that ended early` : null].filter(Boolean);
   return `${parts.join(' and ')} not compared yet`;
 }
 
 /** A scenario that failed only on the GPU, as framesCheck reports it (gpuOnlyFailure's answer, named). */
-type GpuFailure = { label: string; why: string; pageErrors?: string[] };
+export type GpuFailure = { label: string; why: string; pageErrors?: string[]; stuck?: true; size?: string };
 /** What framesCheck reports beside its status once a replay ran. */
 type FramesBase = {
   renderer: string | null; reverse?: true; frames: number; scenarios?: number; ms: number; waitedMs?: number; retaken?: string[]; cleared?: string[];
   notCompared?: NotCompared[]; capped?: string[]; noWebgl?: string; glErrorsGpuOnly?: ReturnType<typeof gpuOnlyGlErrors>; pairs: Pair[];
+  own?: OwnFrames;
 };
 /** The keys of every arm of a union. */
 type KeysOf<U> = U extends unknown ? keyof U : never;
@@ -518,13 +580,13 @@ type FramesCheck = Marked<
  * blank and were taken again; `cleared`: scenarios (or 'the script') that failed only on the GPU and passed when taken
  * again. Status: 'failed' (a frame still blank when taken again, or a GPU-only failure at the same point again),
  * 'not-run' (nothing compared), 'pending' (none blank, but a not-compared entry is owed: `suspect`, a frame that looked
- * blank or steps that failed only on the GPU, or `owed`, shots the GPU run never reached: no verdict, so the done gate
- * keeps an older failure), else 'ok'.
+ * blank or steps that failed only on the GPU, or `owed`, shots one side never reached or (`noSoftware`) a scenario
+ * software was too slow for: no verdict, so the done gate keeps an older failure), else 'ok'. `own`: the GPU run's frames looked at by themselves, when that chose the replays.
  * @param run withGpuBrowser's answer (onMainGpu's for a reverse run)
  */
-export function framesCheck(run: { renderer?: Renderer; why?: string; noHardware?: boolean; ms: number }, { pairs = [], compared, notCompared = [], capped = [], failures = [], gpuWarnings = [], refWarnings = [], waitedMs = 0, retaken = [], cleared = [], reverse = false, noWebgl = null }: {
+export function framesCheck(run: { renderer?: Renderer; why?: string; noHardware?: boolean; ms: number }, { pairs = [], compared, notCompared = [], capped = [], failures = [], gpuWarnings = [], refWarnings = [], waitedMs = 0, retaken = [], cleared = [], reverse = false, noWebgl = null, own = null }: {
   pairs?: PairIn[]; compared?: ReturnType<typeof comparePairs>; notCompared?: NotCompared[]; capped?: string[]; failures?: GpuFailure[];
-  gpuWarnings?: Warnings; refWarnings?: Warnings; waitedMs?: number; retaken?: string[]; cleared?: string[]; reverse?: boolean; noWebgl?: string | null;
+  gpuWarnings?: Warnings; refWarnings?: Warnings; waitedMs?: number; retaken?: string[]; cleared?: string[]; reverse?: boolean; noWebgl?: string | null; own?: OwnFrames | null;
 } = {}): FramesCheck {
   if (run.why) return { status: 'not-run', why: run.why, ms: run.ms, ...(run.noHardware ? { noHardware: true } : {}), ...(reverse ? { reverse } : {}) };
   const c = compared ?? comparePairs(pairs);
@@ -545,13 +607,15 @@ export function framesCheck(run: { renderer?: Renderer; why?: string; noHardware
     ...(noWebgl ? { noWebgl } : {}),
     ...(gl.length ? { glErrorsGpuOnly: gl } : {}),
     pairs: c.frames,
+    ...(own ? { own } : {}),
   };
   if (failures.length) return { status: 'failed', ...base, blank: c.blank, failures };
-  if (!c.compared) return { status: 'not-run', why: noWebgl ?? 'no GPU replay gave a frame to compare', ...base };
-  if (c.blank.length) return { status: 'failed', ...base, blank: c.blank };
   // a frame that looked blank, or steps that failed only on the GPU, not decided (one look, a retake that did not reach
-  // it), or shots the GPU run never reached: no verdict, so the done gate keeps an older failure (doneGateReports)
+  // it), shots one side never reached, or a scenario with no software frame: no verdict, so the done gate keeps an
+  // older failure (doneGateReports)
   const owed = left.filter((n) => n.suspect || n.owed);
+  if (!c.compared) return { status: 'not-run', why: noWebgl ?? (owed.some((n) => n.noSoftware) ? owedWhy(owed) : 'no GPU replay gave a frame to compare'), ...base };
+  if (c.blank.length) return { status: 'failed', ...base, blank: c.blank };
   if (owed.length) return { status: 'pending', why: owedWhy(owed), ...base, blank: [] };
   return { status: 'ok', ...base, blank: [] };
 }
@@ -620,7 +684,15 @@ const HINT =
  * A report's gpuCheck: framesCheck's, sessionCheck's or gpuCheckSkipped's, and, carried from an earlier report by the
  * done gate (playtest.mts doneGateReports), the report it came from and why.
  */
-export type GpuCheckReport = Marked<FramesCheck | ReturnType<typeof sessionCheck> | NonNullable<ReturnType<typeof gpuCheckSkipped>>> & { carriedFrom?: string; carriedBecause?: string };
+export type GpuCheckReport = Marked<FramesCheck | ReturnType<typeof sessionCheck> | NonNullable<ReturnType<typeof gpuCheckSkipped>> | ReturnType<typeof ownCheck>> & { carriedFrom?: string; carriedBecause?: string };
+
+/** The picture to look at of an entry nothing was compared with; one that looks blank by itself, with how to say it is meant. */
+function lookText(n: NotCompared, rel: (f: string) => string) {
+  const flat = (n.pictures ?? []).filter((p) => p.flat);
+  if (!flat.length) return n.pictures?.length ? `; its picture: ${rel(n.pictures[0].file)}` : '';
+  const one = flat.length === 1;
+  return `; ${one ? 'its picture looks blank by itself' : `${flat.length} of its pictures look blank by themselves`}, so look at ${flat.slice(0, 3).map((p) => rel(p.file)).join(', ')}, and when ${one ? 'it is' : 'they are'} meant: ${meantCommand(n.group ?? n.label)}`;
+}
 
 /**
  * The "gpu check:" lines of a report's gpuCheck (none without one). Files are named relative to `cwd`, as every other
@@ -635,7 +707,7 @@ export function gpuCheckLines(c: GpuCheckReport | null | undefined, cwd: string 
     const top = c.glErrorsGpuOnly.slice(0, 3).map((w) => `"${clip(String(w.text).replace(/\s+/g, ' ').trim(), 70)}" x${w.count}`).join('; ');
     sub.push(`${pad}GL errors on the GPU only: ${top}${c.glErrorsGpuOnly.length > 3 ? `; and ${c.glErrorsGpuOnly.length - 3} more` : ''} (reported, not failed)`);
   }
-  for (const n of (c.notCompared ?? []).slice(0, 5)) sub.push(`${pad}not compared: ${n.label} (${n.why})`);
+  for (const n of (c.notCompared ?? []).slice(0, 5)) sub.push(`${pad}not compared: ${n.label} (${n.why})${lookText(n, rel)}`);
   if ((c.notCompared ?? []).length > 5) sub.push(`${pad}not compared: and ${c.notCompared!.length - 5} more (report.json gpuCheck.notCompared)`);
   if (c.capped?.length) sub.push(`${pad}not replayed (time cap; they go first next run): ${c.capped.join(', ')}`);
   if (c.noWebgl && c.status !== 'not-run') sub.push(`${pad}${c.noWebgl}`);
@@ -643,6 +715,17 @@ export function gpuCheckLines(c: GpuCheckReport | null | undefined, cwd: string 
   const how = c.reverse ? 'the run is on the GPU (PIXELRIVER_PLAYTEST_GPU=1), compared with a SwiftShader replay' : null;
   if (c.status === 'off') return [`gpu check: off (${c.why}): nothing compares this run with the GPU; a blank there passes`];
   if (c.status === 'not-run') return [`gpu check: not run (${c.why})`, ...sub];
+  // the gate ran on the GPU: its frames looked at by themselves, and the replays that look asked for
+  const own = c.own;
+  if (own && !c.pairs) return [`gpu check: the run is on the GPU (${gpu}): ${plural(own.frames, 'frame')} of ${plural(own.scenarios, 'scenario')} looked at by themselves, none blank; none compared with a software frame (each is once at Finishing, for players without a graphics card)`];
+  if (own?.flat.length) {
+    const scenarios = new Set(own.flat.map((f) => f.group)).size;
+    sub.unshift(`${pad}${flatText(own)}, so ${plural(scenarios, 'scenario')} ${scenarios === 1 ? 'was' : 'were'} replayed in software to tell`);
+    const both = (c.pairs ?? []).filter((p) => p.ref.detail < MIN_DETAIL && own.flat.some((f) => f.label === p.label)).map((p) => p.label);
+    if (both.length) sub.push(`${pad}blank on both renderers: ${both.slice(0, 6).join(', ')}: look at ${both.length === 1 ? 'it' : 'them'}`);
+  }
+  const alone = own ? own.scenarios - new Set([...(c.pairs ?? []), ...own.flat].map((f) => f.group)).size : 0;
+  if (alone > 0) sub.push(`${pad}${plural(alone, 'more scenario')} only looked at on the GPU, with no software frame to compare`);
   const files = (b: Pick<ShotRow, 'refFile' | 'gpuFile'>) => `${rel(b.refFile)} vs ${rel(b.gpuFile)}`;
   // pixelriver playtest: one pair, the game's own loop
   if (c.ref && c.gpu && !c.pairs) {

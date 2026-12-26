@@ -2,6 +2,8 @@
 import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isRecord } from './guards.mts';
+import { accountImageProvider, saveAccountImageProvider } from './image-choice.mts';
+import type { AccountProvider } from './image-choice.mts';
 import { recordWritable } from './machine-record.mts';
 import { readProject } from './project-root.mts';
 import { withFileLock, writeJsonAtomic } from './services/fsutil.mts';
@@ -9,7 +11,8 @@ import type { startDetachedPage } from './services/pages.mts';
 import { inCodex } from './services/sandbox.mts';
 
 type Mode = 'studio' | 'agent';
-type Profile = { mode: Mode; seen: boolean };
+/** `chosen`: the user picked the mode in Settings (kept since the start of a build asks; `agent` was never a default). */
+type Profile = { mode: Mode; seen: boolean; openHome: boolean; chosen?: true };
 type Context = { home: string; env: Record<string, string | undefined> };
 const profilePath = (home: string) => path.join(home, 'interview.json');
 const validMode = (mode: unknown): mode is Mode => mode === 'studio' || mode === 'agent';
@@ -18,10 +21,11 @@ function profile(home: string): Profile | null {
   const file = profilePath(home);
   try {
     const info = lstatSync(file, { throwIfNoEntry: false });
-    if (!info) return { mode: 'studio', seen: false };
+    if (!info) return { mode: 'studio', seen: false, openHome: true };
     if (!info.isFile() || info.nlink !== 1 || info.size > 1024) return null;
     const raw: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    if (isRecord(raw) && validMode(raw.mode) && typeof raw.seen === 'boolean') return { mode: raw.mode, seen: raw.seen };
+    // openHome came later: a file written before it (or with anything but false there) keeps Home opening at a session start
+    if (isRecord(raw) && validMode(raw.mode) && typeof raw.seen === 'boolean') return { mode: raw.mode, seen: raw.seen, openHome: raw.openHome !== false, ...(raw.chosen === true || raw.mode === 'agent' ? { chosen: true as const } : {}) };
   } catch {
     // An unreadable file cannot grant permission to overwrite an existing preference.
   }
@@ -33,9 +37,23 @@ export function readInterviewMode(home: string): Mode {
   return profile(home)?.mode ?? 'studio';
 }
 
+/** The interview the user picked in Studio's settings, or null while they left the default. */
+export function chosenInterviewMode(home: string): Mode | null {
+  const kept = profile(home);
+  return kept?.chosen ? kept.mode : null;
+}
+
+/**
+ * Whether a person's agent session that starts in a game opens its Home page (Studio → Settings → Home; on unless the
+ * user turned it off; an unreadable preference keeps it on).
+ */
+export function readOpenHomeAtStart(home: string): boolean {
+  return profile(home)?.openHome ?? true;
+}
+
 const refused = (error: string) => ({ ok: false, error } as const);
 
-function updateProfile(home: string, change: { mode: Mode } | { seen: true }) {
+function updateProfile(home: string, change: { mode: Mode } | { seen: true } | { openHome: boolean }) {
   const file = profilePath(home);
   const failed = refused('Could not save this preference. Check your PixelRiver home folder.');
   try {
@@ -43,13 +61,39 @@ function updateProfile(home: string, change: { mode: Mode } | { seen: true }) {
     return withFileLock(file + '.lock', () => {
       const current = profile(home);
       if (!current) return failed;
-      const next = { ...current, ...change };
+      const next: Profile = { ...current, ...change, ...('mode' in change ? { chosen: true } : {}) };
       writeJsonAtomic(file, next, { mode: 0o600 });
-      return 'mode' in change ? { ok: true, mode: change.mode } : { ok: true };
+      return 'mode' in change ? { ok: true, mode: change.mode } : 'openHome' in change ? { ok: true, openHome: change.openHome } : { ok: true };
     }, { waitMs: 500, unlocked: () => { throw new Error('Busy'); } });
   } catch {
     return failed;
   }
+}
+
+/**
+ * Whether Codex here can make pictures on the user's ChatGPT plan, and what to do where it cannot. `signedIn`: Codex
+ * says it is the plan, so with no API key New game uses it without being told (interview-art.mts planByDefault).
+ */
+async function chatgptPlan(root: string, env: Context['env']): Promise<{ ready: boolean; signedIn?: true; note: string }> {
+  const { codexSignIn, codexStatus } = await import('./image.mts');
+  const { found, usable, problem } = codexStatus({ env, cwd: root });
+  if (!found) return { ready: false, note: 'Install Codex on this computer and sign in with ChatGPT to use this.' };
+  if (!usable) return { ready: false, note: problem?.code === 'codex-windows-sandbox-missing' ? 'Turn on Codex’s Windows sandbox to use this. Your agent can help.' : 'Codex cannot be used from this game. Ask your agent to check it.' };
+  const signIn = await codexSignIn({ env, cwd: root });
+  if (signIn === 'signed-out') return { ready: false, note: 'Sign in to Codex with ChatGPT to use this. Run codex login.' };
+  if (signIn === 'api-key') return { ready: false, note: 'Codex is signed in with an API key, which is billed separately. Run codex login and choose ChatGPT.' };
+  return { ready: true, ...(signIn === 'chatgpt' ? { signedIn: true as const } : {}), note: signIn === 'chatgpt' ? 'Codex is signed in with ChatGPT.' : 'Could not check how Codex is signed in. Make sure it uses ChatGPT.' };
+}
+
+/** What makes pictures in every game, and whether the ChatGPT plan can be chosen. `choice` null: the kept one does not read. */
+export async function pictureSettings(root: string, { home, env }: Context) {
+  let choice: AccountProvider | 'ask' | null = null;
+  try {
+    choice = accountImageProvider({ home }) ?? 'ask';
+  } catch {
+    // the page asks the user to choose again
+  }
+  return { choice, ...await chatgptPlan(root, env) };
 }
 
 const connections = [
@@ -113,7 +157,18 @@ export async function interviewAction(root: string | null, form: URLSearchParams
     if (action === 'interview-seen' && !keys.length) return updateProfile(home, { seen: true });
     const mode = form.get('mode');
     if (action === 'interview-settings' && keys.length === 1 && validMode(mode)) return updateProfile(home, { mode });
+    const open = form.get('open');
+    if (action === 'home-open-setting' && keys.length === 1 && (open === 'on' || open === 'off')) return updateProfile(home, { openHome: open === 'on' });
     const provider = form.get('provider');
+    if (action === 'interview-pictures' && keys.length === 1 && (provider === 'ask' || provider === 'codex' || provider === 'openai')) {
+      const plan = provider === 'codex' ? await chatgptPlan(root, env) : null;
+      if (plan && !plan.ready) return refused(plan.note);
+      if (provider === 'openai' && !(await inspect(root, ctx)).providers.some((p) => p.id === 'openai' && (p.state === 'verified' || p.state === 'configured'))) {
+        return refused('Add an OpenAI API key first.');
+      }
+      return saveAccountImageProvider(home, provider === 'ask' ? null : provider) ? { ok: true, choice: provider } as const
+        : refused('Could not save this preference. Check your PixelRiver home folder.');
+    }
     if (action === 'interview-connect' && keys.length === 1 && provider && connections.some((p) => p.id === provider)) {
       return connect(root, provider, ctx, start);
     }
@@ -123,13 +178,13 @@ export async function interviewAction(root: string | null, form: URLSearchParams
 
 async function connect(root: string, name: string, ctx: Context, start?: typeof startDetachedPage) {
   const { home, env } = ctx;
-  const noBrowser = refused('Could not open a browser. Ask your agent for secure key setup. Keep keys out of chat.');
+  const noBrowser = refused('Could not open a browser. Request secure setup in Agent Chat. Keep keys out of chat.');
   try {
     const { startDetachedPage, openBrowser, ticketFile, ticketMayHoldUrl, updateTicket } = await import('./services/pages.mts');
     const harness = ticketMayHoldUrl(env);
     if (!harness && env.PIXELRIVER_NO_BROWSER === '1') return noBrowser;
     if (!harness && process.platform !== 'win32' && inCodex(env)) {
-      return refused('Key entry starts outside Codex on this computer. Ask your agent for the secure setup command.');
+      return refused('Key entry starts outside Codex on this computer. Request the secure setup command in Agent Chat.');
     }
     const { cards, providers } = await inspect(root, ctx);
     if (!providers.some((p) => p.id === name && p.state === 'missing')) return refused('Refresh your connections before adding a key.');

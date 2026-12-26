@@ -30,7 +30,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { editingHelpers, helpersEditing } from './editing-helpers.mts';
 import { editingText } from './tracks.mts';
-import { checkKitTarget, NO_KIT_STATIC_NOTE, resolveKitTarget, runScript, runStep, servesFiles } from './kit-driver.mts';
+import { checkKitTarget, NO_KIT_STATIC_NOTE, resolveKitTarget, runScript, runStep, servesFiles, startLimit } from './kit-driver.mts';
 import { CliError, count as countOf, escapeLine } from './output.mts';
 import { toPosix } from './paths.mts';
 import { probeRenderer } from './page-watch.mts';
@@ -723,6 +723,7 @@ export async function runVariants(opts: {
       seed,
       staticBuild: servesFiles(kitTarget),
       audio: false,
+      readyMs: startLimit(root, gpu),
       at: {
         shot: recipe.shot,
         onShot: (at) => {

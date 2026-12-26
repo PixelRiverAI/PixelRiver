@@ -1,10 +1,10 @@
 // Types for bench-create-logic.page.mjs (the create screen's logic, whose text Home's script carries). Imports only
 // page-safe files.
 import type { WorkshopLogic, WsSheetField, WsSheetModel } from './workshop-logic.page.mjs';
-import type { WsEntryAsk, WsEntryStep, WsFitsAnswer, WsGoes, WsKeptOption, WsShelfRecipe, WsShelfStage, WsShelfStep } from './workshop.page.mjs';
+import type { WsEntryAsk, WsEntryStep, WsFitsAnswer, WsGoes, WsKeptOption, WsShelfPreset, WsShelfRecipe, WsShelfStage, WsShelfStep } from './workshop.page.mjs';
 
 /** A file brought for a run: a brought file's id or a take's word, its picture, its facts in words, a picture or a mesh, a name. */
-export interface CreateBrought { readonly word: string; readonly src: string | null; readonly words: string; readonly kind: 'image' | 'mesh'; readonly name: string }
+export interface CreateBrought { readonly word: string; readonly src: string | null; readonly words: string; readonly kind: 'image' | 'mesh' | 'audio' | 'file'; readonly name: string }
 /** The look to match: a Library thing (its id), its name and picture. */
 export interface CreateLike { readonly word: string; readonly name: string; readonly src: string | null }
 /** A new run asked from a thing's run: the fields that run's New run sends, its name, its kept options, where it goes, the thing, its tag. */
@@ -92,6 +92,7 @@ export interface CreateLogic {
   leftOut(stages: readonly CreateStage[], draft: CreatePlanDraft): CreateLeftOut;
   fitKey(stage: string, input: string, word: string, inputs: Readonly<Record<string, string>>): string;
   makeState(stage: CreateStage | null, draft: CreateDraft, fits: Readonly<Record<string, CreateFit>>, inputs?: readonly unknown[]): CreateMake;
+  forMethod(draft: CreateDraft, preset: Pick<WsShelfPreset, 'name' | 'excludedOptions'> | null, saved?: Readonly<Record<string, string>>): CreateDraft;
   requestFields(draft: CreateDraft, stages: readonly CreateStage[], takes?: CreateTakes | null): Record<string, string>;
   frameOf(inputs: readonly unknown[], values: Readonly<Record<string, string>>): CreateFrame;
   stageFields(model: WsSheetModel): WsSheetField[];

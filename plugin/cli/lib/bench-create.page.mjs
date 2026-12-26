@@ -16,6 +16,32 @@ export const benchCreate = function benchCreate(X, P) {
   const { K, L } = X;
   const { h, fill, ic } = K;
   const C = P.logic;
+  // An interrupted send keeps its ID in this tab. A check with that ID can never create a request.
+  const origin = document.getElementById('workshop')?.getAttribute('data-receipts');
+  const attempts = new Map();
+  const slot = (d) => ['pixelriver:request', origin, d.recipe, d.from ? 'rerun' : 'new'].join(':');
+  function pending(d) {
+    const key = slot(d);
+    if (!attempts.has(key)) {
+      try {
+        const id = sessionStorage.getItem(key);
+        if (id?.startsWith(origin + '.') && /^[a-f0-9]{32}\.[a-f0-9]{32}$/.test(id)) attempts.set(key, { id });
+      } catch { /* In a tab without storage, checks last until the page closes. */ }
+    }
+    return attempts.get(key);
+  }
+  function remember(d, attempt) {
+    const key = slot(d);
+    if (attempt) attempts.set(key, attempt);
+    else attempts.delete(key);
+    try {
+      if (attempt) sessionStorage.setItem(key, attempt.id);
+      else sessionStorage.removeItem(key);
+    } catch { /* Keep the in-memory entry. */ }
+  }
+  // An in-flight request can outlive the form that launched it. Only its ID goes to session storage.
+  let delivery = null;
+  let recent = null;
   const DRAFT_KEY = 'pixelriver:bench-draft';
   const RERUN_KEY = 'pixelriver:bench-reruns';
   const BRIEF_KEY = 'pixelriver:bench-brief';
@@ -61,9 +87,47 @@ export const benchCreate = function benchCreate(X, P) {
   fill(el.stage, el.view, el.facts, el.file);
   fill(el.root, el.top, el.tools, el.stage, shell.el);
 
+  // Switching workspaces detaches the form. Keep the last text field and its caret for Back.
+  let lastField = null;
+  el.root.addEventListener('focusin', (ev) => {
+    const ctl = ev.target;
+    if ((ctl instanceof HTMLInputElement || ctl instanceof HTMLTextAreaElement) && ctl.closest('[data-field]') && ctl.selectionStart !== null) lastField = ctl;
+  });
+  function restoreField() {
+    if (!lastField || !lastField.id || S.sent || document.activeElement !== document.body) return;
+    const ctl = el.root.querySelector('#' + CSS.escape(lastField.id));
+    if ((ctl instanceof HTMLInputElement || ctl instanceof HTMLTextAreaElement) && ctl.getClientRects().length && ctl.value === lastField.value) {
+      const { selectionStart, selectionEnd } = lastField;
+      ctl.focus();
+      ctl.setSelectionRange(selectionStart, selectionEnd);
+    }
+  }
+
   // A revision and a standalone asset can use the same recipe. Older versions stored both in one book.
   let book = null;
   let reruns = null;
+  // Reload shared drafts after another tab writes. Keep failed saves in this tab alone.
+  // Opening one of those drafts must never write it over a newer one in another tab.
+  const unsaved = new Map();
+  const draftKey = (id, revision) => (revision ? RERUN_KEY : DRAFT_KEY) + ':' + id;
+  const draftFor = (id, revision) => unsaved.get(draftKey(id, revision)) ||
+    C.draftIn(revision ? reruns : book, id);
+  let localBrief = null;
+  // A quota can clear between input and change. Retry only the exact failed edit,
+  // and only while the shared value has stayed untouched.
+  let failedWrite = null;
+  function persist(key, value) {
+    const saved = K.store.set(key, value);
+    failedWrite = saved ? null : { key, draft: S.draft, previous: JSON.stringify(K.store.get(key)) };
+    return saved;
+  }
+  function warnLocal() {
+    X.say('Draft only in this tab. Keep it open.', true, { icon: 'alert' });
+  }
+  window.addEventListener('storage', (ev) => {
+    if (!ev.key || ev.key === failedWrite?.key) failedWrite = null;
+    if (!ev.key || ev.key === DRAFT_KEY || ev.key === RERUN_KEY) book = null;
+  });
   function readBooks() {
     if (book) return;
     const old = C.readBook(K.store.get(DRAFT_KEY));
@@ -84,33 +148,58 @@ export const benchCreate = function benchCreate(X, P) {
   }
   const save = () => {
     if (!S.draft.recipe) {
-      K.store.set(BRIEF_KEY, { inputs: S.draft.inputs, refs: S.draft.refs, excluded: [...S.excluded] });
+      const text = { inputs: S.draft.inputs, refs: S.draft.refs, excluded: [...S.excluded] };
+      const saved = persist(BRIEF_KEY, text);
+      if (!saved && !localBrief) warnLocal();
+      localBrief = saved ? null : text;
       return;
     }
+    readBooks();
+    const key = S.draft.from ? RERUN_KEY : DRAFT_KEY;
+    const entry = draftKey(S.draft.recipe, S.draft.from);
+    const next = C.keepIn(S.draft.from ? reruns : book, S.draft);
+    if (!persist(key, next)) {
+      if (!unsaved.has(entry)) warnLocal();
+      unsaved.set(entry, S.draft);
+      return;
+    }
+    unsaved.delete(entry);
     if (S.draft.from) {
-      reruns = C.keepIn(reruns, S.draft);
-      K.store.set(RERUN_KEY, reruns);
+      reruns = next;
       return;
     }
+    book = next;
+    standalone();
+  };
+  function standalone() {
     if (reruns.last) {
       reruns = { ...reruns, last: null };
       K.store.set(RERUN_KEY, reruns);
     }
-    book = C.keepIn(book, S.draft);
-    K.store.set(DRAFT_KEY, book);
-  };
+  }
   const setDraft = (d) => {
+    if (S.draft?.start !== d.start || S.draft?.recipe !== d.recipe) resetFiles();
     S.draft = d;
     save();
+    if (S.recipe && S.recipe.id === d.recipe && !S.sent && S.open) {
+      costAsk();
+      drawFoot();
+    }
   };
   // the request Make sent and the draft it was, kept until its run opens (or another draft starts): a reload shows it
   // again and follows it on
   const SENT_KEY = 'pixelriver:bench-sent';
-  const keepSent = () => K.store.set(SENT_KEY, S.sent && S.draft ? { request: S.sent, draft: S.draft } : null);
+  const keepSent = () => K.store.set(SENT_KEY, S.sent && S.draft ? { request: S.sent, draft: S.draft, pricedTools: true } : null);
   /** The sent request a reload finds for the recipe in the address, else null. */
   function sentKept(want) {
     const k = K.store.get(SENT_KEY);
-    return k && k.request && typeof k.request.n === 'number' && k.draft && k.draft.recipe === want ? k : null;
+    if (!k || !k.request || typeof k.request.n !== 'number' || !k.draft || k.draft.recipe !== want) return null;
+    // An unsent draft saved by another tab takes precedence over this receipt.
+    const drafts = (k.draft.from ? reruns : book).drafts;
+    if (Object.hasOwn(drafts, want) && JSON.stringify(C.readDraft(drafts[want])) !== JSON.stringify(C.readDraft(k.draft))) return null;
+    // Earlier saved estimates did not include the Custom tool.
+    if (!k.pricedTools && want === 'custom' && !k.request.price?.steps?.length) k.request.price = null;
+    return k;
   }
   const recipeNow = () => S.recipe;
   /** A recipe's title as shown: as written; a captured recipe's (the brief it was captured from) its first letter raised. */
@@ -123,12 +212,20 @@ export const benchCreate = function benchCreate(X, P) {
     return ps.find((p) => p.name === name) || ps[0] || null;
   };
   const presetNow = () => (S.recipe ? presetOf(S.recipe) : null);
+  // Quote, send and Context use the same options. Keep the original draft for switching back and checking delivery.
+  const methodDraft = (draft) => C.forMethod(draft, presetNow(), S.sent?.set);
+  const method = (p) => p && [p.name, p.ready, p.cost?.cost, p.cost?.services, p.cost?.steps, p.uses.map(u => [u.service, u.state]),
+    p.stages.flatMap(g => g.steps.filter(s => s.ways.length && !s.off).map(s => [s.id, s.here, s.ways.find(w => w.here)?.ready]))];
   const stageNow = () => C.startStage(S.stages, S.draft.start);
   /** The step the run's takes are asked of and the recipe's number, where the run starts at the stage that makes them. */
   const takesNow = () => {
     const p = presetNow();
     const st = stageNow();
-    return p && st ? C.takesAt(p.stages, st.stage) : null;
+    if (!p || !st) return null;
+    const takes = C.takesAt(p.stages, st.stage);
+    // The painted preset keeps its take count even when no image service can supply the option rail.
+    if (!takes && S.recipe.id === 'sprite' && st.step === 'paint' && p.variants.paint === 'image' && typeof p.takes === 'number' && p.takes > 1) return { step: st.step, most: p.takes };
+    return takes;
   };
   /** The stage that picks without asking: a run of one take, asked here. */
   const pickSkipped = () => {
@@ -138,7 +235,7 @@ export const benchCreate = function benchCreate(X, P) {
   };
   const atFirst = () => !S.stages.length || stageNow() === S.stages[0];
   const model = () => L.sheetFields(S.recipe ? S.recipe.inputs : []);
-  const makeNow = () => (S.sending ? { on: false, why: 'Sending' } : X.off() ? { on: false, why: 'Home has stopped' } : C.makeState(stageNow(), S.draft, S.fits, S.recipe ? S.recipe.inputs : []));
+  const makeNow = () => (fileWork.size ? { on: false, why: 'Adding files…' } : S.sending ? { on: false, why: 'Sending' } : X.off() ? { on: false, why: 'Home has stopped' } : cost.problem ? { on: false, why: cost.problem } : C.makeState(stageNow(), S.draft, S.fits, S.recipe ? S.recipe.inputs : []));
   /** What a way or a recipe costs as the dry run reckoned it (its `cost`): one of the three states; null where it was not reckoned. */
   const costOf = (x) => (x ? L.wayCost(x.cost) : null);
   /** A cost from the services alone (a shelf with no reckoning): free or can spend. */
@@ -151,37 +248,97 @@ export const benchCreate = function benchCreate(X, P) {
    * What this plan can spend as Home reckons it (`api/workshop-cost`, the fields Make would send, its note and name left
    * out), asked again whenever the plan changes: the recipe, the way, the start, a picture brought, a skip, Stop here.
    */
-  const cost = { key: '', got: null, timer: 0 };
+  let methods = '';
+  const cost = { key: '', got: null, price: null, needsSetup: null, waiting: false, timer: 0, revision: 0, offer: '', failed: false, problem: '' };
+  function clearCost() {
+    clearTimeout(cost.timer);
+    cost.key = '';
+    cost.offer = '';
+    cost.failed = false;
+    cost.problem = '';
+    cost.got = null;
+    cost.price = null;
+    cost.needsSetup = null;
+    cost.waiting = false;
+    cost.revision++;
+  }
   function costAsk() {
     if (!S.draft || !S.draft.recipe || S.sent || !S.recipe) return;
-    const f = C.requestFields(S.draft, S.stages, takesNow());
+    const f = C.requestFields(methodDraft(S.draft), S.stages, takesNow());
     delete f.note;
     delete f.name;
-    const key = JSON.stringify(f);
+    const key = JSON.stringify([f, methods, method(presetNow()), S.recipe.cost?.services, S.recipe.uses.map(u => [u.service, u.state])]);
     if (key === cost.key) return;
     // A different method or starting stage can change a free plan into a paid one.
-    cost.got = null;
+    clearCost();
     cost.key = key;
-    clearTimeout(cost.timer);
+    const revision = cost.revision;
     cost.timer = window.setTimeout(async () => {
       const got = await P.cost(f);
-      if (key !== cost.key || !S.draft || !el.root.isConnected) return;
-      // a plan Home cannot price as it is (a start that waits for its picture): no cost said until it can be
-      cost.got = got && 'refused' in got ? 'unpriced' : got && 'cost' in got ? L.wayCost(got.cost) : null;
+      if (revision !== cost.revision || !S.draft || S.sent || !el.root.isConnected) return;
+      // An incomplete plan or failed lookup must not fall back to the previous estimate.
+      // A missing field can still use normal server validation. An empty offer can never save a complete run.
+      cost.offer = got && 'offer' in got && typeof got.offer === 'string' && /^[a-f0-9]{64}$/.test(got.offer) ? got.offer : '';
+      if (got && 'methods' in got && got.methods && got.methods !== methods) {
+        cost.waiting = true;
+        cost.failed = true;
+        cost.got = 'unpriced';
+        drawFoot();
+        return;
+      }
+      if (cost.offer && got && 'price' in got) {
+        cost.price = got.price;
+        cost.needsSetup = got.needsSetup;
+        drawMethods();
+      }
+      if (got && 'refused' in got && got.field) {
+        const md = model();
+        if ([...md.groups.flatMap((g) => g.fields), ...md.more].some((f) => f.name === got.field && (f.control === 'list' || f.control === 'toggles'))) cost.problem = got.refused;
+      }
+      cost.failed = !got || (!('cost' in got) && !('refused' in got));
+      cost.got = got && 'cost' in got ? L.wayCost(got.cost) || 'unpriced' : 'unpriced';
       drawFoot();
     }, 150);
   }
-  /**
-   * What Make can spend: Home's reckoning of this plan (null where it cannot price it yet), else before its first answer
-   * the way's, the recipe's, its services'.
-   */
-  const costNow = () => {
-    if (cost.got === 'unpriced') return null;
-    const p = presetNow();
-    return cost.got || costOf(p) || costOf(S.recipe) || costByUses(p);
-  };
+  /** Never carry a previous plan's estimate across a pending lookup. */
+  function costNow() {
+    if (S.draft.recipe === 'custom' && !S.draft.inputs.tool?.trim()) return { state: 'unpriced', text: 'Enter a tool to check cost' };
+    if (cost.waiting) return { state: 'checking', text: 'Waiting for current methods…' };
+    if (!cost.got) return { state: 'checking', text: 'Checking cost…' };
+    if (cost.problem) return { state: 'unpriced', problem: true, text: cost.problem };
+    if (cost.got === 'unpriced') return { state: 'unpriced', paid: true, text: 'Cost unknown' };
+    const c = cost.got;
+    if (c.paid && cost.price) {
+      const priced = L.receiptCost(cost.price, X.now());
+      if (priced.state === 'can-spend') return priced;
+    }
+    return { ...c, text: c.paid ? (c.names.length ? c.names.join(', ') + ' · ' : '') + 'Cost unknown'
+      : c.own ? 'Agent’s own tool · No charge' : 'Free' };
+  }
+  const unknownView = () => ({ title: 'Earlier ' + titleOf(S.recipe), quote: { state: 'unpriced', text: 'Cost unknown', paid: true } });
+  function quoteLine(c, label = '', earlier = false, shareWarning = false) {
+    // Keep the reading position through a pending quote. A plain total needs no extra Tab stop.
+    const tip = c.state === 'free' ? null : c.long || null;
+    const approval = !shareWarning && (c.paid || c.state === 'checking') ? 'Spending needs approval in Agent Chat.' : '';
+    return h('div', { class: label ? 'bc-identified' : null, id: earlier ? 'bc-earlier' : 'bc-estimate', role: 'status', 'data-fk': earlier ? 'create-earlier' : 'create-cost', 'data-cost': c.state,
+      tabindex: tip ? '0' : '-1', 'data-tip': tip, 'aria-description': tip,
+      'aria-label': label ? [label, c.text, approval].filter(Boolean).join(' ') : null },
+      label ? h('span', { class: 'bc-owner', text: label }) : null,
+      c.problem ? h('b', { class: 'bc-needed', text: c.text }) : h('div', { class: 'bc-costline' }, c.paid ? X.paidMark() : null, h('b', { text: c.text })),
+      approval ? h('div', { class: 'bc-costline', text: approval }) : null);
+  }
+  function receipt(q, previous = false) {
+    if (!['sent', 'seen', 'asked', 'running'].includes(q.state)) return h('span', { text: 'Request ' + q.n });
+    const cost = previous ? L.receiptCost(q.price, X.now()) : null;
+    const detail = cost ? (q.recipeTitle || L.cap(q.recipe)) + ' · ' + cost.text : '';
+    return h('a', { class: 'btn btn-sm' + (previous ? ' bc-last' : ''), 'data-fk': 'create-receipt',
+      'aria-describedby': previous ? null : 'bc-estimate', href: '#/workshop/request/' + q.n,
+      'aria-label': previous ? 'Open request ' + q.n + ' · ' + detail + (cost.paid ? '. Spending needs approval in Agent Chat.' : '') : null },
+      'Open request ' + q.n, previous ? h('span', { text: '· ' + detail }) : null, ic('right', 14));
+  }
   /** The cost's mark: the coin where it can spend, else its word ("free", "own tool"). */
-  const costMarkEl = (c) => (c.paid ? h('span', { class: 'bc-cost is-paid', role: 'img', 'aria-label': c.long }, X.paidMark()) : h('span', { class: 'bc-cost' + (c.own ? ' is-own' : ''), title: c.long, text: L.COST_WORDS[c.state] }));
+  const costMarkEl = (c) => c.paid ? h('span', { class: 'bc-paid' }, X.paidMark())
+    : h('span', { class: 'bc-cost' + (c.own ? ' is-own' : ''), title: c.long, text: L.COST_WORDS[c.state] });
 
   // -------------------------------------------------------------------------------------------- the top bar
   let markEl = null;
@@ -189,27 +346,28 @@ export const benchCreate = function benchCreate(X, P) {
     costAsk();
     drawFoot();
     const r = recipeNow();
-    const status = S.sent && L.requestPill(S.sent.state, Boolean(S.listening));
-    const key = JSON.stringify([S.draft.recipe, r ? r.id : null, status, X.off(), P.host.title()]);
+    const key = JSON.stringify([S.draft.recipe, r ? r.id : null, recent?.n, X.off(), P.host.title()]);
     if (key === S.keys.top) return;
     S.keys.top = key;
     markEl = markEl || h('span', { class: 'bn-logo', 'aria-hidden': 'true' }, P.host.mark());
     K.keepFocus(el.top, () => fill(el.top,
       h('div', { class: 'shell-id bn-id' }, h('a', { class: 'bn-home', href: '#/', title: 'Home', 'aria-label': 'Home' }, markEl), h('span', { class: 'shell-title', text: P.host.title() }), h('span', { class: 'stamp', text: 'WORKSHOP' })),
       h('div', { class: 'bn-mid bc-mid' },
+        h('a', { class: 'btn btn-quiet bn-back', href: '#/workshop', 'data-fk': 'create-library', 'aria-label': 'Assets' }, ic('left', 13), h('span', { class: 'bn-l', text: 'Assets' })),
         S.draft.recipe ? h('a', { class: 'btn btn-quiet bc-new', 'data-fk': 'create-new', href: '#/workshop/bench/new' }, ic('plus', 13), 'New request') : null,
-        status && r ? h('span', { class: 'pill k-info', 'data-fk': 'create-sent', title: status.long }, ic(status.icon, 12), status.words) : null),
-      h('div', { class: 'top-actions' },
-        h('a', { class: 'btn btn-quiet bn-back', href: '#/workshop', 'data-fk': 'create-library', 'aria-label': 'Assets' }, ic('left', 13), h('span', { class: 'bn-l', text: 'Assets' })))));
+        recent ? receipt(recent, true) : null)));
   }
   /** A freeform request has its own draft. No recipe or revision fields are carried into it. */
   function startAgain() {
+    resetFiles();
+    recent = null;
+    lastField = null;
+    clearCost();
     briefError.hidden = true;
     S.sent = null;
     keepSent();
-    S.fits = {};
     S.tab = 'setup';
-    const stored = K.store.get(BRIEF_KEY);
+    const stored = localBrief || K.store.get(BRIEF_KEY);
     const saved = C.readDraft(stored);
     S.excluded = new Set(Array.isArray(stored?.excluded) ? stored.excluded.filter((v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)).slice(-24) : []);
     S.guide = null;
@@ -218,6 +376,7 @@ export const benchCreate = function benchCreate(X, P) {
     S.stages = [];
     S.keys = {};
     S.asked = '';
+    loading();
   }
   // -------------------------------------------------------------------------------------------- the strip
   /** What a stage's menu offers (C.chips' `choices`): each its words, its icon, its mark on the chip, and its words made. */
@@ -253,20 +412,21 @@ export const benchCreate = function benchCreate(X, P) {
       const can = choices.filter((k) => k.can);
       const chip = h('button', {
         class: 'bn-chip bc-chip m-' + mark + (c.start ? ' is-start' : '') + (c.skipped ? ' is-skip' : '') + (rule ? ' is-rule' : '') + (c.stop ? ' is-stop' : '') + (c.after ? ' is-after' : '') + (can.length ? '' : ' no-choice'),
-        type: 'button', 'data-chip': c.id, 'data-fk': 'create-stage-' + c.id, 'data-made': made, 'data-rule': rule ? 'one-take' : null, 'aria-label': long, 'aria-current': c.start ? 'step' : null, 'aria-haspopup': choices.length ? 'menu' : null, 'aria-disabled': can.length ? null : 'true',
+        type: 'button', 'data-chip': c.id, 'data-fk': 'create-stage-' + c.id, 'data-made': made, 'data-rule': rule ? 'one-take' : null, 'aria-label': long, 'aria-current': c.start ? 'step' : null, 'aria-haspopup': choices.length ? 'menu' : null,
+        'aria-expanded': choices.length ? 'false' : null, 'aria-keyshortcuts': choices.length ? 'ArrowDown ArrowUp' : null, 'aria-disabled': can.length ? null : 'true',
         title: rule ? 'Picked for you: one take' : null, tabindex: c.start ? '0' : '-1',
         // Only a different start is a shortcut. A press on the current start must never stop the run.
         on: { click: (ev) => {
           const first = choices[0];
           if (!first) return;
-          if (first.id !== 'start' || first.on || !first.can || (ev.target instanceof Element && ev.target.closest('.bc-caret'))) return openMenu(c.id);
+          if (first.id !== 'start' || first.on || !first.can || (ev.target instanceof Element && ev.target.closest('.bc-caret'))) return openMenu(chip);
           choose(c, first);
         } },
       },
         made ? h('span', { class: 'bc-flag f-' + made, 'aria-hidden': 'true' }, ic(CHOICES[made].icon, 9)) : h('span', { class: 'bn-mark m-' + mark, 'aria-hidden': 'true' }),
         h('span', { class: 'bn-cname', text: c.title }),
         choices.length ? h('span', { class: 'bc-caret', 'aria-hidden': 'true' }, ic('down', 10)) : null);
-      // the stage's menu under it on hover, focus and a press of its caret: Start here, Skip, Stop here; one that cannot
+      // The stage's menu under it on hover, Down or a press of its caret. A choice that cannot
       // be made a row of its words and why (no press); the one made checked (made again, it is undone)
       const menu = choices.length ? h('span', { class: 'bc-menu', role: 'menu', 'aria-label': c.title }, choices.map((k) => (k.can ? h('button', {
         class: 'bc-mi' + (k.on ? ' is-on' : ''), type: 'button', role: 'menuitemcheckbox', 'aria-checked': String(k.on), title: k.on ? 'Undo' : null, tabindex: '-1',
@@ -281,7 +441,28 @@ export const benchCreate = function benchCreate(X, P) {
         menu.style.setProperty('--mx', Math.round(Math.max(8, Math.min(r.left, innerWidth - 248))) + 'px');
         menu.style.setProperty('--my', Math.round(r.bottom) + 'px');
       };
-      items.push(h('span', { class: 'bc-sbox', 'data-box': c.id, on: { pointerenter: place, focusin: place } }, chip, menu));
+      // Replacing a stage under a stationary mouse fires pointerenter. Only actual movement should open it.
+      let hovered = false;
+      const box = h('span', { class: 'bc-sbox', 'data-box': c.id, on: {
+        pointermove: (ev) => {
+          if (!menu || hovered || ev.pointerType === 'touch' || el.strip.querySelector('.bc-menu:focus-within')) return;
+          hovered = true;
+          place();
+          reveal(chip, true);
+        },
+        pointerleave: () => {
+          hovered = false;
+          if (menu && !menu.contains(document.activeElement)) reveal(chip, false);
+        },
+        focusin: () => {
+          place();
+          for (const b of el.strip.querySelectorAll('button.bc-chip')) b.setAttribute('tabindex', b === chip ? '0' : '-1');
+        },
+        focusout: (ev) => {
+          if (menu && !(ev.relatedTarget instanceof Node && box.contains(ev.relatedTarget))) reveal(chip, false);
+        },
+      } }, chip, menu);
+      items.push(box);
     });
     const after = list.some((c) => c.after);
     if (list.length) items.push(h('span', { class: 'bn-join' + (after ? ' is-after' : ''), 'aria-hidden': 'true' }), h('span', { class: 'bn-chip bc-chip bc-result m-not' + (after ? ' is-after' : ''), title: after ? 'What it makes: nothing, the run stops before it' : 'What it makes' }, h('span', { class: 'bn-mark m-not', 'aria-hidden': 'true' }), h('span', { class: 'bn-cname', text: 'Result' })));
@@ -294,26 +475,31 @@ export const benchCreate = function benchCreate(X, P) {
     if (mi) {
       const items = [...(mi.parentElement ? mi.parentElement.children : [])];
       const d = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
-      const chip = mi.closest('.bc-sbox') ? mi.closest('.bc-sbox').querySelector('.bc-chip') : null;
+      const chip = mi.closest('.bc-sbox')?.querySelector('.bc-chip');
       if (d) {
         ev.preventDefault();
         const to = items[(items.indexOf(mi) + d + items.length) % items.length];
         if (to instanceof HTMLElement) to.focus();
       } else if ((ev.key === 'Escape' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && chip instanceof HTMLElement) {
         ev.preventDefault();
+        ev.stopPropagation();
         chip.focus();
+        reveal(chip, false);
       }
       return;
     }
     const all = [...el.strip.querySelectorAll('button.bc-chip')];
     const i = all.indexOf(t);
     if (i < 0) return;
-    if (ev.key === 'ArrowDown') {
-      const first = t.parentElement ? t.parentElement.querySelector('.bc-mi') : null;
-      if (first instanceof HTMLElement) {
-        ev.preventDefault();
-        first.focus();
-      }
+    if (ev.key === 'Escape' && t.getAttribute('aria-expanded') === 'true') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      reveal(t, false);
+      return;
+    }
+    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && t.hasAttribute('aria-haspopup')) {
+      ev.preventDefault();
+      openMenu(t, ev.key === 'ArrowUp');
       return;
     }
     const d = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
@@ -321,33 +507,28 @@ export const benchCreate = function benchCreate(X, P) {
     ev.preventDefault();
     const to = all[ev.key === 'Home' ? 0 : ev.key === 'End' ? all.length - 1 : Math.max(0, Math.min(all.length - 1, i + d))];
     if (!(to instanceof HTMLElement)) return;
-    for (const b of all) b.setAttribute('tabindex', b === to ? '0' : '-1');
     to.focus();
   });
-  /** A stage's menu held open (its first choice could not be made: the menu says why), its first row focused. */
-  function openMenu(id) {
-    const box = el.strip.querySelector('[data-box="' + CSS.escape(id) + '"]');
-    if (!(box instanceof HTMLElement)) return;
-    for (const b of el.strip.querySelectorAll('.bc-sbox.is-open')) if (b !== box) b.classList.remove('is-open');
-    box.classList.add('is-open');
-    const first = box.querySelector('.bc-mi');
-    if (first instanceof HTMLElement) first.focus();
-    const shut = (ev) => {
-      if (ev.type === 'pointerdown' && ev.target instanceof Node && box.contains(ev.target)) return;
-      if (ev.type === 'focusout' && ev.relatedTarget instanceof Node && box.contains(ev.relatedTarget)) return;
-      box.classList.remove('is-open');
-      document.removeEventListener('pointerdown', shut, true);
-      box.removeEventListener('focusout', shut);
-    };
-    setTimeout(() => {
-      document.addEventListener('pointerdown', shut, true);
-      box.addEventListener('focusout', shut);
-    });
+  function reveal(chip, on) {
+    if (on) {
+      for (const b of el.strip.querySelectorAll('[data-chip][aria-expanded="true"]')) if (b !== chip) reveal(b, false);
+    }
+    chip.setAttribute('aria-expanded', String(on));
+    chip.parentElement.classList.toggle('is-open', on);
+  }
+  /** Show the menu before moving focus off the chip, including when the first item explains an unavailable action. */
+  function openMenu(chip, last = false) {
+    const item = chip.parentElement.querySelector(last ? '.bc-mi:last-child' : '.bc-mi');
+    if (!(item instanceof HTMLElement)) return;
+    reveal(chip, true);
+    item.focus({ preventScroll: true });
   }
   /** A choice of a stage's menu made (the same again undoes it); one that cannot be made is a row saying why, never pressed. */
   function choose(c, k) {
     if (S.sent || !k.can) return;
     setDraft({ ...S.draft, ...C.arrange(S.stages, S.draft, c.id, k.id) });
+    // Close the menu and reflect the choice before waiting for the shelf.
+    paintDraft();
     draw();
     const b = el.strip.querySelector('[data-chip="' + CSS.escape(c.id) + '"]');
     if (b instanceof HTMLElement) b.focus();
@@ -356,6 +537,7 @@ export const benchCreate = function benchCreate(X, P) {
   function unplan(stage, k) {
     setDraft({ ...S.draft, ...C.arrange(S.stages, S.draft, stage, k) });
     S.keys.pane = '';
+    paintDraft();
     draw();
   }
 
@@ -424,7 +606,7 @@ export const benchCreate = function benchCreate(X, P) {
     const big = h('canvas', { width: fr.w, height: fr.h, 'aria-hidden': 'true' });
     const one = h('canvas', { width: fr.w, height: fr.h, 'aria-hidden': 'true' });
     const toggle = h('button', { class: 'btn btn-sm btn-quiet', type: 'button', 'data-fk': 'create-grid-only', on: { click: () => { gridOnly = !gridOnly; show(); } } });
-    const words = ref ? 'Reference' : 'Example';
+    const words = ref ? 'Reference' : 'Size example';
     const preview = h('div', { class: 'bc-actual' },
       h('b', { text: words + ' at 1×' }), h('div', { class: 'bc-sample' }, one), toggle);
     function show() {
@@ -432,6 +614,7 @@ export const benchCreate = function benchCreate(X, P) {
       const caption = frame.querySelector('.bc-dim');
       if (caption) caption.textContent = (gridOnly ? '' : ref ? 'Reference · ' : 'Size example · ') + fr.w + '×' + fr.h;
       toggle.textContent = gridOnly ? 'Show ' + words.toLowerCase() : 'Grid only';
+      toggle.setAttribute('aria-pressed', String(gridOnly));
     }
     function paint() {
       const cx = big.getContext('2d');
@@ -493,22 +676,38 @@ export const benchCreate = function benchCreate(X, P) {
     'animated-sprite': 'A small peach-coloured cat bouncing in a playful idle loop',
     'object-3d': 'An old cedar chest with brass corners and a curved lid',
     'character-3d': 'A forest scout in a teal hood and worn leather boots',
+    'ui-art': 'Six embossed brass icons in a row for cargo, fuel, wind, anchor, repairs and compass',
     'animal-3d': 'A red fox with a white-tipped tail and black socks',
     custom: 'A seamless mossy cobblestone texture for a forest path',
   };
   function heading(r) {
     const from = S.draft.from;
+    const end = C.leftOut(S.stages, S.draft).stop;
+    const summary = from ? [from.name, from.tag].filter(Boolean).join(' · ') : r.id === 'custom' ? 'Choose the asset and tool' : L.makesWords(r);
+    const scope = end && h('span', {},
+      'Through ' + end.title,
+      h('button', { type: 'button', class: 'btn btn-quiet btn-sm bc-restore', 'data-fk': 'create-resume-end', on: { click: () => {
+        unplan(end.stage, 'stop');
+        el.strip.querySelector('[data-chip="' + CSS.escape(end.stage) + '"]')?.focus();
+      } } }, 'Remove stop'));
     return h('div', { class: 'bc-heading' },
       h('span', { class: 'bc-emblem', 'aria-hidden': 'true' }, recipeArt(r)),
       h('div', { class: 'bc-heading-text' }, h('h1', { text: titleOf(r) }),
-        h('span', { text: from ? [from.name, from.tag].filter(Boolean).join(' · ') : r.id === 'custom' ? 'Choose the asset and tool' : L.makesWords(r) })),
+        S.sent ? null : scope || h('span', { text: summary })),
       startPicker());
+  }
+  function focusReceipt() {
+    const link = el.root.querySelector('[data-fk="create-receipt"]');
+    const card = link?.closest('.bc-receipt');
+    // At high zoom the previous draft can leave the estimate above the opening link.
+    if (card && card.getBoundingClientRect().height <= el.view.clientHeight) card.scrollIntoView({ block: 'nearest' });
+    link?.focus();
   }
   function drawStage() {
     const r = recipeNow();
     const st = stageNow();
     const status = S.sent && L.requestWords(S.sent.state, Boolean(S.listening));
-    const key = JSON.stringify([S.draft.recipe, r && r.id, st ? st.stage : null, S.stages.map((g) => [g.stage, g.canStart, g.asks]), S.draft.bring, S.draft.refs, fitsShown(), status, S.sent && S.sent.thread, S.draft.from ? S.draft.from.thing : null, X.off()]);
+    const key = JSON.stringify([S.draft.recipe, r && r.id, S.draft.stop, st ? st.stage : null, S.stages.map((g) => [g.stage, g.canStart, g.asks]), S.draft.bring, S.draft.refs, fitsShown(), status, S.sent && [S.sent.thread, S.sent.price, S.sent.n, S.sent.state], S.draft.from ? S.draft.from.thing : null, X.off()]);
     if (key === S.keys.stage) return drawFrame();
     S.keys.stage = key;
     // the ruler and grid controls where a frame of pixels or a picture brought shows
@@ -516,15 +715,22 @@ export const benchCreate = function benchCreate(X, P) {
     vtools.hidden = !(r && (atFirst() ? fr && fr.kind === 'pixels' : st && st.asks.some((a) => S.draft.bring[a.input] && S.draft.bring[a.input].kind !== 'mesh')));
     if (!r) {
       fill(el.facts);
-      return K.keepFocus(el.view, () => fill(el.view, S.draft.recipe ? say('alert', 'Not here') : agentBrief()));
+      if (!S.draft.recipe) return K.keepFocus(el.view, () => fill(el.view, agentBrief()));
+      const empty = say('alert', pending(S.draft) ? 'Recipe unavailable. Delivery unconfirmed.' : 'Recipe unavailable.');
+      empty.append(h('a', { class: 'btn btn-sm', 'data-fk': 'create-review', href: S.sent ? '#/workshop/request/' + S.sent.n : '#/workshop/runs' },
+        S.sent ? 'View request' : 'Review requests', ic('right', 14)));
+      return K.keepFocus(el.view, () => fill(el.view, empty));
     }
     // once sent, what was brought stays on the stage beside its frame, with the agent
-    const withAgent = () => h('p', { class: 'bc-with', role: 'status', 'data-fk': 'create-with', title: status.long }, ic(L.requestPill(S.sent.state, Boolean(S.listening)).icon, 16), status.words);
+    const withAgent = () => h('div', { class: 'bc-receipt' },
+      h('p', { class: 'bc-with', role: 'status', 'data-fk': 'create-with', title: status.long },
+        ic(L.requestPill(S.sent.state, Boolean(S.listening)).icon, 15), status.words),
+      quoteLine(L.receiptCost(S.sent.price, X.now())), receipt(S.sent));
     if (atFirst()) {
       drawFrame();
-      const fields = S.sent ? [] : C.stageFields(model()).map((f) => P.field(f.control === 'brief' ? { ...f, label: 'Describe your asset', placeholder: Object.hasOwn(examples, r.id) ? examples[r.id] : f.placeholder } : f, S.draft.inputs[f.name] || '', 'bc-' + f.name));
+      const fields = S.sent ? [] : C.stageFields(model()).map((f) => P.field(f.control === 'brief' ? { ...f, label: 'Describe your asset', placeholder: Object.hasOwn(examples, r.id) ? 'Example · ' + examples[r.id] : f.placeholder } : f, S.draft.inputs[f.name] || '', 'bc-' + f.name));
       K.keepFocus(el.view, () => fill(el.view, h('div', { class: 'bc-first' + (S.sent ? ' is-sent' : '') }, heading(r),
-        S.sent ? withAgent() : h('div', { class: 'bc-composer' }, fields.length ? h('div', { class: 'bc-main' }, fields) : null, refsRow()),
+        S.sent ? withAgent() : h('div', { class: 'bc-composer' }, fields.length ? h('div', { class: 'bc-main', 'data-tip-at': 'above' }, fields) : null, refsRow()),
         fr.kind === 'box' ? null : el.frame)));
     } else {
       const asks = S.sent ? st.asks.filter((a) => S.draft.bring[a.input]) : st.asks;
@@ -597,9 +803,8 @@ export const benchCreate = function benchCreate(X, P) {
   }
   // Links are words for the agent. Only a Library choice or local upload supplies preview media.
   const briefText = () => [S.draft.inputs.brief, S.draft.inputs.links].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-  const briefReady = () => !X.off() && !S.sending && !adding && Boolean((S.draft.inputs.brief || '').trim()) && briefText().length <= 600;
+  const briefReady = () => !X.off() && !S.sending && !fileWork.size && Boolean((S.draft.inputs.brief || '').trim()) && briefText().length <= 600;
   const briefError = h('p', { class: 'bc-err', role: 'alert', hidden: true });
-  let adding = 0;
   function briefState() {
     if (!S.draft || S.draft.recipe || S.sent) return;
     S.guide?.update(briefText());
@@ -607,7 +812,7 @@ export const benchCreate = function benchCreate(X, P) {
     const meter = el.view.querySelector('.bc-count');
     if (send instanceof HTMLButtonElement) {
       send.disabled = !briefReady();
-      send.querySelector('span').textContent = S.sending ? 'Sending…' : adding ? 'Adding…' : 'Send to agent';
+      send.querySelector('span').textContent = delivery ? 'Waiting for earlier request…' : S.sending ? 'Sending…' : fileWork.size ? 'Adding…' : 'Send to agent';
     }
     if (meter instanceof HTMLElement) {
       const n = briefText().length;
@@ -617,7 +822,7 @@ export const benchCreate = function benchCreate(X, P) {
   }
   function agentBrief() {
     const refs = S.draft.refs.map((b, i) => h('div', { class: 'bc-linked', 'data-ref': b.word, title: b.name },
-      X.pic(b.src, 36, { mesh: b.kind === 'mesh', alt: '' }),
+      X.face(b.kind, b.src, 36),
       h('span', { class: 'bc-linked-name', text: b.name }),
       S.sent ? null : h('button', { class: 'btn btn-icon btn-quiet btn-sm', type: 'button', 'data-fk': 'create-ref-x-' + i, 'aria-label': 'Remove ' + b.name, title: 'Remove reference', on: { click: () => dropRef(i) } }, ic('x', 14))));
     const linked = refs.length ? h('div', { class: 'bc-linked-list', role: 'group', 'aria-label': 'Linked assets' }, refs) : null;
@@ -637,10 +842,12 @@ export const benchCreate = function benchCreate(X, P) {
     const full = refs.length >= C.MOST_REFS;
     const box = h('div', { class: 'bc-composer bc-request' },
       h('textarea', { name: 'input.brief', value: S.draft.inputs.brief || '', 'data-fk': 'create-brief', 'aria-label': 'Describe your asset', rows: 3, maxlength: 600, spellcheck: 'true',
-        placeholder: 'A lantern for the forest trail. Match the glow of the player’s torch and keep it readable at 32 × 32.' }),
+        placeholder: 'Example · ' + (!linked ? 'A forest lantern with a warm glow, readable at 32 × 32.' : S.draft.refs.every((b) => b.kind === 'audio') ? 'Shorter, with a softer end.' : 'Taller, in the same colours.') }),
       linked, S.guide?.el,
-      h('label', { class: 'bc-linkline' }, ic('link', 18),
-        h('textarea', { name: 'input.links', value: S.draft.inputs.links || '', 'data-fk': 'create-links', 'aria-label': 'Asset links or file paths', rows: 1, placeholder: 'Paste asset links or file paths', maxlength: 600, spellcheck: 'false' })),
+      h('details', { class: 'bc-paths', open: Boolean(S.draft.inputs.links), 'data-fk': 'create-paths' },
+        h('summary', null, ic('link', 15), 'Links or paths', ic('down', 12)),
+        h('label', { class: 'bc-linkline' },
+        h('textarea', { name: 'input.links', value: S.draft.inputs.links || '', 'data-fk': 'create-links', 'aria-label': 'Asset links or file paths', rows: 1, placeholder: 'Paste asset links or file paths', maxlength: 600, spellcheck: 'false' }))),
       h('div', { class: 'bc-sendrow' },
         h('button', { class: 'btn bc-link', type: 'button', 'data-fk': 'create-link', title: 'Choose one or more assets from the Library', disabled: full, on: { click: () => linkAssets() } }, ic('grid', 16), 'Link assets'),
         h('button', { class: 'btn btn-quiet', type: 'button', 'data-fk': 'create-ref-add', disabled: full, title: 'Choose, drop or paste an image', on: { click: () => chooseFile({ kind: 'ref' }) } }, ic('image', 16), 'Upload'),
@@ -648,8 +855,7 @@ export const benchCreate = function benchCreate(X, P) {
         h('button', { class: 'btn btn-primary bc-send', type: 'button', 'data-fk': 'create-send', 'aria-keyshortcuts': 'Control+Enter Meta+Enter', title: 'Send request (Ctrl or ⌘ + Enter)', disabled: !briefReady(), on: { click: () => make() } },
           h('span', { text: 'Send to agent' }), ic('send', 18))), briefError);
     requestAnimationFrame(briefState);
-    return h('div', { class: 'bc-choose' }, hero, h('h1', { class: 'bc-chead', text: linked ? 'What should change?' : 'What should we make?' }),
-      h('p', { class: 'bc-sub', text: linked ? 'Tell your agent what to keep from the references.' : 'Describe the asset. Your agent chooses the steps.' }), box,
+    return h('div', { class: 'bc-choose' }, hero, h('h1', { class: 'bc-chead', text: linked ? 'What should change?' : 'What should we make?' }), box,
       full ? h('p', { class: 'bc-help', text: C.MOST_REFS + ' assets linked. Remove one to add another.' }) : null);
   }
   async function sendBrief() {
@@ -666,13 +872,23 @@ export const benchCreate = function benchCreate(X, P) {
       ...(draft.refs.length ? { refs: JSON.stringify(draft.refs.map((b) => b.word)) } : {}) });
     S.sending = false;
     if (box instanceof HTMLElement) box.inert = false;
-    if (draft !== S.draft) return;
+    if (draft !== S.draft || !S.open) {
+      if (isOpen() && S.draft) {
+        briefState();
+        if (S.draft.recipe) drawFoot();
+      }
+      if (out.ok && out.request) X.say('Request ' + out.request.n + ' saved.', true);
+      return;
+    }
     if (!out.ok || !out.request) {
       briefError.textContent = out.error || 'The request could not be saved.';
       briefError.hidden = false;
       return briefState();
     }
-    K.store.set(BRIEF_KEY, null);
+    const shared = K.store.get(BRIEF_KEY);
+    if (JSON.stringify(shared?.inputs) === JSON.stringify(draft.inputs) &&
+      JSON.stringify(shared?.refs) === JSON.stringify(draft.refs)) K.store.set(BRIEF_KEY, null);
+    localBrief = null;
     S.sent = out.request;
     drawStage();
     draw();
@@ -680,17 +896,18 @@ export const benchCreate = function benchCreate(X, P) {
   /** One line at the stage's lower left: what it makes, at what size, in what look. */
   function facts() {
     const r = recipeNow();
-    if (!r) return fill(el.facts);
+    if (!r || S.sent) return fill(el.facts);
     const fr = C.frameOf(r.inputs, S.draft.inputs);
     const look = (S.draft.inputs.look || '').trim();
     const st = stageNow();
     const parts = [atFirst() || !st ? titleOf(r) : st.title, fr.kind === 'box' || fr.guess ? null : fr.kind === 'pixels' ? (atFirst() ? '' : 'to ') + fr.w + '×' + fr.h : fr.height + ' ' + fr.unit, look || null].filter(Boolean);
+    if (atFirst() && parts.length === 1) return fill(el.facts);
     fill(el.facts, parts.map((p, i) => (i === 0 ? h('b', { text: p }) : h('span', { text: ' · ' + p }))));
   }
   /** The references as tiles, then a tile to add one (a file, a drop, a paste) and the Library. */
   function refsRow() {
     const tiles = S.draft.refs.map((b, i) => h('figure', { class: 'bc-ref', title: b.name + (b.words ? ' · ' + b.words : ''), 'data-ref': b.word },
-      X.pic(b.src, 64, { mesh: b.kind === 'mesh', alt: b.name }),
+      X.face(b.kind, b.src, 64, { alt: b.name }),
       h('button', { class: 'bc-x', type: 'button', 'aria-label': 'Remove ' + (b.name || 'reference ' + (i + 1)), title: 'Remove', 'data-fk': 'create-ref-x-' + i, on: { click: () => dropRef(i) } }, ic('x', 10))));
     const add = S.draft.refs.length < C.MOST_REFS ? h('button', { class: 'btn btn-sm bc-add', type: 'button', 'data-fk': 'create-ref-add', 'aria-label': 'Add a reference picture', title: 'Reference: choose, drop or paste (' + MOD + '+V)', on: { click: () => chooseFile({ kind: 'ref' }) } }, ic('plus', 14), 'Add reference') : null;
     if (add) dropOn(add, { kind: 'ref' });
@@ -728,6 +945,10 @@ export const benchCreate = function benchCreate(X, P) {
           h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'create-file-' + a.input, on: { click: () => chooseFile({ kind: 'ask', input: a.input }) } }, ic('file', 13), 'File'),
           h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'create-library-' + a.input, title: 'A thing of the Library: its file now', on: { click: () => fromLibrary({ kind: 'ask', input: a.input }) } }, ic('image', 13), 'Library'),
           h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'create-take-' + a.input, title: 'A take of one of its runs', on: { click: () => fromTake({ kind: 'ask', input: a.input }) } }, ic('frames', 13), 'A run\'s take'),
+          previous.has(a.input) ? h('button', { class: 'btn btn-sm', type: 'button', on: { click: () => {
+            const old = previous.get(a.input);
+            if (old) put({ kind: 'ask', input: a.input }, old);
+          } } }, 'Restore file') : null,
           h('span', { class: 'bc-paste', title: 'Paste a picture' }, K.kbd(MOD), K.kbd('V'))));
       dropOn(z, { kind: 'ask', input: a.input });
       return z;
@@ -753,9 +974,10 @@ export const benchCreate = function benchCreate(X, P) {
     const faceImg = face.querySelector('img');
     if (faceImg && !faceImg.complete) faceImg.addEventListener('load', () => marksCtl.paint(), { once: true });
     queueMicrotask(() => marksCtl.paint());
-    const badge = h('p', { class: 'bc-fit is-' + fit.tone, role: 'status', 'data-fk': 'create-fit-' + a.input, title: fit.long },
+    const badge = h('p', { class: 'bc-fit is-' + fit.tone, role: 'status', id: 'bc-fit-' + a.input, 'data-reason': fit.tone === 'miss' ? fit.words : null, 'data-fk': 'create-fit-' + a.input, title: fit.long },
       fit.tone === 'ok' ? h('span', { class: 'bn-mark m-done', 'aria-hidden': 'true' }, ic('check', 11)) : fit.tone === 'warn' ? ic('resize', 14) : fit.tone === 'miss' ? ic('alert', 14) : h('span', { class: 'bn-mark m-now', 'aria-hidden': 'true' }),
-      h('span', { text: fit.words }));
+      h('span', { text: fit.tone === 'warn' ? 'Resize · ' + fit.words : fit.tone === 'miss' && own && fr?.kind === 'pixels' && !fr.guess
+        ? fit.words + ' · ' + (ready.art || ready.measured) + ' for ' + fr.w + '×' + fr.h : fit.words }));
     // a grid: the picture, the arrow and what it becomes on one line; under the picture its name, its fit and Change
     // (none once sent), under what it becomes its size
     return h('div', { class: 'bc-got' + (to ? ' has-to' : '') + (S.sent ? ' is-sent' : ''), 'data-ask': a.input, 'data-fk': 'create-got-' + a.input },
@@ -764,6 +986,7 @@ export const benchCreate = function benchCreate(X, P) {
       h('div', { class: 'bc-gotfoot' },
         h('p', { class: 'bc-gotname' }, h('b', { text: label }), h('span', { text: ' · ' + (b.name || b.words) }), artWords ? h('span', { class: 'bc-gotart', 'data-fk': 'create-art-' + a.input, text: ' · ' + artWords }) : null),
         badge,
+        !S.sent && fit.tone === 'miss' && own && fr?.kind === 'pixels' && !fr.guess ? h('button', { class: 'btn btn-sm btn-quiet', type: 'button', on: { click: () => focusSize() } }, 'Edit size') : null,
         S.sent ? null : h('button', { class: 'btn btn-sm btn-quiet bc-gotx', type: 'button', 'data-fk': 'create-got-x-' + a.input, title: 'Bring another', on: { click: () => unbring(a.input) } }, ic('flip', 12), 'Change')),
       to ? h('span', { class: 'bc-dim bc-gotdim', text: to.w + '×' + to.h }) : null);
   }
@@ -776,14 +999,36 @@ export const benchCreate = function benchCreate(X, P) {
   }
   function unbring(input) {
     const bring = { ...S.draft.bring };
+    if (bring[input]) previous.set(input, bring[input]);
+    fileWork.delete(input);
     delete bring[input];
     setDraft({ ...S.draft, bring });
     redrawSoon();
+    const work = fileWork;
+    requestAnimationFrame(() => {
+      if (work === fileWork && isOpen() && document.activeElement === document.body && !document.querySelector('dialog[open]')) {
+        el.stage.querySelector('[data-fk="create-file-' + CSS.escape(input) + '"]')?.focus({ preventScroll: true });
+      }
+    });
   }
 
   // -------------------------------------------------------------------------------------------- bringing a file
   /** Where a file goes: a reference, or the file an input of the stage it starts at reads. */
+  // A visit can contain several immutable edits to the same draft. A different draft, even of
+  // the same recipe, owns its own file reads. Only explicit replacements supersede one another.
+  let fileWork = new Map();
+  const previous = new Map();
   let into = null;
+  function resetFiles() {
+    fileWork = new Map();
+    clearTimeout(fitT);
+    fitWant = '';
+    fitT = 0;
+    S.fits = {};
+    previous.clear();
+    into = null;
+    if (dlg?.open) dlg.close();
+  }
   function chooseFile(to) {
     if (X.off()) return;
     into = to;
@@ -791,9 +1036,11 @@ export const benchCreate = function benchCreate(X, P) {
     el.file.click();
   }
   el.file.addEventListener('change', () => {
-    const f = el.file.files && el.file.files[0];
+    const f = el.file.files?.[0];
     if (f && into) bringFile(f, into);
+    into = null;
   });
+  const oneFile = () => X.say('Add one file at a time.', true, { icon: 'alert' });
   const isFile = (ev) => Boolean(ev.dataTransfer && [...ev.dataTransfer.types].indexOf('Files') >= 0);
   function dropOn(target, to) {
     target.addEventListener('dragover', (ev) => {
@@ -808,6 +1055,7 @@ export const benchCreate = function benchCreate(X, P) {
       if (!f) return;
       ev.preventDefault();
       ev.stopPropagation();
+      if (ev.dataTransfer.files.length > 1) return oneFile();
       bringFile(f, to);
     });
   }
@@ -815,17 +1063,20 @@ export const benchCreate = function benchCreate(X, P) {
   function defaultInto() {
     const st = stageNow();
     if (!atFirst() && st) {
-      const a = st.asks.find((x) => !S.draft.bring[x.input]) || st.asks[0];
+      const a = st.asks.find((x) => !S.draft.bring[x.input] && !fileWork.has(x.input));
       if (a) return { kind: 'ask', input: a.input };
+      if (st.asks.length) return null;
     }
     return { kind: 'ref' };
   }
   dropOn(el.stage, { kind: 'auto' });
   document.addEventListener('paste', (ev) => {
     if (!isOpen() || S.sent || document.querySelector('dialog[open]')) return;
+    if (ev.target instanceof Element && ev.target.closest('input,textarea,[contenteditable]') && ev.clipboardData?.getData('text/plain')) return;
     const f = ev.clipboardData ? [...ev.clipboardData.files].find((x) => /^image\//.test(x.type)) : null;
     if (!f) return;
     ev.preventDefault();
+    if (ev.clipboardData.files.length > 1) return oneFile();
     bringFile(f, { kind: 'auto' });
   });
   const readUrl = (f) => new Promise((ok) => {
@@ -838,29 +1089,47 @@ export const benchCreate = function benchCreate(X, P) {
   async function bringFile(f, to) {
     if (S.sent || S.sending) return;
     const where = to.kind === 'auto' ? defaultInto() : to;
-    const recipe = S.draft.recipe;
-    adding++;
+    if (!where) return X.say('Choose Change on the file you want to replace.', true, { icon: 'alert' });
+    const work = fileWork;
+    const slot = where.kind === 'ask' ? where.input : Symbol();
+    const read = {};
+    work.set(slot, read);
+    const current = () => work === fileWork && work.get(slot) === read && !S.sent && !S.sending && S.draft;
     briefState();
+    if (S.draft.recipe) drawFoot();
     try {
       const url = await readUrl(f);
+      if (!current()) return;
       if (!url) return X.say('That file does not read', true, { icon: 'alert' });
       const out = await P.bring(url);
-      if (!S.draft || recipe !== S.draft.recipe || S.sent) return;
+      if (!current()) return;
       if (out.ok === false) return X.say(out.error, true, { icon: 'alert' });
       put(where, { word: out.id, src: out.src, words: out.words, kind: out.kind, name: f.name.slice(0, 80) });
     } finally {
-      adding--;
-      briefState();
+      if (work === fileWork) {
+        if (work.get(slot) === read) work.delete(slot);
+        briefState();
+        if (S.draft?.recipe) drawFoot();
+      }
     }
   }
   function put(where, b) {
     if (where.kind === 'ref' && S.draft.refs.length >= C.MOST_REFS && !S.draft.refs.some((x) => x.word === b.word)) return X.say('Remove a reference before adding another.', true, { icon: 'alert' });
     if (where.kind === 'ref') setDraft({ ...S.draft, refs: [...S.draft.refs.filter((x) => x.word !== b.word), b] });
     else if (where.kind === 'like') setDraft({ ...S.draft, like: { word: b.word, name: b.name, src: b.src } });
-    else setDraft({ ...S.draft, bring: { ...S.draft.bring, [where.input]: b } });
+    else {
+      previous.delete(where.input);
+      fileWork.delete(where.input);
+      setDraft({ ...S.draft, bring: { ...S.draft.bring, [where.input]: b } });
+    }
     X.say(b.name ? 'Brought ' + b.name : 'Brought');
     checkFits();
+    const work = fileWork;
     redrawSoon();
+    if (where.kind === 'ask') requestAnimationFrame(() => {
+      if (work !== fileWork || !isOpen() || S.draft.bring[where.input] !== b || document.activeElement !== document.body || document.querySelector('dialog[open]')) return;
+      el.stage.querySelector('[data-fk="create-got-x-' + CSS.escape(where.input) + '"]')?.focus({ preventScroll: true });
+    });
   }
 
   // -------------------------------------------------------------------------------------------- the pickers
@@ -869,30 +1138,50 @@ export const benchCreate = function benchCreate(X, P) {
   function sheet(title, body) {
     if (dlg) dlg.remove();
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dlg = h('dialog', { class: 'ws-sheet bc-picker', 'aria-label': title, 'data-fk': 'create-picker' },
-      h('div', { class: 'bc-phead' }, h('h2', { text: title }), h('button', { class: 'btn btn-quiet btn-sm btn-icon', type: 'button', 'aria-label': 'Close', 'data-fk': 'create-picker-x', on: { click: () => dlg.close() } }, ic('x', 14))),
+    const d = h('dialog', { class: 'ws-sheet bc-picker', 'aria-label': title, 'data-fk': 'create-picker' },
+      h('div', { class: 'bc-phead' }, h('h2', { text: title }), h('button', { class: 'btn btn-quiet btn-sm btn-icon', type: 'button', 'aria-label': 'Close', 'data-fk': 'create-picker-x', on: { click: () => d.close() } }, ic('x', 14))),
       body);
-    dlg.addEventListener('close', () => {
-      if (opener && opener.isConnected) opener.focus();
+    dlg = d;
+    d.addEventListener('close', () => {
+      d.remove();
+      if (dlg !== d) return;
+      dlg = null;
+      if (opener?.isConnected && document.activeElement === document.body && !document.querySelector('dialog[open]')) opener.focus();
     });
-    document.body.append(dlg);
-    dlg.showModal();
-    return dlg;
+    document.body.append(d);
+    d.showModal();
+    return d;
   }
-  /** The Library's things as buttons, each its picture and name. */
-  async function thingsList(onPick, includeFiles = false) {
+  const pickerActive = (d) => dlg === d && d.open && d.isConnected && !S.sent;
+  // Leave the header and its focused Close button mounted through the lookup.
+  function showList(d, ...parts) {
+    if (!pickerActive(d)) return;
+    for (const child of [...d.children].slice(1)) child.remove();
+    d.append(...parts);
+  }
+  /** A missing result cannot be linked. It can still have useful past takes or a look. */
+  async function thingsList(onPick, files = false) {
     const lib = await P.library();
-    const things = lib && lib.library ? lib.library.things.filter((t) => t.runs.length || (includeFiles && t.id.startsWith('f-'))) : [];
+    if (!lib?.library) return h('p', { class: 'bc-pempty', role: 'alert', text: 'Could not load the Library. Close and try again.' });
+    const things = lib.library.things.filter((t) => t.runs.length || (files && t.id.startsWith('f-')));
     if (!things.length) return h('p', { class: 'bc-pempty', text: 'Nothing in the Library yet' });
-    return h('div', { class: 'bc-pgrid' }, things.map((t) => {
+    const items = things.map((t) => {
       const p = t.pictures;
       const run = p.shippedRun || p.latestRun || p.waitingRun || null;
-      const src = t.byHand || p.shippedRun ? p.shipped : p.latestRun ? p.latest : p.waitingRun ? p.waiting : null;
+      const src = t.byHand || p.shippedRun ? p.shipped : p.latestRun ? p.latest : p.waiting;
       const name = C.nameShown(t.name, t.brief || '');
-      const title = includeFiles && run ? name + ' · ' + L.runTag(t.runs.indexOf(run) + 1) : name;
-      return h('button', { class: 'bc-pitem', type: 'button', 'data-thing': t.id, title, on: { click: (ev) => onPick(t, src, ev.currentTarget, run) } }, X.pic(src, 72, { mesh: Boolean(p.mesh), alt: '' }), h('span', { class: 'bc-pname', text: name }));
-    }));
+      const reason = !files ? '' : t.byHand ? t.loads.some((l) => l.file === 'there') ? '' : 'File unavailable' : run ? '' : 'No result yet';
+      const title = [name, files && run && t.runs.includes(run) ? L.runTag(t.runs.indexOf(run) + 1) : '', reason].filter(Boolean).join(' · ');
+      return h('button', { class: 'bc-pitem', type: 'button', 'data-thing': t.id, title, 'aria-label': title, disabled: !!reason,
+        on: { click: (ev) => onPick(t, src, ev.currentTarget, run) } }, X.face(fileKind(t), src, 72),
+        h('span', { class: 'bc-pname', text: name }), reason ? h('span', { class: 'bc-pstage', text: reason }) : null);
+    });
+    return h('div', { class: 'bc-pgrid' }, items.some((b) => !b.disabled) ? null :
+      h('p', { class: 'bc-pempty', role: 'status', text: 'No files are available yet.' }), items);
   }
+  /** The kinds a reference is drawn as: a picture, a model, a sound, else a file. */
+  const refKind = (kind) => (kind === 'image' || kind === 'mesh' || kind === 'audio' ? kind : 'file');
+  const fileKind = (t) => (t.pictures.mesh ? 'mesh' : refKind(t.pictures.shipped || !t.kind ? 'image' : t.kind));
   /** A thing's file now: the take of the result its run in the game (else its newest) made, as a take's word. */
   async function fileNow(id, run = null) {
     const got = await P.thing(id);
@@ -906,7 +1195,7 @@ export const benchCreate = function benchCreate(X, P) {
     const word = P.bench.takeWord(face);
     const state = run ? (shipped(lane) ? 'In game' : L.standWords(lane.standing).words) : '';
     const name = [C.nameShown(T.name, T.brief || ''), L.runTag(lane.n), state].filter(Boolean).join(' · ');
-    return word ? { word, src: face.shot || face.src, words: L.measuredWords(face.measured), kind: face.mesh ? 'mesh' : 'image', name } : null;
+    return word ? { word, src: face.shot || face.src, words: L.measuredWords(face.measured), kind: refKind(L.takeKind(face)), name } : null;
   }
   /** Keep the selection local to the picker until the user confirms. Resolve the actual files together. */
   async function linkAssets() {
@@ -914,17 +1203,24 @@ export const benchCreate = function benchCreate(X, P) {
     const picks = new Map();
     const msg = h('span', { role: 'status' });
     const add = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'create-link-add', disabled: true, text: 'Link selected', on: { click: async () => {
-      add.disabled = true;
+      if (!pickerActive(d) || add.disabled || list.inert) return;
+      add.setAttribute('aria-disabled', 'true');
       list.inert = true;
       msg.textContent = 'Checking files…';
-      const files = await Promise.all([...picks.values()].map(({ t, src, run }) => t.byHand ? { word: t.id, src, name: t.name, words: '', kind: t.pictures.mesh ? 'mesh' : 'image' } : run ? fileNow(t.id, run) : null));
-      if (!d.open) return;
+      const selected = [...picks.values()];
+      const files = await Promise.all(selected.map(({ t, src, run }) => t.byHand ? { word: t.id, src, name: t.name, words: '', kind: fileKind(t) } : run ? fileNow(t.id, run) : null));
+      if (!pickerActive(d)) return;
       const refs = new Map(S.draft.refs.map((b) => [b.word, b]));
-      for (const b of files) if (b) refs.set(b.word, b);
-      if (files.some((b) => !b) || refs.size > C.MOST_REFS) {
-        msg.textContent = refs.size > C.MOST_REFS ? 'Choose up to ' + C.MOST_REFS + ' assets in total.' : 'An asset has no file yet. Choose another.';
+      files.forEach((b, i) => {
+        selected[i].button.classList.toggle('is-missing', !b);
+        if (b) refs.set(b.word, b);
+      });
+      const missing = selected.filter((_, i) => !files[i]);
+      if (missing.length || refs.size > C.MOST_REFS) {
         list.inert = false;
-        add.disabled = false;
+        add.removeAttribute('aria-disabled');
+        msg.textContent = missing.length ? 'File unavailable · ' + missing.map(({ t }) => t.name).join(', ') : 'Choose up to ' + C.MOST_REFS + ' assets in total.';
+        missing[0]?.button.focus();
         return;
       }
       setDraft({ ...S.draft, refs: [...refs.values()] });
@@ -933,58 +1229,100 @@ export const benchCreate = function benchCreate(X, P) {
     } } });
     const list = await thingsList((t, src, button, run) => {
       if (picks.has(t.id)) picks.delete(t.id);
-      else picks.set(t.id, { t, src, run });
+      else picks.set(t.id, { t, src, run, button });
+      button.classList.remove('is-missing');
       button.setAttribute('aria-pressed', String(picks.has(t.id)));
       add.disabled = !picks.size;
       msg.textContent = picks.size + ' selected';
     }, true);
-    if (!d.open) return;
-    for (const item of list.querySelectorAll('.bc-pitem')) item.setAttribute('aria-pressed', 'false');
-    fill(d, d.firstElementChild, list, h('div', { class: 'bc-pactions' }, msg, add));
+    if (!pickerActive(d)) return;
+    for (const item of list.querySelectorAll('.bc-pitem:not(:disabled)')) item.setAttribute('aria-pressed', 'false');
+    showList(d, list, h('div', { class: 'bc-pactions' }, msg, add));
   }
   /** The Library as the place a file comes from: a thing's file now as a reference or a file to bring; a thing as the look to match. */
   async function fromLibrary(to) {
     const d = sheet(to.kind === 'like' ? 'The look to match' : 'From the Library', h('p', { class: 'bc-pempty', text: '…' }));
-    const list = await thingsList(async (t, src) => {
+    let choosing = 0;
+    const list = await thingsList(async (t, src, item, run) => {
       if (to.kind === 'like') {
         setDraft({ ...S.draft, like: { word: t.id, name: t.name, src } });
         d.close();
         return redrawSoon();
       }
-      const b = await fileNow(t.id);
+      const pick = ++choosing;
+      const b = t.byHand ? { word: t.id, src, name: t.name, words: '', kind: fileKind(t) } : await fileNow(t.id, run);
+      if (!pickerActive(d) || pick !== choosing) return;
+      if (!b) {
+        item.classList.add('is-missing');
+        let error = d.querySelector('[role="alert"]');
+        if (!error) d.append(error = h('p', { role: 'alert', class: 'bc-err' }));
+        error.textContent = 'File unavailable · ' + t.name;
+        return;
+      }
       d.close();
-      if (!b) return X.say('No file of it to bring', true, { icon: 'alert' });
       put(to, b);
-    });
-    fill(d, d.firstElementChild, list);
+    }, to.kind !== 'like');
+    showList(d, list);
   }
   /** A take of one of a thing's runs: the things, then the takes of the one chosen, by run. */
   async function fromTake(to) {
     const d = sheet('A run\'s take', h('p', { class: 'bc-pempty', text: '…' }));
-    const list = await thingsList(async (t) => {
+    let choosing = 0;
+    const list = await thingsList(async (t, src, item) => {
+      const pick = ++choosing;
       const got = await P.thing(t.id);
+      if (!pickerActive(d) || pick !== choosing) return;
       const T = got && got.thing ? got.thing : null;
-      if (!T) return;
+      if (!T) {
+        item.classList.add('is-missing');
+        let error = d.querySelector('[role="alert"]');
+        if (!error) d.append(error = h('p', { role: 'alert', class: 'bc-err' }));
+        error.textContent = 'Could not load takes for ' + t.name + '. Try again.';
+        return;
+      }
       // every take of every run in one grid, newest run first, each tile its run and stage
       const shown = C.nameShown(T.name, T.brief || '');
-      const seen = {};
+      const seen = new Set();
       const takes = [];
       for (const l of T.lanes.slice().sort((a, b) => b.n - a.n)) {
         l.cells.forEach((c, i) => {
+          let ordinal = 0;
           for (const k of c ? c.takes : []) {
-            if (!k.src || seen[k.holder + k.key] || !P.bench.takeWord(k)) continue;
-            seen[k.holder + k.key] = true;
-            takes.push({ k, run: L.runTag(l.n), stage: L.stageName(T.stages[i].word, T.stageTitles) });
+            const word = P.bench.takeWord(k);
+            if (!word || k.beside || seen.has(word)) continue;
+            ordinal++;
+            if (!k.src) continue;
+            seen.add(word);
+            takes.push({ k, word, run: L.runTag(l.n), stage: L.stageName(T.stages[i].word, T.stageTitles), ordinal });
           }
         });
       }
-      const grid = takes.length ? h('div', { class: 'bc-pgrid bc-ptakes' }, takes.slice(0, 48).map(({ k, run, stage }) => h('button', { class: 'bc-pitem', type: 'button', 'data-take': P.bench.takeWord(k), title: run + ' · ' + stage + ' · ' + L.measuredWords(k.measured), on: { click: () => {
-        d.close();
-        put(to, { word: P.bench.takeWord(k), src: k.src, words: L.measuredWords(k.measured), kind: k.mesh ? 'mesh' : 'image', name: shown + ' · ' + run + ' · ' + stage });
-      } } }, X.pic(k.src, 72, { m: k.measured, alt: '' }), h('span', { class: 'bc-prun-n', text: run }), h('span', { class: 'bc-pstage', text: stage })))) : null;
-      fill(d, d.firstElementChild, h('p', { class: 'bc-pback' }, h('button', { class: 'btn btn-sm btn-quiet', type: 'button', on: { click: () => fromTake(to) } }, ic('left', 12), shown)), grid || h('p', { class: 'bc-pempty', text: 'No takes' }));
+      const grid = h('div', { class: 'bc-pgrid bc-ptakes' });
+      const more = h('button', { type: 'button', class: 'btn btn-sm', 'data-fk': 'create-more-takes', on: { click: () => append(true) } }, 'Show more takes');
+      let count = 0;
+      function append(focus) {
+        const before = count;
+        for (const { k, word, run, stage, ordinal } of takes.slice(before, before + 48)) {
+          const tag = run + ' · ' + stage + ' · Take ' + ordinal;
+          grid.append(h('button', { class: 'bc-pitem', type: 'button', 'data-take': word, title: tag + ' · ' + L.measuredWords(k.measured), 'aria-label': tag, on: { click: () => {
+            if (!pickerActive(d)) return;
+            d.close();
+            put(to, { word, src: k.src, words: L.measuredWords(k.measured), kind: k.mesh ? 'mesh' : 'image', name: shown + ' · ' + tag });
+          } } }, X.pic(k.src, 72, { m: k.measured, alt: '' }), h('span', { class: 'bc-prun-n', text: run + ' · ' + ordinal }), h('span', { class: 'bc-pstage', text: stage })));
+          count++;
+        }
+        more.hidden = count >= takes.length;
+        if (focus) grid.children[before]?.focus();
+      }
+      append(false);
+      const back = h('button', { class: 'btn btn-sm btn-quiet', type: 'button', on: { click: () => {
+        showList(d, list);
+        item.focus();
+      } } }, ic('left', 12), shown);
+      showList(d, h('p', { class: 'bc-pback' }, back, ' · ' + takes.length + (takes.length === 1 ? ' take' : ' takes')), takes.length ? grid : h('p', { class: 'bc-pempty', role: 'status', text: 'No pictures available from these runs.' }), more);
+      back.focus();
     });
-    fill(d, d.firstElementChild, list);
+    showList(d, list);
   }
 
   // -------------------------------------------------------------------------------------------- fits
@@ -1015,6 +1353,7 @@ export const benchCreate = function benchCreate(X, P) {
       const st = stageNow();
       if (!r || !st || atFirst()) return;
       const p = presetNow();
+      const fits = S.fits;
       for (const a of st.asks) {
         const b = S.draft.bring[a.input];
         if (!b) continue;
@@ -1024,6 +1363,8 @@ export const benchCreate = function benchCreate(X, P) {
         const q = { recipe: r.id, preset: p ? p.name : '', step: st.step, input: a.input, with: b.word };
         for (const k of Object.keys(S.draft.inputs)) if (S.draft.inputs[k].trim()) q['input.' + k] = S.draft.inputs[k].trim();
         const got = await P.fits(q);
+        // A different recipe, preset or visit may ask about the same file and step.
+        if (S.fits !== fits || !isOpen()) return;
         S.fits[key] = got && typeof got.ok === 'boolean' ? got : { ok: false, measured: '', becomes: null, miss: 'It is not here: bring it again' };
         redrawSoon();
       }
@@ -1033,7 +1374,7 @@ export const benchCreate = function benchCreate(X, P) {
   // -------------------------------------------------------------------------------------------- the panel
   const TABS = () => (S.sent ? [['notes', 'Notes'], ['context', 'Context']] : [['setup', 'Setup'], ['context', 'Context']]);
   function drawTabs() {
-    const n = C.contextCount(S.draft, S.stages);
+    const n = C.contextCount(methodDraft(S.draft), S.stages);
     const tabs = TABS();
     if (!tabs.some((t) => t[0] === S.tab)) S.tab = tabs[0][0];
     shell.drawTabs(tabs.map(([id, label]) => ({ id, label, n: id === 'context' ? n : id === 'notes' ? 1 : 0 })), S.tab);
@@ -1045,73 +1386,91 @@ export const benchCreate = function benchCreate(X, P) {
   }
   const sec = (label, kids, cls) => h('section', { class: 'bn-psec ' + (cls || '') }, label ? h('h2', { class: 'bn-eyebrow', text: label }) : null, kids);
   /** Setup: the recipe's inputs (those the stage does not hold), the way as rows, the rest under More. */
+  // A shelf update changes the methods, even while another field has the selection or an open fold.
+  function drawMethods() {
+    const slot = pane.querySelector('.bc-methods');
+    if (!(slot instanceof HTMLElement)) return;
+    const ps = presets();
+    const cur = presetNow();
+    const partial = !atFirst() || S.draft.stop || S.draft.skip.length;
+    const key = JSON.stringify([ps.map(method), cur?.name, partial, cost.needsSetup]);
+    if (key === S.keys.methods && slot.hasAttribute('data-filled')) return;
+    S.keys.methods = key;
+    slot.setAttribute('data-filled', '');
+    const visible = ps.length && C.wayMatters(S.stages, S.draft, ps);
+    const way = visible ? sec('Generation method', h('div', { class: 'bc-ways', role: 'radiogroup', 'aria-label': 'Generation method', 'data-fk': 'create-way' }, ps.map((p) => {
+      const on = Boolean(cur && p.name === cur.name);
+      const c = costOf(p) || costByUses(p);
+      const services = L.wayReady(p.uses);
+      const scoped = on && typeof cost.needsSetup === 'boolean';
+      const full = services.state === 'ready' && p.ready === false ? 'missing' : services.state;
+      const state = scoped && cost.needsSetup ? 'missing' : scoped && partial && !cost.needsSetup ? services.state : full;
+      const status = state === 'ready' ? 'Ready' : state === 'missing' ? partial && !scoped ? 'Full run needs setup' : 'Not set up' : 'Not checked';
+      const names = p.uses.map((u) => u.name).filter(Boolean);
+      const face = C.wayFace(p);
+      // The stock summary describes three takes, but the count is a choice above this row.
+      const line = S.recipe.id === 'sprite' && p.name === 'default' ? 'An image model paints the sprite' : face.line || (names.length ? names.join(', ') : null);
+      const label = face.name || (p.name === 'default' ? 'The recipe\'s own' : L.cap(p.name));
+      const maker = ['character-3d', 'object-3d'].includes(S.recipe.id) && p.name === 'default'
+        ? p.stages.flatMap(g => g.steps).find(s => s.id === 'model' && !s.off)?.ways.find(w => w.here && w.ready)?.name : null;
+      const concept = on && S.recipe.id === 'character-3d' && atFirst() ? p.stages.flatMap(g => g.steps).find(s => s.id === 'concept' && !s.off)?.name : null;
+      const hint = maker ? 'Currently ' + maker : on && !partial ? line : null;
+      const tip = !c.paid ? null : c.names.length ? c.names.join(' and ') + ' · Approve charges in Agent Chat' : 'Paid service · Approval required';
+      return h('button', { class: 'bc-way' + (on ? ' is-on' : ''), type: 'button', role: 'radio', 'aria-checked': String(on), tabindex: on ? '0' : '-1', 'data-preset': p.name, 'data-fk': 'create-way-' + p.name,
+        'aria-description': tip, 'data-tip': tip, on: { click: () => choosePreset(p.name) } },
+        h('span', { class: 'bc-wayn' }, h('b', { text: label }),
+          concept && !partial && (maker || p.name !== 'default') ? h('span', { text: concept + ' concepts · ' + (maker || label) + ' model, rig and clips' }) : hint ? h('span', { text: hint }) : null),
+        h('span', { class: 'bc-readiness' }, h('span', { class: 'ws-rdot r-' + state, 'aria-hidden': 'true' }), status),
+        costMarkEl(c),
+        h('span', { class: 'bc-radio', 'aria-hidden': 'true' }, on ? ic('check', 11) : null));
+    }))) : null;
+    K.keepFocus(slot, () => fill(slot, way));
+  }
   function setupPane() {
     const r = recipeNow();
     if (!r) return h('p', { class: 'bc-pnone', text: 'Choose what to make' });
     const md = model();
     const onStage = atFirst() ? C.stageFields(md).map((f) => f.name) : [];
     const row = (f) => P.field(f, S.draft.inputs[f.name] || '', 'bc-' + f.name);
+    const grips = r.id === 'object-3d' ? md.groups.flatMap((g) => g.fields).filter((f) => f.name === 'holds') : [];
     const groups = md.groups.map((g) => {
-      const fs = g.fields.filter((f) => onStage.indexOf(f.name) < 0);
+      const fs = g.fields.filter((f) => onStage.indexOf(f.name) < 0 && !grips.includes(f));
       return fs.length ? sec(null, h('div', { class: 'ws-sgrows' }, fs.map(row)), 'bc-g-' + g.id) : null;
     });
     const chat = md.groups.flatMap((g) => g.chat);
-    const ps = presets();
-    const cur = presetNow();
-    // the way only where it changes a step this run runs (a run starting at Clean is made alike by every way)
-    const way = ps.length && C.wayMatters(S.stages, S.draft, ps) ? sec('Generation method', h('div', { class: 'bc-ways', role: 'radiogroup', 'aria-label': 'Generation method', 'data-fk': 'create-way' }, ps.map((p) => {
-      const on = Boolean(cur && p.name === cur.name);
-      const c = costOf(p) || costByUses(p);
-      const ready = L.wayReady(p.uses);
-      const names = p.uses.map((u) => u.name).filter(Boolean);
-      const face = C.wayFace(p);
-      // The stock summary describes three takes, but the count is a choice above this row.
-      const line = S.recipe.id === 'sprite' && p.name === 'default' ? 'An image model paints the sprite' : face.line || (names.length ? names.join(', ') : null);
-      return h('button', { class: 'bc-way' + (on ? ' is-on' : ''), type: 'button', role: 'radio', 'aria-checked': String(on), tabindex: on ? '0' : '-1', 'data-preset': p.name, 'data-fk': 'create-way-' + p.name, title: [line, c.long].filter(Boolean).join(' · '), on: { click: () => choosePreset(p.name) } },
-        h('span', { class: 'bc-wayi', 'aria-hidden': 'true' }, ic(c.paid ? 'sparkle' : names.length ? 'wand' : 'pen', 14)),
-        h('span', { class: 'bc-wayn' }, h('b', { text: face.name || (p.name === 'default' ? 'The recipe\'s own' : L.cap(p.name)) }), line ? h('span', { text: line }) : null),
-        h('span', { class: 'bc-readiness' }, h('span', { class: 'ws-rdot r-' + ready.state, 'aria-hidden': 'true' }), ready.state === 'ready' ? 'Ready' : ready.state === 'missing' ? 'Not set up' : 'Not checked'),
-        c.paid ? h('span', { class: 'bc-paid', title: c.long }, X.paidMark(), 'Can spend') : costMarkEl(c),
-        h('span', { class: 'bc-radio', 'aria-hidden': 'true' }, on ? ic('check', 11) : null));
-    }))) : null;
+    const way = h('div', { class: 'bc-methods' });
     const plainRow = (name, label, value, ph) => h('div', { class: 'ws-sfield', 'data-field': name },
       h('span', { class: 'ws-slabel' }, h('label', { for: 'bc-' + name, text: label })),
       h('input', { id: 'bc-' + name, name, value, maxlength: name === 'note' ? 300 : 60, placeholder: ph, autocomplete: 'off', 'data-fk': 'create-' + name }),
       h('p', { class: 'ws-ferr', id: 'bc-' + name + '-e', role: 'alert', hidden: true }));
     // a recipe whose inputs are all of More (a captured or custom one's): they show open, with their labels
     const open = groups.some(Boolean) ? null : md.more.length ? sec(null, h('div', { class: 'ws-sgrows' }, md.more.map(row)), 'bc-g-more') : null;
-    const more = [...(open ? [] : md.more.map(row)), S.draft.from ? null : plainRow('name', 'Name', S.draft.name, 'From the brief'), plainRow('note', 'Note', S.draft.note, 'For your agent')].filter(Boolean);
-    const fold = h('details', { class: 'bn-psec bn-more-opts bc-more', 'data-fk': 'create-more' }, h('summary', { class: 'bn-eyebrow' }, 'Advanced options', ic('down', 12)), h('div', { class: 'ws-sgrows' }, more));
+    const more = [...grips.map(row), ...(open ? [] : md.more.map(row)), S.draft.from ? null : plainRow('name', 'Name', S.draft.name, 'From the brief'), plainRow('note', 'Note', S.draft.note, 'For your agent')].filter(Boolean);
+    const fold = h('details', { class: 'bn-psec bn-more-opts bc-more', 'data-fk': 'create-more' }, h('summary', { class: 'bn-eyebrow' }, grips.length && S.draft.inputs.holds ? 'Advanced · ' + S.draft.inputs.holds : 'Advanced options', ic('down', 12)), h('div', { class: 'ws-sgrows' }, more));
     // how many takes, where the run starts at the stage that makes them: 1 to the recipe's number (with 1, no pick)
     const tk = takesNow();
     const nTakes = tk ? Math.min(tk.most, S.draft.takes || tk.most) : 0;
     const takesRow = tk ? sec(null, h('div', { class: 'ws-sgrows' }, h('div', { class: 'ws-sfield bc-takes', 'data-field': 'takes' },
-      h('span', { class: 'ws-slabel', id: 'bc-takes-l', text: 'Takes' }),
+      h('span', { class: 'ws-slabel', id: 'bc-takes-l', text: nTakes === 1 ? 'Auto-pick' : 'Takes' }),
       h('span', { class: 'bc-tchips', role: 'radiogroup', 'aria-labelledby': 'bc-takes-l', 'data-fk': 'create-takes' }, Array.from({ length: tk.most }, (_, i) => i + 1).map((n) => h('button', {
         class: 'bc-tchip' + (n === nTakes ? ' is-on' : ''), type: 'button', role: 'radio', 'aria-checked': String(n === nTakes), tabindex: n === nTakes ? '0' : '-1', 'data-pick': String(n),
-        title: n === 1 ? 'One take: picked without asking' : n + ' takes to pick from', on: { click: () => chooseTakes(n === tk.most ? null : n) },
+        'aria-label': n === 1 ? '1 take · picked automatically' : n + ' takes', title: n === 1 ? 'One take: picked without asking' : n + ' takes to pick from', on: { click: () => chooseTakes(n === tk.most ? null : n) },
       }, String(n))))))) : null;
-    const files = chat.length ? sec('Share in agent chat', h('p', { class: 'ws-chatline', tabindex: '0', title: chat.map((f) => f.label + ': ' + f.long).join('\n') + '\nGive it to your agent in chat' }, ic('chat', 12), h('span', { text: chat.map((f) => f.label).join(' · ') }))) : null;
+    const files = chat.length ? sec('Share in Agent Chat', h('p', { class: 'ws-chatline', tabindex: '0', title: chat.map((f) => f.label + ': ' + f.long).join('\n') + '\nShare in Agent Chat' }, ic('chat', 12), h('span', { text: chat.map((f) => f.label).join(' · ') }))) : null;
     return [groups, open, takesRow, way, fold, files];
   }
   function chooseTakes(n) {
     if (S.sent || S.draft.takes === n) return;
     setDraft({ ...S.draft, takes: n });
     S.keys = {};
-    draw().then(() => {
-      const b = pane.querySelector('[data-fk="create-takes"] [aria-checked="true"]');
-      if (b instanceof HTMLElement) b.focus();
-    });
+    draw();
   }
   function choosePreset(name) {
-    if (S.sent || (S.draft.preset || (presetNow() || { name: '' }).name) === name) return;
+    if (S.sent || S.draft.preset === name) return;
     setDraft({ ...S.draft, preset: name });
     S.fits = {};
     S.keys = {};
-    draw().then(() => {
-      const b = pane.querySelector('[data-preset="' + CSS.escape(name) + '"]');
-      if (b instanceof HTMLElement) b.focus();
-    });
+    draw();
   }
   /** A row of what the run reads: its picture, its name and where it goes, and a press that takes it out. */
   function ctxRow(pic, name, sub, fk, drop) {
@@ -1121,11 +1480,11 @@ export const benchCreate = function benchCreate(X, P) {
   /** Context: everything the run will read, each removable: what is brought, the references, the look to match, what is kept. */
   function contextPane() {
     const st = stageNow();
-    const d = S.draft;
+    const d = methodDraft(S.draft);
     const asks = st && !atFirst() ? st.asks.filter((a) => d.bring[a.input]) : [];
     const brought = asks.length ? sec('Brought', asks.map((a) => {
       const b = d.bring[a.input];
-      return ctxRow(X.pic(b.src, 40, { mesh: b.kind === 'mesh', alt: '' }), b.name || b.word, '› ' + st.title + (b.words ? ' · ' + b.words : ''), 'create-ctx-' + a.input, () => unbring(a.input));
+      return ctxRow(X.face(b.kind, b.src, 40), b.name || b.word, '› ' + st.title + (b.words ? ' · ' + b.words : ''), 'create-ctx-' + a.input, () => unbring(a.input));
     })) : null;
     // the references and the look to match, each a row; while there is room, an empty tile adds a picture and Look adds
     // a Library thing as the look to match
@@ -1138,13 +1497,13 @@ export const benchCreate = function benchCreate(X, P) {
     if (addRef) dropOn(addRef, { kind: 'ref' });
     const addLike = S.sent || d.like ? null : h('button', { class: 'btn btn-sm btn-quiet bc-addlike', type: 'button', 'data-fk': 'create-like', title: 'Match a Library look', on: { click: () => fromLibrary({ kind: 'like' }) } }, ic('plus', 12), 'Look');
     const refs = sec('References', [
-      d.refs.map((b, i) => ctxRow(X.pic(b.src, 40, { mesh: b.kind === 'mesh', alt: '' }), b.name || b.word, b.words, 'create-ctx-ref-' + i, () => dropRef(i))), like,
+      d.refs.map((b, i) => ctxRow(X.face(b.kind, b.src, 40), b.name || b.word, b.words, 'create-ctx-ref-' + i, () => dropRef(i))), like,
       addRef || addLike ? h('div', { class: 'bc-cadds' }, addRef, addLike) : null,
     ]);
     const keptList = d.from ? d.from.kept.filter((k) => d.dropped.indexOf(k.key) < 0) : [];
     const kept = keptList.length ? sec('Kept · ' + d.from.tag, h('div', { class: 'bc-kept' }, keptList.map((k) => h('span', { class: 'ws-chip ws-kchip', title: (k.label || k.key) + ': ' + k.value },
       h('b', { text: L.optionWords(null, k.key.slice(k.key.indexOf('.') + 1)) }), ' ' + L.valueWords(k.value),
-      h('button', { type: 'button', class: 'ws-kdrop', 'aria-label': 'Drop ' + k.key, title: 'Drop: the recipe\'s value', on: { click: () => {
+      S.sent ? null : h('button', { type: 'button', class: 'ws-kdrop', 'aria-label': 'Drop ' + k.key, title: 'Drop: the recipe\'s value', on: { click: () => {
         setDraft({ ...S.draft, dropped: [...S.draft.dropped, k.key] });
         redrawSoon();
       } } }, ic('x', 10)))))) : null;
@@ -1168,19 +1527,21 @@ export const benchCreate = function benchCreate(X, P) {
     const card = NP.card({
       n: q.n, name: title, label: 'Request ' + q.n + ': ' + title + ', ' + pill.words, state: pill,
       meta: [q.recipeTitle || X.recipeTitle(q.recipe), q.inputs.size ? q.inputs.size.replace('x', '×') : null, out.skips.length ? 'skips ' + out.skips.map((o) => o.title).join(', ') : null, h('span', { title: String(q.sentAt).slice(0, 16).replace('T', ' '), text: L.when(q.sentAt, X.now()) })],
-      words: said && (said !== title || said.length > 40) ? said : null, wordsTitle: 'Your words',
+      words: said && said !== title ? said : null, wordsTitle: 'Your words',
       replies: q.thread.map((m) => {
         const p = L.requestPill(m.status, true);
         return { who: 'agent', icon: p.icon, state: p, time: L.when(m.at, X.now()), title: m.at.slice(0, 16).replace('T', ' '), say: m.say };
       }),
       attrs: { 'data-request': String(q.n), 'data-state': q.state, 'data-kind': 'run' },
     });
-    const banner = !S.listening && q.state === 'sent' ? NP.banner({ words: 'Agent not listening', help: 'Your agent has not picked up this request yet. It is saved, and reaches your agent when it checks again.', say: 'check my Workshop requests' }) : null;
+    const banner = !S.listening && q.state === 'sent' ? NP.banner({ words: 'Awaiting pickup', help: 'Your agent has not picked up this request yet. It is saved, and reaches your agent when it checks again.', say: 'check my Workshop requests' }) : null;
     NP.draw(pane, { cards: [card], banner });
   }
   function drawPanel() {
     drawTabs();
-    const key = JSON.stringify([S.tab, S.recipe ? S.recipe.id : null, S.draft.preset, S.draft.start, S.draft.skip, S.draft.stop, S.tab === 'context' ? [S.draft.bring, S.draft.refs, S.draft.like, S.draft.dropped] : null, S.sent, S.listening, S.recipe ? S.stages.length : 0]);
+    // Follow the chosen radio only if the user is still in its group when the reply arrives.
+    const group = pane.querySelector('.bc-way:focus') ? '.bc-way' : pane.querySelector('.bc-tchip:focus') ? '.bc-tchip' : null;
+    const key = JSON.stringify([S.tab, S.recipe ? S.recipe.id : null, S.draft.preset, S.draft.start, S.draft.skip, S.draft.stop, S.tab === 'context' ? [S.draft.bring, S.draft.refs, S.draft.like, methodDraft(S.draft).dropped] : null, S.sent, S.listening, S.recipe ? S.stages.length : 0]);
     if (key !== S.keys.pane) {
       S.keys.pane = key;
       const top = pane.scrollTop;
@@ -1189,8 +1550,10 @@ export const benchCreate = function benchCreate(X, P) {
       pane.scrollTop = top;
       tidyFields();
     }
+    drawMethods();
     markSizes();
     drawFoot();
+    if (group) pane.querySelector(group + '[aria-checked=true]')?.focus();
   }
   /**
    * The quick values beside a field: named by their label, no tip of their own (a tip beside one covers the next); a
@@ -1233,28 +1596,68 @@ export const benchCreate = function benchCreate(X, P) {
    */
   const err = h('p', { class: 'bc-err', role: 'alert', hidden: true });
   function drawFoot() {
-    shell.foot.hidden = !recipeNow();
-    if (shell.foot.hidden) return;
+    shell.foot.hidden = !recipeNow() || Boolean(S.sent);
+    if (shell.foot.hidden) {
+      S.keys.foot = '';
+      fill(shell.foot);
+      return;
+    }
     const c = costNow();
     const m = makeNow();
     const goes = S.draft.from ? L.goesWords(S.draft.from.goes) : null;
-    const unchecked = S.sent ? [] : C.leftOut(S.stages, S.draft).unchecked;
-    const key = JSON.stringify([c, goes, Boolean(S.sent), unchecked, m]);
+    const unchecked = C.leftOut(S.stages, S.draft).unchecked;
+    const local = pending(S.draft);
+    const attempt = delivery?.attempt || local;
+    const check = Boolean(delivery ? delivery.checking : attempt && !S.sending);
+    const recheck = !S.sending && !check && cost.failed;
+    const earlier = delivery ? delivery.view : check && !attempt.absent ? attempt.view || unknownView() : null;
+    const draft = earlier && JSON.stringify(C.readDraft(S.draft));
+    const edited = earlier && earlier.draft !== draft;
+    const separate = earlier && (edited || earlier.offer !== cost.offer || earlier.quote.text !== c.text);
+    const other = local && local !== attempt && !local.absent;
+    const unconfirmed = other && local.view && local.view.draft === draft && local.view.offer === cost.offer;
+    const draftLabel = unconfirmed ? titleOf(S.recipe) + ' · Unconfirmed' : earlier?.draft && edited && local === attempt ? 'Unsent edits' : 'Current draft';
+    const requestLabel = earlier?.title;
+    const next = recent?.recipe === S.draft.recipe;
+    const reported = !m.on && m.why ? [...el.stage.querySelectorAll('.bc-fit.is-miss')].find(node => node.getAttribute('data-reason') === m.why)?.id : null;
+    const invalidSize = !m.on && !fileWork.size && C.sizeProblem(S.recipe.inputs, S.draft.inputs);
+    const key = JSON.stringify([c, reported, invalidSize, goes, next, unchecked, m, check, attempt?.absent, recheck, Boolean(cost.got), earlier?.title, earlier?.quote, separate, draftLabel]);
     if (key === S.keys.foot) return;
     S.keys.foot = key;
-    // the coin and "Can spend" with the services; "free" or "own tool" and "Nothing spent"; nothing said while Home
-    // cannot price the plan yet (its picture not brought)
-    const names = c && c.names && c.names.length ? c.names.join(', ') : '';
-    const words = c ? h('b', { text: c.paid ? 'Can spend' : c.own ? 'Agent’s own tool' : 'Free' }) : null;
-    const send = S.sent ? null : h('button', { class: 'btn btn-primary bc-make', type: 'button', 'data-fk': 'create-make', disabled: !m.on, 'aria-keyshortcuts': 'Control+Enter Meta+Enter', title: m.on ? 'Request this run from your agent' + (c ? ' · ' + c.long : '') : m.why, on: { click: () => make() } },
-      ic('send', 15), S.sending ? 'Sending…' : 'Send to agent', h('span', { class: 'kbd', 'aria-hidden': 'true', text: MOD + ' ↵' }));
+    const priceId = separate ? 'bc-earlier' : 'bc-estimate';
+    const showWhy = !check && !reported && !m.on && !S.sending && m.why !== c.text;
+    const about = !check ? priceId + (reported ? ' ' + reported : showWhy ? ' bc-needed' : '') : !earlier ? 'bc-check' : S.sending ? priceId : priceId + ' bc-check';
+    let action = next ? 'Send as new request' : 'Send to agent';
+    if (recheck) action = 'Check cost again';
+    if (check) action = separate ? 'Check earlier request' : 'Check request';
+    if (S.sending) {
+      if (check) action = separate ? 'Checking earlier request…' : 'Checking…';
+      else action = separate ? 'Sending earlier request…' : 'Sending…';
+    }
+    const send = h('button', { class: 'btn btn-primary bc-make', type: 'button', 'data-fk': check ? 'create-check' : 'create-make',
+      'aria-describedby': about, disabled: check ? S.sending || X.off() : !m.on,
+      'aria-disabled': !check && !cost.got && m.on ? 'true' : null, 'aria-keyshortcuts': S.sending ? null : 'Control+Enter Meta+Enter',
+      title: check || recheck || S.sending ? null : m.on ? 'Request this run from your agent' : m.why, on: { click: () => make() } },
+      ic(check || recheck ? 'search' : 'send', 15), action,
+      S.sending ? null : h('span', { class: 'kbd', 'aria-hidden': 'true', text: MOD + ' ↵' }));
     K.keepFocus(shell.foot, () => fill(shell.foot,
-      h('div', { class: 'bc-costline', 'data-fk': 'create-cost', 'data-cost': c ? c.state : 'unpriced', title: c ? c.long : null },
-        c && c.paid ? X.paidMark() : null, words,
-        c && c.paid && names ? h('span', { text: '· ' + names }) : c && c.own ? h('span', { text: '· No charge' }) : null,
-        goes ? h('span', { class: 'ws-goes' + (goes.replaces ? ' is-replace' : ''), title: goes.long }, ic('pin', 12), goes.words) : null),
+      quoteLine(c, separate ? draftLabel : requestLabel, false, separate && earlier.quote.paid),
+      goes ? h('span', { class: 'ws-goes' + (goes.replaces ? ' is-replace' : ''), title: goes.long }, ic('pin', 12), goes.words) : null,
       unchecked.length ? h('b', { class: 'bc-unchecked', 'data-fk': 'create-unchecked' }, ic('alert', 13), unchecked.join(', ') + ' skipped') : null,
-      !S.sent && !m.on && !S.sending ? h('div', { class: 'bc-needed', role: 'status', text: m.why }) : null, err, send));
+      earlier && separate ? quoteLine(earlier.quote, requestLabel, true) : null,
+      check && (!S.sending || !earlier) ? h('div', { class: 'bc-needed', role: 'status', id: 'bc-check', text: attempt.absent ? 'No receipt yet. Review requests before retrying.' : 'Delivery unconfirmed. Checking won’t resend.' })
+        : showWhy && invalidSize ? h('button', { type: 'button', class: 'btn btn-sm btn-quiet bc-needed', id: 'bc-needed', 'data-fk': 'create-fix-size', title: invalidSize.words, on: { click: focusSize } }, 'Edit size')
+        : showWhy ? h('div', { class: 'bc-needed', id: 'bc-needed', role: 'status', text: m.why }) : null, err, send,
+      check && !S.sending && attempt.absent ? h('div', { class: 'bc-costline' },
+        h('a', { class: 'btn btn-quiet btn-sm', href: '#/workshop/runs' }, 'Review requests'),
+        h('button', { class: 'btn btn-sm', 'data-fk': 'create-retry', type: 'button', 'aria-describedby': 'bc-estimate', disabled: !m.on, 'aria-disabled': !cost.got && m.on ? 'true' : null, on: { click: () => make(true) } }, cost.failed ? 'Check cost again' : 'Retry current draft')) : null));
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && pane.contains(active)) {
+      const b = active.getBoundingClientRect(), r = pane.getBoundingClientRect();
+      if (b.top < r.bottom && b.bottom > r.top && (b.top < r.top + 4 || b.bottom > r.bottom - 4)) {
+        active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
   }
 
   // -------------------------------------------------------------------------------------------- what is typed
@@ -1270,17 +1673,25 @@ export const benchCreate = function benchCreate(X, P) {
       inputs[k.slice(6)] = lists.has(k) ? L.listText(vs.join(',')) : vs[0] || '';
     }
     // a choice whose chips are all off sends nothing: what the form no longer holds is cleared
-    for (const f of [...md.groups.flatMap((g) => g.fields), ...md.more]) if (f.control === 'chips' && el.root.querySelector('[name="input.' + CSS.escape(f.name) + '"]') && !fd.has('input.' + f.name)) inputs[f.name] = '';
+    for (const f of [...md.groups.flatMap((g) => g.fields), ...md.more]) if ((f.control === 'chips' || f.control === 'toggles') && el.root.querySelector('[name="input.' + CSS.escape(f.name) + '"]') && !fd.has('input.' + f.name)) inputs[f.name] = '';
     const name = fd.get('name');
     const note = fd.get('note');
     return { inputs, name: typeof name === 'string' ? name : S.draft.name, note: typeof note === 'string' ? note : S.draft.note };
   }
   let typed = 0;
   function onTyped(ev) {
-    if (S.sent || (S.sending && !S.draft.recipe) || !(ev.target instanceof HTMLElement) || ev.target === el.file) return;
+    if (el.root.hasAttribute('data-loading') || S.sent || (S.sending && !delivery && !S.draft.recipe) || !(ev.target instanceof HTMLElement) || ev.target === el.file) return;
+    const got = readForm();
+    // Blur repeats the last input. Rewriting it could erase a newer edit from another tab.
+    if (got.name === S.draft.name && got.note === S.draft.note &&
+      Object.keys(got.inputs).every((key) => got.inputs[key] === S.draft.inputs[key])) {
+      const failed = failedWrite;
+      if (ev.type === 'change' && failed && failed.draft === S.draft &&
+        JSON.stringify(K.store.get(failed.key)) === failed.previous) save();
+      return;
+    }
     const row = ev.target.closest('.ws-sfield.is-bad');
     if (row) clearErr(row);
-    const got = readForm();
     setDraft({ ...S.draft, ...got });
     if (!S.draft.recipe) {
       briefError.hidden = true;
@@ -1299,9 +1710,27 @@ export const benchCreate = function benchCreate(X, P) {
   el.root.addEventListener('change', onTyped);
   el.root.addEventListener('submit', (ev) => ev.preventDefault());
   el.root.addEventListener('keydown', (ev) => {
+    const radio = ev.target instanceof HTMLButtonElement && ev.target.matches('.bc-tchip,.bc-way') ? ev.target : null;
+    if (radio && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      const all = [...radio.parentElement.querySelectorAll('button[role="radio"]:enabled')];
+      const i = all.indexOf(radio);
+      const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[ev.key];
+      const to = ev.key === 'Home' ? 0 : ev.key === 'End' ? all.length - 1 : step ? (i + step + all.length) % all.length : -1;
+      if (to >= 0) {
+        ev.preventDefault();
+        const target = all[to];
+        if (target instanceof HTMLButtonElement) target.click();
+        return;
+      }
+    }
+    // Holding Enter through a cost check is not another press on Send.
+    if (ev.key === 'Enter' && ev.repeat && ev.target instanceof HTMLButtonElement && shell.foot.contains(ev.target)) {
+      ev.preventDefault();
+      return;
+    }
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
       ev.preventDefault();
-      make();
+      if (!ev.repeat) make();
     } else if (ev.key === 'Enter' && ev.target instanceof HTMLInputElement && ev.target.type !== 'button') ev.preventDefault();
   });
 
@@ -1340,39 +1769,146 @@ export const benchCreate = function benchCreate(X, P) {
     const ctl = row.querySelector('textarea,input:checked,input:not([type="radio"]):not([type="checkbox"]),input');
     if (ctl instanceof HTMLElement) ctl.focus();
   }
-  /** Make: the run request sent; on its refusal, said at its field; sent, the draft cleared and the request shown in Notes. */
-  async function make() {
+  // Only an explicit refusal before publication restores Send. Lost replies and conversion
+  // failures keep the check-only path, even if the server returned JSON with ok:false.
+  function confirmed(out, draft) {
+    const q = out?.ok === true && typeof out.prior === 'boolean' ? out.request : null;
+    if (!q || !Number.isSafeInteger(q.n) || q.n < 1 || q.kind !== 'run' || q.recipe !== draft.recipe ||
+      !q.inputs || typeof q.inputs !== 'object' || Array.isArray(q.inputs) || Object.values(q.inputs).some(v => typeof v !== 'string') ||
+      (q.name !== null && typeof q.name !== 'string') || !Array.isArray(q.thread) ||
+      !['sent', 'seen', 'asked', 'declined', 'running', 'done', 'withdrawn'].includes(q.state) ||
+      !q.price || !Array.isArray(q.price.steps) || q.price.steps.some(s => !s || typeof s.label !== 'string' || typeof s.step !== 'string' ||
+        typeof s.known !== 'boolean' || (s.provider !== null && typeof s.provider !== 'string'))) return null;
+    return q;
+  }
+  function focusSize() {
+    S.tab = 'setup';
+    drawPanel();
+    const name = C.sizeProblem(S.recipe.inputs, S.draft.inputs)?.field || 'size';
+    const field = el.root.querySelector('[data-field="' + CSS.escape(name) + '"] input');
+    const details = field?.closest('details');
+    if (details) details.open = true;
+    if (field instanceof HTMLInputElement) field.focus();
+  }
+  async function make(retry = false) {
+    if (!S.draft || S.sending || S.sent) return;
+    if (el.root.hasAttribute('data-loading')) return;
     if (!S.draft.recipe) return sendBrief();
-    if (!makeNow().on || S.sent) return;
+    if (!S.recipe) return;
+    const opener = document.activeElement;
+    const submitted = S.draft;
+    const prior = pending(submitted);
+    const checking = Boolean(prior && !retry);
+    if (!checking && C.sizeProblem(S.recipe.inputs, S.draft.inputs)) return focusSize();
+    if ((retry && !prior?.absent) || (!checking && !makeNow().on)) return;
+    if (!origin) return showErr(null, 'Reopen Workshop to send this request.');
+    if (!checking && !cost.got) return X.say(costNow().text, false);
+    if (!checking && cost.failed) {
+      const refresh = cost.waiting;
+      clearCost();
+      if (refresh) return draw();
+      drawTop();
+      return;
+    }
+    const offer = cost.offer;
+    const priorView = prior?.view;
+    const attempt = prior || { id: origin + '.' + crypto.randomUUID().replaceAll('-', '') };
+    if (!checking) {
+      const preset = presetNow();
+      const size = submitted.inputs.size;
+      const way = preset && C.wayFace(preset).name;
+      const name = S.recipe.id === 'sprite' && way ? way + ' Sprite' : [titleOf(S.recipe), way].filter(Boolean).join(' · ');
+      const title = /^\d+x\d+$/.test(size) ? name + ' · ' + size.replace('x', '×') : name;
+      attempt.view = { title, quote: costNow(), draft: JSON.stringify(C.readDraft(submitted)), offer };
+    }
+    const fallback = unknownView();
+    delivery = { attempt, checking, view: checking && attempt.absent ? null : attempt.view || fallback };
+    remember(submitted, attempt);
     S.sending = true;
     drawTop();
     err.hidden = true;
     for (const row of el.root.querySelectorAll('.ws-sfield.is-bad')) clearErr(row);
-    const out = await X.send(C.requestFields(S.draft, S.stages, takesNow()));
-    S.sending = false;
-    if (out.ok === false) {
-      drawTop();
-      return showErr(out.field || null, out.error);
+    const fields = C.requestFields(methodDraft(submitted), S.stages, takesNow());
+    const action = checking ? 'workshop-receipt' : 'workshop-request';
+    const out = await X.send({ ...fields, action, intent: attempt.id, ...(checking ? {} : { offer }) });
+    const changed = !out.ok && 'decision' in out && out.decision === 'conflict';
+    // A delayed original can reach Home after an absence and before a changed retry.
+    // A conflict for the quoted fields means the saved request belongs to a different plan.
+    if (changed && (!checking || attempt.view?.draft === JSON.stringify(C.readDraft(submitted)))) {
+      attempt.view = null;
+      delivery.view = fallback;
+      if (isOpen() && S.draft) drawFoot();
     }
-    if (!out.request) return drawTop();
-    // the cost as Home last reckoned this plan; none said where it had not yet
-    const priced = costNow();
-    const t = priced ? L.askedToast(priced) : { text: 'Asked', icon: 'check', long: 'Asked your agent' };
-    X.say(t.text, true, { icon: t.icon, long: t.long });
-    S.sent = out.request;
+    const result = changed ? await X.send({ action: 'workshop-receipt', intent: attempt.id }) : out;
+    const q = confirmed(result, submitted);
+    const refused = !checking && !out.ok && 'decision' in out && out.decision === 'rejected';
+    attempt.absent = checking && !out.ok && 'decision' in out && out.decision === 'absent';
+    delivery = null;
+    S.sending = false;
+    // A rejected retry says nothing about an earlier send that may still be in transit.
+    if (refused && retry) attempt.view = priorView;
+    else if (refused || q) remember(submitted, null);
+    // A lost reply to a changed retry leaves two possible prices for the same request ID.
+    else if (retry && (!priorView || priorView.draft !== attempt.view?.draft || priorView.offer !== attempt.view?.offer)) {
+      attempt.view = null;
+    }
+    if (!q) {
+      if (refused && 'code' in out && out.code === 'offer-changed' && isOpen() && S.draft === submitted) {
+        clearCost();
+        drawTop();
+        err.hidden = false;
+        err.textContent = out.error;
+        await draw();
+        if (isOpen() && S.draft === submitted && document.activeElement === document.body) {
+          el.root.querySelector('.bc-way.is-on')?.focus();
+        }
+        return;
+      }
+      if (isOpen() && S.draft) { drawTop(); briefState(); }
+      if (refused && !out.ok && S.draft === submitted) return showErr(out.field || null, out.error);
+      X.say(refused ? 'Request refused.' : attempt.absent ? 'No receipt yet.' : 'Check delivery before sending again.', S.draft !== submitted, { icon: 'alert' });
+      if (isOpen() && submitted === S.draft && document.activeElement === document.body) el.root.querySelector('[data-fk="create-check"]')?.focus();
+      return;
+    }
+    // Another draft, even in a different tab, may have replaced the one sent.
+    readBooks();
+    const active = submitted.from ? reruns : book;
+    const stored = active.drafts[submitted.recipe];
+    const sentDraft = JSON.stringify(C.readDraft(submitted));
+    const matches = (d) => !changed && d && JSON.stringify(C.readDraft(d)) === sentDraft;
+    const entry = draftKey(submitted.recipe, submitted.from);
+    if (matches(unsaved.get(entry))) unsaved.delete(entry);
+    if (matches(stored)) {
+      const remaining = C.dropFrom(active, submitted.recipe);
+      if (submitted.from) reruns = remaining;
+      else book = remaining;
+      K.store.set(submitted.from ? RERUN_KEY : DRAFT_KEY, remaining);
+    }
+    if (!matches(S.draft)) {
+      const reading = shell.foot.querySelector('#bc-earlier:focus');
+      recent = q;
+      if (isOpen() && S.draft) { drawTop(); briefState(); }
+      const edits = stored && !matches(stored) ? ' ' + (q.recipeTitle || L.cap(q.recipe)) + ' edits are unsent.' : '';
+      X.say('Request ' + q.n + ' saved.' + edits, !isOpen(), { icon: 'check' });
+      // A reader of the earlier estimate follows that request. Never move the caret out of later edits.
+      if (isOpen() && (checking || reading) && document.activeElement === document.body) {
+        (el.top.querySelector('[data-fk=create-receipt]') || shell.foot.querySelector('#bc-estimate'))?.focus();
+      }
+      return;
+    }
+    recent = null;
+    lastField = null;
+    S.sent = q;
     keepSent();
     S.tab = 'notes';
     S.keys = {};
-    // its draft is the request now: dropped from the book (the screen keeps showing what was sent)
-    if (S.draft.from) {
-      reruns = C.dropFrom(reruns, S.draft.recipe || '');
-      K.store.set(RERUN_KEY, reruns);
-    } else {
-      book = C.dropFrom(book, S.draft.recipe || '');
-      K.store.set(DRAFT_KEY, book);
-    }
     // the sent screen at once; the Library read after it (follow) may find the run already
     redrawSoon();
+    requestAnimationFrame(() => {
+      if (isOpen() && S.sent?.n === q.n && (document.activeElement === document.body || document.activeElement === opener)) {
+        focusReceipt();
+      }
+    });
     draw();
   }
   /** Once the agent's reply names the run, the run's bench: its thing found by the run in the Library. */
@@ -1410,14 +1946,15 @@ export const benchCreate = function benchCreate(X, P) {
 
   // -------------------------------------------------------------------------------------------- drawing
   let soon = 0;
+  function paintDraft() {
+    drawTop();
+    drawStrip();
+    drawStage();
+    drawPanel();
+  }
   function redrawSoon() {
     cancelAnimationFrame(soon);
-    soon = requestAnimationFrame(() => {
-      drawTop();
-      drawStrip();
-      drawStage();
-      drawPanel();
-    });
+    soon = requestAnimationFrame(paintDraft);
   }
   let drawing = null;
   /** Whether a draw was asked while one was on its way: it reads again once that one ends. */
@@ -1453,19 +1990,17 @@ export const benchCreate = function benchCreate(X, P) {
           more = Boolean(S.draft);
           continue;
         }
+        methods = shelf?.methods || '';
         S.recipe = recipe;
         S.stages = entry && recipe ? C.stagesOf(entry.steps, recipe.stageTitles) : [];
         if (S.sent) await follow();
         // New request can replace the brief while the previous reply is still loading.
         if (more) continue;
         if (!isOpen() || !S.draft) return;
-        // A request without a recipe uses the full stage.
-        el.root.toggleAttribute('data-choose', !S.recipe && !S.draft.recipe);
+        // A missing recipe has no settings. Keep a saved request’s notes in reach.
+        el.root.toggleAttribute('data-choose', !S.recipe && (!S.draft.recipe || !S.sent));
         el.root.removeAttribute('data-loading');
-        drawTop();
-        drawStrip();
-        drawStage();
-        drawPanel();
+        paintDraft();
         checkFits();
         el.root.setAttribute('data-drawn', String(Number(el.root.getAttribute('data-drawn') || 0) + 1));
       } while (more);
@@ -1480,12 +2015,12 @@ export const benchCreate = function benchCreate(X, P) {
   function loading() {
     S.recipe = S.recipes.find((r) => r.id === S.draft.recipe) || null;
     S.stages = [];
-    if (!S.recipe) return;
+    // Removing a focused field can fire change. Even a cold shelf must retire the old form first.
     el.root.setAttribute('data-loading', '');
     cancelAnimationFrame(soon);
     fill(el.strip);
     fill(el.facts);
-    fill(el.view, h('div', { class: 'bn-empty bn-loading', role: 'status', 'aria-label': 'Loading ' + titleOf(S.recipe) }, h('span', { class: 'spin', 'aria-hidden': 'true' })));
+    fill(el.view, h('div', { class: 'bn-empty bn-loading', role: 'status', 'aria-label': S.recipe ? 'Loading ' + titleOf(S.recipe) : 'Loading request' }, h('span', { class: 'spin', 'aria-hidden': 'true' })));
     fill(pane);
     shell.foot.hidden = true;
     drawTop();
@@ -1507,6 +2042,7 @@ export const benchCreate = function benchCreate(X, P) {
     async draw(box, params) {
       if (el.root.parentNode !== box) fill(box, el.root);
       const opening = !S.open;
+      const returningTo = opening && S.sent;
       S.open = true;
       readBooks();
       const want = params.recipe || '';
@@ -1521,44 +2057,62 @@ export const benchCreate = function benchCreate(X, P) {
         S.sent = kept.request;
         S.tab = 'notes';
       }
-      if (!S.draft) S.draft = C.draftIn(want === reruns.last ? reruns : book, want);
+      if (!S.draft) S.draft = draftFor(want, want === reruns.last);
       // another recipe in the address: that recipe's own draft (its brief, references and choices; none carried over)
       if (want !== S.asked && want !== S.draft.recipe && !S.sent) {
-        setDraft(C.draftIn(book, want));
-        S.fits = {};
+        lastField = null;
+        // Visiting a recipe must not publish an empty draft over another tab's receipt.
+        resetFiles();
+        S.draft = draftFor(want, false);
+        standalone();
         S.keys = {};
         S.tab = 'setup';
         loading();
       }
       S.asked = want;
-      return draw();
+      // Back reattaches the old form before the shelf loads. Its quote expired on leave.
+      if (opening && !S.sent && S.recipe?.id === want && !el.root.hasAttribute('data-loading')) drawFoot();
+      await draw();
+      if (opening && isOpen() && S.draft?.recipe === want) {
+        if (returningTo && S.sent?.n === returningTo.n && document.activeElement === document.body) {
+          focusReceipt();
+        } else restoreField();
+      }
     },
     seed(o) {
+      recent = null;
+      lastField = null;
+      clearCost();
       readBooks();
       if (!o.recipe) {
         startAgain();
         if (o.reference) put({ kind: 'ref' }, o.reference);
         else if (o.asset) {
-          adding++;
+          const work = fileWork;
+          const slot = Symbol();
+          work.set(slot, o.asset);
           fileNow(o.asset, o.assetRun).then((b) => {
-            if (!S.draft || S.draft.recipe || S.sent) return;
+            if (work !== fileWork || !S.draft || S.draft.recipe || S.sent) return;
             if (b) put({ kind: 'ref' }, b);
             else X.say('No file to link yet.', true, { icon: 'alert' });
-          }).finally(() => { adding--; briefState(); });
+          }).finally(() => { if (work === fileWork) { work.delete(slot); briefState(); } });
         }
         return;
       }
+      resetFiles();
       const f = o.from || null;
-      const prior = C.draftIn(f ? reruns : book, o.recipe);
+      const prior = draftFor(o.recipe, f);
       const source = f && (f.fields.run || f.fields.of);
       const sameRun = source && prior.from && source === (prior.from.fields.run || prior.from.fields.of);
       if (sameRun) S.draft = { ...prior, from: f };
       else if (!f && !prior.from) S.draft = { ...prior, preset: o.preset || prior.preset };
       else S.draft = { ...C.freshDraft(o.recipe, o.preset || null), inputs: { ...(o.inputs || {}) }, from: f };
-      save();
+      // Reopening an unsaved revision updates its source without replacing a sibling's saved draft.
+      const entry = draftKey(o.recipe, f);
+      if (sameRun && unsaved.get(entry) === prior) unsaved.set(entry, S.draft);
+      else save();
       S.sent = null;
       keepSent();
-      S.fits = {};
       S.keys = {};
       S.tab = 'setup';
       S.asked = o.recipe;
@@ -1566,10 +2120,12 @@ export const benchCreate = function benchCreate(X, P) {
       loading();
     },
     leave() {
+      resetFiles();
+      clearCost();
+      cancelAnimationFrame(soon);
       S.open = false;
       S.guide = null;
       S.keys = {};
-      if (dlg && dlg.open) dlg.close();
     },
     isOpen,
   };

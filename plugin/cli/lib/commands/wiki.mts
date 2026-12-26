@@ -206,7 +206,7 @@ function formatLint(rel: string, r: LintView, hooks: string | null = null, { all
     `${rel}: ${r.errors.length + r.warnings.length === 0 ? 'clean' : `${count(r.errors.length, 'error')}, ${count(r.warnings.length, 'warning')}`}`,
     `${count(s.pages, 'page')} · ${count(s.drafts, 'draft')} · ${count(s.openQuestions, 'open question')} · ${count(s.todos, 'unfilled marker')}`,
     r.stage?.stage === 'finishing'
-      ? `stage: ${r.stage.raw || 'finishing'} (${r.stage.from}): the done-gate rules are errors (asset pages, evidence, critic log, design depth, target match, art trial)`
+      ? `stage: ${r.stage.raw || 'finishing'} (${r.stage.from}): the done-gate rules are errors (evidence, critic log, signature hook, target match, done audit); records about the build stay warnings`
       : r.stage?.raw === 'interviewing'
         ? `stage: interviewing, the design round (${r.stage.from}); the build's rules apply as the wiki fills, and at Finishing run "pixelriver project set stage=finishing" (or pixelriver wiki lint --finishing) so the done-gate rules become errors`
         : `stage: building (${r.stage?.from ?? 'default'}); at Finishing run "pixelriver project set stage=finishing" (or pixelriver wiki lint --finishing) so the done-gate rules become errors`,
@@ -248,7 +248,21 @@ function formatLint(rel: string, r: LintView, hooks: string | null = null, { all
     }
     return lines.join('\n');
   }
-  for (const [label, list, most] of severities) lines.push(...byRuleLines(label, ownerFirst(list), most, room));
+  for (const [label, list, most] of severities) {
+    const drafts = label === 'warn ' ? list.filter((i) => i.rule === 'draft') : [];
+    if (drafts.length <= LINT_PER_RULE) {
+      lines.push(...byRuleLines(label, ownerFirst(list), most, room));
+      continue;
+    }
+    const examples = drafts.slice(0, LINT_PER_RULE).map((i) => i.path).join(', ');
+    const summary = `warn  [draft] ${drafts.length} drafts including ${examples}. Confirm the content, then set status to stable. See pixelriver wiki lint --rule draft.`;
+    if (summary.length + 1 > room.left) {
+      lines.push(...byRuleLines(label, ownerFirst(list), most, room));
+      continue;
+    }
+    room.left -= summary.length + 1;
+    lines.push(...byRuleLines(label, ownerFirst(list.filter((i) => i.rule !== 'draft')), most - 1, room), summary);
+  }
   return lines.join('\n');
 }
 
@@ -478,7 +492,7 @@ export function polishRefusal(wikiRoot: string, chosen: ReadonlyArray<{ text: st
   if (!tasks.length) return null;
   const juice = readWikiPage(wikiRoot, 'polish/juice.md');
   if (!juice || juice.error) return null;
-  const heads = [...new Set(fenceBlanked(juice.text).map((l) => HEADING_RE.exec(l)).filter((h): h is RegExpExecArray => h !== null && h[1].length >= 2).map((h) => h[2].replace(/[*_`]/g, '').trim()))].filter((h) => !/^(?:critic pass|could not raise|round\s+\d+|open questions)\b/i.test(h));
+  const heads = [...new Set(fenceBlanked(juice.text).map((l) => HEADING_RE.exec(l)).filter((h): h is RegExpExecArray => h !== null && h[1].length >= 2).map((h) => h[2].replace(/[*_`]/g, '').trim()))].filter((h) => !/^(?:critic pass|round\s+\d+|open questions)\b/i.test(h));
   for (const it of tasks) {
     for (const h of polishSections(claimOf(it.text), heads)) {
       const esc = h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -492,7 +506,7 @@ export function polishRefusal(wikiRoot: string, chosen: ReadonlyArray<{ text: st
 
 /**
  * Refuse to tick the plan's done audit task with evidence while the project's stage is not finishing or done: the done
- * audit is Finishing 7, and one run while the quality floor held the stage judged a game still being built.
+ * audit is Finishing 7, and one run before then judged a game still being built.
  * @returns the refusal
  */
 export function auditTaskRefusal(projectRoot: string, chosen: ReadonlyArray<{ text: string }>): string | null {
@@ -505,7 +519,7 @@ export function auditTaskRefusal(projectRoot: string, chosen: ReadonlyArray<{ te
     return null; // no readable project: no stage to hold the task to
   }
   if (stage === 'finishing' || stage === 'done') return null;
-  return `nothing was ticked: plan.md task "${clip(claimOf(task.text), 70)}" is the done audit, and the stage is ${typeof stage === 'string' && stage ? stage : 'unset'}: the done audit is Finishing 7 and starts once the stage is finishing (pixelriver project set stage=finishing; under a time budget that waits for the quality floor, and the minutes before it go to the lowest critic dimensions). Run the audit then, and tick this task with its record`;
+  return `nothing was ticked: plan.md task "${clip(claimOf(task.text), 70)}" is the done audit, and the stage is ${typeof stage === 'string' && stage ? stage : 'unset'}: the done audit is Finishing 7 and starts once the stage is finishing (pixelriver project set stage=finishing). Run the audit then, and tick this task with its record`;
 }
 
 /** "plan: 14/26 done; M3: 2 open, next: <task>". */
@@ -641,7 +655,8 @@ async function runRequest({ cwd, argv, flags }: Ctx) {
     if (err instanceof CliError) throw err;
     fail(errText(err), 1);
   }
-  const lines = [`pixelriver/sources/brief.md: ${r.recorded ? 'recorded' : 'found'} "${r.heading}"${r.redacted ? ` (${count(r.redacted, 'value')} that looked like a key replaced with [redacted…])` : ''}`];
+  const near = 'nearest' in r && r.nearest ? r.nearest : null;
+  const lines = [`pixelriver/sources/brief.md: ${near ? `nothing is at "${near.at}", so this is the nearest request (${count(near.minutes, 'minute')} away), ` : r.recorded ? 'recorded ' : 'found '}"${r.heading}"${near ? `: "${near.words}"` : ''}${r.redacted ? ` (${count(r.redacted, 'value')} that looked like a key replaced with [redacted…])` : ''}`];
   if ('na' in r) {
     lines.push(r.na.written ? `marked it "n/a: ${na}" (it asks for no change)` : 'it already says n/a: nothing changed');
     return { data: r, text: lines.join('\n') };

@@ -32,7 +32,7 @@ import { readCredentials } from './credentials.mts';
 import { pixelriverHome } from './home.mts';
 import { claudeConfigPath, codexConfigPath, readClaudeMcp, readCodexMcp, readOtherHostMcp } from './hostconfig.mts';
 import type { ReadError } from './hostconfig.mts';
-import { PLATFORM_KEYS, envGet, globRegex, isAbsoluteFor, isUncLike } from './pathutil.mts';
+import { ID_RE, PLATFORM_KEYS, envGet, globRegex, isAbsoluteFor, isUncLike, keyAddCommand } from './pathutil.mts';
 import { licenseFor } from './http.mts';
 import { defaultRun } from './keystore.mts';
 import { visibleText } from './pages.mts';
@@ -98,7 +98,6 @@ const APP_PATHS_KEYS = Object.freeze([
 ]);
 const EXE_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,120}\.exe$/i;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const CREDENTIAL_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const METHOD_RE = /^[A-Z]{3,10}$/;
 const REQUEST_PATH_RE = /^\/[\x21-\x7e]{0,120}$/;
 const SURFACE_SET: ReadonlySet<unknown> = new Set(SURFACES);
@@ -918,7 +917,8 @@ function apiUrl(card: LoadedCard, p: string) {
   return `${isLoopbackUrl(`http://${host}/`) ? 'http' : 'https'}://${host}${p}`;
 }
 
-function requestHow(card: LoadedCard, capability: Record<string, unknown>, { models = false }: { models?: boolean } = {}) {
+/** The `pixelriver http` command of a capability's own request (or, with `models`, of the card's model list); one that ends in … names no request. */
+export function requestHow(card: LoadedCard, capability: Record<string, unknown>, { models = false }: { models?: boolean } = {}) {
   const candidates = [capability.request, models && isRecord(card.docs) ? card.docs.models : undefined];
   for (const r of candidates) {
     if (isRecord(r) && isNonEmpty(r.method) && METHOD_RE.test(r.method.toUpperCase()) && isNonEmpty(r.path) && REQUEST_PATH_RE.test(r.path)) {
@@ -938,13 +938,18 @@ function creditsOf(extract: unknown) {
 
 /** A provider's credential state from metadata and env presence; no value is ever read. */
 function keyState(card: LoadedCard, ctx: StatusCtx) {
-  const name = Object.hasOwn(ctx.choices, card.id) ? ctx.choices[card.id] : card.id;
+  const choice = ctx.choices?.get(card.id);
+  const name = choice ?? card.id;
+  const conflict = (detail: string) => ({ state: 'needs-key', keyIssue: 'account' as const, detail });
+  if (!ctx.choices) return { state: 'needs-key', keyIssue: 'project' as const };
+  if (choice === null) return conflict('invalid account name');
+  if (!ctx.creds) return { state: 'needs-key', keyIssue: 'records' as const };
   const base = { credential: name };
   const fields: Array<Record<string, unknown>> = Array.isArray(card.auth?.fields) ? card.auth.fields.filter(isRecord) : [];
   const meta = Object.hasOwn(ctx.creds, name) && isRecord(ctx.creds[name]) ? ctx.creds[name] : null;
   if (meta) {
     const owner = isNonEmpty(meta.provider) ? meta.provider : name;
-    if (owner !== card.id) return { ...base, state: 'needs-key', detail: `credential "${vis(name, 64)}" belongs to provider "${vis(owner, 64)}"` };
+    if (owner !== card.id) return conflict(`account "${name}" belongs to "${vis(owner, 64)}"`);
     const recorded = isRecord(meta.fields) ? Object.entries(meta.fields) : [];
     if (recorded.length === 0) return { ...base, state: 'needs-key', detail: 'the credential records no fields' };
     for (const [field, rec] of recorded) {
@@ -966,14 +971,31 @@ function keyState(card: LoadedCard, ctx: StatusCtx) {
   }
   return { ...base, state: 'needs-key' };
 }
-const keyRemedy = (k: { credential: string }) => `pixelriver keys add ${k.credential}`;
+// A direct HTTP request addresses the provider itself. Add and run resolve a card name before an alias.
+function keyRoute(card: LoadedCard, ctx: StatusCtx, direct = false) {
+  const k = keyState(card, ctx);
+  if (k.keyIssue || (direct && USABLE.has(k.state))) return k;
+  if (k.credential !== card.id && ctx.providers.has(k.credential)) {
+    return { state: 'needs-key', keyIssue: 'account' as const, detail: `"${k.credential}" is also a provider id` };
+  }
+  return k;
+}
+
+function keyRemedy(card: LoadedCard, k: ReturnType<typeof keyRoute>) {
+  switch (k.keyIssue) {
+    case 'project': return 'repair pixelriver/project.json before connecting';
+    case 'records': return 'check keys.json before connecting';
+    case 'account': return `choose a ${card.id} account in pixelriver/project.json (services.${card.id}.credential)`;
+    default: return keyAddCommand(k.credential, card.id);
+  }
+}
 
 function handleHttp(card: LoadedCard, capability: Record<string, unknown>, shared: Shared, ctx: StatusCtx) {
   const kind = authKind(card);
   if (kind === 'oauth-mcp') return handleMcp(card, capability, shared, ctx);
   if (kind === 'api-key') {
-    const k = keyState(card, ctx);
-    return { ...k, how: USABLE.has(k.state) ? requestHow(card, capability) : keyRemedy(k) };
+    const k = keyRoute(card, ctx, true);
+    return { ...k, how: USABLE.has(k.state) ? requestHow(card, capability) : keyRemedy(card, k) };
   }
   return { state: 'free', how: requestHow(card, capability) };
 }
@@ -1022,8 +1044,8 @@ async function handleMcp(card: LoadedCard, capability: Record<string, unknown>, 
   const kind = authKind(card);
   // a key card's sign-in route (its hosted server signs in with the vendor account) needs a login, never the key
   if (kind === 'api-key' && !isSignInRoute(card, capability)) {
-    const k = keyState(card, ctx);
-    if (!USABLE.has(k.state)) return { ...k, how: keyRemedy(k) };
+    const k = keyRoute(card, ctx);
+    if (!USABLE.has(k.state)) return { ...k, how: keyRemedy(card, k) };
     return { ...k, state: 'not-installed', how: connectHow(card), detail: elsewhere ?? NOT_REGISTERED };
   }
   if (kind === 'oauth-mcp' || kind === 'api-key') return { state: 'needs-login', how: connectHow(card), detail: elsewhere ?? 'not connected in Claude Code, Codex, Copilot CLI, Cursor or VS Code' };
@@ -1105,11 +1127,11 @@ async function handleCli(card: LoadedCard, capability: Record<string, unknown>, 
   const offPath = det.via !== 'path';
   const runAs = (credential: string | null) => (det.bundle ? openByHand(card) : offPath ? `pixelriver run --app ${card.id}${credential ? ` --with ${credential}` : ''} -- …` : credential ? `pixelriver run --with ${credential} -- ${bin} …` : `${bin} …`);
   if (authKind(card) === 'api-key') {
-    const k = keyState(card, ctx);
-    if (USABLE.has(k.state)) return { ...found, ...k, how: runAs(k.credential) };
+    const k = keyRoute(card, ctx);
+    if (!k.keyIssue && USABLE.has(k.state)) return { ...found, ...k, how: runAs(k.credential) };
     const login = await shared.login();
     if (login.state === 'ready') return { ...found, state: 'ready', how: runAs(null), detail: 'logged in' };
-    return { ...found, ...k, how: keyRemedy(k) };
+    return { ...found, ...k, how: keyRemedy(card, k) };
   }
   const login = await shared.login();
   if (login.state === 'none' || login.state === 'ready') return { ...found, state: 'ready', how: runAs(null) };
@@ -1169,7 +1191,16 @@ async function handleLocalServer(card: LoadedCard, capability: Record<string, un
   if (verdict === 'match') return { state: 'ready', how, detail: `answering at ${where}`, ...found };
   if (verdict === 'answered') return { state: 'unverified', how, detail: `something answers at ${where}, but the card does not say how to recognize ${name}`, ...found };
   if (verdict === 'auth') {
-    return { state: 'needs-key', how: authKind(card) === 'api-key' ? keyRemedy(keyState(card, ctx)) : showHow(card), detail: `answering at ${where}, but it asks for a key`, ...found };
+    const detail = `answering at ${where}, but it asks for a key`;
+    if (authKind(card) !== 'api-key') return { state: 'needs-key', how: showHow(card), keyIssue: 'server' as const, detail, ...found };
+    const k = keyRoute(card, ctx);
+    // The loopback probe never sends a key. A challenge says nothing about the saved account.
+    if (!k.keyIssue && USABLE.has(k.state)) {
+      return { ...found, ...k, state: 'needs-key', keyIssue: 'server' as const,
+        detail: `${where} requires authentication. The probe did not use account "${k.credential}".`,
+        how: `check the authentication settings for ${name}` };
+    }
+    return { ...found, ...k, state: 'needs-key', detail: k.keyIssue === 'account' ? k.detail : detail, how: keyRemedy(card, k) };
   }
   const why = verdict === 'other' ? `${where} answered, but it did not look like ${name} (a shared port?)` : `no answer at ${where}`;
   if (d && !d.found) return { state: 'not-installed', how: showHow(card), detail: `${notFoundDetail(card, ctx)}; ${why}` };
@@ -1203,16 +1234,17 @@ function handleByAuth(card: LoadedCard, capability: Record<string, unknown>, sha
 // -------------------------------------------------------------------------------------------- rows
 
 /** `userPath`: the app or CLI was found at the path the user recorded (`pixelriver services app-path`). `over`: a newer install was taken over this older copy first on PATH. `hookSkipped`: the session hook did not look for this app, CLI or local server (registry, probe). */
+type KeyIssue = 'project' | 'records' | 'account' | 'server';
 export type Row = { provider: string, capability: string, kind: string, surface: string, state: string, detected?: string,
   plan?: string, credits?: number|string, how: string,
   license: { commercial: boolean|'conditional'|null, summary: string, plan?: string, source?: string, checked?: string, obligations?: string[] },
   origin: string|null, review: 'approved'|'unreviewed', name: string, provides: string[], traits: string[], fallbackFor?: string[], cost?: string,
   costTier?: 'free'|'free-tier'|'paid'|'subscription',
-  credential?: string, path?: string, version?: string, mcp?: { host: string, scope?: string, name: string }, detail?: string,
+  credential?: string, keyIssue?: KeyIssue, path?: string, version?: string, mcp?: { host: string, scope?: string, name: string }, detail?: string,
   userPath?: true, bundle?: true, hookSkipped?: true, over?: { path: string, version: string } };
 
 /** What a surface handler found for one capability, before buildRow turns it into a Row. */
-type Result = { state: string; how?: string; untrustedHow?: string; detail?: string; plan?: string; credits?: number | string; credential?: string; path?: string; version?: string;
+type Result = { state: string; how?: string; untrustedHow?: string; detail?: string; plan?: string; credits?: number | string; credential?: string; keyIssue?: KeyIssue; path?: string; version?: string;
   mcp?: { host: string; scope?: string; name: string }; userPath?: boolean; bundle?: boolean; hookSkipped?: boolean; over?: { path: string; version: string } };
 type Handler = (card: LoadedCard, capability: Record<string, unknown>, shared: Shared, ctx: StatusCtx) => Result | Promise<Result>;
 type AppFound = Awaited<ReturnType<typeof detectApp>>;
@@ -1223,7 +1255,7 @@ type Shared = { trusted: boolean; mcp: { hosts: Set<string>; subs: string[] }; a
 /** What one status run passes to the handlers. */
 type StatusCtx = { probeTcp: (port: number, o: { timeoutMs: number }) => Promise<boolean>; env: Env; platform: string; userHome: string; exists: (p: string) => boolean; listDir: (dir: string, limit?: number) => string[];
   which: (name: string) => string | null; run: (o: RunOpts) => Promise<unknown>; deep: boolean; hook: boolean; host: string | null; timeoutMs: number; deepTimeoutMs: number;
-  creds: Record<string, unknown>; choices: Record<string, string>; readClaude: () => unknown; readCodex: () => unknown; readOther: () => unknown; hostServers: () => Promise<HostServer[]> };
+  creds: Record<string, unknown> | null; choices: Map<string, string | null> | null; providers: Set<string>; readClaude: () => unknown; readCodex: () => unknown; readOther: () => unknown; hostServers: () => Promise<HostServer[]> };
 
 const stringList = (v: unknown) => (Array.isArray(v) ? v.filter(isNonEmpty).slice(0, 32).map((s) => vis(s, 64)) : []);
 
@@ -1297,6 +1329,7 @@ function buildRow(card: LoadedCard, capability: CardCapability, surface: string,
   if (isRecord(capability.cost) && isNonEmpty(capability.cost.note)) row.cost = vis(capability.cost.note, 120);
   if (isRecord(capability.cost) && COST_TIERS.includes(capability.cost.tier)) row.costTier = capability.cost.tier as Row['costTier']; // one of COST_TIERS, tested on this line
   if (isNonEmpty(r.credential)) row.credential = r.credential;
+  if (r.keyIssue && trusted && !stale) row.keyIssue = r.keyIssue;
   if (isNonEmpty(r.path)) row.path = r.path;
   if (isNonEmpty(r.version)) row.version = r.version;
   if (isRecord(r.mcp)) row.mcp = r.mcp;
@@ -1330,20 +1363,20 @@ function normalizeCards(cards: unknown): { list: LoadedCard[]; loadErrors: ReadE
   return { list: [], loadErrors: [] };
 }
 
-/** `services.<id>.credential` choices from pixelriver/project.json (credential-name shaped only). */
+/** Keep an invalid selection distinct from the default. Never include malformed project text in a command. */
 function projectChoices(projectRoot: string | null, errors: ReadError[]) {
-  const out = Object.create(null);
+  const out = new Map<string, string | null>();
   if (!isNonEmpty(projectRoot) || !existsSync(path.join(projectRoot, PROJECT_FILE))) return out;
   let project;
   try {
     project = readProject(projectRoot);
   } catch {
-    errors.push({ source: PROJECT_FILE.replace(/\\/g, '/'), message: 'is not valid JSON; credential choices ignored' });
-    return out;
+    errors.push({ source: PROJECT_FILE.replace(/\\/g, '/'), message: 'is not valid JSON; cannot check the selected accounts' });
+    return null;
   }
   const services = isRecord(project) && isRecord(project.services) ? project.services : {};
   for (const [id, entry] of Object.entries(services)) {
-    if (isRecord(entry) && typeof entry.credential === 'string' && CREDENTIAL_RE.test(entry.credential)) out[id] = entry.credential;
+    if (isRecord(entry) && isNonEmpty(entry.credential)) out.set(id, ID_RE.test(entry.credential) ? entry.credential : null);
   }
   return out;
 }
@@ -1410,7 +1443,7 @@ export async function servicesStatus(opts: StatusOptions = {}): Promise<{ rows: 
   const { list, loadErrors } = normalizeCards(cards);
   errors.push(...loadErrors);
 
-  let creds = {};
+  let creds: unknown;
   try {
     creds = readCredentials(home);
   } catch (err) {
@@ -1434,7 +1467,8 @@ export async function servicesStatus(opts: StatusOptions = {}): Promise<{ rows: 
     host: isNonEmpty(host) ? String(host).toLowerCase() : null,
     timeoutMs,
     deepTimeoutMs,
-    creds: isRecord(creds) ? creds : {},
+    creds: isRecord(creds) ? creds : null,
+    providers: new Set(list.filter((c) => isRecord(c) && isNonEmpty(c.id)).map((c) => c.id)),
     choices: projectChoices(projectRoot, errors),
     readClaude,
     readCodex,
@@ -1568,7 +1602,7 @@ export function renderBrief({ rows }: { rows: Row[] }, max: number = BRIEF_MAX) 
     // after the listed unverified rows (or in their place): the ones the hook did not look for, as a count
     const extra = state === 'unverified' && skipped > 0 ? `not checked by the hook: ${skipped} apps, CLIs and local servers (pixelriver services status checks them)` : null;
     if (group.length === 0 && !extra) continue;
-    const hint = BRIEF_HINTS[state] ?? '';
+    const hint = state === 'invalid-key' && group.some((r) => r.credential && r.credential !== r.provider) ? ' (check the account in pixelriver services status)' : BRIEF_HINTS[state] ?? '';
     let line;
     if (group.length === 0) {
       line = extra!; // group is empty, so the continue above proves extra is set

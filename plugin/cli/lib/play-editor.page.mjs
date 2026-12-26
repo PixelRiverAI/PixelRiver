@@ -185,13 +185,28 @@ export const editorApp = function editorApp(K, host) {
   let body = h('div', { class: 'ebody', role: 'tabpanel' });
   const bar = h('div', { class: 'ebar', hidden: true, role: 'status' });
   const pane = h('div', { class: 'epane' }, body, bar);
+  // The first dirty edit can reveal a sticky footer over the focused control.
+  function revealControl() {
+    const focused = document.activeElement;
+    if (!focused || !body.contains(focused) || bar.contains(focused)) return;
+    const scroller = pane.closest('.ipane');
+    if (!scroller) return;
+    const frame = scroller.getBoundingClientRect();
+    const field = focused.getBoundingClientRect();
+    const end = frame.bottom - (bar.hidden ? 0 : bar.offsetHeight) - 4;
+    if (field.height > end - frame.top) return;
+    if (field.bottom > end) scroller.scrollTop += Math.ceil(field.bottom - end);
+    else if (field.top < frame.top) scroller.scrollTop -= Math.ceil(frame.top - field.top);
+  }
+  pane.addEventListener('focusin', () => requestAnimationFrame(revealControl));
+  if (typeof ResizeObserver === 'function') new ResizeObserver(revealControl).observe(bar);
   const ov = h('canvas', { class: 'eov', 'aria-label': 'The scene: click an object for its menu, drag to move it, handles to rotate and resize; Tab walks the objects, Enter opens the menu' });
   const hud = h('div', { class: 'ehud', hidden: true });
   const ring = h('div', { class: 'ering', hidden: true });
   const statusPill = h('div', { class: 'epill estatus off', 'aria-live': 'polite' });
   // Play | Edit: shown only when the game declares things to edit on the stage
   // Edit carries its key as a hint drawn by the stylesheet (data-key), so its label stays the one word
-  const modeBtn = (mode, icon, label, title) => h('button', { class: 'seg-btn', type: 'button', 'data-mode': mode, 'data-key': mode === 'edit' ? KEY_EDIT : null, 'aria-pressed': String(mode === 'play'), title, on: { click: () => setEdit(mode === 'edit') } }, ic(icon, 14), label);
+  const modeBtn = (mode, icon, label, title) => h('button', { class: 'seg-btn', type: 'button', 'data-mode': mode, 'data-key': mode === 'edit' ? KEY_EDIT : null, 'aria-pressed': String(mode === 'play'), title, on: { click: () => mode === 'play' && !E.edit && !host.paused() ? host.focusGame() : setEdit(mode === 'edit') } }, ic(icon, 14), label);
   const editBtn = h('div', { class: 'seg emodes', role: 'group', 'aria-label': 'Mode', hidden: true },
     modeBtn('play', 'play', 'Play', `Play: the game runs (${KEY_EDIT})`),
     modeBtn('edit', 'pen', 'Edit', `Edit: pause and select, move, rotate and resize things on the stage (${KEY_EDIT})`));
@@ -244,7 +259,17 @@ export const editorApp = function editorApp(K, host) {
   });
   // While comparing, the scene is showing an uncommitted choice. Keep it out of the ordinary controls.
   let comparing = null;
-  const isBusy = () => comparing !== null || E.busy > 0 || Boolean(E.focusField && E.focusField.isConnected);
+  // Keep and Save now acknowledge by ID. A second edit of the same ID during
+  // the write would otherwise be marked kept even though only the first arrived.
+  let saving = false;
+  function setSaving(on) {
+    saving = on;
+    for (const part of [body, editBtn, egbar, ov, hud, ring, placePop, stageUi?.box]) {
+      if (part) part.inert = on;
+    }
+    body.setAttribute('aria-busy', String(on));
+  }
+  const isBusy = () => saving || comparing !== null || E.busy > 0 || Boolean(E.focusField && E.focusField.isConnected);
   /**
    * A pointer drag on `el`, captured from the pointerdown `ev`: `move(ev)` for each move of that pointer, then `end(ev)`
    * once, on its pointerup or pointercancel, or when the capture is lost (the element was drawn again and left the page).
@@ -370,7 +395,7 @@ export const editorApp = function editorApp(K, host) {
     proposal = null;
     drag = null;
     openFold = null;
-    Object.assign(E, { d: null, rev: -1, valueRev: -1, edit: false, pausedByUs: false, sel: null, hover: null, place: null, view: null, kept: null, applying: false, busy: 0, pendingRefresh: false, undo: [], redo: [], ents: new Map(), ran: [], menu: null, hist: new Map(), alias: new Map(), fold: null });
+    Object.assign(E, { d: null, rev: -1, valueRev: -1, edit: false, pausedByUs: false, sel: null, hover: null, place: null, view: null, kept: null, unconfirmed: null, local: null, applying: false, busy: 0, pendingRefresh: false, undo: [], redo: [], ents: new Map(), ran: [], menu: null, hist: new Map(), alias: new Map(), fold: null });
     ov.classList.remove('on');
     ring.hidden = true;
     renderEditBar();
@@ -608,7 +633,7 @@ export const editorApp = function editorApp(K, host) {
     const btn = sent
       ? h('button', { class: 'btn btn-sm done', type: 'button', 'data-fk': 'eblank-ask', 'aria-disabled': 'true' }, ic('check', 14), sent.n ? `Asked in note ${sent.n}` : 'Asked')
       : h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'eblank-ask', 'aria-disabled': blank.busy ? 'true' : null, on: { click: () => askForEditor(why) } },
-        blank.busy ? h('span', { class: 'spin' }) : ic('send', 14), blank.busy ? 'Sending…' : old ? 'Ask your agent to update it' : 'Ask your agent to add it');
+        blank.busy ? h('span', { class: 'spin' }) : ic('send', 14), blank.busy ? 'Sending…' : 'Agent Chat');
     fill(body, h('div', { class: 'eempty eblank', role: 'group', 'aria-labelledby': 'eblank-title' },
       h('span', { class: 'card-ico', 'aria-hidden': 'true' }, ic('wand', 20)),
       say,
@@ -727,7 +752,16 @@ export const editorApp = function editorApp(K, host) {
   }
   function numField(spec, value, onCommit, cls = 'enum') {
     const f = h('input', { class: cls, type: 'number', step: spec.type === 'int' ? 1 : num(spec.step) ? spec.step : 'any', min: num(spec.min) ? spec.min : null, max: num(spec.max) ? spec.max : null, value: fmt(value, spec), 'aria-label': spec.label || spec.key || 'value', disabled: spec.readOnly || null });
+    f.addEventListener('input', () => { f.setAttribute('data-editing', ''); });
+    f.addEventListener('blur', () => {
+      if (document.activeElement !== f) f.removeAttribute('data-editing');
+    });
+    // Re-entering the original value can finish the edit without a change event.
+    f.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229 && !ev.defaultPrevented && f.validity.valid) f.removeAttribute('data-editing');
+    });
     f.addEventListener('change', () => {
+      f.removeAttribute('data-editing');
       const n = Number(f.value);
       if (f.value.trim() !== '' && Number.isFinite(n)) onCommit(spec.type === 'int' ? Math.round(n) : n);
     });
@@ -883,7 +917,7 @@ export const editorApp = function editorApp(K, host) {
     let cur = { ...value };
     const fields = {};
     const cells = keys.map((k) => {
-      const sub = { ...spec, type: 'number', label: k };
+      const sub = { ...spec, type: 'number', label: (spec.label || spec.key) + ' ' + k.toUpperCase() };
       const f = numField(sub, cur[k], (n) => io.commit({ ...cur, [k]: n }));
       fields[k] = f;
       const lab = h('b', { class: `ax-${k}`, text: k.toUpperCase(), title: `Drag to change ${k}` });
@@ -993,11 +1027,23 @@ export const editorApp = function editorApp(K, host) {
       if (presets.value) io.commit([...CURVES[presets.value]]);
       presets.value = '';
     });
-    const readout = h('span', { class: 'eunit emono' });
-    const text = () => { readout.textContent = `(${cur.map((v) => fmt(v)).join(', ')})`; };
+    const coords = ['X1', 'Y1', 'X2', 'Y2'].map((axis, i) => numField({
+      type: 'number', min: i % 2 ? Y0 : 0, max: i % 2 ? Y1 : 1, step: 0.01,
+      label: (spec.label || 'Curve') + ' ' + axis, readOnly: spec.readOnly,
+    }, cur[i], (n) => {
+      const v = [...cur];
+      v[i] = clampN(n, i % 2 ? Y0 : 0, i % 2 ? Y1 : 1);
+      coords[i].value = String(v[i]);
+      io.commit(v);
+    }));
+    const inputs = h('div', { class: 'ecurve-fields' }, coords.map((input, i) =>
+      h('label', null, h('span', { class: 'eunit' }, (i % 2 ? 'Y' : 'X') + (i < 2 ? '1' : '2')), input)));
     draw();
-    text();
-    return { el: h('div', { style: 'display:flex;flex-direction:column;gap:5px;width:100%' }, svg, h('div', { class: 'ectl' }, presets, readout)), wide: true, set(v) { cur = [...v]; draw(); text(); } };
+    return { el: h('div', { class: 'ecurve-editor' }, svg, inputs, presets), wide: true, set(v) {
+      cur = [...v];
+      draw();
+      coords.forEach((input, i) => { if (!input.hasAttribute('data-editing')) input.value = String(cur[i]); });
+    } };
   }
   function ctlGradient(value, io, spec) {
     let cur = clone(value);
@@ -1020,6 +1066,16 @@ export const editorApp = function editorApp(K, host) {
     };
     const at = numField({ type: 'number', min: 0, max: 1, step: 0.01, label: 'stop position', readOnly: ro }, 0, (n) => { const v = clone(cur); v[sel].at = clampN(n, 0, 1); commitStop(v, sel); });
     const del = h('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Remove this stop', on: { click: () => { if (ro || cur.length < 2) return; const v = clone(cur); v.splice(sel, 1); sel = 0; io.commit(v); } } }, ic('trash', 14));
+    const select = h('select', { class: 'esel', 'aria-label': (spec.label || 'Gradient') + ' stop' });
+    select.addEventListener('change', () => { sel = select.selectedIndex; draw(); });
+    const add = h('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-icon', title: 'Add a stop', 'aria-label': 'Add a stop',
+      on: { click: () => {
+        const gaps = [0, ...cur.map((item) => item.at), 1];
+        const ends = gaps.slice(1);
+        const i = ends.reduce((best, end, j) => end - gaps[j] > ends[best] - gaps[best] ? j : best, 0);
+        addStop((gaps[i] + ends[i]) / 2);
+        select.focus();
+      } } }, ic('plus', 14));
     const css = (stops) => `linear-gradient(90deg,${stops.map((s) => `${s.color} ${Math.round(s.at * 1000) / 10}%`).join(',')})`;
     color.addEventListener('input', () => { const v = clone(cur); v[sel].color = color.value; io.live(v); });
     color.addEventListener('change', () => { const v = clone(cur); v[sel].color = color.value; commitStop(v, sel); });
@@ -1027,11 +1083,15 @@ export const editorApp = function editorApp(K, host) {
       if (ev.target !== bar || ro) return;
       const r = bar.getBoundingClientRect();
       const p = clampN((ev.clientX - r.left) / r.width, 0, 1);
+      addStop(p);
+    });
+    function addStop(p) {
+      if (ro || add.disabled) return;
       const near = cur.reduce((best, s) => (Math.abs(s.at - p) < Math.abs(best.at - p) ? s : best), cur[0]);
       const v = clone(cur).concat([{ at: Math.round(p * 100) / 100, color: near.color }]).sort((x, y) => x.at - y.at);
       sel = v.findIndex((s) => s.at === Math.round(p * 100) / 100);
       commitStop(v, sel);
-    });
+    }
     /** A stop's marker: dragging it moves the stop (the markers stay in place while it moves: they hold the capture). */
     const marker = (i) => {
       const stop = h('div', { class: 'egrad-stop' });
@@ -1071,9 +1131,12 @@ export const editorApp = function editorApp(K, host) {
       color.value = cur[sel].color.slice(0, 7);
       if (document.activeElement !== at) at.value = fmt(cur[sel].at);
       del.disabled = ro || cur.length < 2;
+      add.disabled = ro || cur.length >= 16;
+      if (select.length !== cur.length) fill(select, cur.map((_, i) => h('option', null, 'Stop ' + (i + 1))));
+      select.selectedIndex = sel;
     };
     draw();
-    return { el: h('div', { style: 'display:flex;flex-direction:column;gap:4px;width:100%' }, bar, h('div', { class: 'ectl' }, h('span', { class: 'eunit', text: 'Stop' }), color, at, del)), wide: true, set(v) { cur = clone(v); draw(); } };
+    return { el: h('div', { style: 'display:flex;flex-direction:column;gap:4px;width:100%' }, bar, h('div', { class: 'ectl egrad-tools' }, select, color, at, add, del)), wide: true, set(v) { cur = clone(v); draw(); } };
   }
   function ctlAsset(spec, value, io) {
     let cur = String(value ?? '');
@@ -1299,7 +1362,10 @@ export const editorApp = function editorApp(K, host) {
       c,
       mark(on) {
         el.classList.toggle('changed', on);
-        if (reset) reset.hidden = !on;
+        if (reset) {
+          if (!on && document.activeElement === reset) c.el.querySelector('input,select,button,[tabindex="0"]')?.focus();
+          reset.hidden = !on;
+        }
         paintTools();
       },
       /** The value changed without the player touching this row (a preset, undo, reset). */
@@ -1329,7 +1395,7 @@ export const editorApp = function editorApp(K, host) {
     // many knobs: a slim line with how many, changed only and fold all
     if (all.length > 10) {
       const changedN = all.filter(isChanged).length;
-      const onlyBtn = h('button', { class: 'etoggle', type: 'button', 'aria-pressed': String(E.changedOnly), title: 'Show only the knobs you changed', disabled: changedN || E.changedOnly ? null : true, on: { click: () => { E.changedOnly = !E.changedOnly; onlyBtn.setAttribute('aria-pressed', String(E.changedOnly)); fillTune(listBox); } } }, 'Changed', changedN ? h('span', { class: 'ecount', text: String(changedN) }) : null);
+      const onlyBtn = h('button', { class: 'etoggle', type: 'button', 'aria-pressed': String(E.changedOnly), title: 'Show only the knobs you changed', disabled: changedN || E.changedOnly ? null : true, on: { click: () => { E.changedOnly = !E.changedOnly; onlyBtn.setAttribute('aria-pressed', String(E.changedOnly)); foldBtn.disabled = E.changedOnly; fillTune(listBox); counts(); if (onlyBtn.disabled) foldBtn.focus(); } } }, 'Changed', changedN ? h('span', { class: 'ecount', text: String(changedN) }) : null);
       const anyOpen = () => E.d.knobSets.some((st) => isOpen(`s:${st.name}`, true) || st.groups.some((g) => isOpen(`g:${st.name}:${g.path}`, !g.collapsed)));
       const foldBtn = tool(anyOpen() ? 'fold' : 'unfold', anyOpen() ? 'Fold everything' : 'Unfold everything', () => {
         const fold = anyOpen();
@@ -1339,7 +1405,9 @@ export const editorApp = function editorApp(K, host) {
         }
         saveLayout();
         renderTune();
-      });
+        body.querySelector('[data-fk=fold-all]')?.focus();
+      }, null, 'fold-all');
+      foldBtn.disabled = E.changedOnly;
       kids.push(h('div', { class: 'etune-head' }, h('span', { text: `${all.length} knobs` }), h('span', { class: 'grow' }), onlyBtn, foldBtn));
     }
     kids.push(listBox);
@@ -1358,7 +1426,29 @@ export const editorApp = function editorApp(K, host) {
     }
     return n;
   }
+  // Counts and group reset buttons follow the live values, even if the first
+  // edit or last reset happens while the group remains open.
+  const tuneBadges = [];
+  function tuneBadge(members, label, key) {
+    const count = h('span', { class: 'ecount' });
+    const reset = tool('undo', label, () => resetKnobs(members.filter(isChanged).map((k) => k.id)));
+    function sync() {
+      const n = members.filter(isChanged).length;
+      if (!n && document.activeElement === reset) {
+        (body.querySelector(`[data-fk="${CSS.escape('fold:' + key)}"]:not(:disabled)`) || body.querySelector('.etoggle'))?.focus();
+      }
+      reset.hidden = count.hidden = !n;
+      if (count.textContent !== String(n)) {
+        count.textContent = String(n);
+        count.title = n + ' changed';
+      }
+    }
+    tuneBadges.push(sync);
+    sync();
+    return { count, reset };
+  }
   function fillTune(box) {
+    tuneBadges.length = 0;
     knobRows.clear();
     for (const c of controls.splice(0)) c.destroy?.();
     openFold = null;
@@ -1375,7 +1465,7 @@ export const editorApp = function editorApp(K, host) {
       if (!here.length || (isHidden(skey) && !E.showHidden)) continue;
       const visible = here.filter(shows);
       if (filtering && !visible.length) continue;
-      const changed = here.filter(isChanged).length;
+      const badge = tuneBadge(here, `Reset ${set.label}: back to how the build loaded it`, skey);
       const open = filtering || isOpen(skey, true);
       const byGroup = new Map();
       for (const k of visible) {
@@ -1400,13 +1490,13 @@ export const editorApp = function editorApp(K, host) {
           const hidden = isHidden(key);
           if (hidden && !E.showHidden) continue;
           const gOpen = filtering || isOpen(key, !info.collapsed);
-          const inside = here.filter((k) => k.path.startsWith(g + '.') && isChanged(k));
+          const badge = tuneBadge(here.filter((k) => k.path.startsWith(g + '.')), `Reset ${info.label}`, key);
           const grp = h('div', { class: 'egroup' + (hidden ? ' ehidden' : ''), 'data-open': String(gOpen), 'data-key': key },
             h('div', { class: 'egroup-head' },
-              h('button', { class: 'egroup-toggle', type: 'button', title: info.hint || null, 'aria-expanded': String(gOpen), on: { click: () => { setOpen(key, !gOpen, !info.collapsed); saveLayout(); fillTune(box); } } }, ic('chev', 13, 'chev'), h('span', { class: 'elabel-text', text: info.label }), inside.length ? h('span', { class: 'ecount', title: `${inside.length} changed`, text: String(inside.length) }) : null),
+              h('button', { class: 'egroup-toggle', type: 'button', 'data-fk': 'fold:' + key, disabled: filtering || null, title: info.hint || null, 'aria-expanded': String(gOpen), on: { click: () => { setOpen(key, !gOpen, !info.collapsed); saveLayout(); reTune(); } } }, ic('chev', 13, 'chev'), h('span', { class: 'elabel-text', text: info.label }), badge.count),
               h('span', { class: 'etools' },
-                inside.length ? tool('undo', `Reset ${info.label}`, () => resetKnobs(inside.map((k) => k.id))) : null,
-                tool(hidden ? 'eye' : 'eyeoff', hidden ? `Show ${info.label}` : `Hide ${info.label}`, () => { toggleIn(LY.hidden, key); saveLayout(); fillTune(box); }))),
+                badge.reset,
+                tool(hidden ? 'eye' : 'eyeoff', hidden ? `Show ${info.label}` : `Hide ${info.label}`, () => { toggleIn(LY.hidden, key); saveLayout(); reTune(); }, null, 'hide:' + key))),
             gOpen ? h('div', { class: 'egroup-body' }, node(g)) : null);
           kids.push(grp);
         }
@@ -1415,17 +1505,17 @@ export const editorApp = function editorApp(K, host) {
       const hidden = isHidden(skey);
       out.push(h('section', { class: 'esec' + (hidden ? ' ehidden' : ''), 'data-sec': set.name, 'data-open': String(open) },
         h('div', { class: 'esec-head' },
-          h('button', { class: 'esec-toggle', type: 'button', 'aria-expanded': String(open), title: open ? 'Fold' : 'Unfold', on: { click: () => { setOpen(skey, !open, true); saveLayout(); fillTune(box); } } }, ic('chev', 13, 'chev'), h('span', { class: 'esec-title', text: set.label })),
+          h('button', { class: 'esec-toggle', type: 'button', 'data-fk': 'fold:' + skey, 'aria-expanded': String(open), disabled: filtering || null, title: filtering ? 'Showing changes' : open ? 'Fold' : 'Unfold', on: { click: () => { setOpen(skey, !open, true); saveLayout(); reTune(); } } }, ic('chev', 13, 'chev'), h('span', { class: 'esec-title', text: set.label })),
           set.hint ? h('span', { class: 'einfo', tabindex: '0', role: 'img', title: set.hint, 'aria-label': set.hint }, ic('info', 13)) : null,
-          changed ? h('span', { class: 'ecount', title: `${changed} changed`, text: String(changed) }) : null,
+          badge.count,
           h('span', { class: 'etools' },
-            changed ? tool('undo', `Reset ${set.label}: back to how the build loaded it`, () => resetKnobs(here.filter(isChanged).map((k) => k.id))) : null,
-            tool(hidden ? 'eye' : 'eyeoff', hidden ? `Show ${set.label}` : `Hide ${set.label}`, () => { toggleIn(LY.hidden, skey); saveLayout(); fillTune(box); }))),
+            badge.reset,
+            tool(hidden ? 'eye' : 'eyeoff', hidden ? `Show ${set.label}` : `Hide ${set.label}`, () => { toggleIn(LY.hidden, skey); saveLayout(); reTune(); }, null, 'hide:' + skey))),
         open ? node('') : null));
     }
     const hiddenN = hiddenCount();
     const empty = !out.length ? h('p', { class: 'eline', text: E.changedOnly ? 'Nothing changed yet.' : 'Everything here is hidden.' }) : null;
-    const showSw = hiddenN ? h('button', { class: 'eswitch', type: 'button', role: 'switch', 'aria-checked': String(E.showHidden), 'aria-label': 'Show the hidden ones (dimmed) to bring them back', title: 'Show them, dimmed, to bring them back', on: { click: () => { E.showHidden = !E.showHidden; fillTune(box); } } }) : null;
+    const showSw = hiddenN ? h('button', { class: 'eswitch', type: 'button', role: 'switch', 'data-fk': 'hidden-knobs', 'aria-checked': String(E.showHidden), 'aria-label': 'Show the hidden ones (dimmed) to bring them back', title: 'Show them, dimmed, to bring them back', on: { click: () => { E.showHidden = !E.showHidden; reTune(); } } }) : null;
     const foot = hiddenN || customLayout() ? h('div', { class: 'efoot' },
       hiddenN ? [ic('eyeoff', 13), h('span', { text: `${hiddenN} hidden` }), showSw] : null,
       h('span', { class: 'grow' }),
@@ -1451,7 +1541,7 @@ export const editorApp = function editorApp(K, host) {
     const r = row(k, k.value, {
       live: (v) => setKnob(k.id, v, false),
       commit: (v) => setKnob(k.id, v, true),
-    }, { changed: isChanged(k), onReset: () => setKnob(k.id, k.base, true, { flash: true }), needsRun: k.whilePaused === false, key: `${where}:${k.id}`, tools, grip, owner: ctlOwner() });
+    }, { changed: isChanged(k), onReset: () => resetKnobs([k.id]), needsRun: k.whilePaused === false, key: `${where}:${k.id}`, tools, grip, owner: ctlOwner() });
     r.el.setAttribute('data-kid', k.id);
     if (hidden && where === 'tune') r.el.classList.add('ehidden');
     // the panels (and in-game menus) that list it too
@@ -1474,7 +1564,7 @@ export const editorApp = function editorApp(K, host) {
   /** Tune again, keeping the scroll and the keyboard where they were. */
   function reTune() {
     if (E.sub !== 'tune' || E.view) return render();
-    const scroller = pane.closest('.insp');
+    const scroller = pane.closest('.ipane');
     const top = scroller ? scroller.scrollTop : 0;
     const box = body.querySelector('.etune');
     const a = document.activeElement;
@@ -1482,7 +1572,11 @@ export const editorApp = function editorApp(K, host) {
     if (box) fillTune(box);
     else render();
     if (scroller) scroller.scrollTop = top;
-    if (fk) body.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus({ preventScroll: true });
+    if (fk) {
+      const target = body.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
+      const original = fk.startsWith('pin:pin:') ? body.querySelector(`[data-fk="${CSS.escape('pin:tune:' + fk.slice(8))}"]`) : null;
+      (target || original || body.querySelector('[data-fk=hidden-knobs],.esec-toggle:not(:disabled),.etoggle:not(:disabled)'))?.focus({ preventScroll: true });
+    }
   }
   /** Every knob id of a group (`g:set:path`, its own rows only) in declaration order, shown or not. */
   function groupIds(group) {
@@ -1589,6 +1683,7 @@ export const editorApp = function editorApp(K, host) {
     host.toast.show({ text: 'The game could not show this while paused', sub: `${r.refreshError} (its refresh hook; the console has the details)`, icon: 'alert' });
   }
   function setKnob(id, value, commit, { flash = false } = {}) {
+    if (saving) return false;
     const e = ed();
     const k = knobs().find((x) => x.id === id);
     if (!e || !k) return false;
@@ -1626,23 +1721,32 @@ export const editorApp = function editorApp(K, host) {
         if (k) setKnob(id, k.base, true, { flash: true });
       }
     });
-    if (E.changedOnly) render();
-    else counts();
+    if (E.changedOnly) {
+      render();
+      body.querySelector('.etoggle')?.focus();
+    } else counts();
   }
 
   // ------------------------------------------------------------------------------------------ Scene
   let inspector = null;
   function renderScene() {
+    const active = document.activeElement;
+    const refocus = active && body.contains(active);
+    const oldRow = active?.closest('.eitem,.einsp')?.getAttribute('data-id');
+    const historyKey = active?.closest('.etoolbar') && active.getAttribute('data-fk');
     const d = E.d;
     const e = ed();
     const kids = [];
-    // the selected object's section is the first thing in the tab: its menu in the panel
+    // Keep whole-save targets above the variable-length inspector and object list. The fixed bar keeps all edits.
+    if (d.saves.length) kids.push(h('section', { class: 'esec', 'aria-label': 'Save full data' }, d.saves.map((s) => h('div', { class: 'esave', title: s.hint || null },
+      h('div', { class: 'esave-text' }, h('b', { text: `Full save · ${s.label}` }), h('div', { class: 'esinks' }, s.sinks.map(sinkChip))),
+      h('button', { class: 'btn btn-sm', type: 'button', title: `Write all of ${s.label} to the listed destinations, even if unchanged`, on: { click: (ev) => applySave(s.id, ev.currentTarget) } }, 'Save now')))));
     inspector = null;
     if (E.sel && e) {
       const rec = call(() => e.entity(E.sel));
       if (rec) kids.push(renderInspector(rec));
     }
-    if (d.entities && !d.view) kids.push(h('div', { class: 'callout c-warn', style: 'margin:10px 14px' }, ic('alert', 16), h('div', null, 'Things need a view to be picked on the stage: ask your agent for defineEditor({ view }).')));
+    if (d.entities && !d.view) kids.push(h('div', { class: 'callout c-warn', style: 'margin:10px 14px' }, ic('alert', 16), h('div', null, 'To select objects on stage, request defineEditor({ view }) in Agent Chat.')));
     if (d.entities) {
       const palette = d.types.filter((t) => t.palette);
       const redoBtn = h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: `Redo (${modKey('Z', true)})`, 'aria-label': 'Redo', 'data-fk': 'e-redo', disabled: E.redo.length ? null : true, on: { click: () => redo() } }, h('span', { style: 'display:inline-block;transform:scaleX(-1)' }, ic('undo', 15)));
@@ -1662,9 +1766,6 @@ export const editorApp = function editorApp(K, host) {
       sceneEls.box.addEventListener('keydown', sceneListKeys);
       kids.push(sceneEls.box);
     }
-    if (d.saves.length) kids.push(h('section', { class: 'esec' }, h('div', { class: 'esec-head' }, h('span', { class: 'esec-title', text: 'Save' })), d.saves.map((s) => h('div', { class: 'esave', title: s.hint || null },
-      h('div', { class: 'esave-text' }, h('b', { text: s.label }), h('div', { class: 'esinks' }, s.sinks.map(sinkChip))),
-      h('button', { class: 'btn btn-sm', type: 'button', title: 'Send the whole save to where it goes, now', on: { click: (ev) => applySave(s.id, ev.currentTarget) } }, 'Save now')))));
     fill(body, kids);
     if (list) {
       fillSceneList(list);
@@ -1672,6 +1773,12 @@ export const editorApp = function editorApp(K, host) {
     }
     // the inspector drawn before this one (another thing, the same thing again) is gone: so are its controls
     prune(null, body);
+    if (refocus && document.activeElement === document.body) {
+      const row = (id) => id && body.querySelector(`.eitem[data-id="${CSS.escape(id)}"]`);
+      const history = historyKey && body.querySelector(`[data-fk="${CSS.escape(historyKey)}"]:not(:disabled)`);
+      // A removed item must not leave Delete armed on a different object.
+      (history || row(E.sel) || row(oldRow) || body.querySelector('.etoolbar button:enabled,.eitem,.echip'))?.focus();
+    }
   }
   /** What the Scene list shows of the things, to see when the game added, removed or renamed some. */
   let sceneKey = '';
@@ -1706,6 +1813,7 @@ export const editorApp = function editorApp(K, host) {
     renderSceneList(box, E.typeFilter === 'all' ? list : list.filter((x) => x.type === E.typeFilter));
     const again = focusId !== null ? [...box.querySelectorAll('.eitem')].find((el) => el.getAttribute('data-id') === focusId) : focusChip !== null ? [...filter.children].find((el) => el.getAttribute('data-filter') === focusChip) : null;
     if (again) again.focus({ preventScroll: true });
+    else if (focused?.getAttribute('data-fk') === 'more-scene') box.querySelector('[data-fk=more-scene]')?.focus();
   }
   /**
    * Things the game spawns, destroys or renames while the Scene tab shows: the list and its counts follow. The
@@ -1725,10 +1833,11 @@ export const editorApp = function editorApp(K, host) {
     if (selKeyOf(list) !== sceneSelKey) renderScene();
     else fillSceneList(list);
   }
+  let sceneLimit = 600;
   function renderSceneList(box, shown) {
     const types = new Map(E.d.types.map((t) => [t.type, t]));
     const byType = new Map();
-    for (const x of shown.slice(0, 600)) {
+    for (const x of shown.slice(0, sceneLimit)) {
       if (!byType.has(x.type)) byType.set(x.type, []);
       byType.get(x.type).push(x);
     }
@@ -1745,7 +1854,14 @@ export const editorApp = function editorApp(K, host) {
           mouseleave: () => { if (E.hover === x.id) E.hover = null; paintOverlay(); },
         },
       }, swatch(types.get(x.type) || { type: x.type }, true), h('span', { class: 'grow', text: x.label }), x.locked ? ic('lock', 12) : null, x.label.includes(x.id) ? null : h('span', { class: 'faint', text: x.id }))),
-    ]), shown.length > 600 ? h('p', { class: 'eline', text: `${shown.length - 600} more: pick a type to see them.` }) : null, shown.length ? null : h('p', { class: 'eline', text: 'Nothing in the scene yet.' }));
+    ]), shown.length > sceneLimit ? h('button', { type: 'button', class: 'btn btn-sm', 'data-fk': 'more-scene',
+      text: `Show ${Math.min(600, shown.length - sceneLimit)} more · ${shown.length - sceneLimit} left`,
+      on: { click: () => {
+        const next = shown[sceneLimit].id;
+        sceneLimit += 600;
+        renderSceneList(box, shown);
+        box.querySelector(`.eitem[data-id="${CSS.escape(next)}"]`)?.focus();
+      } } }) : null, shown.length ? null : h('p', { class: 'eline', text: 'Nothing in the scene yet.' }));
   }
   /** The stage hovered something: the list mirrors it. */
   function mirrorHover() {
@@ -1760,7 +1876,7 @@ export const editorApp = function editorApp(K, host) {
   function transformInputs(rec, t, card = false) {
     const tf = t.transform || {};
     const rows = [];
-    const ground = E.d.view?.plane === 'xz';
+    const second = secondAxis();
     const xf = (key, label, cls, enabled, toWorld, fromWorld, title) => {
       const size = key === 'w' || key === 'h';
       const mode = size ? 'scale' : key === 'rotation' ? 'rotate' : 'move';
@@ -1786,7 +1902,7 @@ export const editorApp = function editorApp(K, host) {
     const id = (v) => v;
     // the transform on one row: X Y · W H · R
     const el = h('div', { class: card ? 'om-fields' : 'exform', 'data-tool': E.tool },
-      xf('x', 'X', 'ax-x', Boolean(tf.move) && tf.move !== 'y', id, id, 'X'), xf('y', ground ? 'Z' : 'Y', ground ? 'ax-z' : 'ax-y', Boolean(tf.move) && tf.move !== 'x', id, id, ground ? 'Z' : 'Y'),
+      xf('x', 'X', 'ax-x', Boolean(tf.move) && tf.move !== 'y', id, id, 'X'), xf('y', second, second === 'Z' ? 'ax-z' : 'ax-y', Boolean(tf.move) && tf.move !== 'x', id, id, second),
       xf('w', 'W', '', Boolean(tf.resize) && tf.resize !== 'y', id, id, 'Width'), xf('h', 'H', '', Boolean(tf.resize) && tf.resize !== 'x', id, id, 'Height'),
       xf('rotation', card ? '°' : 'R', '', Boolean(tf.rotate), rad, (r) => Math.round(deg(r) * 10) / 10, 'Rotation in degrees'));
     return { el, update(next) {
@@ -1841,9 +1957,9 @@ export const editorApp = function editorApp(K, host) {
     const n = (v) => fmtN(v);
     const sizeShort = num(tf.minSize) && num(tf.maxSize) ? `${n(tf.minSize)}–${n(tf.maxSize)}` : num(tf.minSize) ? `≥ ${n(tf.minSize)}` : num(tf.maxSize) ? `≤ ${n(tf.maxSize)}` : null;
     const short = {
-      move: [tf.move === 'x' ? 'X only' : tf.move === 'y' ? 'Y only' : null, tf.bounds ? 'in bounds' : null],
+      move: [tf.move === 'x' ? 'X only' : tf.move === 'y' ? `${secondAxis()} only` : null, tf.bounds ? 'in bounds' : null],
       rotate: [tf.rotateRange ? `${n(tf.rotateRange[0])}°…${n(tf.rotateRange[1])}°` : null],
-      scale: [tf.resize === 'uniform' ? 'evenly' : tf.resize === 'x' ? 'X only' : tf.resize === 'y' ? 'Y only' : null, sizeShort],
+      scale: [tf.resize === 'uniform' ? 'evenly' : tf.resize === 'x' ? 'X only' : tf.resize === 'y' ? `${secondAxis()} only` : null, sizeShort],
     };
     const chip = (key, label) => {
       const cap = c[key];
@@ -1897,6 +2013,7 @@ export const editorApp = function editorApp(K, host) {
   const entityStart = new Map();
   /** Change an entity (transform keys and props); with commit, one undo step from where the edit began. */
   function entityOp(id, patch, commit) {
+    if (saving) return null;
     const e = ed();
     if (!e) return null;
     const before = call(() => e.entity(id));
@@ -1960,7 +2077,7 @@ export const editorApp = function editorApp(K, host) {
   let proposal = null;
   /** One proposed edit, one call to the game's setter, one undo entry. A stale selection never edits its successor. */
   function applyProposal(id, changes) {
-    if (id !== E.sel || comparing || drag || press || E.applying || entityStart.has(id) ||
+    if (id !== E.sel || comparing || drag || press || saving || E.applying || entityStart.has(id) ||
       !changes || typeof changes !== 'object' || Array.isArray(changes)) return false;
     const rows = Object.entries(changes);
     const fields = proposalFields();
@@ -1977,7 +2094,7 @@ export const editorApp = function editorApp(K, host) {
     return false;
   }
   function undoProposal() {
-    if (!proposal || comparing || drag || press || E.applying || E.busy || entityStart.size || !host.paused()) return false;
+    if (!proposal || comparing || drag || press || saving || E.applying || E.busy || entityStart.size || !host.paused()) return false;
     const { step, rev } = proposal;
     const e = ed();
     if (E.undo.at(-1) !== step || !E.ents.has(step.id) || !e || rev !== e.valueRev?.()) return false;
@@ -2002,7 +2119,7 @@ export const editorApp = function editorApp(K, host) {
   }
   /** Repaint the current frame in place. Keep records the preview as a single edit without reapplying it. */
   function compareVersions(id) {
-    if (comparing || drag || E.applying || entityStart.has(id)) return;
+    if (comparing || drag || saving || E.applying || entityStart.has(id)) return;
     const e = ed();
     const current = () => e && ed() === e ? call(() => e.entity(id)) : null;
     const start = current();
@@ -2320,7 +2437,51 @@ export const editorApp = function editorApp(K, host) {
   function changeCount() {
     return knobChanges().length + entityChanges().length + E.ran.length;
   }
+  /** What would be lost on leaving this build and where Keep changes will send it. */
+  function exitPlan() {
+    const kc = E.d ? knobChanges() : [];
+    const ec = E.d ? entityChanges() : [];
+    const count = kc.length + ec.length + E.ran.length;
+    const files = new Set();
+    let agent = Boolean(E.ran.length);
+    let game = false, copy = false;
+    const sinks = kc.map((k) => k.sinks);
+    for (const c of ec) sinks.push(E.d.types.find((t) => t.type === c.type)?.sinks || E.d.sinks || [{ to: 'agent' }]);
+    for (const list of sinks) {
+      for (const s of list) {
+        if (s.to === 'file') files.add(s.path);
+        if (s.to === 'agent' || s.to === 'file') agent = true;
+        if (s.to === 'event') game = true;
+        if (s.to === 'copy') copy = true;
+      }
+    }
+    const targets = [
+      files.size ? 'save to ' + (files.size === 1 ? [...files][0] : files.size + ' project files') : null,
+      agent ? 'send a note to your agent' : null,
+      game ? 'apply in the game' : null,
+      copy ? 'copy to the clipboard' : null,
+    ].filter(Boolean);
+    const words = new Intl.ListFormat('en').format(targets);
+    const player = sinks.findIndex((list) => !windowSinks(list).length);
+    const review = player < 0 ? '' : player < kc.length ? 'tune' : 'scene';
+    const first = kc[0] || ec[0];
+    const label = count === 1 && first ? first.label : '';
+    const detail = review ? 'Only the game can save some changes. Review them before ending.' :
+      (label ? label + ' — ' : '') + words.slice(0, 1).toUpperCase() + words.slice(1) + '.';
+    const stamp = JSON.stringify([kc.map((k) => [k.id, k.value]), ec, E.ran, sinks]);
+    const uncertain = Boolean(count && E.unconfirmed && E.unconfirmed.stamp === stamp);
+    return { count, stamp, detail, review, uncertain, error: E.landed?.error, busy: Boolean(saving || E.applying || E.busy || entityStart.size) };
+  }
   function counts() {
+    if (E.sub === 'tune' && !E.view) for (const sync of tuneBadges) sync();
+    const only = body.querySelector('.etune-head .etoggle');
+    if (only instanceof HTMLButtonElement) {
+      const count = tuneKnobs().filter(isChanged).length;
+      only.disabled = !count && !E.changedOnly;
+      if (Number(only.querySelector('.ecount')?.textContent || 0) !== count) {
+        fill(only, 'Changed', count ? h('span', { class: 'ecount', text: String(count) }) : null);
+      }
+    }
     // Property edits and comparisons preserve the inspector, so these buttons cannot wait for a redraw.
     const back = body.querySelector('[data-fk=e-undo]');
     const next = body.querySelector('[data-fk=e-redo]');
@@ -2345,6 +2506,10 @@ export const editorApp = function editorApp(K, host) {
    */
   function renderBar() {
     const n = E.d ? changeCount() : 0;
+    if (!n && !E.applying) {
+      E.local = null;
+      E.unconfirmed = null;
+    }
     if (!n && !E.applying && !E.kept) {
       bar.hidden = true;
       return;
@@ -2352,6 +2517,7 @@ export const editorApp = function editorApp(K, host) {
     const wasHidden = bar.hidden;
     bar.hidden = false;
     if (wasHidden) {
+      requestAnimationFrame(revealControl);
       // the entrance runs each time the bar appears
       bar.style.animation = 'none';
       void bar.offsetWidth;
@@ -2367,7 +2533,7 @@ export const editorApp = function editorApp(K, host) {
       const reading = E.view === 'kept';
       const any = E.kept.changes.kc.length + E.kept.changes.ec.length + E.kept.changes.runs.length > 0;
       fill(bar, line(h('span', { class: 'ebar-dot' }), E.kept.text),
-        any ? h('div', { class: 'ebar-acts' }, h('button', { class: 'linkbtn', type: 'button', 'data-fk': 'kept-what', 'aria-expanded': String(reading), on: { click: () => { E.view = reading ? null : 'kept'; render(); } } }, ic(reading ? 'x' : 'history', 13), reading ? 'Back to the knobs' : 'What changed')) : null);
+        any ? h('div', { class: 'ebar-acts' }, h('button', { class: 'linkbtn', type: 'button', 'data-fk': 'kept-what', 'aria-expanded': String(reading), on: { click: toggleKept } }, ic(reading ? 'x' : 'history', 13), reading ? 'Close changes' : 'What changed')) : null);
       return;
     }
     const fillIt = !host.canFill || host.canFill();
@@ -2420,6 +2586,23 @@ export const editorApp = function editorApp(K, host) {
     const s = typeof v === 'string' ? v : JSON.stringify(v);
     return s && s.length > 28 ? `${s.slice(0, 27)}…` : String(s);
   };
+  /** Return to the same position in the originating tab, even when the receipt was shorter. */
+  let keptScroll = 0;
+  function toggleKept() {
+    const scroller = pane.closest('.ipane');
+    const closing = E.view === 'kept';
+    if (!closing) keptScroll = scroller?.scrollTop || 0;
+    E.view = closing ? null : 'kept';
+    render();
+    if (scroller) scroller.scrollTop = closing ? keptScroll : 0;
+    bar.querySelector('[data-fk="kept-what"]')?.focus({ preventScroll: true });
+  }
+  function keptValue(k, v) {
+    const color = k.type === 'color' && typeof v === 'string' && /^#[\da-f]{6}([\da-f]{2})?$/i.test(v);
+    return h('span', { class: 'echg-value' },
+      color ? h('span', { class: 'echg-color', 'aria-hidden': 'true', style: 'background-color:' + v }) : null,
+      short(v), k.unit ? ' ' + k.unit : null);
+  }
   /** What the last Keep changes kept, per destination: read only (the bar's "What changed"). */
   function renderKept() {
     const { kc, ec, runs } = E.kept.changes;
@@ -2428,7 +2611,7 @@ export const editorApp = function editorApp(K, host) {
     if (kc.length) {
       groups.push(h('div', { class: 'echg-dest' },
         h('div', { class: 'echg-head' }, ic('wand', 14), h('span', { class: 'grow', text: `${kc.length} ${plural(kc.length, 'knob')}` })),
-        kc.map((k) => h('div', { class: 'echg-line', title: k.source ? `Defined at ${k.source}` : null }, h('b', { text: k.label }), h('span', { class: 'grow', text: `${short(k.base)} → ${short(k.value)}` }))),
+        kc.map((k) => h('div', { class: 'echg-line echg-knob', title: k.source ? `Defined at ${k.source}` : null }, h('b', { text: k.label }), keptValue(k, k.base), '→', keptValue(k, k.value))),
         h('div', { class: 'esinks', style: 'margin-top:6px' }, uniqSinks(kc.flatMap((k) => k.sinks)).map(sinkChip))));
     }
     // per type: the items that ran, then what changed
@@ -2451,7 +2634,7 @@ export const editorApp = function editorApp(K, host) {
   /** "x 0 → 1 · y 0 → 0.5": what changed, the first `max` fields, then how many more. */
   function fieldText(fields, max) {
     const all = Object.entries(fields);
-    const shown = all.slice(0, max).map(([f, [a, b]]) => `${f.replace('props.', '')} ${typeof a === 'number' ? fmtN(a) : short(a)} → ${typeof b === 'number' ? fmtN(b) : short(b)}`);
+    const shown = all.slice(0, max).map(([f, [a, b]]) => `${f === 'y' ? secondAxis() : f === 'x' ? 'X' : f.replace('props.', '')} ${typeof a === 'number' ? fmtN(a) : short(a)} → ${typeof b === 'number' ? fmtN(b) : short(b)}`);
     return all.length > max ? `${shown.join(' · ')} · +${all.length - max}` : shown.join(' · ');
   }
   function uniqSinks(list) {
@@ -2484,7 +2667,12 @@ export const editorApp = function editorApp(K, host) {
     if (!cur.merge && !entry.merge && cur.saveId && cur.saveId === entry.saveId) return;
     plan.conflicts.add(entry.path);
   }
-  const newPlan = () => ({ files: new Map(), conflicts: new Set(), agent: [], agentNotes: new Set(), events: new Map(), copy: {} });
+  // A file-backed change only goes to the agent when the files it depends on have been written.
+  const report = (change, sinks) => ({ ...change,
+    requires: sinks.filter((s) => s.to === 'file').map((s) => s.path),
+    notes: sinks.filter((s) => s.to === 'agent' && s.note).map((s) => s.note),
+  });
+  const newPlan = () => ({ files: new Map(), conflicts: new Set(), agent: [], events: new Map(), copy: {} });
 
   /**
    * Keep changes: every change goes to each of its sinks, in one step. Files and the agent's note go to the server in
@@ -2493,14 +2681,14 @@ export const editorApp = function editorApp(K, host) {
    * could not be read, stays a change. The bar then says what was kept and where. Returns whether everything landed.
    */
   async function applyAll() {
-    if (E.applying) return false;
+    if (saving || E.applying) return false;
     const e = ed();
     if (!e) return false;
     E.applying = true;
     E.view = null;
     // what is about to be kept, for "What changed" afterwards
     const before = {
-      kc: knobChanges().map((k) => ({ id: k.id, label: k.label, base: clone(k.base), value: clone(k.value), source: k.source, sinks: k.sinks })),
+      kc: knobChanges().map((k) => ({ id: k.id, label: k.label, type: k.type, unit: k.unit, base: clone(k.base), value: clone(k.value), source: k.source, sinks: k.sinks })),
       ec: entityChanges().map((c) => ({ op: c.op, id: c.id, type: c.type, label: c.label, ...(c.fields ? { fields: clone(c.fields) } : {}) })),
       runs: [...E.ran],
     };
@@ -2508,8 +2696,10 @@ export const editorApp = function editorApp(K, host) {
     renderBar();
     let ok = false;
     try {
+      setSaving(true);
       ok = await applyChanges(e);
     } finally {
+      setSaving(false);
       E.applying = false;
       // the game's declarations again: what landed is no longer a change
       refresh(true);
@@ -2519,9 +2709,10 @@ export const editorApp = function editorApp(K, host) {
     const changes = { kc: before.kc.filter((k) => !left.kc.has(k.id)), ec: before.ec.filter((c) => !left.ec.has(`${c.type}:${c.id}`)), runs: before.runs.filter((r) => !E.ran.includes(r)) };
     E.kept = changeCount() ? null : { ok, changes, text: keptText({ ok, n: changes.kc.length + changes.ec.length + changes.runs.length, ...(E.landed || { files: [], note: null, game: [], copied: false }) }) };
     renderBar();
-    return ok;
+    return ok && !changeCount();
   }
   async function applyChanges(e) {
+    if (E.unconfirmed && E.unconfirmed.stamp !== exitPlan().stamp) E.unconfirmed = null;
     const plan = newPlan();
     const owners = [];
     // what did not land before anything ran: a save that could not be read, changes only player storage takes
@@ -2537,8 +2728,7 @@ export const editorApp = function editorApp(K, host) {
       for (const s of k.sinks) {
         if (s.to === 'file') addFile(plan, { path: s.path, merge: true, what: 'knob values', data: call(() => e.fileValues(s.path), {}) || {}, owner: k.id });
         else if (s.to === 'agent') {
-          plan.agent.push(change);
-          if (s.note) plan.agentNotes.add(s.note);
+          plan.agent.push(report(change, k.sinks));
         } else if (s.to === 'event') {
           const p = plan.events.get(s.name) || { kind: 'changes', knobs: [], saves: [], entities: [] };
           p.knobs.push({ id: k.id, from: k.base, to: k.value });
@@ -2577,7 +2767,7 @@ export const editorApp = function editorApp(K, host) {
         for (const one of runs) if (resolve(one.id) === oid) lead.push({ kind: 'item', id: one.id, type, typeLabel: one.typeLabel, label: one.label, item: one.item, itemLabel: one.itemLabel, params: one.params });
         const own = changes.find((c) => c.id === oid || c.id === r.id);
         if (own && told && !sent.has(own)) {
-          lead.push(own);
+          lead.push(report(own, sinks));
           sent.add(own);
         }
       }
@@ -2593,7 +2783,6 @@ export const editorApp = function editorApp(K, host) {
         if (lead.length) {
           plan.agent.push(...lead);
           ranTypes.add(type);
-          owners.push({ kind: 'runs', type });
         }
         continue;
       }
@@ -2616,8 +2805,7 @@ export const editorApp = function editorApp(K, host) {
       for (const s of sinks) {
         if (s.to === 'file') addFile(plan, t.save ? { path: s.path, merge: false, saveId: t.save, what: `save "${saveLabel}"`, data, owner: type } : { path: s.path, merge: true, what: `${t.label} entities`, data, owner: type });
         else if (s.to === 'agent') {
-          plan.agent.push(...changes.filter((c) => !sent.has(c)));
-          if (s.note) plan.agentNotes.add(s.note);
+          plan.agent.push(...changes.filter((c) => !sent.has(c)).map((c) => report(c, sinks)));
         } else if (s.to === 'event') {
           const p = plan.events.get(s.name) || { kind: 'changes', knobs: [], saves: [], entities: [] };
           p.entities.push(...changes);
@@ -2629,19 +2817,20 @@ export const editorApp = function editorApp(K, host) {
     }
     if (playerOnly.length) {
       notLanded.add('player');
-      host.toast.show({ text: `Not kept: ${playerOnly.slice(0, 3).join(', ')}${playerOnly.length > 3 ? ` and ${playerOnly.length - 3} more` : ''}`, sub: 'They go to the player\'s storage only, which the shipped game writes, not the window: ask your agent to add a file or agent sink to try them here.', icon: 'alert', timeout: 9000 });
+      host.toast.show({ text: `Not kept: ${playerOnly.slice(0, 3).join(', ')}${playerOnly.length > 3 ? ` and ${playerOnly.length - 3} more` : ''}`, sub: 'Only the shipped game can write player storage. Use Agent Chat to request a file or agent destination.', icon: 'alert', timeout: 9000 });
     }
     const rc = E.ran.filter((r) => ranTypes.has(r.type)).length;
     const failed = await runPlan(plan, [kc.length ? `${kc.length} ${plural(kc.length, 'knob')}` : null, ec.length ? `${ec.length} scene ${plural(ec.length, 'change')}` : null, rc ? `${rc} ${plural(rc, 'item')} run` : null].filter(Boolean).join(', '), notLanded);
+    // Leave the entire batch pending for an exact retry, including changes with only a game handler.
+    if (E.unconfirmed) return false;
     const ok = (sinks) => windowSinks(sinks).every((s) => !failed.has(sinkKey(s)));
     const committed = owners.filter((o) => o.kind === 'knob' && ok(o.sinks)).map((o) => o.id);
     if (committed.length) call(() => e.markCommitted(committed));
     // the scene's new baseline: what landed is no longer a change
     const doneTypes = new Set(owners.filter((o) => o.kind === 'type' && ok(o.sinks)).map((o) => o.type));
     for (const [id, info] of [...E.ents]) if (doneTypes.has(info.type)) E.ents.delete(id);
-    // the runs of those types reached the agent with them (unless that send failed)
-    for (const o of owners) if (o.kind === 'runs') doneTypes.add(o.type);
-    if (!failed.has('agent')) E.ran = E.ran.filter((r) => !doneTypes.has(r.type));
+    // Item runs are delivered independently of a file write for the same object.
+    if (!failed.has('agent')) E.ran = E.ran.filter((r) => !ranTypes.has(r.type));
     return failed.size === 0;
   }
   const sinkKey = (s) => (s.to === 'file' ? `file:${s.path}` : s.to === 'event' ? `event:${s.name}` : s.to);
@@ -2656,35 +2845,66 @@ export const editorApp = function editorApp(K, host) {
     for (const path of plan.conflicts) {
       failed.add(`file:${path}`);
       plan.files.delete(path);
-      host.toast.show({ text: `Two things write ${path}`, sub: 'A save target replaces its whole file, so it cannot share it: ask your agent to give one of them its own path.', icon: 'alert', timeout: 10000 });
+      host.toast.show({ text: `Two things write ${path}`, sub: 'Each save replaces the whole file. Request separate paths in Agent Chat.', icon: 'alert', timeout: 10000 });
     }
+    // A lost reply or failed file can leave an already handled change in the next Keep.
+    // Remember only matching local actions for this pending batch. Save now is a separate action.
+    const local = E.applying ? (E.local ??= new Map()) : new Map();
     for (const [name, payload] of plan.events) {
+      const signature = JSON.stringify(payload);
+      if (local.get('event:' + name) === signature) {
+        landed.game.push(name);
+        continue;
+      }
       const r = e ? call(() => e.handle(name, payload)) : null;
       if (!r || !r.ok) {
         failed.add(`event:${name}`);
+        landed.error ||= `The game couldn’t apply “${name}”. Try again.`;
         host.toast.show({ text: `The game's handler "${name}" failed`, sub: r ? r.error : '', icon: 'alert' });
-      } else landed.game.push(name);
+      } else {
+        local.set('event:' + name, signature);
+        landed.game.push(name);
+      }
     }
     if (Object.keys(plan.copy).length) {
       const text = JSON.stringify(Object.keys(plan.copy).length === 1 ? Object.values(plan.copy)[0] : plan.copy, null, 2);
-      if (await copyText(text)) landed.copied = true;
-      else failed.add('copy');
+      if (local.get('copy') === text || await copyText(text)) {
+        local.set('copy', text);
+        landed.copied = true;
+      } else {
+        failed.add('copy');
+        landed.error ||= 'Couldn’t copy to the clipboard. Check clipboard access and retry.';
+      }
+    }
+    // Avoid sending an instruction twice when the same change also needs a local action.
+    if (landed.error || plan.conflicts.size) {
+      for (const path of plan.files.keys()) failed.add('file:' + path);
+      if (plan.agent.length) failed.add('agent');
+      return failed;
     }
     if (plan.files.size || plan.agent.length) {
-      const payload = { summary, files: [...plan.files.values()].map(({ owners, owner, saveId, ...f }) => f), changes: plan.agent, notes: [...plan.agentNotes], agent: plan.agent.length > 0 };
+      const payload = { summary, files: [...plan.files.values()].map(({ owners, owner, saveId, ...f }) => f), changes: plan.agent, agent: plan.agent.length > 0 };
       const body = new URLSearchParams();
       body.set('token', host.token);
       body.set('action', 'editor');
-      body.set('payload', JSON.stringify(payload));
-      const r = await host.post(body);
+      // Only an unchanged retry of an unconfirmed save may return its earlier receipt.
+      const text = JSON.stringify(payload);
+      const request = E.unconfirmed?.text === text ? E.unconfirmed.request : crypto.randomUUID();
+      body.set('payload', text);
+      body.set('request', request);
+      const stamp = exitPlan().stamp;
+      const r = await host.post(body, AbortSignal.timeout(30_000));
+      E.unconfirmed = r.uncertain ? { text, request, stamp } : null;
       if (!r.ok) {
         for (const f of plan.files.keys()) failed.add(`file:${f}`);
         if (plan.agent.length) failed.add('agent');
+        landed.error = r.error;
         host.toast.show({ text: 'PixelRiver could not save your changes', sub: r.error, icon: 'alert' });
       } else {
         const written = (r.json.files || []).filter((f) => f.ok);
         for (const f of r.json.files || []) {
           if (f.ok) continue;
+          landed.error ||= f.path + ' — ' + f.error + '.';
           failed.add(`file:${f.path}`);
           host.toast.show({ text: `Not written: ${f.path}`, sub: f.error, icon: 'alert', timeout: 9000 });
         }
@@ -2737,6 +2957,16 @@ export const editorApp = function editorApp(K, host) {
   }
   /** "Save now": a save target's whole data to its sinks, changed or not. */
   async function applySave(id, btn = null) {
+    if (saving) return false;
+    try {
+      setSaving(true);
+      return await writeSave(id, btn);
+    } finally {
+      setSaving(false);
+      if (btn?.isConnected && document.activeElement === document.body) btn.focus({ preventScroll: true });
+    }
+  }
+  async function writeSave(id, btn) {
     const e = ed();
     const sd = e && call(() => e.saveData(id));
     if (!sd || !sd.ok) {
@@ -2752,8 +2982,7 @@ export const editorApp = function editorApp(K, host) {
     for (const s of sd.sinks) {
       if (s.to === 'file') addFile(plan, { path: s.path, merge: false, saveId: id, what: `save "${label}"`, data: sd.data, owner: id });
       else if (s.to === 'agent') {
-        plan.agent.push({ kind: 'save', id, label });
-        if (s.note) plan.agentNotes.add(s.note);
+        plan.agent.push(report({ kind: 'save', id, label }, sd.sinks));
       } else if (s.to === 'event') plan.events.set(s.name, { kind: 'save', saves: [{ id, data: sd.data }], knobs: [], entities: [] });
       else if (s.to === 'copy') plan.copy[id] = sd.data;
     }
@@ -3314,6 +3543,7 @@ export const editorApp = function editorApp(K, host) {
     return null;
   }
   function runAction(a, params) {
+    if (saving) return false;
     const k = host.kitApi();
     const e = ed();
     let r;
@@ -3540,9 +3770,9 @@ export const editorApp = function editorApp(K, host) {
     const n = (v) => fmtN(v);
     const size = num(tf.minSize) && num(tf.maxSize) ? `size ${n(tf.minSize)} to ${n(tf.maxSize)}` : num(tf.minSize) ? `size at least ${n(tf.minSize)}` : num(tf.maxSize) ? `size up to ${n(tf.maxSize)}` : null;
     const b = tf.bounds;
-    const move = { ok: !deny && Boolean(tf.move), why: deny || `${name} can't move`, limits: [tf.move === 'x' ? 'moves on X only' : tf.move === 'y' ? 'moves on Y only' : null, b ? `stays inside (${n(b.x0)}, ${n(b.y0)}) to (${n(b.x1)}, ${n(b.y1)})` : null].filter(Boolean) };
+    const move = { ok: !deny && Boolean(tf.move), why: deny || `${name} can't move`, limits: [tf.move === 'x' ? 'moves on X only' : tf.move === 'y' ? `moves on ${secondAxis()} only` : null, b ? `stays inside (${n(b.x0)}, ${n(b.y0)}) to (${n(b.x1)}, ${n(b.y1)})` : null].filter(Boolean) };
     const rotate = { ok: !deny && Boolean(tf.rotate), why: deny || `${name} can't rotate`, limits: [tf.rotateRange ? `turns from ${n(tf.rotateRange[0])}° to ${n(tf.rotateRange[1])}°` : null].filter(Boolean) };
-    const scale = { ok: !deny && Boolean(tf.resize), why: deny || `${name} can't be resized`, limits: [tf.resize === 'uniform' ? 'scales evenly only' : tf.resize === 'x' ? 'resizes on X only' : tf.resize === 'y' ? 'resizes on Y only' : null, size].filter(Boolean) };
+    const scale = { ok: !deny && Boolean(tf.resize), why: deny || `${name} can't be resized`, limits: [tf.resize === 'uniform' ? 'scales evenly only' : tf.resize === 'x' ? 'resizes on X only' : tf.resize === 'y' ? `resizes on ${secondAxis()} only` : null, size].filter(Boolean) };
     const box = { ok: !deny && (scale.ok || rotate.ok), why: deny || `${name} can neither be resized nor rotated`, limits: [...(scale.ok ? scale.limits : [`${name} can't be resized`]), ...(rotate.ok ? rotate.limits : [`can't rotate`])] };
     return { name, deny, locked: Boolean(rec.locked), tf, size, select: { ok: true, limits: [] }, move, rotate, scale, box };
   }
@@ -3562,7 +3792,7 @@ export const editorApp = function editorApp(K, host) {
     if (c && !c[E.tool].ok) return { off: true, local, why: c[E.tool].why };
     if (E.tool === 'scale' || E.tool === 'box') return { off: true, local: true, why: "Scaling always uses the thing's own axes" };
     if (E.tool === 'rotate') return { off: true, local, why: 'Turning is the same in world or local axes' };
-    if (c && (c.tf.move === 'x' || c.tf.move === 'y')) return { off: true, local: false, why: `${c.name} moves on ${c.tf.move.toUpperCase()} only, along the world axis` };
+    if (c && (c.tf.move === 'x' || c.tf.move === 'y')) return { off: true, local: false, why: `${c.name} moves on ${c.tf.move === 'x' ? 'X' : secondAxis()} only, along the world axis` };
     return { off: false, local };
   }
   function selCaps() {
@@ -3698,6 +3928,7 @@ export const editorApp = function editorApp(K, host) {
       const edit = b.getAttribute('data-mode') === 'edit';
       const on = edit === E.edit;
       b.setAttribute('aria-pressed', String(on));
+      if (!edit) b.title = !on ? 'Leave Edit (F8)' : host.paused() ? 'Game paused. Resume with F9.' : 'Focus the running game';
       // the labels stay Play and Edit; the selected one also says what is happening (Playing, Paused or Editing) to a
       // screen reader, and Play shows it as a dot in place of its icon: green while the game runs, amber while paused
       const state = on ? h('span', { class: 'sr', text: edit ? 'Editing' : host.paused() ? 'Paused' : 'Playing' }) : null;
@@ -3871,6 +4102,7 @@ export const editorApp = function editorApp(K, host) {
   const typeOf = (o) => (E.d ? E.d.types.find((x) => x.type === o.type) : null);
   /** Game page pixels and the gameplay plane, as the gizmo module sees them. */
   const gview = {
+    get plane() { return E.d?.view?.plane; },
     toScreen: (w) => {
       const e = ed();
       return e ? e.toScreen(w) : null;
@@ -3882,6 +4114,7 @@ export const editorApp = function editorApp(K, host) {
     toOv: (q) => toOv(q),
     scale: () => scale(),
   };
+  const secondAxis = () => GZ.secondAxis(gview.plane);
   /** The parts the selected thing allows with the current tool. */
   function gizmoParts(o) {
     const t = typeOf(o);
@@ -4272,6 +4505,7 @@ export const editorApp = function editorApp(K, host) {
   /** What a drag does to the entity: the patch for setEntity, plus what the pointer says (drag.measure). */
   function dragPatch(d, w, ev) {
     return GZ.dragPatch(d, w, {
+      plane: gview.plane,
       snapMove: snapping('move', ev),
       snapRot: snapping('rotate', ev),
       snapScale: snapping('scale', ev),
@@ -4450,7 +4684,7 @@ export const editorApp = function editorApp(K, host) {
     }
     fill(placeBtn, ic('rail', 14), h('span', { class: 't', text: 'Menu' }), h('b', { text: PLACE_NAME[set] }), ic('chev', 11, 'chev'));
     placeBtn.title = `Where an object's menu shows: ${PLACE_NAME[set]}${set === 'auto' ? ` (now ${PLACE_WORDS[auto]})` : ''}`;
-    placeBtn.setAttribute('aria-label', `Object menu: ${PLACE_NAME[set]}`);
+    placeBtn.setAttribute('aria-label', `Object menu placement: ${PLACE_NAME[set]}${set === 'auto' ? `, now ${PLACE_WORDS[auto]}` : ''}`);
     if (placePop.hidden) return;
     for (const o of placeOpts) {
       o.btn.setAttribute('aria-checked', String(o.id === set));
@@ -4569,8 +4803,8 @@ export const editorApp = function editorApp(K, host) {
       host.workshop?.linked(rec.id) ? { id: 'workshop', icon: 'grid', label: 'Open in Workshop', wide: true, title: 'Inspect this object in another tab. The game stays here.', off: null } : null,
       host.noteAbout ? { id: 'note', icon: 'chat', label: 'Note about this', key: host.noteKey || 'F2', wide: true, title: 'Snap the frame and write a note about this object', off: null } : null,
       t.duplicate ? { id: 'duplicate', icon: 'frames', label: 'Duplicate', title: `Duplicate (${modKey('D')})`, off: locked } : null,
-      { id: 'reset', icon: 'undo', label: 'Reset', title: 'Put it back as this build loaded it', off: locked || (added ? 'Added in this session: delete it instead' : changed ? null : 'Nothing changed') },
-      { id: 'copy', icon: 'copy', label: 'Copy changes', title: 'Copy what you changed on this object, as text for your agent', off: changed ? null : 'Nothing changed' },
+      { id: 'reset', icon: 'undo', label: 'Reset', title: 'Put it back as this build loaded it', off: locked || (added ? 'Added in this session: delete it instead' : changed ? null : 'No edits to this object yet') },
+      { id: 'copy', icon: 'copy', label: 'Copy changes', title: 'Copy what you changed on this object, as text for your agent', off: changed ? null : 'No edits to this object yet' },
       t.remove ? { id: 'delete', icon: 'trash', label: 'Delete', title: 'Delete (Del)', off: locked, danger: true } : null,
     ].filter(Boolean);
   }
@@ -4830,6 +5064,7 @@ export const editorApp = function editorApp(K, host) {
     removeStageUi();
     if (!kind) return;
     stageUi = kind === 'card' ? drawCard(rec, typeFor(rec)) : drawBar(rec, typeFor(rec));
+    stageUi.box.inert = saving;
     host.gbox.after(stageUi.box);
     if (stageUi.own.reads.length) sampleReadouts();
     placeStageUi();
@@ -5114,6 +5349,7 @@ export const editorApp = function editorApp(K, host) {
   }
   /** Run an action item on an object: one change, one undo step, a line on the stage. A refusal is a toast. */
   function runItem(id, it, params) {
+    if (saving) return false;
     const e = ed();
     let r;
     try {
@@ -5279,7 +5515,7 @@ export const editorApp = function editorApp(K, host) {
   const pressable = (t) => Boolean(t && t.matches && t.matches(':focus-visible') && t.closest('button, a[href], summary, input[type=checkbox], input[type=radio], [role=button], [role=switch], [role=tab], [role=checkbox]'));
   /** Called first by the window's key handler; true when the editor used the key. */
   function onKey(ev) {
-    if (!E.d) return false;
+    if (saving || !E.d) return false;
     const inUi = (sel) => Boolean(ev.target && ev.target.closest && ev.target.closest(sel));
     // an item's form closes itself on Esc (the menu stays)
     if (ev.key === 'Escape' && inUi('.eact-form')) return false;
@@ -5452,11 +5688,13 @@ export const editorApp = function editorApp(K, host) {
     attach,
     detach,
     onKey,
+    gameKey: (code) => Boolean(E.d?.panels.some((p) => p.placed?.game && p.open?.key === code)),
     onPause,
     setEdit,
     active: () => E.edit,
-    setCameraKnob: (id, value, commit) => E.edit && E.d?.camera?.player.includes(id) && setKnob(id, value, commit),
+    setCameraKnob: (id, value, commit) => !saving && E.edit && E.d?.camera?.player.includes(id) && setKnob(id, value, commit),
     pending: () => (E.d ? changeCount() : 0),
+    exitPlan,
     applyAll,
     refresh: () => refresh(true),
     render: () => { if (E.d) render(); },

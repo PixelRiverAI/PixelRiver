@@ -32,6 +32,7 @@
 // it has no fact for is `unknown`, counted as ready and shown as not checked. The file holds states and codes, never
 // sentences: the words are made here.
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accountImageShown } from '../image-choice.mts';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { isRecord } from '../guards.mts';
@@ -40,6 +41,7 @@ import { CliError } from '../output.mts';
 import { linkBelowScratch } from '../paths.mts';
 import { isInside, PLAYWRIGHT_INSTALL_STEPS, playwrightSearchDirs } from '../resolve-playwright.mts';
 import { ensureScratch, writeJsonAtomic } from '../services/ledger.mts';
+import { CODEX, paidWordsFor } from '../services/paid-words.mts';
 import { parseRef, portRequired } from './check.mts';
 import { contractOf, isJobPort, isServiceContract, OPERATION_REF_RE } from './contracts.mts';
 import type { ContractSource, OperationLookup } from './contracts.mts';
@@ -123,9 +125,10 @@ const TYPE_LACKS: Readonly<Record<string, Lack>> = Object.freeze({
 
 /**
  * What a lookup found about painting a picture (the spend door's: image.mts unnamedImageProvider); `codexProblem` the
- * code of what keeps a Codex that is found from being used (codexStatus), null when it is usable or not found.
+ * code of what keeps a Codex that is found from being used (codexStatus), null when it is usable or not found;
+ * `codexKey`: Codex is signed in with an API key, which pays for each picture (codexBillsKey).
  */
-export type ImageFacts = { openai: boolean; codex: boolean; codexProblem: string | null; stop: boolean; project: 'openai' | 'codex' | null };
+export type ImageFacts = { openai: boolean; codex: boolean; codexKey?: boolean; codexProblem: string | null; stop: boolean; project: 'openai' | 'codex' | null };
 
 /** What keeps a found Codex from being used, by codexStatus's code, in words (`pixelriver capabilities` says it in full). */
 const CODEX_PROBLEMS: Readonly<Record<string, string>> = Object.freeze({
@@ -710,7 +713,8 @@ export function reachOf(spec: RecipeRunSpec, operations?: OperationLookup): (var
 /**
  * Look up what the recipes' bodies need (only what one of them names): the image lookup, TYPE_READINESS of each type
  * named, the host tools agent work names and the capabilities service steps run (`pixelriver services status` as the
- * session hook runs it: no network, no child process). Stand-ins from `executors` are ready.
+ * session hook runs it: no network, no child process; the image lookup asks a usable Codex once how it is signed in).
+ * Stand-ins from `executors` are ready.
  */
 export async function gatherFacts(root: string, recipes: readonly Recipe[], { env, home, executors = null }: { env: Readonly<Record<string, string | undefined>>; home: string; executors?: ExecutorTable | null }): Promise<ReadyFacts> {
   const bodies = recipes.flatMap((r) => r.steps.flatMap((s): StepBody[] => (s.body ? [s.body] : (s.variants ?? []))));
@@ -726,9 +730,9 @@ export async function gatherFacts(root: string, recipes: readonly Recipe[], { en
   return { standIns, image, types: answers, capabilities, at: new Date().toISOString() };
 }
 
-/** The spend door's lookup, as facts: an OpenAI key usable (one that cannot be looked up is not), Codex, the policy, the project's provider. */
+/** The spend door's lookup, as facts: an OpenAI key usable (one that cannot be looked up is not), Codex, the policy, the provider chosen (the project's, else the user's for every game). */
 async function imageFacts(root: string, env: Readonly<Record<string, string | undefined>>, home: string): Promise<ImageFacts> {
-  const [{ codexStatus, projectImageProvider, resolveOpenAIKey }, { outOfCreditsPolicy }] = await Promise.all([import('../image.mts'), import('../services/credit-hold.mts')]);
+  const [{ chosenImageProvider, codexBillsKey, codexStatus, resolveOpenAIKey }, { outOfCreditsPolicy }] = await Promise.all([import('../image.mts'), import('../services/credit-hold.mts')]);
   let openai = false;
   try {
     openai = (await resolveOpenAIKey({ root, home, env: { ...env } })).cred !== null;
@@ -738,7 +742,7 @@ async function imageFacts(root: string, env: Readonly<Record<string, string | un
   }
   let project: ImageFacts['project'] = null;
   try {
-    const p = projectImageProvider(root);
+    const p = chosenImageProvider(root, { env: { ...env }, home });
     project = p === 'openai' || p === 'codex' ? p : null;
   } catch {
     // a services.imageProvider pixelriver image does not support: the image step refuses it itself
@@ -747,7 +751,8 @@ async function imageFacts(root: string, env: Readonly<Record<string, string | un
   const codex = codexStatus({ env: { ...env }, cwd: root });
   // a Codex found and not usable keeps the code of why (its words are made where they are read)
   const codexProblem = !codex.usable && codex.found && codex.problem !== null && CODE_RE.test(codex.problem.code) ? codex.problem.code : null;
-  return { openai, codex: codex.usable, codexProblem, stop: outOfCreditsPolicy(root, 'openai') === 'stop', project };
+  const codexKey = codex.usable && await codexBillsKey({ env: { ...env }, cwd: root });
+  return { openai, codex: codex.usable, ...(codexKey ? { codexKey } : {}), codexProblem, stop: outOfCreditsPolicy(root, 'openai') === 'stop', project };
 }
 
 /**
@@ -804,7 +809,7 @@ export function readReadyFacts(root: string): ReadyFacts {
   const project: ImageFacts['project'] | undefined = named === 'openai' ? 'openai' : named === 'codex' ? 'codex' : named === null ? null : undefined;
   const problem = isRecord(i) ? i.codexProblem : undefined;
   const codexProblem = problem === null ? null : typeof problem === 'string' && CODE_RE.test(problem) ? problem : undefined;
-  const image = isRecord(i) && typeof i.openai === 'boolean' && typeof i.codex === 'boolean' && typeof i.stop === 'boolean' && project !== undefined && codexProblem !== undefined ? { openai: i.openai, codex: i.codex, codexProblem, stop: i.stop, project } : null;
+  const image = isRecord(i) && typeof i.openai === 'boolean' && typeof i.codex === 'boolean' && typeof i.stop === 'boolean' && project !== undefined && codexProblem !== undefined ? { openai: i.openai, codex: i.codex, ...(i.codexKey === true ? { codexKey: true } : {}), codexProblem, stop: i.stop, project } : null;
   const types = dict<string | null>([]);
   for (const [k, v] of Object.entries(isRecord(raw.types) ? raw.types : {})) {
     if (Object.hasOwn(TYPE_READINESS, k) && (v === null || (typeof v === 'string' && Object.hasOwn(TYPE_LACKS, v)))) types[k] = v;
@@ -844,12 +849,16 @@ export function writeReadyFacts(root: string, facts: ReadyFacts): string | null 
   }
 }
 
-/** A cheap stamp of the kept facts (size and time): equal stamps, the same facts. */
-export function readyStamp(root: string): string {
+/**
+ * A cheap stamp of what says where a painting goes: the kept facts (size and time), the user's choice for every game and
+ * what the owner's words let be paid.
+ */
+export function readyStamp(root: string, env?: Readonly<Record<string, string | undefined>>): string {
+  const account = [accountImageShown({ env }) ?? '-', ...['openai', CODEX].map((p) => paidWordsFor(root, p, { env }, { kind: 'image-gen' }).words)].join(':');
   try {
     const st = statSync(path.join(root, READY_FILE));
-    return `${st.size}:${st.mtimeMs}`;
+    return `${st.size}:${st.mtimeMs}:${account}`;
   } catch {
-    return '-';
+    return account;
   }
 }

@@ -1,24 +1,23 @@
 # Pixel art
 
-Read this whenever the game's look is pixel art (the `pixel-art` trait, or a pixel look on
-`art/direction.md`): before writing the art direction, before any image prompt, and before drawing
-any sprite or background in code. Two things matter: the art must be **crisp** (real pixels, nothing
-blurred) and **polished and rich** (the detail, light and finish of a commercial pixel game).
-Where this file and the general art, prompt or polish recipes differ, this file wins for a
-pixel-art game. **The game's style wins over this file's defaults** (which are the Modern Pixel `hi-bit` look): its
-tells, defaults and recipe (`pixelriver styles show`; [style-recipes.md](style-recipes.md)), such as `moody-pixel`'s
-unbanded dither over everything ([recipes/moody-pixel.md](recipes/moody-pixel.md)); the crisp rules always hold.
-**A creator's picture's measured grid wins over both** for the resolution and on-screen sizes: when `styles guess`
-prints its `art grid:`, the game draws at that grid (`pixelriver scaffold --pixel-art --short <its rows>`, 90-1080).
-Drawing in code: the kit and its method, [pixel-kit.md](pixel-kit.md) (`pixelriver pixel add`; the kit starts in the
-game's dither style); a scene that needs a
-team of agents, [pixel-studio.md](pixel-studio.md). Everything else is your call, from the game's context and the request.
+Read this when the game's look is pixel art: before the art direction, an image prompt or drawing code. Two things
+matter: the art must be **crisp** (real pixels, nothing blurred) and **rich** (the detail, light and finish of a
+commercial pixel game).
+
+Where rules differ: this file wins over the general art, prompt and polish pages. The game's style wins over this
+file's defaults, which are the Modern Pixel `hi-bit` look (`pixelriver styles show`; [style-recipes.md](style-recipes.md)).
+A creator's picture's measured grid wins over both for resolution and on-screen sizes: when `styles guess` prints its
+`art grid:`, the game draws at that grid (`pixelriver scaffold --pixel-art --short <its rows>`, 90-1080). The crisp
+rules always hold.
+
+Drawing in code: [pixel-kit.md](pixel-kit.md) (`pixelriver pixel add`; the kit starts in the game's dither style). A scene
+that needs a team of artists: [pixel-studio.md](pixel-studio.md). Everything else is your call.
 
 ## Contents
 
 1. The bar
 2. The brief, and where it lives
-3. Crisp: non-negotiable
+3. Crisp, and three ways to light
 4. Colour: as many as the look needs, all deliberate
 5. Resolution and readability
 6. Craft
@@ -89,9 +88,10 @@ borrow how specific it is, not what it contains.
 
 Build to the brief, hold the result against the brief and the bar, and revise.
 
-## 3. Crisp: non-negotiable
+## 3. Crisp, and three ways to light
 
-Blur is the one thing that makes pixel art look broken, so these rules have no exceptions.
+Blur is the one thing that makes pixel art look broken, so the rules on pixels have no exceptions. Light has a choice
+of three ways, at the end of this section.
 
 - Draw the game on a **pixel canvas at the logical resolution** from `art/direction.md`, then show
   it scaled by a **whole number of device pixels** per logical pixel. Smoothing stays off
@@ -110,7 +110,7 @@ Blur is the one thing that makes pixel art look broken, so these rules have no e
   logical size times k in device pixels, with a CSS size of that divided by `dpr`, and round its
   offsets to whole device pixels (`Math.round(x * dpr) / dpr` in CSS). Phaser: use
   `scale.mode: Phaser.Scale.NONE` (FIT resizes the canvas by a fraction again) and set the
-  camera zoom in `scenes/view.ts` to that whole number.
+  camera zoom in `game/view.ts` to that whole number.
 - **Frame for the smallest view**: the HUD and the gameplay framing (what the player must see
   ahead, the HUD's margins) work at a logical short side of about 300; the extra rows of a bigger
   view are scenery, never needed to play.
@@ -125,23 +125,32 @@ Blur is the one thing that makes pixel art look broken, so these rules have no e
   the pixel canvas uses a bitmap pixel font (`fillText` anti-aliases): the starter's `drawPixelText()`
   or `drawPixelTextCentered()` (`src/core/pixel-font.ts`, whole font pixels, an outline one font pixel
   wide); in Phaser, a text in that font at 16, 24 or 32 px with no stroke and no scale tween (a hard
-  shadow at blur 0 outlines it). The menus, cards and HUD use the same 5x7 font, drawn in code (no font
-  file): with `--pixel-art` the starter's `FONTS` names it (`PIXEL_FONT`) at whole multiples of 8 px.
-  Never let them fall back to a system or monospace font beside the pixel art; a pixel font of the
-  game's own replaces `PIXEL_FONT` in `FONTS`.
+  shadow at blur 0 outlines it). Every other word of the game uses the same 5x7 font, drawn in code (no font
+  file): `usePixelFont()` registers it as `"Pixel 5x7"`, for whole multiples of 8 px. Never let them fall
+  back to a system or monospace font beside the pixel art; a pixel font of the game's own may take its
+  place.
 - **No blur, ever**: no `filter: blur`, no `shadowBlur`, no smooth gradient painted at display
-  resolution, no smoothed upscale, no blurred pause backdrop.
+  resolution, no smoothed upscale, no blurred backdrop.
 - **Hard sprite edges**: transparent sprites have 1-bit alpha, with no half-transparent fringe that
   halos on other backgrounds.
-- **Light is soft in colour, never in pixels.** Glows, light pools, shadows, haze and light shafts
-  are 2-4 hard-edged bands, each a flat colour from a ramp, a one-step-brighter remap of what lies
-  under it, or that remap's engine form: a dim flat colour per band drawn with additive blending
-  (ADD), hard-edged, so what lies under it brightens a step. Ordered dither between two ramp colours
-  suits flat fills (sky, a wall); never dither light over detailed or generated sprites, where it
-  reads as checkerboard noise. There is no dither share to reach: `pixelriver pixel stats` reports a
-  light style's dither as information (only moody-pixel has bands, and a no-dither style a 2% cap). Smooth or stacked semi-transparent falloffs read as blur at pixel
-  scale and scatter one-off colours across the art. (A heavy-dither style replaces the bands with an
-  unbanded ordered falloff over everything but sprites: its recipe.)
+
+**Three ways to light.** The game's style names one; else choose by mood and write it on `art/direction.md` Shading and
+lighting. In all three, a smooth or stacked semi-transparent falloff painted straight onto the art is wrong: it reads as
+blur and scatters one-off colours.
+
+- **Banded** (the default; bright, flat or generated art): glows, light pools, shadows and haze are 2-4 hard-edged
+  bands, each a flat colour from a ramp, a one-step-brighter remap of what lies under it, or a dim flat colour per band
+  drawn with additive blending (ADD). Ordered dither between two ramp colours suits flat fills (sky, a wall). Never
+  dither light over detailed or generated sprites: it reads as checkerboard noise. There is no dither share to reach
+  (`pixelriver pixel stats` reports it as information; a no-dither style has a 2% cap).
+- **Heavy dither** (`moody-pixel`): an unbanded ordered falloff over everything but sprites, as its recipe says
+  ([recipes/moody-pixel.md](recipes/moody-pixel.md)).
+- **Live light** (dark, lamp-lit or atmospheric games whose art you draw): paint sprites and tiles in plain unlit
+  colours at the logical size, each with a normal map, plus an occlusion mask for the walls. Compute lamps, cast
+  shadows, bounce, fog and reflections in a WebGL pass at that same logical size. Finish with one 4x4 ordered dither,
+  then the whole-number upscale, so smooth light settles into pixels. Lights can then move, flicker and throw real
+  shadows. Generated sprites come with baked light and no normal map and turn to checkerboard under it: use bands for
+  those.
 
 ## 4. Colour: as many as the look needs, all deliberate
 
@@ -215,11 +224,10 @@ same feel with pixel-true versions:
 - **Squash, stretch, lean and hit poses**: drawn frames or a 1 px offset, not scale or rotation.
 - **Zoom punch**: skip it, or step between whole-number scales only.
 - **Flashes and glows**: a palette fill, a one-step-brighter remap or a hard-edged additive band (a
-  dim flat colour, ADD blend); never a soft alpha falloff. (A heavy-dither style's glows are its
-  recipe's unbanded ordered falloff instead, section 3.)
+  dim flat colour, ADD blend); never a soft alpha falloff. Heavy dither and live light: section 3.
 - **Particles**: 1-2 px dots that step through a ramp as they age, not scaling or fading.
-- **Pause, menus and hover**: dim with a palette remap or a dither, never blur; hover with a colour
-  change or a 1 px offset.
+- **Menus**: anything that darkens, fades or answers the pointer does it with a palette remap, a dither or
+  whole-pixel steps, never blur.
 
 ## 8. Self-check
 
@@ -236,12 +244,11 @@ sprite or a detail of a capture with hard pixels (a PNG; a JPEG, WebP or GIF thr
   fine), semi-transparent pixels (must be 0), pixels outside the ramps, a sprite exported scaled
   up, and sprites whose provenance records no palette snap; it exits 1 on semi-transparent or
   off-palette pixels.
-- **Look**: compare with the picked target frame on the gradeable axes in SKILL.md (palette,
-  silhouettes, scale, composition, contrast, light direction, UI legibility, density).
+- **Look**: open the capture and the target frame, each full size, and fix the five most visible things the target
+  has and the game lacks; then judge matching crops (SKILL.md, Grading the game against the target).
 - **Polish**: hold it against the bar in section 1. Name the three weakest areas (flat fills,
   generic shapes, empty regions, untextured materials, missing light spill, stiff motion) and
-  improve them. Give the player, the main scene and the title screen two or three rounds; one round
-  is enough for the other asset families.
+  improve them. The player, the main scene and the title screen are worth several rounds.
 - **Set**: the same light direction and ramps everywhere, and sizes that agree (the player fits
   the door).
 - **Later gaps**: a look flaw a critic round, a target check or a scene review names on an asset

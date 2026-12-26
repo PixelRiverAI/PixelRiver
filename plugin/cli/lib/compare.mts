@@ -11,15 +11,15 @@
 // nearest-neighbour (its pixels are the game's pixels), the target box-filtered. Zero dependencies: PNG in and out
 // through png.mts. The numbers are cues for the agent's own look at the sheet, never a verdict: the techniques behind
 // the look are judged per discipline (pixelriver-target-art scene-review.md), and silhouette, composition, lighting direction and UI legibility are judged by eye on the sheet.
-// Named regions (`pixelriver scene regions`): fitMap, resampleRect and zoomFrame (shared with `pixelriver zoom`), mapRect,
-// regionStats, closeness and measureRegion further down.
+// Named regions (`pixelriver scene regions`, and `pixelriver compare --at`): fitMap, resampleRect and zoomFrame (shared with
+// `pixelriver zoom`), mapRect, regionStats, closeness, measureRegion and measureMoved further down.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ditherStats } from './pixel-kit.mts';
 import { decodePng, encodePng } from './png.mts';
 // sheet.mts resizes with this file, and this file draws with sheet.mts's label bar, font and colours: neither uses the
 // other's exports while it loads, only inside functions.
-import { SHEET_GAP, SHEET_INK, drawGlyphs, drawLabelBar, fitScale, glyphsSize, labelBarHeight, labelScale, sheetScale } from './sheet.mts';
+import { SHEET_GAP, SHEET_INK, composeWrapped, drawGlyphs, drawLabelBar, drawText, fitScale, glyphsSize, labelBarHeight, labelScale, sheetScale } from './sheet.mts';
 import { cropFrame, oklab, snapToPalette } from './sprite.mts';
 
 const MAX_HEIGHT = 720;
@@ -657,14 +657,14 @@ function statsLines(stats: Numbers3, width: number) {
 /** How far a capture's number is from the target's, as it is printed: a sign and three decimals (`+0.144`, ` 0.000`). */
 const signed = (gap: number) => `${gap > 0 ? '+' : gap < 0 ? '-' : ' '}${n3(Math.abs(gap))}`;
 /** The words that open the line of differences under the capture's numbers. */
-const GAP_WORDS = 'VS TARGET';
+const GAP_WORDS = 'VS TGT';
 /**
  * The line of differences under the capture's full numbers line: each signed gap (capture minus target) ends under
  * the last digit of the number it belongs to, so the two lines read as columns.
  */
-const gapLine = (capture: Numbers3, target: Numbers3) => fullFields(capture).map((field, i) => signed(r3(capture[SHEET_AXES[i][0]] - target[SHEET_AXES[i][0]])).padStart(field.length)).join('  ');
+const gapLine = (capture: Numbers3, target: Numbers3) => SHEET_AXES.map(([key, word, letter]) => `${letter} ${signed(r3(capture[key] - target[key]))}`.padStart(word.length + 6)).join('  ');
 /** The same under the capture's one-line short form (`B 0.529 C 0.196 S 0.636`): each signed gap ends under its number. */
-const shortGapLine = (capture: Numbers3, target: Numbers3) => SHEET_AXES.map(([key, , letter]) => signed(r3(capture[key] - target[key])).padStart(`${letter} ${n3(capture[key])}`.length)).join(' ');
+const shortGapLine = (capture: Numbers3, target: Numbers3) => SHEET_AXES.map(([key, , letter]) => `${letter}${signed(r3(capture[key] - target[key]))}`).join(' ');
 
 /**
  * Where everything on a sheet goes, from the two images' widths at the sheet's `height`: the sheet's size and label
@@ -913,6 +913,17 @@ export function fitMap(target: { width: number; height: number }, capture: { wid
   return { axis, scale: cl / tl, inverse: tl / cl, dx, dy, aspectDiff: Math.round(aspectDiff * 1000) / 1000, clipped: dx < -0.5 || dy < -0.5 };
 }
 
+type Size = { width: number; height: number };
+/** The captures of a screen by how near the shape of each is to the target's, the nearest first (equal ones as given). */
+export const byShape = <T,>(target: Size, list: readonly T[], sizeOf: (x: T) => Size): T[] => [...list].sort((a, b) => fitMap(target, sizeOf(a)).aspectDiff - fitMap(target, sizeOf(b)).aspectDiff);
+/** What a compare sheet says of a capture that has not its target's shape, so nobody scores the difference as a gap; null within ASPECT_TOLERANCE. */
+export function shapeNote(target: Size, capture: Size): string | null {
+  const { aspectDiff } = fitMap(target, capture);
+  if (!(aspectDiff > ASPECT_TOLERANCE)) return null;
+  const wider = capture.width * target.height > target.width * capture.height;
+  return `the capture is ${Math.round(aspectDiff * 100)}% ${wider ? 'wider' : 'narrower'} in shape than the target: ${wider ? 'more shows at the sides, and everything takes less of the width' : 'less shows at the sides, and everything takes more of the width'}: no gap`;
+}
+
 /**
  * Per output pixel along one axis, the source pixels [from, to) it averages: those whose centres its footprint covers,
  * else the one under its centre; clamped to the frame.
@@ -1152,18 +1163,118 @@ export function measureRegion(target: { width: number; height: number; data: Uin
   return { targetRect, captureRect: cr, fit, target: t, capture: c, ...closeness(t, c), crops: { target: tCrop, capture: cCrop } };
 }
 
+/**
+ * measureRegion for a region the game shows elsewhere (`gameRect`, fractions of the capture): the capture's crop at
+ * the game rect, the target's at its own `rect` resampled to the capture's scale (the fit), so detail compares like for
+ * like even when the two crops differ in size.
+ */
+export function measureMoved(target: Frame, capture: Frame, rect: readonly number[], gameRect: readonly number[]) {
+  const fit = fitMap(target, capture);
+  const cr = mapRect(gameRect, capture);
+  const tr = mapRect(rect, target);
+  if (!cr.width || !cr.height || !tr.width || !tr.height) return null;
+  const tCrop = resampleRect(target, tr, Math.max(1, Math.round(tr.width * fit.scale)), Math.max(1, Math.round(tr.height * fit.scale)));
+  const cCrop = cropFrame(capture, cr);
+  const t = regionStats(tCrop);
+  const c = regionStats(cCrop);
+  return { targetRect: tr, captureRect: cr, fit, target: t, capture: c, ...closeness(t, c), crops: { target: tCrop, capture: cCrop } };
+}
+
+/** A box in whole pixels of a picture. */
+export type Box = { x: number; y: number; width: number; height: number };
+/** Where to compare the same thing in both pictures: its box in the capture and, where the target shows it elsewhere, in the target. */
+export type NamedBox = { name: string; capture: Box; target: Box | null };
+
+const hexOf = (rgb: readonly number[]) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+
+/** A crop's median colour (each channel's median) and its bright end: the mean colour of its brightest tenth. */
+export function cropColours(img: Frame): { median: string; bright: string } {
+  const n = img.width * img.height;
+  const channel = [0, 1, 2].map(() => new Uint32Array(256));
+  const byLuma = new Uint32Array(256);
+  const at = (i: number) => Math.min(255, Math.round(luma601(img.data[i], img.data[i + 1], img.data[i + 2])));
+  for (let i = 0; i < n * 4; i += 4) {
+    for (let c = 0; c < 3; c++) channel[c][img.data[i + c]] += 1;
+    byLuma[at(i)] += 1;
+  }
+  const quantile = (hist: Uint32Array, share: number) => {
+    const want = Math.floor(share * (n - 1));
+    let seen = 0;
+    for (let v = 0; v < 256; v++) {
+      seen += hist[v];
+      if (seen > want) return v;
+    }
+    return 255;
+  };
+  const from = quantile(byLuma, 0.9);
+  const sum = [0, 0, 0];
+  let bright = 0;
+  for (let i = 0; i < n * 4; i += 4) {
+    if (at(i) < from) continue;
+    bright += 1;
+    for (let c = 0; c < 3; c++) sum[c] += img.data[i + c];
+  }
+  return { median: hexOf(channel.map((h) => quantile(h, 0.5))), bright: hexOf(sum.map((s) => s / Math.max(1, bright))) };
+}
+
+/**
+ * One named box of the capture against the target: `measureRegion`'s numbers and same-size crops, and both crops'
+ * colours. Without a target box the same place is found through the fit (fitMap). Null when that place is outside the
+ * target.
+ */
+export function measureBox(target: Frame, capture: Frame, box: NamedBox) {
+  const share = (b: Box, of: Frame) => [b.x / of.width, b.y / of.height, b.width / of.width, b.height / of.height];
+  const { capture: b } = box;
+  const { dx, dy, inverse } = fitMap(target, capture);
+  const m = box.target
+    ? measureMoved(target, capture, share(box.target, target), share(b, capture))
+    : measureRegion(target, capture, share({ x: (b.x - dx) * inverse, y: (b.y - dy) * inverse, width: b.width * inverse, height: b.height * inverse }, target));
+  return m ? { name: box.name, ...m, colours: { capture: cropColours(m.crops.capture), target: cropColours(m.crops.target) } } : null;
+}
+
+/** What the compare sheet says last: its numbers must never be read as a verdict on the look. */
+export const SHEET_LAST = 'These numbers measure colour, not quality';
+
+/**
+ * A compare sheet with what `pixelriver compare` adds under it: a line for each axis over its limit (`over`, in the
+ * reject ink), the crops of each named box enlarged side by side (the capture's left, as above) with their median
+ * colours, and SHEET_LAST.
+ */
+export function sheetWithFindings(sheet: Frame, over: readonly string[], boxes: readonly NonNullable<ReturnType<typeof measureBox>>[]): Frame {
+  const pairs = boxes.length ? composeWrapped(boxes.map((b) => [{ img: b.crops.capture, label: `${b.name} ${b.colours.capture.median}` }, { img: b.crops.target, label: `target ${b.colours.target.median}` }]), { height: 300, maxWidth: Math.max(640, sheet.width) }) : null;
+  const width = Math.max(sheet.width, pairs?.width ?? 0);
+  const scale = sheetScale(width);
+  const pitch = glyphsSize('0', scale).height + 4 * scale;
+  const out = { width, height: sheet.height + (pairs?.height ?? 0) + (over.length + 1) * pitch + SHEET_GAP, data: new Uint8Array(0) };
+  out.data = new Uint8Array(out.width * out.height * 4);
+  fill(out, 0, 0, out.width, out.height, SHEET_INK.bg);
+  paste(out, sheet, 0, 0);
+  let y = sheet.height;
+  const line = (text: string, rgb: number[]) => {
+    drawText(out, text, SHEET_GAP, y, rgb, width - 2 * SHEET_GAP, scale);
+    y += pitch;
+  };
+  for (const text of over) line(`Over the limit: ${text}`, SHEET_INK.missingText);
+  if (pairs) {
+    paste(out, pairs, 0, y);
+    y += pairs.height;
+  }
+  line(SHEET_LAST, SHEET_INK.text);
+  return out;
+}
+
 /** A decoded picture as the comparison reads it: RGBA, 8 bits a channel. */
 type Frame = { width: number; height: number; data: Uint8Array };
 
 /**
- * Compare two decoded pictures and encode the sheet (a PNG buffer). `height` measures at that height; `root` (the
+ * Compare two decoded pictures; `png` is the sheet encoded, when it is read. `height` measures at that height; `root` (the
  * project) lets a pixel-art game's logical height be found (logicalHeight); a fixed framing's letterbox bars are cut
  * off the capture first.
  */
 export function comparePictures(capture: Frame, target: Frame, { height = null, root = null, palette = null, accents = [] }: { height?: number | null; root?: string | null; palette?: readonly number[] | null; accents?: readonly ReservedSignal[] } = {}) {
   const logical = logicalHeight(root, capture, { height });
   const result = compareImages(logical?.crop ? cropFrame(capture, logical.crop) : capture, target, { height: logical?.height ?? null, palette, accents });
-  return { ...result, measuredAt: { ...result.measuredAt, source: logical?.source ?? null, targetRatio: target.height / result.measuredAt.height }, png: encodePng(result.sheet) };
+  return { ...result, measuredAt: { ...result.measuredAt, source: logical?.source ?? null, targetRatio: target.height / result.measuredAt.height }, get png() { return encodePng(result.sheet); } };
 }
 
 /**

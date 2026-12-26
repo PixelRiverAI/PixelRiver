@@ -29,6 +29,7 @@ export const takeView = function takeView(X) {
   let pics = [];
   const why = h('input', { type: 'text', id: 'rk-why', maxlength: '2000', placeholder: 'Why this one? (optional)', 'aria-label': 'Why this one, if you like: the receipt keeps it', 'data-fk': 'take-why' });
   why.addEventListener('keydown', (ev) => {
+    if (ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
     if (ev.key === 'Enter' && chosen) {
       ev.preventDefault();
       send();
@@ -147,6 +148,7 @@ export const takeView = function takeView(X) {
     if (can) top.addEventListener('click', () => choose(c.key));
     return h('div', { class: cls, 'data-take': c.key, role: 'group', 'aria-label': `${c.name}: ${c.facts}`, title: c.facts }, top,
       c.differs.length ? h('ul', { class: 'rk-differs' }, c.differs.map((d) => h('li', { text: d }))) : null,
+      isChosen && can ? h('div', { class: 'rk-why' }, why, h('span', { class: 'rk-free', text: `${c.name} · Picking spends nothing` })) : null,
       btn);
   }
 
@@ -161,19 +163,21 @@ export const takeView = function takeView(X) {
     }
     const grid = h('div', { class: 'rk-cands' }, D.cards.map(card));
     grid.style.setProperty('--n', String(Math.max(1, Math.min(D.cards.length, 3))));
-    const done = D.done ? h('div', { class: 'notice ok has-ic rk-done', role: 'status', tabindex: '-1', 'data-fk': 'take-recorded', title: D.next }, ic('check-circle', 18), h('p', { text: D.done }), D.why ? h('p', { class: 'muted', text: `“${D.why}”` }) : null,
+    const done = D.done ? h('div', { class: 'notice ok has-ic rk-done', role: 'status', tabindex: '-1', 'data-fk': 'take-recorded' }, ic('check-circle', 18), h('p', { text: D.done }), D.why ? h('p', { class: 'muted', text: `“${D.why}”` }) : null,
+      D.state === 'sent' ? h('p', { text: `Picking spends nothing. ${D.homeGoes ? 'Home continues the run.' : 'Your agent continues the run.'}`, title: D.next }) : null,
       h('div', { class: 'rk-row' }, h('button', { class: 'btn btn-primary', type: 'button', 'data-fk': 'back-home', 'aria-label': 'Back to Home', on: { click: () => homeBtn && homeBtn.click() } }, 'Home'))) : null;
     fill(col,
-      h('div', { class: 'rk-eyebrow' }, D.state === 'wait' ? h('span', { class: 'rk-flag', title: 'Waiting for your pick' }, ic('flag', 11), 'Your pick') : h('span', { class: 'pill k-acc' }, ic('check', 12), D.state === 'sent' ? 'Recorded' : 'Picked'), h('span', { class: 'eyebrow', text: D.eyebrow })),
+      h('div', { class: 'rk-eyebrow' }, D.state === 'wait' ? h('span', { class: 'rk-flag', title: 'Waiting for your pick' }, ic('flag', 11), 'Your pick') : null, h('span', { class: 'eyebrow', text: D.eyebrow })),
       h('h1', { text: D.title, title: D.lede }),
       h('ol', { class: 'rk-sits', 'aria-label': 'Where this pick sits in the run' }, D.stages.map((s) => h('li', { class: `t-${s.tone}` }, h('b', { text: s.word }), s.says ? h('span', { text: s.says }) : null))),
       done,
       D.ignored ? h('div', { class: 'notice warn has-ic', role: 'status', 'data-fk': 'take-ignored' }, ic('alert', 18), h('p', { text: D.ignored })) : null,
       error ? h('div', { class: 'notice err has-ic', role: 'alert' }, ic('alert-circle', 18), h('p', { text: error })) : null,
+      !D.scale.known && D.cards.some((c) => c.game) ? h('p', { class: 'muted', text: 'Plain background · estimated scale' }) : null,
       grid,
       D.cut ? h('p', { class: 'notice info', title: D.cut.long, text: D.cut.say }) : null,
       D.beside ? h('p', { class: 'notice info', 'data-fk': 'take-beside', title: D.beside.long, text: D.beside.say }) : null,
-      live ? h('div', { class: 'rk-why' }, why, h('span', { class: 'rk-free', text: 'picking spends nothing' })) : null,
+      live && !chosen ? h('div', { class: 'rk-why' }, why, h('span', { class: 'rk-free', text: 'Picking spends nothing' })) : null,
       h('h2', { text: D.differs }),
       h('dl', { class: 'rk-kv' }, D.settings.map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])));
     why.disabled = sending || X.frozen();
@@ -182,12 +186,18 @@ export const takeView = function takeView(X) {
     if (focusDone && done) done.focus();
   }
 
+  function showChoice(btn) {
+    if (!btn) return;
+    btn.focus({ preventScroll: true });
+    btn.scrollIntoView({ block: 'nearest' });
+  }
+
   function choose(key) {
     if (!waiting() || !D.cards.some((c) => c.key === key && !c.missing)) return;
     chosen = key;
     render();
     const btn = col.querySelector('[data-fk="take-send"]');
-    if (btn) btn.focus({ preventScroll: true });
+    showChoice(btn);
   }
 
   async function send() {
@@ -196,8 +206,11 @@ export const takeView = function takeView(X) {
     sending = true;
     error = '';
     render();
-    const r = await X.post({ action: 'pick', take: c.key, stamp: D.review, why: why.value.trim() });
+    const stamp = D.review;
+    const r = await X.post({ action: 'pick', take: c.key, stamp, why: why.value.trim() });
     sending = false;
+    if (X.S.over) return;
+    if (stamp !== D.review || D.state !== 'wait') { render(true); return; }
     const json = r.ok && r.json && typeof r.json === 'object' ? r.json : null;
     const next = json && json.review && typeof json.review === 'object' ? json.review : null;
     if (!r.ok) {
@@ -213,7 +226,10 @@ export const takeView = function takeView(X) {
     X.draw();
   }
 
-  const ro = new ResizeObserver(() => layout());
+  const ro = new ResizeObserver(() => {
+    layout();
+    col.querySelector('[data-take] :focus')?.scrollIntoView({ block: 'nearest' });
+  });
   ro.observe(stage);
   const leave = new MutationObserver(() => {
     if (shell.isConnected) return;
@@ -227,23 +243,26 @@ export const takeView = function takeView(X) {
   return {
     mark: () => null,
     first: () => null,
-    pills: () => (D.state === 'wait' ? [[D.cards.length, D.cards.length === 1 ? 'take' : 'takes']] : [[D.state === 'sent' ? 'Recorded' : D.state === 'ended' ? 'No longer' : 'Picked', D.state === 'ended' ? 'waiting' : '']]),
+    pills: () => (D.state === 'wait' ? [[D.cards.length, D.cards.length === 1 ? 'take' : 'takes']] : []),
     main: () => null,
     act() {},
     panel: () => null,
-    /** 1 to 9: choose that take; Enter: pick the one chosen; Escape: choose none. On a button or in a field, its own keys win. */
+    /** Digits and Escape work from Choose and Pick. Enter and Space on buttons remain native. */
     key(k, ev) {
       const t = ev && ev.target;
-      if (t && t.closest && t.closest('button, input, a, select, textarea')) return false;
-      if (!waiting()) return false;
+      if (!waiting() || ev?.isComposing || ev?.repeat) return false;
+      const button = t?.closest?.('button');
+      if (t?.closest?.('input, a, select, textarea, [contenteditable=true]') || (button && !button.matches('[data-fk=take-choose], [data-fk=take-send]'))) return false;
       if (k === 'enter') {
-        if (!chosen) return false;
+        if (button || !chosen) return false;
         send();
         return true;
       }
       if (k === 'escape' && chosen) {
+        const i = D.cards.findIndex((c) => c.key === chosen);
         chosen = null;
         render();
+        showChoice(col.querySelectorAll('[data-take]')[i]?.querySelector('[data-fk=take-choose]'));
         return true;
       }
       const i = Number(k) - 1;
@@ -253,6 +272,11 @@ export const takeView = function takeView(X) {
     },
     keys: [[['1', '–', '9'], 'Choose that take'], [['Enter'], 'Pick the take chosen'], [['Esc'], 'Choose none']],
     apply(prev, next) {
+      if (D.review !== next.review) {
+        chosen = null;
+        why.value = '';
+        error = '';
+      }
       D = next;
       if (chosen && !D.cards.some((c) => c.key === chosen && !c.missing)) chosen = null;
       render();

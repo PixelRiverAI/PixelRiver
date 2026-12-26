@@ -41,6 +41,36 @@ export type DetectSignals = { engines: string[], languages: string[], codeFileCo
 
 export type DetectResult = { kind: 'blank' | 'context-only' | 'existing-project' | 'pixelriver-project'; reason: string; signals: DetectSignals };
 
+/** First playtest of an existing web game. Never paste shell syntax from a filename into a suggested command.
+ * An explicit file serves its folder alone. The server example is optional and never runs during detection. */
+export function webPlaytest({ manifestFiles, languages }: DetectSignals) {
+  const pages = manifestFiles.filter((f) => path.posix.basename(f) === 'index.html');
+  const entry = pages.includes('index.html') ? 'index.html' : pages.length === 1 ? pages[0] : null;
+  if (!entry) return null;
+  const folder = path.posix.dirname(entry);
+  const target = folder === '.' ? '.' : /^[\w./ -]+$/.test(entry) ? `"./${entry}"` : null;
+  const server = languages.includes('python') && folder !== '.' && /^[\w./-]+$/.test(folder)
+    ? `python -m http.server 5867 --bind 127.0.0.1 --directory ./${folder}`
+    : 'python serve.py 5867';
+  return {
+    entry,
+    command: target ? `pixelriver playtest ${target}` : null,
+    serverExample: `pixelriver playtest . --cmd "${server}" --port 5867`,
+    keyboardOnly: '--keys "a,d" --no-click --no-pad --no-touch',
+  };
+}
+
+export function playtestLines(plan: ReturnType<typeof webPlaytest>) {
+  if (!plan) return [];
+  return [
+    `Playtest · ${plan.entry.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')}`,
+    ...(plan.command ? [`  ${plan.command}`] : []),
+    'Custom server example · use your own command and matching port',
+    `  ${plan.serverExample}`,
+    `Keyboard only · add ${plan.keyboardOnly} with your keys`,
+  ];
+}
+
 /**
  * `ignore`: files (posix paths from the folder) the classification leaves out as if they were not there: pixelriver
  * init passes the starter files pixelriver scaffold wrote that are still unchanged (scaffold.mts untouchedStarter).

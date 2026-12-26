@@ -9,7 +9,7 @@ import path from 'node:path';
 import { PLUGIN_ROOT } from './paths.mts';
 import { PROJECT_FILE, findProjectRoot } from './project-root.mts';
 import { pixelriverHome } from './services/home.mts';
-import { codexConfigPath } from './services/hostconfig.mts';
+import { codexConfigPath, codexHomeOpenLine, codexOpensHome } from './services/hostconfig.mts';
 import { unconfirmedConsents } from './machine-record.mts';
 import { errorCode, field, isInt, isRecord } from './guards.mts';
 
@@ -697,7 +697,7 @@ function readWorkflows(card: Card, ctx: Ctx, config: Config, ultracode: ReturnTy
   if (card.workflows === 'needs-opt-in') {
     const pref = workflowsOption(ctx.env) === true ? '; the plugin option workflows is on (whether that counts as opt-in is unverified)' : '';
     const elsewhere = orchestration?.notConfirmed ? ' (pixelriver/project.json names a consent the user has not given on this machine)' : '';
-    return result('needs-opt-in', 'card', `no recorded consent${elsewhere} and no Ultracode seen: describe the workflow and its cost, then ask${pref}`);
+    return result('needs-opt-in', 'card', `no recorded consent${elsewhere} and no Ultracode setting here: ${WORKFLOWS_BY_WORDS}${pref}`);
   }
   return result(card.workflows, 'card', null);
 }
@@ -943,14 +943,11 @@ export function profileLine(p: ReturnType<typeof detectHost>) {
   const effort = p.effort ? `${p.effort} (${p.effortFrom})` : 'unknown';
   parts.push(`effort: ${effort}${p.effortNote ? `; ${p.effortNote}` : ''}`);
   if (p.card?.settings === 'claude-settings') parts.push(`ultracode: ${p.ultracode === null ? 'unknown (a session toggle shows only as the "Ultracode is on" reminder)' : `${p.ultracode} (${p.ultracodeFrom})`}`);
-  parts.push(`workflows: ${p.workflows === 'needs-opt-in' ? 'need opt-in' : p.workflows}`);
+  parts.push(`workflows: ${p.workflows === 'needs-opt-in' ? WORKFLOWS_BY_WORDS : p.workflows}`);
   const r = p.rung;
   const pick = r ? `${r.rung}${r.tool ? ` via ${r.tool}` : ''}${r.needsConsent ? ' after the user agrees' : ''}` : 'sequential';
   const hint = !p.tools && p.host === 'unknown' ? ' (pass --tools <your tool names> to pick from your tool list)' : '';
-  // a card's rungs are objects: validateHostCard checks each (host.mts:165), the defaults are (host.mts:75, 196)
-  const optIn = new Set(((p.card?.rungs as Card[] | undefined) ?? []).filter((x) => x.optIn === 'user').map((x) => x.id));
-  const rungs = p.rungs.map((id) => (optIn.has(id) && p.workflows !== 'allowed' ? `${id} (opt-in)` : id));
-  parts.push(`rungs: ${rungs.join(' > ')}${q('rungs')}; pick: ${pick}${hint}`);
+  parts.push(`rungs: ${p.rungs.join(' > ')}${q('rungs')}; pick: ${pick}${hint}`);
   parts.push(`task list: ${p.taskList ? `${p.taskList}${q('taskList')}${p.taskListMax ? ` (${p.taskListMax} items max)` : ''}` : `none${p.taskListWhy ? ` (${p.taskListWhy})` : ''}`}`);
   if (p.hostConfig?.hooks) parts.push(`hooks: ${p.hostConfig.hooks.on ? 'on' : 'off'}${p.hostConfig.hooks.source === 'default' ? ' (default)' : ''}`);
   parts.push(`parallel agents: ${p.maxParallelAgents}${p.maxParallelPro ? ` (${p.maxParallelPro} on a Pro plan: workflowSizeGuideline is unset)` : ''}`);
@@ -958,22 +955,27 @@ export function profileLine(p: ReturnType<typeof detectHost>) {
 }
 
 /**
+ * Workflows on Claude Code while no setting and no recorded answer decides: the host's own Workflow tool asks for the
+ * opt-in, and only the session sees the user's words and the "Ultracode is on" reminder, so the line gives the conclusion
+ * and what brings it about.
+ */
+const WORKFLOWS_BY_WORDS = `allowed when the user's words ask for them or the "Ultracode is on" reminder is in your context; ordinary helpers (subagents): always allowed`;
+
+/**
  * The effort and workflows line the session-start hook and `pixelriver status` print, for example
- * `effort medium (PixelRiver builds were measured at xhigh + Ultracode and at high); ultracode unknown unless the "Ultracode is on"
- * reminder shows; workflows: allowed by your answer at 22:41`.
+ * `effort medium (PixelRiver builds were measured at xhigh + Ultracode and at high); workflows: allowed by your answer at
+ * 22:41`.
  */
 export function effortLine(p: ReturnType<typeof detectHost>) {
   const parts = [`effort ${p.effort ?? 'unknown'}${p.effortNote ? ` (${p.effortNote})` : ''}`];
-  if (p.card?.settings === 'claude-settings') {
-    parts.push(p.ultracode === null ? 'ultracode unknown unless the "Ultracode is on" reminder shows' : `ultracode ${p.ultracode ? 'on' : 'off'} (${p.ultracodeFrom})`);
-  }
+  if (p.card?.settings === 'claude-settings' && p.ultracode !== null) parts.push(`ultracode ${p.ultracode ? 'on' : 'off'} (${p.ultracodeFrom})`);
   const why: Record<string, string> = {
     consent: `allowed by your answer${p.consentAt ? ` at ${p.consentAt}` : ''}`,
     ultracode: `allowed (ultracode in ${p.ultracodeFrom})`,
   };
   const workflows = p.workflows === 'allowed'
     ? why[p.workflowsBy] ?? 'allowed'
-    : p.workflows === 'disabled' ? `off (${p.workflowsWhy})` : p.workflows === 'needs-opt-in' ? "need the user's opt-in" : p.workflows;
+    : p.workflows === 'disabled' ? `off (${p.workflowsWhy})` : p.workflows === 'needs-opt-in' ? WORKFLOWS_BY_WORDS : p.workflows;
   parts.push(`workflows: ${workflows}`);
   return parts.join('; ');
 }
@@ -1046,6 +1048,7 @@ export async function codexCliInfo({ env = process.env, cwd = process.cwd(), loo
     hooks,
     updatePlan: setting('tools.update_plan.enabled', planDefault),
     configFile: config.codexFile(),
+    homeOpen: codexOpensHome(home ?? pixelriverHome(env), { env, userHome }),
   };
 }
 
@@ -1060,7 +1063,7 @@ export function codexCliLine(c: NonNullable<Awaited<ReturnType<typeof codexCliIn
     ? `on (${c.hooks.source === 'default' ? 'Codex default; ' : ''}PixelRiver's hooks run once you trust them in /hooks)`
     : 'off (features.hooks = false in config.toml: PixelRiver\'s session hooks do not run)';
   const plan = c.updatePlan.on ? 'on' : 'off (opt in: [tools.update_plan] enabled = true in config.toml)';
-  return `codex cli: ${version}; hooks: ${hooks}; update_plan: ${plan}`;
+  return `codex cli: ${version}; hooks: ${hooks}; update_plan: ${plan}${c.homeOpen ? `\n${codexHomeOpenLine(c.homeOpen)}` : ''}`;
 }
 
 // ------------------------------------------------------------------------------------------------ settings merge

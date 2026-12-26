@@ -9,18 +9,23 @@
 // the scorers on it; `pixelriver targets score` records what they wrote.
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { LOOK_CHECK_FROM_MIN } from './budget.mts';
 import { ensureLocalDir } from './build-cache.mts';
 import { takeBrowserTurn } from './browser-run.mts';
 import type { BrowserWaitSeams } from './browser-run.mts';
 import { GATE_RUN_ENV } from './gate-run.mts';
-import { accentBrief, accentChecks, compareFiles, leadCapture } from './compare.mts';
+import { accentBrief, accentChecks, byShape, compareFiles, leadCapture, shapeNote } from './compare.mts';
 import { directionAccents } from './pixel-tools.mts';
 import { gitRunner, gitState, PACKET_DIR as CRITIC_DIR, packetHitch, packetHitchLine } from './critic-packet.mts';
 import { readLatest } from './evidence.mts';
 import { CATEGORIES, isAgentChoice, PASS_SCOPES, readTargets, SCORE_EVIDENCE, targetArtDir, TARGETS_FILE, trendPasses } from './game-targets.mts';
 import type { Target, TargetsData } from './game-targets.mts';
 import { CliError, count } from './output.mts';
-import { decodePng } from './png.mts';
+import { graphicsCard, judgeKeyPictures, noGameRefusal, pictureFault, rendererName } from './picture-browser.mts';
+import { decodePng, encodePng } from './png.mts';
+import { resolvePlaywright } from './resolve-playwright.mts';
+import type { RendererInfo } from './page-watch.mts';
+import { withNote } from './sheet.mts';
 import { isInsideRel, toPosix } from './paths.mts';
 import { doneGateReports, playtest } from './playtest.mts';
 import { errorMessage, isFiniteNumber } from './guards.mts';
@@ -28,7 +33,9 @@ import { FINISHING_ID, planOutline } from './progress.mts';
 import { readProject } from './project.mts';
 import { changedSince, readWikiPage, wikiRootFor } from './wiki.mts';
 import { HERO_CAPS } from './hero-rules.mts';
-import { heroOfTarget, latestHeroJudgement } from './scene-hero.mts';
+import { FRESH_JUDGE } from './generation-core.mts';
+import { imageInfo } from './glb.mts';
+import { heroOfTarget } from './scene-hero.mts';
 import { readScenes } from './scene-store.mts';
 
 /** Where the packets go: .pixelriver/targets/check-<n>/ (n counts up). */
@@ -43,7 +50,7 @@ export const MAX_COMPARE = 12;
 export const GRADING_AXES = Object.freeze(['palette', 'silhouettes', 'scale', 'composition', 'contrast', 'lighting direction', 'UI legibility', 'density']);
 /** The 0-10 scale in words (references/game-targets.md §8). */
 export const SCALE_WORDS = '10 matches with no gap a player would notice, 7 right with visible gaps, 4 present but wrong in a deciding feature, 0 missing';
-/** The look size the compare sheets use, best first (the critic packet's order). */
+/** The look sizes, best first: of two captures as near in shape to a target, the earlier here is compared with it. */
 const LOOK_SIZES: readonly unknown[] = Object.freeze(['desktop-browser', 'desktop']);
 const IMAGE_RE = /\.(png|jpe?g|webp)$/i;
 const MODEL_EXTS = new Set(['.glb', '.gltf']);
@@ -62,7 +69,6 @@ const clipText = (s: unknown, max: number) => {
 /** A cited source path in a note: at most this many characters, and at most this many target ids named beside it. */
 const MAX_SOURCE_SHOWN = 200;
 const MAX_IDS_NAMED = 8;
-const latestOf = (t: Target) => (t.scores?.length ? t.scores[t.scores.length - 1] : null);
 
 // ------------------------------------------------------------------------------------------------ selection
 
@@ -115,8 +121,9 @@ function sectionTasks(root: string, id: string) {
  * `milestone` (the targets whose tasks are plan tasks of that milestone, or whose ids those tasks cite), else every
  * accepted target.
  * @param data the Game Targets data (readTargets)
+ * @param [opts] `without`: task texts of that milestone left out (they move to the next one)
  */
-export function selectTargets(root: string, data: TargetsData, { ids = [], milestone = null }: { ids?: string[]; milestone?: string | null } = {}) {
+export function selectTargets(root: string, data: TargetsData, { ids = [], milestone = null, without = [] }: { ids?: string[]; milestone?: string | null; without?: readonly string[] } = {}) {
   const accepted = data.targets.filter((t) => t.state === 'accepted');
   if (ids.length) {
     const byId = new Map(data.targets.map((t) => [t.id, t]));
@@ -129,7 +136,7 @@ export function selectTargets(root: string, data: TargetsData, { ids = [], miles
   if (milestone !== null && milestone !== undefined) {
     const id = milestoneId(milestone);
     if (!id) throw fail(`--milestone ${clipText(milestone, 30)} is not a milestone (M3, or Finishing)`, 'targets-packet');
-    const tasks = sectionTasks(root, id);
+    const tasks = sectionTasks(root, id).filter((t) => !without.includes(t));
     // ids are written GT-<lowercase>-<nn>: a task may cite one in any case
     const cited: ReadonlySet<unknown> = new Set(tasks.flatMap((t) => (String(t).match(CITED_ID_RE) ?? []).map((x) => `GT-${x.slice(3).toLowerCase()}`)));
     const targets = accepted.filter((t) => cited.has(t.id) || t.tasks.some((task) => tasks.some((p) => linksTask(task, p))));
@@ -141,13 +148,14 @@ export function selectTargets(root: string, data: TargetsData, { ids = [], miles
 
 /**
  * What `pixelriver milestone close M<n>` still owes Game Targets, or null: target images with no Game Targets (no lock, or
- * nothing accepted: write them first, a budget build too), else, outside a budget (budget mode has no milestone checks),
- * the accepted targets linked to M<n> that no target check has scored yet. Without this a build can
- * skip writing its list, or close milestones with no check.
+ * nothing accepted: write them first, whatever the time), else the accepted targets linked to M<n> that no target check
+ * has scored yet, unless the time budget is too short for one (LOOK_CHECK_FROM_MIN). Without this a build can skip
+ * writing its list, or close milestones with no check.
  * @param n the milestone number
- * @param [opts] `budget`: the game runs under a time budget
+ * @param [opts] `hours`: the time budget's hours (null: none); `without`: the texts of its tasks that move on at the close
  */
-export function milestoneTargetsOwed(root: string, n: number, { budget = false }: { budget?: boolean } = {}): { code: 'targets-missing' | 'targets-unscored'; message: string; ids?: string[] } | null {
+export function milestoneTargetsOwed(root: string, n: number, { hours = null, without = [] }: { hours?: number | null; without?: readonly string[] } = {}): { code: 'targets-missing' | 'targets-unscored'; message: string; ids?: string[] } | null {
+  const waived = hours !== null && hours * 60 < LOOK_CHECK_FROM_MIN;
   const artDir = targetArtDir(root);
   const dir = path.join(root, artDir);
   let images = [];
@@ -164,13 +172,13 @@ export function milestoneTargetsOwed(root: string, n: number, { budget = false }
   if (!data?.locks?.length || !accepted.length) {
     return {
       code: 'targets-missing',
-      message: `target images exist (${artDir}/) but Game Targets do not: lock them (pixelriver targets lock <state>=<image>…) and write the list (pixelriver targets add; pixelriver-target-art references/game-targets.md), then close again${budget ? ' (under a budget too: a short list of the importance 2-3 targets is enough; budget mode only skips the milestone checks)' : ''}`,
+      message: `target images exist (${artDir}/) but Game Targets do not: lock them (pixelriver targets lock <state>=<image>…) and write the list (pixelriver targets add; pixelriver-target-art references/game-targets.md)${waived ? ` (under a ${hours}-hour budget too: a short list of the importance 2-3 targets is enough; only the milestone checks are waived)` : ''}`,
     };
   }
-  if (budget) return null;
+  if (waived) return null;
   let linked: Target[] = [];
   try {
-    linked = selectTargets(root, data, { milestone: `M${n}` }).targets;
+    linked = selectTargets(root, data, { milestone: `M${n}`, without }).targets;
   } catch {
     linked = []; // no target links to M<n>: nothing owed
   }
@@ -179,7 +187,7 @@ export function milestoneTargetsOwed(root: string, n: number, { budget = false }
   return {
     code: 'targets-unscored',
     ids: unscored,
-    message: `${unscored.length} of the ${count(linked.length, 'target')} linked to M${n} ${unscored.length === 1 ? 'has' : 'have'} no score yet (${unscored.slice(0, 8).join(', ')}${unscored.length > 8 ? ', …' : ''}): run its target check: pixelriver targets packet --milestone M${n}, then /pixelriver:target-check on it (Codex: game-targets.md §8), record it with pixelriver targets score, then close again; a target meant for later: pixelriver targets set <id> --task "<a later task>"`,
+    message: `${unscored.length} of the ${count(linked.length, 'target')} linked to M${n} ${unscored.length === 1 ? 'has' : 'have'} no score yet (${unscored.slice(0, 8).join(', ')}${unscored.length > 8 ? ', …' : ''}): run its target check: pixelriver targets packet --milestone M${n}, then /pixelriver:target-check on it (Codex: game-targets.md §8), record it with pixelriver targets score; a target meant for later: pixelriver targets set <id> --task "<a later task>"`,
   };
 }
 
@@ -256,7 +264,13 @@ export function criticCaptureSet(root: string) {
     if (s?.ok === false) continue;
     (Array.isArray(s?.files) && s.files.length ? s.files : [s?.file]).forEach((rel: unknown) => add(rel, 'state', s.size, { state: s.state, what: `state ${s.state}` }));
   }
-  return { from: 'critic', dir: toPosix(path.relative(root, outDir)), at: best.at, commit: p.git?.commit ?? null, shots, motion: criticMotion(p, outDir) };
+  return { from: 'critic', dir: toPosix(path.relative(root, outDir)), at: best.at, commit: p.git?.commit ?? null, shots, motion: criticMotion(p, outDir), renderer: rendererOf(p.renderer) };
+}
+
+/** The renderer a packet or a report on disk names (its WebGL string, whether it is software), or null. */
+function rendererOf(r: unknown): RendererInfo | null {
+  if (r === null || typeof r !== 'object' || !('webgl' in r) || typeof r.webgl !== 'string') return null;
+  return { webgl: r.webgl, software: 'software' in r && typeof r.software === 'boolean' ? r.software : null };
 }
 
 /** A motion strip the targets packet carries: its file, what it shows, the size, the share of the frame that changes. */
@@ -315,12 +329,15 @@ export function playtestCaptureSet(root: string) {
   } catch {
     return null;
   }
-  return { from: 'playtest', dir: toPosix(path.relative(root, path.dirname(full.file))), at, commit: null, shots: playtestShots(full.report, full.file) };
+  return { from: 'playtest', dir: toPosix(path.relative(root, path.dirname(full.file))), at, commit: null, shots: playtestShots(full.report, full.file), renderer: rendererOf(full.report.renderer) };
 }
 
-/** Run the game once (`pixelriver playtest` at the auto sizes) and return its report. */
-async function runGame(root: string, { env }: { env: Record<string, string | undefined> }) {
-  const report = await playtest({ target: root, cwd: root, sizes: 'auto', env });
+/** The machine's graphics card, when its pictures are drawn on it (picture-browser.mts graphicsCard), or null. */
+const cardHere = (root: string, env: Record<string, string | undefined>) => graphicsCard(resolvePlaywright(root, { game: true }), { dir: root, env });
+
+/** Run the game once (`pixelriver playtest` at the auto sizes, on the graphics card when there is one) and return its report. */
+async function runGame(root: string, { env, card = null }: { env: Record<string, string | undefined>; card?: RendererInfo | null }) {
+  const report = await playtest({ target: root, cwd: root, sizes: 'auto', env, ...(card ? { gpu: true } : {}) });
   return { report, file: path.join(report.outDir, 'report.json') };
 }
 
@@ -354,17 +371,27 @@ function reusableCaptures(root: string, { env, deps }: { env: Record<string, str
  * it can reuse now is reused, the game not run. A run that fails leaves no captures (the reason is kept).
  */
 async function pickCaptures(root: string, { env, deps, now, say }: { env: Record<string, string | undefined>; deps: TargetsPacketDeps; now: Date; say?: (line: string) => void }) {
-  const before = reusableCaptures(root, { env, deps });
+  // captures drawn in software are not what a player with a graphics card sees: on a machine that has one the game is
+  // run again on it, once per call at most (the card is asked for only when such captures would be reused)
+  let card: RendererInfo | null | undefined;
+  const cardOf = async () => (card === undefined ? (card = await (deps.card ?? cardHere)(root, env)) : card);
+  const usable = async () => {
+    const r = reusableCaptures(root, { env, deps });
+    if (!r.set || r.set.renderer?.software !== true) return r;
+    const drawn = await cardOf();
+    return drawn ? { set: null, head: r.head, reason: `the captures in ${r.set.dir} were drawn in software, and this machine has ${rendererName(drawn)}` } : r;
+  };
+  const before = await usable();
   if (before.set) return before;
   const releaseRun = await takeBrowserTurn(root, { command: 'pixelriver targets packet' }, { say, inside: env[GATE_RUN_ENV] ?? null, ...deps.browserWait });
   try {
-    const { set, head, reason } = reusableCaptures(root, { env, deps });
+    const { set, head, reason } = await usable();
     if (set) return { set, head, reason };
     try {
-      const r = await (deps.runGame ?? runGame)(root, { env });
-      return { set: { from: 'run', dir: toPosix(path.relative(root, path.dirname(r.file))), at: now.getTime(), commit: head?.commit ?? null, shots: playtestShots(r.report, r.file) }, head, reason: `ran the game (pixelriver playtest . --sizes auto): ${reason}` };
+      const r = await (deps.runGame ?? runGame)(root, { env, card: await cardOf() });
+      return { set: { from: 'run', dir: toPosix(path.relative(root, path.dirname(r.file))), at: now.getTime(), commit: head?.commit ?? null, shots: playtestShots(r.report, r.file), renderer: rendererOf('renderer' in r.report ? r.report.renderer : null) }, head, reason: `ran the game (pixelriver playtest . --sizes auto): ${reason}` };
     } catch (err) {
-      return { set: { from: 'none', dir: null, at: null, commit: null, shots: [] }, head, reason: `the game did not run (${String(errorMessage(err) ?? err).split('\n')[0]}): ${reason}` };
+      return { set: { from: 'none', dir: null, at: null, commit: null, shots: [], renderer: null }, head, reason: `the game did not run (${String(errorMessage(err) ?? err).split('\n')[0]}): ${reason}` };
     }
   } finally {
     releaseRun();
@@ -493,14 +520,26 @@ function copyImages(root: string, outDir: string, targets: Target[], notes: stri
   return { images: list, byTarget };
 }
 
-/** captures/: the capture set's shots, the look size first, at most MAX_CAPTURES. */
-function copyCaptures(outDir: string, shots: ReadonlyArray<{ file: string; name: string; kind: string; size: unknown; what?: unknown; state?: unknown }>, notes: string[]) {
-  const rank = (s: (typeof shots)[number]) => {
-    const i = LOOK_SIZES.indexOf(s.size);
+/** The state leads compared with a capture: the PNGs at the top of the target art folder. */
+function pngLeads(root: string): string[] {
+  const art = path.join(root, targetArtDir(root));
+  return existsSync(art) ? readdirSync(art, { withFileTypes: true }).filter((d) => d.isFile() && /\.png$/i.test(d.name)).map((d) => d.name).sort() : [];
+}
+/** A picture's width and height, from its first bytes. */
+const sizeOfPicture = (file: string) => imageInfo(readFileSync(file));
+
+/** captures/: the capture set's shots, at most MAX_CAPTURES: the sizes nearest in shape to a lead first (makeComparisons), then the look size. */
+function copyCaptures(root: string, outDir: string, shots: ReadonlyArray<{ file: string; name: string; kind: string; size: unknown; what?: unknown; state?: unknown }>, notes: string[]) {
+  const look = (size: unknown) => {
+    const i = LOOK_SIZES.indexOf(size);
     return i < 0 ? LOOK_SIZES.length : i;
   };
+  const sizes = [...new Map(shots.map((s) => [s.size, s])).values()].sort((a, b) => look(a.size) - look(b.size));
+  const shapes = new Map(sizes.map((s) => [s, sizeOfPicture(s.file)]));
+  const near = sizes.length ? new Set(pngLeads(root).slice(0, MAX_COMPARE).map((f) => byShape(sizeOfPicture(path.join(root, targetArtDir(root), f)), sizes, (s) => shapes.get(s)!)[0].size)) : new Set();
+  const rank = (s: (typeof shots)[number]) => (near.has(s.size) ? 0 : LOOK_SIZES.length + 1) + look(s.size);
   const order = [...shots].sort((a, b) => rank(a) - rank(b));
-  if (order.length > MAX_CAPTURES) notes.push(`captures: the first ${MAX_CAPTURES} of ${order.length} copied (the look size first)`);
+  if (order.length > MAX_CAPTURES) notes.push(`captures: the first ${MAX_CAPTURES} of ${order.length} copied (the size nearest to the targets' shape first)`);
   const out: Array<{ file: string; kind: string; size: unknown; what: unknown; state?: unknown }> = [];
   for (const s of order.slice(0, MAX_CAPTURES)) {
     let name = `${s.name}.png`;
@@ -601,42 +640,56 @@ export function playCapture<T extends { kind: string }>(at: readonly T[], bright
 }
 
 /**
- * compare/: each state lead (a PNG at the top of the target art folder) against the capture of its state at the look
- * size, picked by compare.mts leadCapture: a title-* lead against the title capture, a lead named like a captured key
+ * compare/: each state lead (pngLeads) against the capture of its state at the size nearest to it in shape (byShape: a
+ * wider or narrower picture shows gaps that are none; with none of its shape the sheet and the brief say so), picked by
+ * compare.mts leadCapture: a title-* lead against the title capture, a lead named like a captured key
  * state against that state, every other lead against the play capture (playCapture: by kind, a mid-run shot, never a
  * brightness outlier such as a flash; one passed over is named in a note and on the comparison's brief line). Subject
- * images are never compared.
+ * images are never compared. `drawnOn`: the captures' renderer, named below each sheet.
  */
-function makeComparisons(root: string, outDir: string, captures: ReturnType<typeof copyCaptures>, notes: string[]) {
+function makeComparisons(root: string, outDir: string, captures: ReturnType<typeof copyCaptures>, notes: string[], drawnOn: string | null) {
   const artDir = targetArtDir(root);
   const art = path.join(root, artDir);
-  const leads = existsSync(art) ? readdirSync(art, { withFileTypes: true }).filter((d) => d.isFile() && /\.png$/i.test(d.name)).map((d) => d.name).sort() : [];
+  const leads = pngLeads(root);
   if (!leads.length || !captures.length) return [];
-  const sizes = [...new Set(captures.map((c) => c.size))];
-  const look = LOOK_SIZES.find((s) => sizes.includes(s)) ?? sizes[0];
-  const at = captures.filter((c) => c.size === look);
   if (leads.length > MAX_COMPARE) notes.push(`${leads.length} state leads; compared the first ${MAX_COMPARE}`);
   const out = [];
   // art/direction.md's reserved signals: each comparison holds their shares and the strong-colour share
   const accents = directionAccents(root)?.signals ?? [];
-  // the play capture: by kind, never a flash or fade caught mid-frame (a brightness outlier), said when one is passed over
-  const play = playCapture(at, (c) => meanBrightness(path.join(outDir, c.file)));
-  const passedOver = play.skipped.length && play.pick
-    ? `not ${play.skipped.map((s) => `${s.capture.file} (brightness ${s.brightness} against ${s.median}, the median of the play shots: a flash or a fade)`).join(', ')}`
-    : null;
-  if (passedOver && play.pick) notes.push(`compare: the play capture is ${play.pick.file}, ${passedOver}`);
+  // the captures by size, each with its shape and its play capture: by kind, never a flash or fade caught mid-frame (a
+  // brightness outlier), said when one is passed over
+  const sizes = [...new Set(captures.map((c) => c.size))].map((size) => {
+    const at = captures.filter((c) => c.size === size);
+    const { width, height } = sizeOfPicture(path.join(outDir, at[0].file));
+    const play = playCapture(at, (c) => meanBrightness(path.join(outDir, c.file)));
+    const passedOver = play.skipped.length && play.pick
+      ? `not ${play.skipped.map((s) => `${s.capture.file} (brightness ${s.brightness} against ${s.median}, the median of the play shots: a flash or a fade)`).join(', ')}`
+      : null;
+    return { size, at, width, height, play, passedOver };
+  });
+  const said = new Set<unknown>();
   for (const f of leads.slice(0, MAX_COMPARE)) {
     const state = path.parse(f).name;
-    const pick = leadCapture(state, { title: at.find((c) => c.kind === 'title'), play: play.pick, states: at.filter((c) => c.kind === 'state').map((c) => [c.state, c]) });
+    const lead = sizeOfPicture(path.join(art, f));
+    const near = byShape(lead, sizes, (s) => s);
+    const states = (at: typeof captures) => at.flatMap((c): Array<[string, typeof c]> => (c.kind === 'state' && typeof c.state === 'string' ? [[c.state, c]] : []));
+    // its own screen (the title, its key state) at the nearest size that has it, else play at the nearest
+    const from = near.find((s) => leadCapture(state, { title: s.at.find((c) => c.kind === 'title'), states: states(s.at) })) ?? near[0];
+    const pick = leadCapture(state, { title: from.at.find((c) => c.kind === 'title'), play: from.play.pick, states: states(from.at) });
     if (!pick) {
-      notes.push(`compare ${f}: no title capture at ${look} to compare it with`);
+      notes.push(`compare ${f}: no title capture at ${sizes.map((s) => s.size).join(', ')} to compare it with`);
       continue;
     }
+    const passedOver = pick === from.play.pick ? from.passedOver : null;
+    if (passedOver && !said.has(from.size)) notes.push(`compare: the play capture is ${pick.file}, ${passedOver}`);
+    if (passedOver) said.add(from.size);
+    const shape = shapeNote(lead, from);
     try {
       const res = compareFiles(path.join(outDir, pick.file), path.join(art, f), { root, accents });
       const sheet = `compare/${path.posix.basename(pick.file, '.png')}-vs-${f}`;
-      writeFileSync(path.join(outDir, sheet), res.png);
-      out.push({ state, target: `${artDir}/${f}`, capture: pick.file, sheet, axes: res.axes, paletteDistance: res.paletteDistance, regions: res.regions?.flagged ?? [], accents: accentChecks(res), ...(pick === play.pick && passedOver ? { passedOver } : {}) });
+      const under = [shape, drawnOn && `capture drawn on ${drawnOn}`].filter((s): s is string => Boolean(s));
+      writeFileSync(path.join(outDir, sheet), under.length ? encodePng(under.reduce<ReturnType<typeof withNote>>((img, text) => withNote(img, text), decodePng(res.png))) : res.png);
+      out.push({ state, target: `${artDir}/${f}`, capture: pick.file, sheet, axes: res.axes, paletteDistance: res.paletteDistance, regions: res.regions?.flagged ?? [], accents: accentChecks(res), ...(passedOver ? { passedOver } : {}), ...(shape ? { shape } : {}) });
     } catch (err) {
       notes.push(`compare ${f}: ${String(errorMessage(err) ?? err).split('\n')[0]}`);
     }
@@ -649,9 +702,9 @@ export type TargetsPacket = Awaited<ReturnType<typeof targetsPacket>>;
 
 /**
  * The test seams of targetsPacket: HEAD's commit and time, the newest uncommitted game change, the capture-set finders,
- * the game run, the frame-time report, the game run's wait for the browser.
+ * the game run, the frame-time report, the game run's wait for the browser, the machine's graphics card.
  */
-type TargetsPacketDeps = { head?: (root: string) => ReturnType<typeof headOf>; gameChangedAt?: typeof gameChangedAt; criticCaptureSet?: typeof criticCaptureSet; playtestCaptureSet?: typeof playtestCaptureSet; runGame?: typeof runGame; hitch?: (root: string) => ReturnType<typeof packetHitch>; browserWait?: BrowserWaitSeams };
+type TargetsPacketDeps = { head?: (root: string) => ReturnType<typeof headOf>; gameChangedAt?: typeof gameChangedAt; criticCaptureSet?: typeof criticCaptureSet; playtestCaptureSet?: typeof playtestCaptureSet; runGame?: typeof runGame; hitch?: (root: string) => ReturnType<typeof packetHitch>; browserWait?: BrowserWaitSeams; card?: typeof cardHere };
 
 /**
  * Make the packet.
@@ -676,21 +729,26 @@ export async function targetsPacket(root: string, { scope, milestone = null, ids
   if (left.length) notes.push(`${sel.targets.length} targets in scope: this packet holds the first ${MAX_PACKET_TARGETS}; score the other ${left.length} in a second packet (--ids, listed in packet.json left)`);
   // the captures first: a game run that waits for the browser and is refused leaves no check folder
   const picked = await pickCaptures(root, { env, deps, now, say });
+  const drawnOn = picked.set.renderer ? rendererName(picked.set.renderer) : null;
+  // captures that show no game are no evidence: refused before a check folder holds them. A playtest run's shots are one
+  // group (its first is taken as the page loads); a critic packet's are its title, its play and each key state
+  const key = judgeKeyPictures(picked.set.shots.map((s) => ({ name: s.name, size: String(s.size), group: picked.set.from !== 'critic' ? 'run' : s.kind === 'state' ? `state ${'state' in s ? String(s.state) : ''}` : s.kind === 'title' ? 'title' : 'play', fault: pictureFault(s.file) })));
+  if (key.refused.length) throw noGameRefusal('pixelriver targets packet', key.refused, { where: picked.set.dir ?? '.pixelriver', renderer: drawnOn ?? 'a renderer the run did not record', leaveOut: 'captures of an older build: run pixelriver playtest . --sizes auto first' });
+  for (const w of key.warned) notes.push(`${w}: judge from the other captures`);
   ensureLocalDir(root);
   const n = nextCheck(root);
   const outDir = path.join(root, CHECKS_DIR, `check-${n}`);
   for (const d of ['images', 'captures', 'compare']) mkdirSync(path.join(outDir, d), { recursive: true });
 
   const { images, byTarget } = copyImages(root, outDir, targets, notes);
-  const captures = copyCaptures(outDir, picked.set.shots, notes);
+  const captures = copyCaptures(root, outDir, picked.set.shots, notes);
   if (picked.set.from === 'none') notes.push(`no captures: ${picked.reason}; the scorers capture what they need (pixelriver playtest . --sizes auto, pixelriver scenario run)`);
   // motion: the critic packet's strips, for the targets that move (isMovingTarget, below)
   const motion = copyMotion(outDir, 'motion' in picked.set && Array.isArray(picked.set.motion) ? picked.set.motion : [], notes);
   const motionNote = (moving: readonly unknown[]) => notes.push(`moving targets (${moving.slice(0, MAX_IDS_NAMED).join(', ')}${moving.length > MAX_IDS_NAMED ? ', …' : ''}): no motion strips here (${picked.set.from === 'critic' ? 'the critic packet took none' : 'the captures are stills'}): take two or more frames of the moment (pixelriver playtest script with screenshot steps, or pixelriver critic packet, which takes strips) and lay them side by side with pixelriver diff <a.png> <b.png>`);
-  const comparisons = makeComparisons(root, outDir, captures, notes);
+  const comparisons = makeComparisons(root, outDir, captures, notes, drawnOn);
 
-  // a hero element's target: its techniques, its caps and the latest scene round's judgement, so a scorer stays within
-  // the cap `pixelriver targets score` applies (it records a score over the cap at the cap)
+  // Technique rules belong in the packet. The host applies caps and compares prior judgements after submission.
   const scenes = (() => {
     const r = readScenes(root);
     return r.ok ? r.data : null;
@@ -698,11 +756,9 @@ export async function targetsPacket(root: string, { scope, milestone = null, ids
   const heroOf = (t: Target) => {
     const h = scenes ? heroOfTarget(scenes, t) : null;
     if (!h) return null;
-    const j = latestHeroJudgement(scenes!.scenes[h.scene], h.region.name);
-    return { scene: h.scene, region: h.region.name, techniques: [...h.region.hero.techniques], caps: { absent: HERO_CAPS.absent, partial: HERO_CAPS.partial }, judged: j ? { round: j.round, techniques: j.statuses } : null };
+    return { scene: h.scene, region: h.region.name, techniques: [...h.region.hero.techniques], caps: { absent: HERO_CAPS.absent, partial: HERO_CAPS.partial } };
   };
   const rows = targets.map((t) => {
-    const last = latestOf(t);
     const img = byTarget.get(t.id);
     const hero = heroOf(t);
     return {
@@ -712,7 +768,6 @@ export async function targetsPacket(root: string, { scope, milestone = null, ids
       importance: t.importance,
       source: t.source,
       tasks: t.tasks,
-      latest: last ? { score: last.score, gap: last.gap || null, pass: last.pass } : null,
       image: img?.file ?? null,
       kind: img?.kind ?? null,
       subject: Boolean(img?.subject),
@@ -734,6 +789,7 @@ export async function targetsPacket(root: string, { scope, milestone = null, ids
   const hitchWhy = !hitch ? 'no frame-time report' : hitch.stale ? `the newest frame-time report (${hitch.file}) is older than the last game change` : hitch.unplayed?.length ? `the newest frame-time report (${hitch.file}) is a --prod run that did not play the hitch scenarios (${hitch.unplayed.join(', ')})` : null;
   if (perfIds.length && hitchWhy) notes.push(`performance targets (${perfIds.join(', ')}): ${hitchWhy}: run pixelriver perf hitch on this build before the scorers start (or the scorer runs it), and cite its hitch.json as perf:<path>`);
   const packet = {
+    judging: FRESH_JUDGE,
     n,
     at: now.toISOString(),
     scope: scope ?? sel.scope,
@@ -745,7 +801,9 @@ export async function targetsPacket(root: string, { scope, milestone = null, ids
     motion,
     moving,
     commit: picked.head ? { commit: picked.head.commit, dirty: picked.head.dirty ?? null } : null,
-    captures: { from: picked.set.from, dir: picked.set.dir, at: picked.set.at ? new Date(picked.set.at).toISOString() : null, why: picked.reason, files: captures },
+    captures: { from: picked.set.from, dir: picked.set.dir, at: picked.set.at ? new Date(picked.set.at).toISOString() : null, why: picked.reason, renderer: drawnOn, files: captures },
+    // what drew the captures, as a critic packet says it: a blind pick never pairs two renderers (blind-pick.mts)
+    renderer: picked.set.renderer,
     images,
     comparisons,
     scenarios,
@@ -792,8 +850,7 @@ type BriefRow = Pick<Target, 'id' | 'category' | 'statement' | 'importance'> & {
   kind: string | null;
   subject: boolean;
   agentChoice?: boolean;
-  latest: { score: number } | null;
-  hero?: { scene: string; region: string; techniques: readonly string[]; caps: { absent: number; partial: number }; judged: { round: number; techniques: object } | null };
+  hero?: { scene: string; region: string; techniques: readonly string[]; caps: { absent: number; partial: number } };
 };
 
 /** brief.md: what is in the packet, how to score, the output format, and that the scorer did not build the game. */
@@ -821,15 +878,16 @@ export function briefMarkdown(p: TargetsPacket, rows: BriefRow[]) {
     `Made by \`pixelriver targets packet\` at ${p.at}${p.commit ? ` from commit ${p.commit.commit.slice(0, 7)}${p.commit.dirty ? ' with uncommitted changes' : ''}` : ''}.`,
     '',
     ...(p.rescoreOf ? [`This packet scores targets that pass ${p.rescoreOf} missed: the scores join pass ${p.rescoreOf}.`, ''] : []),
+    FRESH_JUDGE.instructions,
     '**You did not build this game.** Judge only what the target images, the captures and the running game show, as someone who sees it for the first time. Never edit the game, the wiki or `pixelriver/targets/game-targets.json`; write only your scores file.',
     '',
     '## In this folder',
     '',
-    `- \`targets.json\`: the ${p.counts.targets} accepted targets to score (${cats.map(([c, k]) => `${c} ${k}`).join(', ')}): id, category, the checkable statement, importance (1 nice, 2 important, 3 essential), source (the image and the mark, note, spec line or measurement it came from; kind \`decision\`: the builder's own choice), the plan tasks, the latest score and gap, \`image\` (its source in \`images/\`: an image, or for a subject any file or folder), \`kind\` (image, model, audio, animation, video or file) and \`subject\` (true: a subject target, judged by eye or ear, never by \`pixelriver compare\`).`,
+    `- \`targets.json\`: the ${p.counts.targets} accepted targets to score (${cats.map(([c, k]) => `${c} ${k}`).join(', ')}): id, category, the checkable statement, importance (1 nice, 2 important, 3 essential), source (the image and the mark, note, spec line or measurement it came from; kind \`decision\`: the builder's own choice), the plan tasks, \`image\` (its source in \`images/\`: an image, or for a subject any file or folder), \`kind\` (image, model, audio, animation, video or file) and \`subject\` (true: a subject target, judged by eye or ear, never by \`pixelriver compare\`).`,
     `- \`images/\`: the locked lead image of each game state (\`images/<state>.png\`), and the alternate images and subject sources (images, models, sounds, animations, frame folders) the targets cite (${p.counts.images} in all).`,
-    `- \`captures/\`: ${count(p.counts.captures, 'capture')} of the current build, ${from}.`,
+    `- \`captures/\`: ${count(p.counts.captures, 'capture')} of the current build, ${from}${p.captures.renderer ? `, drawn on ${p.captures.renderer}` : ''}.`,
     ...(p.motion?.length ? [`- \`motion/\`: ${count(p.motion.length, 'motion strip')} from the critic packet (frames in order, then a difference tile: pink marks what changed): ${p.motion.map((m: MotionStripRef) => `\`${m.file}\` ${m.what}${m.size ? ` (${m.size})` : ''}${m.still ? ': still' : typeof m.share === 'number' ? `: ${Math.round(m.share * 1000) / 10}% changes` : ''}`).join('; ')}.`] : []),
-    ...p.comparisons.map((c) => `- \`${c.sheet}\`: the capture \`${c.capture}\` (left${c.passedOver ? `; the play capture, ${c.passedOver}` : ''}) against the \`${c.state}\` lead (right); palette distance ${c.paletteDistance}; ${c.axes.map((x) => `${x.axis} ${x.gap >= 0 ? '+' : ''}${x.gap}`).join(', ')}${c.regions.length ? `; busy in the lead, empty here: ${c.regions.join(', ')}` : ''}${c.accents ? `; ${accentBrief(c.accents)}` : ''}`),
+    ...p.comparisons.map((c) => `- \`${c.sheet}\`: the capture \`${c.capture}\` (left${c.passedOver ? `; the play capture, ${c.passedOver}` : ''}) against the \`${c.state}\` lead (right)${c.shape ? `; ${c.shape}` : ''}; palette distance ${c.paletteDistance}; ${c.axes.map((x) => `${x.axis} ${x.gap >= 0 ? '+' : ''}${x.gap}`).join(', ')}${c.regions.length ? `; busy in the lead, empty here: ${c.regions.join(', ')}` : ''}${c.accents ? `; ${accentBrief(c.accents)}` : ''}`),
     '- `packet.json`: the scope, the ids, where the captures came from, notes.',
     ...(p.scenarios.length ? [`- Scenario results (\`.pixelriver/scenarios/latest/report.json\`, cite \`scenario:<name>\`): ${p.scenarios.map((s) => `${s.name} ${s.status}`).join(', ')}.`] : []),
     ...(p.notes.length ? ['', '## Notes', '', ...p.notes.map((x) => `- ${x}`)] : []),
@@ -845,10 +903,10 @@ export function briefMarkdown(p: TargetsPacket, rows: BriefRow[]) {
     '- Gameplay, mechanics, animation and audio targets: from scenario results, a playtest you run, or the measured numbers; a target nothing shows scores 0 with the gap "not seen in any capture or run".',
     ...(p.moving?.length ? [`- Targets that move (${p.moving.map((id) => `\`${id}\``).join(', ')}: animation, VFX, characters, creatures, hero elements): a still cannot show motion, so never score flicker, a cycle or a flash from one capture. Judge it in the strips under \`motion/\`${p.motion?.length ? '' : ' (none in this packet)'}, or take two or more frames of the moment yourself (\`pixelriver playtest script <steps.json> --preview\` with screenshot steps a few frames apart) and lay them side by side: \`pixelriver diff <a.png> <b.png> [more]\` writes the strip with a difference tile and the share that changes; cite what it wrote as \`capture:<its path>\`.`] : []),
     ...(p.perf ? [`- Performance targets (${p.perf.ids.map((id) => `\`${id}\``).join(', ')}): a frame rate, hitches or load time are measured by \`pixelriver perf hitch\` (frame times in the game's own loop, a cold browser; its \`hitch.json\`), never scored from the absence of errors or from reading code. Playtest reports hold no frame rate. Cite the report as \`perf:<its hitch.json path>\`. ${p.perf.hitch && !p.perf.hitch.stale ? 'The newest report:' : 'No current report: run `pixelriver perf hitch` (`--prod` times only boot, the title and Play of the production build; hitch scenarios run on the default preview build) and read its hitch.json first. The newest report, if any:'}`, `  ${packetHitchLine(p.perf.hitch).replace(/^- /, '')}`] : []),
-    '- Score what the build shows now, not what the code or the plan says it should do. The latest score in `targets.json` is context, not an anchor.',
-    "- Score the look against the locked picture, not against the statement's words alone: the statement says what to look at; the picture in `images/` is the bar. Where a statement's size, share or colour differs from what the picture shows (the hero \"about 56 px tall\" where the picture's hero is a fifth of the frame), score the capture against the picture and name the difference in the gap.",
+    '- Score what the build shows now, not what the code or the plan says it should do. Use only the packet and current evidence, never the score history.',
+    "- Score the look against the locked picture, not against the statement's words alone: the statement says what to look at; the picture in `images/` is the bar. Your scores are the look verdict: nothing else stops look work, so be strict. Matching an offline render pixel for pixel is not the goal, but bare surfaces, flat light, missing contact shadows, repeated textures, empty distance and still scenery are gaps, and a target with one of them in what it covers scores below 8. Where a statement's size, share or colour differs from what the picture shows (the hero \"about 56 px tall\" where the picture's hero is a fifth of the frame), score the capture against the picture and name the difference in the gap.",
     ...(rows.some(isAgentChoice) ? ["- Targets marked BUILDER'S CHOICE (`agentChoice: true`, source kind `decision`) restate a design choice the builder made, not something the creator's picture or spec settles: score only whether the build follows it. They are kept out of the weighted score and the aim, so a high score there never stands for matching the picture."] : []),
-    ...(rows.some((t: { hero?: unknown }) => t.hero) ? [`- Hero element targets (\`hero\` in \`targets.json\`: water, fire, smoke, hair and the like, judged by technique): score at most ${HERO_CAPS.absent} while any listed technique is absent and at most ${HERO_CAPS.partial} while one is partial. Give each technique's status in the score, \`"techniques": { "<technique>": "present|partial|absent" }\` (one you cannot see is absent); without it the latest scene round's judgement holds (\`hero.judged\`); with neither, nothing caps the score, but it is recorded as unjudged and the target stays open until a check judges its techniques, so give them. \`pixelriver targets score\` records a score over its cap at the cap.`] : []),
+    ...(rows.some((t: { hero?: unknown }) => t.hero) ? [`- Hero element targets (\`hero\` in \`targets.json\`: water, fire, smoke, hair and the like, judged by technique): score at most ${HERO_CAPS.absent} while any listed technique is absent and at most ${HERO_CAPS.partial} while one is partial. Give each technique's status in the score, \`"techniques": { "<technique>": "present|partial|absent" }\` (one you cannot see is absent). \`pixelriver targets score\` records a score over its cap at the cap.`] : []),
     '',
     '## Output',
     '',
@@ -862,7 +920,7 @@ export function briefMarkdown(p: TargetsPacket, rows: BriefRow[]) {
     '',
     '## The targets',
     '',
-    ...rows.map((t) => `- \`${t.id}\` [${t.category}, importance ${t.importance}${t.agentChoice ? ", BUILDER'S CHOICE" : ''}${t.subject ? `, subject${t.kind && t.kind !== 'image' ? `: ${t.kind}` : ''}` : ''}${t.latest ? `, last ${t.latest.score.toFixed(1)}` : ''}]: ${clipText(t.statement, 240)}${t.hero ? ` HERO (${t.hero.scene}/${t.hero.region}, judge in its close-up strip: pixelriver scene packet ${t.hero.scene}): at most ${t.hero.caps.absent} while any of ${t.hero.techniques.join(', ')} is absent, at most ${t.hero.caps.partial} while one is partial${t.hero.judged ? `; round ${t.hero.judged.round} judged ${Object.entries(t.hero.judged.techniques).map(([k, v]) => `${k} ${v}`).join(', ')}` : '; not judged in any scene round yet'}` : ''}`),
+    ...rows.map((t) => `- \`${t.id}\` [${t.category}, importance ${t.importance}${t.agentChoice ? ", BUILDER'S CHOICE" : ''}${t.subject ? `, subject${t.kind && t.kind !== 'image' ? `: ${t.kind}` : ''}` : ''}]: ${clipText(t.statement, 240)}${t.hero ? ` HERO (${t.hero.scene}/${t.hero.region}, judge in its close-up strip: pixelriver scene packet ${t.hero.scene}): at most ${t.hero.caps.absent} while any of ${t.hero.techniques.join(', ')} is absent, at most ${t.hero.caps.partial} while one is partial` : ''}`),
     '',
   ];
   return lines.join('\n');
@@ -873,11 +931,12 @@ export function formatTargetsPacket(p: TargetsPacket, cwd: string) {
   const rel = (f: string) => toPosix(path.relative(cwd, f)) || f;
   const cats = Object.entries(p.counts.byCategory).map(([c, k]) => `${c} ${k}`).join(', ');
   const lines = [`Target check packet ${p.n} -> ${rel(p.outDir)} (${p.scope}${p.milestone ? ` ${p.milestone}` : ''}${p.rescoreOf ? `, rescoring pass ${p.rescoreOf}` : ''}): ${count(p.counts.targets, 'target')}: ${cats}.`];
-  lines.push(`captures: ${p.captures.from === 'none' ? 'none' : `${p.counts.captures} from ${p.captures.dir}`}: ${p.captures.why}`);
+  lines.push(`captures: ${p.captures.from === 'none' ? 'none' : `${p.counts.captures} from ${p.captures.dir}${p.captures.renderer ? `, drawn on ${p.captures.renderer}` : ''}`}: ${p.captures.why}`);
   if (p.counts.motion) lines.push(`motion strips: ${p.counts.motion} in motion/ (from the critic packet)`);
   lines.push(`images: ${p.counts.images}; compare sheets: ${p.counts.comparisons}${p.comparisons.length ? ` (${p.comparisons.map((c) => c.state).join(', ')})` : ''}`);
   for (const n of p.notes) lines.push(`note: ${n}`);
   const abs = toPosix(p.outDir);
+  lines.push(FRESH_JUDGE.instructions);
   lines.push(`Next: run /pixelriver:target-check with { "packet": "${abs}" } (Claude Code), then its recordCommand with the run's output file; or hand brief.md and the folder to 1-3 fresh scorers (claude -p, codex exec), each writing a JSON scores file; merge them into one list, then: ${scoreCommand(p)}`);
   return lines.join('\n');
 }

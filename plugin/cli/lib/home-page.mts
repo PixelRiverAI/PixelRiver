@@ -5,7 +5,8 @@
 //
 // It is page kind `home`: scripted, reopenable, on the game's own port, with a plain address (`rootRedirect`) and an
 // idle lifetime. It is no consent gate: it never shows a key field, never receives the address of a key or approval
-// page, and approves, spends or stores nothing. What it can do is start Play (`open-play`, a checked POST).
+// page, and approves, spends or stores nothing. What it can do is start Play (`open-play`, a checked POST:
+// ./play-launch.mts opens the game in a tab beside it).
 // Everything it shows comes from ./home-data.mts as data; the page draws it with textContent only, and pictures come
 // from its own origin by index (`f/0` the look the owner picked, `f/1` the game now), never by path.
 //
@@ -28,51 +29,61 @@
 // Workshop link says how many things wait for the owner. A run request is a checked POST of this page: it asks the agent,
 // never runs or spends anything, and grants no consent of its own.
 // The owner's set-aside of a result the agent approved is a checked POST too: their own word, as the approval page's.
-import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { ACTIVITY_FILE } from './activity.mts';
 import { LEDGER_FILE } from './agent-ledger.mts';
-import { TRAIL_SHOWN, directionLog, historyKey, homeData, newestPlay } from './home-data.mts';
-import { listNotes, parseNoteForm, startRebuild, writeNote } from './play.mts';
+import { TRAIL_SHOWN, agentHears, historyKey, homeData } from './home-data.mts';
+import { newestPlay, sendSteering } from './steering.mts';
+import { startRebuild } from './play.mts';
 import { playableBuilds, readNote, SESSION_ID_RE } from './play.mts';
 import { HOME_IDLE_MS, HOME_KIND, HOME_MAX_MS } from './home-link.mts';
-import { LISTEN_DIR, listeners, markHomeTab } from './listening.mts';
+import { beforeBuild } from './game-start.mts';
+import { LISTEN_DIR, listensFor, markHomeTab, markHomeUsed } from './listening.mts';
+import { isPlayable, newestPlayable, readVersions, startVersionJob } from './play-versions.mts';
+import type { SpawnJob } from './play-versions.mts';
 import { isViteProject } from './kit-driver.mts';
 import { CLI_ROOT } from './paths.mts';
 import { MARK_INK, SAMPLE_GROUNDS } from './play-review.mts';
-import { MAX_NOTE_ITEMS, MAX_NOTE_NAME, MAX_NOTE_TEXT, PLAY_DIR, sessionIds, windowVerdicts } from './play.mts';
+import { MAX_NOTE_ITEMS, MAX_NOTE_NAME, MAX_NOTE_TEXT, PLAY_DIR, sessionIds, checkpointOpen } from './play.mts';
 import { MAX_PEN_POINTS } from './targets.mts';
 import { PROJECT_FILE, findProjectRoot, readProject } from './project.mts';
 import { grantedProject } from './machine-record.mts';
 import { KIT_CSS, KIT_SCRIPT, jsonForScript } from './review-kit.mts';
 import { REVIEW_FILES_FROM, REVIEW_MAX_BODY, reviewData, reviewFiles, reviewScriptArgs, reviewStyles, reviewSubmit } from './review-page.mts';
 import { homeApp, homeFirstTheme } from './home-page.page.mjs';
+import { launchAnswer, launching, launchTab, renderPlayWait, startLaunch } from './play-launch.mts';
+import type { LaunchHolder, LaunchSpawn } from './play-launch.mts';
 import { modeBar, MODE_BAR_CSS } from './mode-bar.mts';
 import { studio, STUDIO_CSS } from './studio.mts';
-import { interviewAction, interviewServices, readInterviewMode } from './interview-services.mts';
+import { interviewAction, interviewServices, pictureSettings, readInterviewMode, readOpenHomeAtStart } from './interview-services.mts';
 import { interviewArt, interviewArtAction } from './interview-art.mts';
 import type { InterviewArtHolder } from './interview-art.mts';
-import { GAME_BRIEF_CSS, gameBrief, gameBriefKit, newGame, saveGameBrief } from './game-brief.mts';
+import { GAME_BRIEF_CSS, gameBrief, gameBriefKit, newGame, saveGameBrief, styleUiButton } from './game-brief.mts';
+import { modelPlan } from './model-plan.mts';
+import { interviewSound, SOUND_CSS } from './interview-sound.page.mjs';
 import { objectWorkshop, OBJECT_WORKSHOP_CSS } from './object-workshop.mts';
 import { gameCatalog, objectImpact } from './game-objects.mts';
 import { artReferences } from './art-references.mts';
 import './review-round.mts';
 import './review-pick.mts';
-import { briefLooks } from './review-styles.mts';
-import { interview, interviewChat, interviewConversation, sendInterview } from './interview.mts';
+import { briefLooks, previewStyleUi } from './review-styles.mts';
+import { interview, interviewChat, interviewConversation, ownerRound, sendInterview } from './interview.mts';
 import './review-take.mts';
 import './review-result.mts';
 import { clipEnded, clipFrameAt, clipFrameRect, clipPlayer } from './review-result.page.mjs';
-import { addWorkshopFiles, runsStampFiles } from './recipe-home.mts';
+import { addWorkshopFiles, BUILD_FILE_BASE, runsStampFiles } from './recipe-home.mts';
 import { MARK_SVG } from './ui-kit.mts';
 import { NIGHT } from './note-kit.mts';
 import { homePaths, pixelriverHome } from './services/home.mts';
 import { escapeHtml, htmlPage, registerPageKind } from './services/pages.mts';
 import type { PageKindCtx, PageKindSpec, PagePrepareCtx } from './services/pages.mts';
 import { unattendedReason } from './unattended.mts';
+import { HOLD_ENDED_FILE, HOLD_FILE } from './owner-hold.mts';
+import { playNotesStamp } from './turns.mts';
 import { TARGETS_FILE } from './game-targets.mts';
 import { SCENES_FILE } from './scene-store.mts';
+import { SHOWN_FILE } from './shown-pictures.mts';
 import { BRIEF_FILE, wikiRootFor } from './wiki.mts';
 import { addWikiFiles, dropWikiCache, wikiApi, wikiSubmit } from './wiki-view.mts';
 import type { WikiHolder } from './wiki-view.mts';
@@ -83,7 +94,7 @@ import { WIKI_MEDIA_CSS } from './wiki-media-style.mts';
 import { wikiView } from './wiki-view.page.mjs';
 import { WIKI_CSS } from './wiki-view-style.mts';
 import { field } from './guards.mts';
-import { workshopApi, workshopSubmit } from './workshop-view.mts';
+import { workshopApi, workshopSubmit, workshopOrigin } from './workshop-view.mts';
 import { workshopSetAside } from './workshop-view.mts';
 import type { WorkshopHolder } from './workshop-view.mts';
 import { WORKSHOP_CSS } from './workshop-style.mts';
@@ -110,13 +121,13 @@ const THREE_VIEWER = path.join(CLI_ROOT, 'vendor', 'three-viewer', 'three-viewer
 const POLL_MS = 2000;
 const DATA_TTL_MS = 1500;
 const DATA_MAX_AGE_MS = 10_000;
-/** A Play start that has not ended after this long no longer shows as opening. */
-const LAUNCH_MAX_MS = 5 * 60_000;
+/** How often a tab's poll may start the versions build job (play-versions.mts) when one waits and none runs. */
+const VERSION_JOB_EVERY_MS = 2 * 60_000;
 
 /** What a browser without a Home session gets, and what the plain address answers before any browser opened the page. */
 export const NO_SESSION = Object.freeze({
-  title: "Open Home from your agent's link",
-  text: "This browser has no Home session. Use the newest link in your agent's chat. If that does not open either, tell your agent: new Home link.",
+  title: 'Open Studio with a fresh link',
+  text: 'This link has expired or belongs to a different browser. Ask your agent to reopen Studio, or run pixelriver home in the game folder and open the link it prints.',
 });
 /** What the page says when the game folder cannot be read. */
 export const CANNOT_READ = 'Home cannot read the game folder. Your agent has the detail. Nothing was lost.';
@@ -134,10 +145,27 @@ html,body{height:auto}
 .home-bar-in,.home-col,.home-foot{width:100%;max-width:var(--page-w);margin:0 auto;padding-left:var(--sp-4);padding-right:var(--sp-4)}
 .home-bar-in{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);min-height:var(--top-h);padding-top:var(--sp-3);padding-bottom:var(--sp-3)}
 .home-id{display:flex;align-items:center;gap:10px;min-width:0}
+.home-pic{width:100%;max-width:var(--page-w);margin:0 auto;padding:var(--sp-4)}
+.home-retired{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:var(--sp-4);background:color-mix(in srgb,var(--bg) 82%,transparent)}
+.home-retired-in{max-width:26rem;padding:var(--sp-5);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface-1);box-shadow:var(--shadow-md)}
+.home-retired-in h2{margin:0 0 var(--sp-2);font-size:var(--fs-title)}
+.home-retired-in p{margin:0 0 var(--sp-4);color:var(--muted)}
+.home-retired-acts{display:flex;flex-wrap:wrap;gap:var(--sp-2);justify-content:flex-end}
+.home-pic[hidden]{display:none}
+.home-pic-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--sp-2) var(--sp-3);margin-bottom:var(--sp-4)}
+.home-pic-id{flex:1 1 16rem;min-width:0}
+.home .home-pic-id h1{margin:0;font:700 var(--fs-title)/1.25 var(--font-brand);overflow-wrap:anywhere}
+.home .home-pic-id h1.is-note{max-width:72ch;font:600 var(--fs-read)/1.45 var(--font-ui);text-wrap:pretty}
+.home-pic-meta{margin:2px 0 0;color:var(--muted);font-size:var(--fs-small);overflow-wrap:anywhere}
+.home-pic-frame{display:block;width:100%;max-height:var(--pic-room,70dvh);padding:0;border:1px solid var(--line-soft);border-radius:var(--r-lg);background:var(--surface-2);overflow:hidden;cursor:zoom-in}
+.home-pic-frame img{display:block;width:auto;height:auto;max-width:100%;max-height:calc(var(--pic-room,70dvh) - 2px);margin:0 auto}
+.home-pic-frame.is-full{max-height:none;overflow:auto;cursor:zoom-out}
+.home-pic-frame.is-full img{max-width:none;max-height:none}
+.home-pic-frame img.is-pixel{image-rendering:pixelated}
 .home .home-title{min-width:0;color:var(--bar-strong);font:700 var(--fs-title)/1.2 var(--font-brand);letter-spacing:-.01em;word-spacing:-.2em;overflow-wrap:anywhere}
 .home-pills{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
 .home-bar .pill{border-color:var(--bar-line);background:var(--bar-fill);color:var(--bar-text)}
-.home-agent{flex:1 1 0;min-width:0;height:22px;justify-content:flex-end;color:var(--bar-text);white-space:nowrap;overflow:hidden}
+.home-agent{container:home-activity / inline-size;flex:1 1 0;min-width:0;height:22px;justify-content:flex-end;color:var(--bar-text);white-space:nowrap;overflow:hidden}
 .home .home-wiki{color-scheme:dark;${NIGHT};display:inline-flex;align-items:center;gap:var(--sp-2);flex:none;min-height:var(--h-lg);padding:0 var(--sp-3) 0 10px;border:1px solid var(--bar-line);border-radius:var(--r-pill);background:var(--bar-fill);color:var(--bar-strong);font-weight:600;text-decoration:none;transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease)}
 .home .home-wiki:hover{border-color:var(--line-field);background:var(--surface-3)}
 .home .home-wiki[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
@@ -152,9 +180,16 @@ html,body{height:auto}
 .home-agent::before{background:var(--bar-live);box-shadow:var(--bar-glow)}
 .home-agent.is-quiet::before{background:var(--bar-text);box-shadow:none}
 .home-agent>span{flex:none}
-.home-agent>.agent-text,.home-agent>.code{flex:0 1 auto;min-width:3ch;overflow:hidden;text-overflow:ellipsis}
-.home-agent .code{max-width:46ch;background:var(--bar-fill);box-shadow:inset 0 0 0 1px var(--bar-line);color:var(--bar-strong)}
+.home-agent>.agent-text{flex:0 1 auto;min-width:3ch;overflow:hidden;text-overflow:ellipsis}
+.home-agent .agent-step{max-width:52ch}
 .home-agent .agent-tail{font-variant-numeric:tabular-nums}
+.home-agent>.agent-estimate{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+@container home-activity (max-width:365px){.home-agent>.agent-estimate{position:absolute;width:1px;height:1px;clip-path:inset(50%)}}
+.home-jump{position:fixed;left:8px;top:8px;z-index:1000}
+.home-jump:not(:focus){clip-path:inset(100%);pointer-events:none}
+.home :is(a,button,h2,li,.home-sec,input){scroll-margin-block:calc(var(--pr-top,0px) + 10px) calc(var(--pr-bottom,0px) + 10px)}
+.home a[aria-disabled="true"]{pointer-events:none;opacity:.55}
+.home .home-question{display:flex;align-items:center;gap:8px;padding-block:8px;overflow-wrap:anywhere}
 .home-col{flex:1 1 auto;padding-top:var(--sp-5);padding-bottom:var(--sp-7)}
 .home-notices:empty{display:none}
 .home-notices{margin-bottom:var(--sp-5)}
@@ -184,6 +219,7 @@ html,body{height:auto}
 .home-look{padding:var(--sp-3)}
 .home-look .cmp{cursor:ew-resize}
 .home-look .cmp.is-alone{cursor:default}
+.home-look .cmp.is-small>img{object-fit:scale-down}
 .home .home-score{margin-top:var(--sp-3);font-size:var(--fs-read);line-height:1.5}
 .home-score .muted{font-size:var(--fs-ui)}
 .home-play{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-4);margin-top:var(--sp-3)}
@@ -219,7 +255,7 @@ html,body{height:auto}
 .home-now{grid-template-columns:minmax(0,1fr)}
 .home-pills,.home-agent{flex:1 1 100%;margin-left:0}
 .home-agent{justify-content:flex-start}
-.home .toasts{top:auto;bottom:var(--sp-4)}
+.home .toasts{top:auto;bottom:calc(var(--pr-bottom,0px) + var(--sp-4))}
 }
 @media (max-width:599px){.home .home-plan-open{flex-basis:100%;justify-content:flex-start;margin:0 0 0 -6px}}
 @media (max-width:559px){
@@ -254,10 +290,8 @@ type HomeValue = { data: Awaited<ReturnType<typeof homeData>>; trouble?: undefin
  * its answer, done at `at`, for the inputs whose stamp it took before it began.
  */
 type DataEntry = { promise: Promise<HomeValue>; value: HomeValue | null; at: number; stamp: string };
-/** A press that started Play. */
-type Launch = { at: number; state: 'opening' | 'opened' | 'failed' };
 /** What Home keeps for its life (ctx.state): the data every request shares, and the press that started Play. */
-type HomeState = { data?: DataEntry | null; launch?: Launch | null; briefFiles?: string[] } & WikiHolder & WorkshopHolder & InterviewArtHolder;
+type HomeState = { data?: DataEntry | null; briefFiles?: string[]; versionJobAt?: number } & LaunchHolder & WikiHolder & WorkshopHolder & InterviewArtHolder;
 /** What the page server hands the kind (services/pages.mts servePage). */
 type HomeCtx = PageKindCtx<HomeState>;
 
@@ -276,13 +310,13 @@ const nowOf = (ctx: HomeCtx) => {
 /**
  * A cheap stamp of what Home's data mostly follows: the size and times of project.json, plan.md, log.md, activity.json
  * (every hook event of the agent writes it, so an agent at work moves it all the time), the agent ledger, the folder of
- * the waits that listen (listening.mts), the PixelRiver
- * home's pending pages (a key, an approval, the Play window), the brief, the scene and target stores, the play sessions
- * (the newest ones' folders and session.json: a build the Play window starts, a review round) and the playtest runs
- * (a new capture) and the recipe runs (each log and its choices), which change with no hook event when the owner works
- * while the agent waits. Equal stamps let an
- * answer serve until DATA_MAX_AGE_MS; anything else it shows (a file deeper in those folders, the clock's minutes) is at
- * most that old.
+ * the waits that listen (listening.mts), the PixelRiver home's pending pages (a key, an approval, the Play window) and its
+ * interviews (a question, a reply, a new round), the brief, the scene and target stores, the play sessions (the newest
+ * ones' folders and session.json: a build the Play window starts, a review round) and the playtest runs (a new capture),
+ * the owner's pause and what they sent the build (the notes' folders), the pictures the agent showed the owner, and the
+ * recipe runs (each log and its choices), which change with no hook event when the owner works while the agent waits.
+ * Equal stamps let an answer serve until DATA_MAX_AGE_MS; anything else it shows (a file deeper in those folders, the
+ * clock's minutes) is at most that old.
  */
 function inputsStamp(ctx: HomeCtx, root: string | null) {
   if (!root) return '';
@@ -308,13 +342,21 @@ function inputsStamp(ctx: HomeCtx, root: string | null) {
     stamp(path.join(root, PLAY_DIR, id));
     stamp(path.join(root, PLAY_DIR, id, 'session.json'));
   }
+  // a pause set or ended, a direction sent, read or answered: whether the build is on hold
+  for (const rel of [HOLD_FILE, HOLD_ENDED_FILE]) stamp(path.join(root, rel));
+  parts.push(playNotesStamp(root) ?? '-');
+  // a picture the agent showed the owner (pixelriver home --show): a Shown row of So far
+  stamp(path.join(root, SHOWN_FILE));
   const runs = path.join(root, '.pixelriver', 'playtest');
   stamp(runs);
   const newestRun = safe(() => readdirSync(runs).sort().at(-1), undefined);
   if (newestRun) stamp(path.join(runs, newestRun));
   // the recipe runs: a run that comes to wait on a pick or an approval appends to its log, and an answer is a choice file
   for (const file of runsStampFiles(root)) stamp(file);
-  const pending = safe(() => homePaths(ctx.home ?? pixelriverHome(ctx.env ?? process.env)).pendingDir, null);
+  const home = safe(() => homePaths(ctx.home ?? pixelriverHome(ctx.env ?? process.env)), null);
+  // every change of an interview replaces its file there: whether it is the owner's turn in Studio
+  if (home) stamp(path.join(home.home, 'interviews'));
+  const pending = home?.pendingDir;
   // each ticket by itself (its state changes in its own file), but never Home's own: a status line that keeps Home up
   // rewrites it on every refresh, and it holds nothing Home shows
   if (pending) for (const name of safe(() => readdirSync(pending).sort(), [])) if (!name.startsWith(`${PAGE_KIND}-`)) stamp(path.join(pending, name));
@@ -367,14 +409,15 @@ type PictureData = { file: string; at: string; label?: string } | null | undefin
 /** The data without what only the server needs: a picture is named by its index (`f/0`, `f/1`), never by its path. */
 function forBrowser(data: Awaited<ReturnType<typeof homeData>>) {
   const pic = (p: PictureData) => (p ? Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'file')) : null);
-  return { ...data, game: { ...data.game, target: pic(data.game.target), capture: pic(data.game.capture) } };
+  const versions = data.game.play.versions?.map(({ picture, ...v }) => ({ ...v, ...(picture ? { picture: { src: `f/${BUILD_FILE_BASE + v.n}?v=${encodeURIComponent(picture.at)}`, at: picture.at, w: picture.w, play: picture.play } } : {}) }));
+  return { ...data, game: { ...data.game, target: pic(data.game.target), capture: pic(data.game.capture), play: { ...data.game.play, ...(versions ? { versions } : {}) } } };
 }
 
 /** How a press that started Play goes: `{ state: 'opening'|'failed' }`, or null when none is on its way. */
 function launchOf(ctx: HomeCtx) {
   const l = ctx.state.launch;
   if (!l || l.state === 'opened') return null;
-  if (l.state === 'opening' && Date.now() - l.at > LAUNCH_MAX_MS) return null;
+  if (l.state === 'opening' && !launching(ctx.state)) return null;
   return { state: l.state };
 }
 
@@ -413,59 +456,97 @@ function playAction(ctx: HomeCtx, form: URLSearchParams) {
   if (expected !== null && (!session || historyKey(session) !== expected)) {
     return { ok: false, error: 'The build changed. Reopen history to check the current build.' };
   }
-  if (form.get('action') !== 'open-play') {
+  if (form.get('action') === 'history-restore') {
     const changed = { ok: false, error: 'Build history changed. Check the current build.' };
-    if (!expected || !session?.build || session.ended || object) return changed;
-    const available = playableBuilds(root, session);
-    if (!available.length) return changed;
+    if (!expected || !session?.build || session.building || object) return changed;
+    const copy = playableBuilds(root, session).find((v) => String(v.n) === version);
+    if (!copy || copy.n === session.build.n) return changed;
     ctx.state.data = null;
     try {
-      if (form.get('action') === 'history-restore') {
-        const copy = available.find((v) => String(v.n) === version);
-        if (session.building || !copy || copy.n === session.build.n) return changed;
-        const out = startRebuild(root, session.id, { env, restore: copy.n });
-        return out.ok && out.already ? changed : out;
-      }
-      const mode = form.get('mode');
-      if (mode !== 'pause' && mode !== 'resume' && mode !== 'direction') return { ok: false, error: 'Choose a direction.' };
-      const paused = directionLog(listNotes(root, session.id)).pauseRequested;
-      if ((mode === 'pause' && paused) || (mode === 'resume' && !paused)) return { ok: false, error: 'That request changed. Check the latest directions.' };
-      const text = form.get('text')?.trim() || (mode === 'pause' ? 'Pause development at the next safe checkpoint.' : mode === 'resume' ? 'Resume development from the last safe checkpoint.' : '');
-      if (!text || text.length > MAX_NOTE_TEXT) return { ok: false, error: 'Enter a short direction.' };
-      const note = parseNoteForm(new URLSearchParams({
-        name: 'Development · ' + mode[0].toUpperCase() + mode.slice(1),
-        items: JSON.stringify([{ text, tags: [] }]), context: JSON.stringify({ build: session.build.n, steer: mode }),
-      }));
-      if (!('input' in note) || !note.input) return { ok: false, error: note.error };
-      writeNote(root, session.id, note.input);
-      return { ok: true };
+      const out = startRebuild(root, session.id, { env, restore: copy.n });
+      return out.ok && out.already ? changed : out;
     } catch {
       return { ok: false, error: 'Could not save this request. Check the Editor before retrying.' };
     }
   }
-  const running = ctx.state.launch;
-  if (running?.state === 'opening' && Date.now() - running.at < LAUNCH_MAX_MS) return { ok: true, already: true };
-  if (version !== null && (!session || session.ended || session.building || object || !playableBuilds(root, session).some((b) => String(b.n) === version))) {
+  if (version === null && session && !session.ended && (session.building || session.buildError)) {
+    return { ok: false, error: 'Wait for a successful build before opening Play.' };
+  }
+  if (launching(ctx.state)) return { ok: true, already: true };
+  if (version !== null && (!expected || !session || session.building || object || !playableBuilds(root, session).some((b) => String(b.n) === version))) {
     return { ok: false, error: 'Build history changed. Choose an available version.' };
   }
-  const cp = session?.checkpoint && typeof field(session.checkpoint, 'area') === 'string' && !safe(() => windowVerdicts(root, session.id), []).length ? session.checkpoint : null;
+  const cp = session?.checkpoint && typeof field(session.checkpoint, 'area') === 'string' && safe(() => checkpointOpen(root, session), true) ? session.checkpoint : null;
   const args = [CLI_PATH, 'play', ...(cp ? ['--checkpoint', cp.area, ...(typeof cp.setup === 'string' && cp.setup ? ['--setup', cp.setup] : [])] : []), '--cwd', root];
-  const launch: Launch = { at: Date.now(), state: 'opening' };
-  let child;
+  const playEnv = object ? { ...env, PIXELRIVER_EDITOR_OBJECT: object } : version && session ? { ...env, PIXELRIVER_PLAY_SNAPSHOT: session.id + '/' + version } : env;
+  return launchPlay(ctx, root, args, playEnv, launchTab(form.get('tab')));
+}
+
+/**
+ * A direction, a pause or a resume for the build (steering.mts): the owner's word to the project, whatever Play window is
+ * open or was. A draft written for a build (`historyKey`) is refused once Play plays another.
+ */
+function steerAction(ctx: HomeCtx, form: URLSearchParams) {
+  const root = gameRoot(ctx);
+  const project = root ? safe(() => readProject(root), null) : null;
+  if (!root || !project) return { ok: false, error: CANNOT_READ };
+  if (beforeBuild(root, project)) return { ok: false, error: 'The build has not started. Use New game.' };
+  const nobody = unattendedReason(ctx.env ?? process.env);
+  if (nobody) return { ok: false, error: `An unattended run (${nobody}) takes no directions.` };
+  const session = newestPlay(root);
+  const expected = form.get('historyKey');
+  if (expected !== null && (!session || historyKey(session) !== expected)) return { ok: false, error: 'The build changed. Reopen history to check the current build.' };
+  const text = form.get('text') ?? '';
+  if (text.length > MAX_NOTE_TEXT) return { ok: false, error: 'Enter a short direction.' };
+  ctx.state.data = null;
   try {
-    // deps is the tests' seam: the page server's runPage call passes none (commands/page-server.mts:73), a test a
-    // stand-in for node:child_process spawn; nothing checks it
-    const playEnv = object ? { ...env, PIXELRIVER_EDITOR_OBJECT: object } : version && session ? { ...env, PIXELRIVER_PLAY_SNAPSHOT: session.id + '/' + version } : env;
-    child = ((ctx.deps?.spawn as typeof nodeSpawn | undefined) ?? nodeSpawn)(process.execPath, args, { cwd: root, env: playEnv, detached: true, stdio: 'ignore', windowsHide: true, shell: false });
+    return sendSteering(root, { mode: form.get('mode'), text, title: typeof project.title === 'string' ? project.title : null }, nowOf(ctx));
+  } catch {
+    return { ok: false, error: 'Could not save this request. Check the Editor before retrying.' };
+  }
+}
+
+/**
+ * Play latest (play-versions.mts): `pixelriver play --latest --kept <id>` as a detached child, in a hands-off build
+ * too (the owner plays a kept version; the agent's working copy is never built). Refused in an unattended run, for a
+ * game that does not run in the Play window, and for a version that is not ready.
+ */
+function latestAction(ctx: HomeCtx, form: URLSearchParams) {
+  const root = gameRoot(ctx);
+  const env = ctx.env ?? process.env;
+  const project = root ? safe(() => readProject(root), null) : null;
+  if (!root || !project) return { ok: false, error: CANNOT_READ };
+  const nobody = unattendedReason(env);
+  if (nobody) return { ok: false, error: `Play is off: an unattended run (${nobody}) has nobody to play the game.` };
+  if (!isViteProject(root)) return { ok: false, error: 'This game does not run in the Play window. Your agent has its address.' };
+  const want = form.get('version') || '';
+  const all = readVersions(root);
+  const v = want ? all.find((x) => x.id === want && isPlayable(root, x)) : newestPlayable(root, all);
+  if (!v) return { ok: false, error: 'That version is not ready to play. Refresh Home.' };
+  if (launching(ctx.state)) return { ok: true, already: true };
+  return launchPlay(ctx, root, [CLI_PATH, 'play', '--latest', '--kept', v.id, '--cwd', root], env, launchTab(form.get('tab')));
+}
+
+/** Start `pixelriver <args>` for Play as a detached child of the page server, for the tab the press opened (./play-launch.mts). */
+function launchPlay(ctx: HomeCtx, root: string, args: string[], env: Record<string, string | undefined>, tab: string | null) {
+  try {
+    // deps is the tests' seam: the page server's runPage call passes none (commands/page-server.mts), a test stand-ins
+    // for node:child_process spawn and openBrowser; nothing checks them
+    const { spawn, openBrowser: open } = (ctx.deps ?? {}) as { spawn?: LaunchSpawn; openBrowser?: Parameters<typeof startLaunch>[1]['open'] };
+    startLaunch(ctx.state, { command: args, cwd: root, env, tab, ...(spawn ? { spawn } : {}), ...(open ? { open } : {}) });
   } catch {
     return { ok: false, error: 'Home could not start Play. Tell your agent: let me play.' };
   }
-  ctx.state.launch = launch;
   ctx.state.data = null;
-  child.once?.('error', () => { launch.state = 'failed'; });
-  child.once?.('exit', (code: number | null) => { launch.state = code === 0 ? 'opened' : 'failed'; });
-  child.unref?.();
   return { ok: true };
+}
+
+/** A press on Play: `act` answers it, and the tab the press opened hears why when Home refused it. */
+function pressPlay(ctx: HomeCtx, form: URLSearchParams, act: typeof playAction) {
+  const out: { ok: boolean; error?: string; already?: boolean } = act(ctx, form);
+  const tab = launchTab(form.get('tab'));
+  if (tab && (!out.ok || out.already)) ctx.state.refused = { tab, error: out.already ? 'Play is opening in another tab.' : out.error ?? '' };
+  return out;
 }
 
 /** What the bench's note kit needs: the marks' inks and a note's limits (Play's). */
@@ -488,7 +569,7 @@ export function renderHomePage({ title, data, token, nonce, pollMs = POLL_MS }: 
     WORKSHOP_LOOK_CSS,
     NOTES_PANEL_CSS,
     BENCH_CSS,
-    `<style>${MODE_BAR_CSS}${STUDIO_CSS}${GAME_BRIEF_CSS}${OBJECT_WORKSHOP_CSS}</style>`,
+    `<style>${MODE_BAR_CSS}${STUDIO_CSS}${GAME_BRIEF_CSS}${SOUND_CSS}${OBJECT_WORKSHOP_CSS}</style>`,
     '<div id="app" class="app home"></div>',
     '<div id="objects" hidden></div>',
     // a review shows here, in place of the page
@@ -496,7 +577,7 @@ export function renderHomePage({ title, data, token, nonce, pollMs = POLL_MS }: 
     // and the wiki here
     '<div id="wiki"></div>',
     // and the Workshop here
-    '<div id="workshop" hidden></div>',
+    `<div id="workshop" data-receipts="${escapeHtml(data.receipts || '')}" hidden></div>`,
     // the mark of the top bar: the app copies it in (it builds its DOM from text, never from markup)
     `<template id="pr-mark">${MARK_SVG(26)}</template>`,
     `<form method="post" id="send" hidden><input type="hidden" name="token" value="${escapeHtml(token)}"></form>`,
@@ -506,7 +587,7 @@ export function renderHomePage({ title, data, token, nonce, pollMs = POLL_MS }: 
     `<script type="application/json" id="pixelriver-data">${jsonForScript({ ...data, title, pollMs, trailShown: TRAIL_SHOWN, cannotRead: CANNOT_READ, grounds: SAMPLE_GROUNDS, noteShell: NOTE_SHELL })}</script>`,
     // the app gets the review kit, the reviews and the parts they build with, and the wiki's viewer (its shell, its
     // media and its asking modules), all as source text, under the nonce
-    nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeApp.toString()})(${KIT_SCRIPT}, ${reviewScriptArgs()}, { view: ${wikiView.toString()}, media: ${wikiMedia.toString()}, ask: ${wikiAsk.toString()} }, { view: ${workshopView.toString()}, logic: ${workshopLogic.toString()}, dock: ${workshopDock.toString()}, runs: ${workshopRuns.toString()}, runsLogic: ${workshopRunsLogic.toString()}, look: ${workshopLook.toString()}, artViewer: ${artViewer.toString()}, colourKit: ${colourKit.toString()}, bench: ${benchView.toString()}, benchLogic: ${benchLogic.toString()}, benchPanel: ${benchPanel.toString()}, notesPanel: ${notesPanel.toString()}, benchCreate: ${benchCreate.toString()}, createLogic: ${createLogic.toString()}, clip: { clipPlayer: ${clipPlayer.toString()}, clipFrameAt: ${clipFrameAt.toString()}, clipFrameRect: ${clipFrameRect.toString()}, clipEnded: ${clipEnded.toString()} } }, { bar: ${modeBar.toString()}, studio: ${studio.toString()}, newGame: ${newGame.toString()}, gameBriefKit: ${gameBriefKit.toString()}, objects: ${objectWorkshop.toString()}, impact: ${objectImpact.toString()} });</script>` : '',
+    nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeApp.toString()})(${KIT_SCRIPT}, ${reviewScriptArgs()}, { view: ${wikiView.toString()}, media: ${wikiMedia.toString()}, ask: ${wikiAsk.toString()} }, { view: ${workshopView.toString()}, logic: ${workshopLogic.toString()}, dock: ${workshopDock.toString()}, runs: ${workshopRuns.toString()}, runsLogic: ${workshopRunsLogic.toString()}, look: ${workshopLook.toString()}, artViewer: ${artViewer.toString()}, colourKit: ${colourKit.toString()}, bench: ${benchView.toString()}, benchLogic: ${benchLogic.toString()}, benchPanel: ${benchPanel.toString()}, notesPanel: ${notesPanel.toString()}, benchCreate: ${benchCreate.toString()}, createLogic: ${createLogic.toString()}, clip: { clipPlayer: ${clipPlayer.toString()}, clipFrameAt: ${clipFrameAt.toString()}, clipFrameRect: ${clipFrameRect.toString()}, clipEnded: ${clipEnded.toString()} } }, { bar: ${modeBar.toString()}, studio: ${studio.toString()}, newGame: ((gameSound, styleUiButton) => ${newGame.toString()})((${interviewSound.toString()})().mount, ${styleUiButton.toString()}), gameBriefKit: ${gameBriefKit.toString()}, objects: ${objectWorkshop.toString()}, impact: ${objectImpact.toString()} });</script>` : '',
   ];
   // the theme the address needs, set before anything is drawn: the app above comes last and is large
   const head = nonce ? `<script nonce="${escapeHtml(nonce)}">(${homeFirstTheme.toString()})();</script>` : '';
@@ -528,7 +609,7 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
   maxMs: HOME_MAX_MS,
   // a review's note carries its picture
   maxBodyBytes: REVIEW_MAX_BODY,
-  doneMessage: () => ({ title: 'Home has stopped', text: 'Ask your agent for Home to bring it back.', tone: 'closed' }),
+  doneMessage: () => ({ title: 'Home has stopped', text: 'Request a new Home link in Agent Chat.', tone: 'closed' }),
   prepare(ctx: PagePrepareCtx<HomeState>) {
     if (!gameRoot(ctx)) throw Object.assign(new Error('Home needs a PixelRiver project (no pixelriver/project.json here)'), { code: 'not-a-project' });
   },
@@ -545,27 +626,44 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
     ctx.state.briefFiles?.forEach((file, i) => { list[i] = file; });
     const own = got.data ? [got.data.game.target, got.data.game.capture] : [];
     for (let i = 0; i < REVIEW_FILES_FROM; i++) list[i] = own[i] ? path.resolve(root, own[i]!.file) : null;
+    for (const v of got.data?.game.play.versions ?? []) if (v.picture) list[BUILD_FILE_BASE + v.n] = path.resolve(root, v.picture.file);
     // the Workshop's pictures: kept takes and shipped results of this game, at the indices its data named
     return addWorkshopFiles(addWikiFiles(list, ctx.state), root);
   },
   async api(name: string, query: URLSearchParams, ctx: HomeCtx) {
+    // the tab a press on Play opened: it shows no Home, so it marks none
+    if (name === 'launch') return launchAnswer(ctx.state, query.get('id'));
     // a tab is open, whatever part of Home it shows (a review, the Workshop, the wiki polls its own name): the Stop hook,
     // pixelriver turn wait and the link a command prints read it (listening.mts) and keep a wait listening for it
     const asker = gameRoot(ctx);
     if (asker) markHomeTab(asker);
+    // the owner clicked or typed in the tab since its last poll (home-page.page.mjs): only a used tab holds a turn's end
+    if (asker && query.get('used') === '1') markHomeUsed(asker);
+    // a version waits to be built and no job runs (one killed with the command that started it): start one, at most
+    // every VERSION_JOB_EVERY_MS
+    if (asker && name === 'home' && Date.now() - (ctx.state.versionJobAt ?? 0) > VERSION_JOB_EVERY_MS) {
+      ctx.state.versionJobAt = Date.now();
+      safe(() => startVersionJob(asker, { env: ctx.env ?? process.env, ...(typeof ctx.deps?.spawnJob === 'function' ? { spawn: ctx.deps.spawnJob as SpawnJob } : {}) }), false);
+    }
+    if (name === 'style-ui') return previewStyleUi(ctx, query.get('id'));
     if (name === 'game-brief') {
       const current = gameBrief(asker);
       const gallery = safe(() => briefLooks(ctx), { pictures: [], files: [] });
       ctx.state.briefFiles = gallery.files;
-      return { ...current, looks: gallery.pictures, interview: current.editable ? interview(asker, ctx) : null };
+      const project = !current.editable && asker ? safe(() => readProject(asker), null) : null;
+      const round = current.editable ? ownerRound(asker, ctx) : null;
+      const started = !!asker && project?.mode === 'new' && !beforeBuild(asker, project);
+      return { ...current, looks: gallery.pictures, interview: round && { ...round, ...(round.lapsed ? { heard: agentHears(asker, 'interview', nowOf(ctx)) } : {}) },
+        ...(started ? { started } : {}), ...(current.editable && current.fields ? { modelPlan: modelPlan(current.fields) } : {}) };
     }
     if (name === 'interview-chat') return {
       conversation: interviewConversation(asker, ctx),
-      listening: Boolean(asker && listeners(asker).some((l) => l.command === 'home --wait-for')),
+      listening: Boolean(asker && listensFor(asker, 'interview')),
     };
     if (name === 'interview-art') return interviewArt(gameBrief(asker).editable ? asker : null, query, ctx);
     if (name === 'interview-services') return interviewServices(asker, ctx);
-    if (name === 'interview-settings' && asker) return { mode: readInterviewMode(ctx.home) };
+    if (name === 'interview-settings' && asker) return { mode: readInterviewMode(ctx.home), openHome: readOpenHomeAtStart(ctx.home) };
+    if (name === 'interview-pictures' && asker) return pictureSettings(asker, ctx);
     if (name === 'editor-note' && asker) {
       const [id, n, rev, extra] = (query.get('note') || '').split('.');
       if (!SESSION_ID_RE.test(id) || !/^[1-9]\d{0,2}$/.test(n) || extra !== undefined) return { missing: true };
@@ -603,17 +701,27 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
   },
   async render(ctx: HomeCtx) {
     const root = gameRoot(ctx);
+    const wait = launchTab(ctx.query?.get('play'));
+    if (wait) {
+      const named = root ? safe(() => readProject(root)?.title, null) : null;
+      return renderPlayWait({ game: typeof named === 'string' && named ? named : 'Your game', id: wait, nonce: ctx.nonce });
+    }
     // a page drawn anew (a reload) shows what is there now
     const data = await payload(ctx, null, DATA_TTL_MS);
     const title = data.home?.title ?? (root ? path.basename(root) : 'Home');
+    // A build can start during the 1.5 s cache window. Recheck before routing an old interview address.
+    if (data.home?.interviewOpen && root) data.home.interviewOpen = safe(() => beforeBuild(root, readProject(root)), false);
     // deps is the tests' seam: the page server's runPage call passes none (commands/page-server.mts:73), a test a
     // number of ms for pollMs; nothing checks it
-    return renderHomePage({ title, data, token: ctx.token, nonce: ctx.nonce, pollMs: ctx.deps?.pollMs as number | undefined });
+    return renderHomePage({ title, data: { ...data, receipts: root ? workshopOrigin(root, ctx.state) : null }, token: ctx.token, nonce: ctx.nonce, pollMs: ctx.deps?.pollMs as number | undefined });
   },
   async onSubmit(form: URLSearchParams, ctx: HomeCtx) {
-    // a send comes from an open tab too
+    // a send comes from an open tab too, and is use
     const asker = gameRoot(ctx);
-    if (asker) markHomeTab(asker);
+    if (asker) {
+      markHomeTab(asker);
+      markHomeUsed(asker);
+    }
     if (form.get('review-kind')) {
       const root = gameRoot(ctx);
       if (!root) return { json: { ok: false, error: CANNOT_READ } };
@@ -627,10 +735,12 @@ export const homePageKind: Readonly<PageKindSpec<HomeState>> = Object.freeze({
     if (form.get('action') === 'interview-upload' || form.get('action') === 'interview-generate') {
       return { json: await interviewArtAction(gameBrief(asker).editable ? asker : null, form, ctx) };
     }
-    if (['interview-seen', 'interview-settings', 'interview-connect'].includes(form.get('action') ?? '')) {
+    if (['interview-seen', 'interview-settings', 'home-open-setting', 'interview-pictures', 'interview-connect'].includes(form.get('action') ?? '')) {
       return { json: await interviewAction(asker, form, ctx) };
     }
-    if (['open-play', 'history-restore', 'history-steer'].includes(form.get('action') || '')) return { json: playAction(ctx, form) };
+    if (['open-play', 'history-restore'].includes(form.get('action') || '')) return { json: pressPlay(ctx, form, playAction) };
+    if (form.get('action') === 'steer') return { json: steerAction(ctx, form) };
+    if (form.get('action') === 'open-latest') return { json: pressPlay(ctx, form, latestAction) };
     // a run request in the Workshop, and its take-back
     const workshop = workshopSubmit(form, gameRoot(ctx), ctx.state, nowOf(ctx));
     if (workshop) {

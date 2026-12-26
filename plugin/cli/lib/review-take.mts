@@ -355,6 +355,9 @@ export const RECIPE_CSS = `<style>
 .rk-facts{font-size:12px;color:var(--muted)}
 .rk-differs{margin:0;padding:0;list-style:none;font-size:12px;color:var(--accent-text)}
 .rk-cand .btn{width:100%}
+.rk-cand .rk-why{margin-top:auto;min-width:0}
+.rk-cand .rk-why input{width:100%;min-width:0}
+.rk-cand .btn,.rk-why input{scroll-margin-block:16px}
 .rk-cand.not-picked .btn{display:none}
 .rk-split{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px 32px}
 .rk-split p{margin:0;font-size:13px;max-width:70ch}

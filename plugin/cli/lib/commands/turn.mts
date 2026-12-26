@@ -4,7 +4,8 @@
 //                                                      take-backs of ones the agent had apart, and the ones that no
 //                                                      longer read, and how many of the owner's run requests wait)
 //   pixelriver turn wait [--only <kind>] [--timeout d] block until the owner answers anything, then print what that
-//                                                      kind's own wait prints (targets, bakeoff, styles, play, keys, services,
+//                                                      kind's own wait prints (home --wait-for for the interview in
+//                                                      Studio, targets, bakeoff, styles, play, keys, services,
 //                                                      wiki edits for the owner's wiki edit requests, and
 //                                                      recipe requests for the run requests the owner sends
 //                                                      from the Workshop in Home);
@@ -22,9 +23,10 @@ import { askedAgo, rowName, turnsWatch, TURN_KINDS, unansweredNotesLine, unanswe
 import { homeAlive, ownerLink, touchHome } from '../home-link.mts';
 import { damagedEdits, editsDamagedLine, waitingWords } from '../hooks/edit-requests.mts';
 import { runRequestsCounts, runRequestsLine, unansweredLine, unansweredRunRequests, waitingRunRequests } from '../hooks/run-requests.mts';
-import { homeTabOpen, startListening } from '../listening.mts';
+import { homeTabOpen, homeUsedRecently, startListening } from '../listening.mts';
 import { CliError, count, usage } from '../output.mts';
 import { nearestProjectRoot } from '../project.mts';
+import { homeClosedFix } from '../services/home-access.mts';
 import { pixelriverHome } from '../services/home.mts';
 import type { Row } from '../turns.mts';
 import type { DamagedEdit } from '../hooks/edit-requests.mts';
@@ -51,6 +53,7 @@ type TurnCtx = CommandContext & { env?: Env; deps?: { now?: Date; ownerLink?: ty
 type Play = { session: string; stamp: string; waiting: number } | null;
 /** A row a wait handed over: a whole row, or one made for an answer that came before the wait (a round, a note). */
 type Handed = Pick<Row, 'id' | 'kind' | 'subject'>;
+type Watch = Awaited<ReturnType<typeof turnsWatch>>;
 
 /** The project the command is about: refused outside one. */
 function requireProject(cwd: string) {
@@ -65,8 +68,8 @@ function requireProject(cwd: string) {
  */
 export function rowLine(row: Pick<Row, 'kind' | 'subject' | 'facts' | 'since' | 'tell'> & { old?: boolean }, now = new Date()) {
   const parts = [row.subject, row.facts, askedAgo(row.since, now), row.old ? 'old: ask the owner whether it still stands' : ''].filter(Boolean);
-  const line = `  ${row.kind.padEnd(8)} ${parts.join(' · ')}`;
-  return row.tell ? `${line}\n${' '.repeat(11)}tell the owner: ${row.tell}` : line;
+  const line = `  ${row.kind.padEnd(9)} ${parts.join(' · ')}`;
+  return row.tell ? `${line}\n${' '.repeat(12)}tell the owner: ${row.tell}` : line;
 }
 
 /** "Your turn: play the core loop": the label of a row's link, its title with a small first letter. */
@@ -96,22 +99,41 @@ const editsLine = (n: number, back: number) => `wiki edit requests: ${waitingWor
  */
 const answersLine = (n: number) => `recipe answers given in Home: ${n} ${n === 1 ? 'waits' : 'wait'} for a hand-over (pixelriver turn wait hands ${n === 1 ? 'it' : 'them'} over, with the command that takes ${n === 1 ? 'it' : 'them'} on)`;
 
+/** "look marks: round 2 from the owner waits": a round they sent on the look that no wait handed over. No row: it waits on the agent. */
+const marksLine = (round: number) => `look marks: round ${round} from the owner waits for a hand-over`;
+
+/** What the interview in Studio holds for the agent: a question of the owner's that waits for its reply, what they sent, or a design that goes back to them. No row: it waits on the agent. */
+const interviewLine = ({ move, why }: { move: string | null; why?: string }) => (move === 'again' ? `interview: ${why}` : move === 'chat' ? 'interview: the owner asked you something in Studio and waits for your reply' : 'interview: what the owner sent in Studio waits for a hand-over');
+
+/** The newest round of the look the owner sent and no wait handed over, or null (a record that does not read: `turn wait` and status say so). */
+async function sentMarks(root: string, session: string): Promise<number | null> {
+  const { readSends } = await import('../play-review.mts');
+  try {
+    return readSends(root, session).findLast((s) => !s.delivered)?.round ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The text of `pixelriver turn`. `answers`: the recipe answers given in Home no wait handed over (answersLine). A row with a place in Home gives the link line (the first such row's). `next:` is the wait while a
+ * The text of `pixelriver turn`. `answers`: the recipe answers given in Home no wait handed over (answersLine), `marks`: the
+ * look round (marksLine), `interview`: what the interview holds for the agent (interviewLine). A row with a place in Home gives the link line (the first such row's). `next:` is the wait while a
  * wait can return for some row or `edits` (the owner's wiki edit requests no hand-over covered: no row, they wait on the
  * agent) or `takenBack` (the owner's take-backs of requests the agent had, which it is not told of) wait; with only
- * closed pages it is the command that opens the first one again, and with only a reply in chat to wait for there is
- * none. `gate`: the agent's own gate that runs, said as `agent: <gate>`. `damaged`: the owner's wiki edit requests that
+ * closed pages it points back to the queue, and with only a reply in chat to wait for there is
+ * none. `studio`: what to do when this command may not open Studio (home-access.mts), said in place of the link line. `gate`: the agent's own gate that runs, said as `agent: <gate>`. `damaged`: the owner's wiki edit requests that
  * no longer read, named on a line of their own (nothing a wait returns for).
  */
-export function turnText(rows: readonly Row[], { now = new Date(), linkLine = null, gate = null, edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0, unansweredNotes = 0, answers = 0 }: { now?: Date; link?: string | null; linkLine?: string | null; gate?: string | null; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number; unansweredNotes?: number; answers?: number } = {}) {
+export function turnText(rows: readonly Row[], { now = new Date(), linkLine = null, studio = null, gate = null, edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0, unansweredNotes = 0, notesLatest = null, answers = 0, marks = null, interview = null }: { now?: Date; link?: string | null; linkLine?: string | null; studio?: string | null; gate?: string | null; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number; unansweredNotes?: number; notesLatest?: string | null; answers?: number; marks?: number | null; interview?: Watch['interview'] | null } = {}) {
   const agent = gate ? [`agent: ${gate}`] : [];
-  const wiki = [...(edits > 0 || takenBack > 0 ? [editsLine(edits, takenBack)] : []), ...(damaged.length ? [editsDamagedLine(damaged)] : []), ...(requests > 0 || requestsBack > 0 ? [runRequestsLine(requests, requestsBack)] : []), ...(unanswered > 0 ? [unansweredLine(unanswered)] : []), ...(unansweredNotes > 0 ? [unansweredNotesLine(unansweredNotes)] : []), ...(answers > 0 ? [answersLine(answers)] : [])];
-  const lines = rows.length ? [`owner's turn: ${rows.length} waiting`, ...rows.map((r) => rowLine(r, now)), ...agent, ...wiki] : ["owner's turn: nothing waiting", ...agent, ...wiki];
+  const wiki = [...(interview ? [interviewLine(interview)] : []), ...(marks !== null ? [marksLine(marks)] : []), ...(edits > 0 || takenBack > 0 ? [editsLine(edits, takenBack)] : []), ...(damaged.length ? [editsDamagedLine(damaged)] : []), ...(requests > 0 || requestsBack > 0 ? [runRequestsLine(requests, requestsBack)] : []), ...(unanswered > 0 ? [unansweredLine(unanswered)] : []), ...(unansweredNotes > 0 ? [unansweredNotesLine(unansweredNotes, notesLatest)] : []), ...(answers > 0 ? [answersLine(answers)] : [])];
+  const open = rows.filter((r) => r.state !== 'closed');
+  const closed = rows.filter((r) => r.state === 'closed');
+  const lines = rows.length ? [`owner's turn: ${open.length} waiting${closed.length ? `, ${closed.length} closed` : ''}`, ...[...open, ...closed].map((r) => rowLine(r, now)), ...agent, ...wiki] : ["owner's turn: nothing waiting", ...agent, ...wiki];
+  if (rows.some(waitable) || (interview && interview.move !== 'again') || marks !== null || edits > 0 || takenBack > 0 || requests > 0 || requestsBack > 0 || answers > 0) lines.push('next: pixelriver turn wait (in the background)');
+  else if (closed.length) lines.push('check the queue: pixelriver turn');
+  if (studio) lines.push(`studio: this command cannot open it: ${studio}`);
   if (linkLine) lines.push('link line (the last line of your message, alone, bold):', linkLine);
-  const closed = rows.find((r) => r.state === 'closed' && r.reopen);
-  if (rows.some(waitable) || edits > 0 || takenBack > 0 || requests > 0 || requestsBack > 0 || answers > 0) lines.push('next: pixelriver turn wait (in the background)');
-  else if (closed) lines.push(`next: ${closed.reopen}`);
   return lines.join('\n');
 }
 
@@ -122,17 +144,23 @@ async function list(ctx: TurnCtx): Promise<CommandResult> {
   const env = ctx.env ?? process.env;
   const now = ctx.deps?.now ?? new Date();
   const home = pixelriverHome(env);
-  const { rows, gate } = await turnsWatch(root, { home, env, now });
+  const { rows, gate, review, interview: studioTurn } = await turnsWatch(root, { home, env, now });
+  // a question or a reply of the owner's in the interview: no row, it waits on the agent, and turn wait hands it over
+  const interview = studioTurn && studioTurn.move !== 'owner' && studioTurn.move !== null ? studioTurn : null;
+  // the owner's marks on the look that no wait handed over: no row either (sending them took it away)
+  const marks = review ? await sentMarks(root, review) : null;
   touchHome(root, { home, env });
   // the link is for the first row that has a place in Home; a row that waits on a page that closed has none to follow
   const place = rows.find((r) => r.to && r.state !== 'closed');
   let link: string | null = null;
+  let studio: string | null = null;
   if (place?.to) {
     try {
       link = (await (ctx.deps?.ownerLink ?? ownerLink)(root, { to: place.to, home, env, deps: ctx.deps ?? {} })).url;
     } catch (err) {
       if (!(err instanceof CliError)) throw err;
       link = null; // Home could not start: the rows are told all the same, and the row's own command still opens its window
+      studio = homeClosedFix(err);
     }
   }
   const linkLine = link && place ? linkLineFor(place, link) : null;
@@ -149,13 +177,15 @@ async function list(ctx: TurnCtx): Promise<CommandResult> {
   // and those a hand-over gave that were never answered: still the agent's to do
   const unanswered = await unansweredRunRequests(root);
   // and the open Play window's notes a wait handed over that were never answered
-  const unansweredNotes = (await unansweredPlayNotes(root, { home, env, now }))?.notes.length ?? 0;
+  const owedNotes = await unansweredPlayNotes(root, { home, env, now });
+  const unansweredNotes = owedNotes?.notes.length ?? 0;
+  const notesLatest = owedNotes?.latest ?? null;
   // a recipe answer the owner gave in Home and no wait handed over (a set-aside of a result that shipped has no row
   // either): turn wait hands it over (the recipe store loads only for a game with runs)
   const answers = existsSync(path.join(root, '.pixelriver', 'recipes', 'runs')) ? (await import('../recipe-home.mts')).homeAnswers(root, env).length : 0;
   return {
-    data: { rows, link, linkLine, ...(gate ? { gate } : {}), ...(edits ? { edits } : {}), ...(takenBack ? { takenBack } : {}), ...(damaged.length ? { damaged } : {}), ...(requests ? { requests } : {}), ...(requestsBack ? { requestsBack } : {}), ...(unanswered ? { unanswered } : {}), ...(unansweredNotes ? { unansweredNotes } : {}), ...(answers ? { answers } : {}) },
-    text: turnText(link ? rows : rows.map((r) => ({ ...r, to: null })), { now, linkLine, gate, edits, takenBack, damaged, requests, requestsBack, unanswered, unansweredNotes, answers }),
+    data: { rows, link, linkLine, ...(studio ? { studio } : {}), ...(gate ? { gate } : {}), ...(edits ? { edits } : {}), ...(takenBack ? { takenBack } : {}), ...(damaged.length ? { damaged } : {}), ...(requests ? { requests } : {}), ...(requestsBack ? { requestsBack } : {}), ...(unanswered ? { unanswered } : {}), ...(unansweredNotes ? { unansweredNotes } : {}), ...(answers ? { answers } : {}), ...(marks !== null ? { marks } : {}), ...(interview ? { interview: interview.move } : {}) },
+    text: turnText(link ? rows : rows.map((r) => ({ ...r, to: null })), { now, linkLine, studio, gate, edits, takenBack, damaged, requests, requestsBack, unanswered, unansweredNotes, notesLatest, answers, marks, interview }),
   };
 }
 
@@ -165,7 +195,6 @@ type WaitPlan = { load: () => Promise<CommandModule>; argv: string[]; flags?: Re
 
 /** The kind's own wait for a row that moved: the command module, and the arguments its wait takes. */
 const WAITS: Readonly<Record<string, (row: Handed, play: Play) => WaitPlan>> = Object.freeze({
-  mark: () => ({ load: () => import('./targets.mts'), argv: ['wait'] }),
   pick: (row) => ({ load: () => import('./bakeoff.mts'), argv: ['wait', row.id.slice('pick:'.length)] }),
   styles: () => ({ load: () => import('./styles.mts'), argv: ['wait'] }),
   play: (row, play): WaitPlan => ({ load: () => import('./play.mts'), argv: ['wait'], flags: play?.session ? { session: play.session } : {} }),
@@ -203,7 +232,10 @@ async function recipeHandOver(root: string, env: Env, kinds: readonly string[]):
   const first = got.answers[0];
   if (!first) return null;
   const n = got.answers.length;
-  return { row: { id: first.id, kind: first.kind, subject: n > 1 ? `${n} answers given in Home` : first.subject }, told: handOverText(got.answers, got.note) };
+  const told = handOverText(got.answers, got.note);
+  const done = new Set(got.answers.filter((a) => a.kind === 'take' && a.finished?.sealed === 'approved').map((a) => a.run));
+  if (done.size) told.text = [...done].map((run) => `Earlier pick · run ${run} is already approved. No action remains for that pick.`).join('\n') + '\n' + told.text;
+  return { row: { id: first.id, kind: first.kind, subject: n > 1 ? `${n} answers given in Home` : first.subject }, told };
 }
 
 /** The one action a CliError names for the agent (`details.error.fix`), or null. */
@@ -234,16 +266,31 @@ async function handOver(ctx: TurnCtx, row: Handed, play: Play): Promise<CommandR
   }
 }
 
-/** A look review's sends no wait has handed over yet: its round was sent before this wait began. */
-async function unsentHandOver(root: string) {
-  try {
-    const { newestReview, readSends } = await import('../play-review.mts');
-    const session = newestReview(root, { open: true });
-    const sends: unknown = session ? readSends(root, session.id) : [];
-    return Array.isArray(sends) && sends.some((s: unknown) => typeof s === 'object' && s !== null && !Reflect.get(s, 'delivered')) ? session : null;
-  } catch {
-    return null;
-  }
+/** A pending header avoids idle writer locks. Only an actual claim answers the wait. */
+async function sentRound(root: string, session: string): Promise<CommandResult | null> {
+  const { readSends, reviewHandOver, handOverText } = await import('../play-review.mts');
+  if (!readSends(root, session).some(s => !s.delivered)) return null;
+  // The competing reader may already have taken it. Never fall through to an End flush.
+  const data = reviewHandOver(root, session);
+  return data ? { data, text: handOverText(data) } : null;
+}
+
+/**
+ * What the interview in Studio holds for the agent, as `pixelriver home --wait-for <round>` gives it: a question or a
+ * request the owner sent there, before this wait began (`since`) or during it, and a brief or a review they sent. Once
+ * across the waits that run beside each other (interview.mts claimInterview).
+ */
+async function interviewHandOver(root: string, round: string, since: number, env: Env): Promise<CommandResult | null> {
+  const [{ takeInterview }, { interviewText }] = await Promise.all([import('../interview.mts'), import('./home.mts')]);
+  const data = takeInterview(root, since, { env });
+  return data && { data, text: interviewText(round, data) };
+}
+
+/** What `home --wait-for` says of a round that no longer stands (exit 1: it closed with nothing of the owner's to hand over), or null while it stands. */
+async function interviewClosed(root: string, round: string, env: Env): Promise<CommandResult | null> {
+  const [{ interviewResult }, { interviewText }] = await Promise.all([import('../interview.mts'), import('./home.mts')]);
+  const data = interviewResult(root, round, { env });
+  return data.state === 'superseded' ? { data, text: interviewText(round, data), exitCode: 1 } : null;
 }
 
 /** The style review's id when it holds picks or a setup request no wait has handed over yet: given before this wait began. */
@@ -304,22 +351,25 @@ async function wait(ctx: TurnCtx): Promise<CommandResult> {
   const env = ctx.env ?? process.env;
   const home = pixelriverHome(env);
   const wants = (kind: string) => only === undefined || only === kind;
-  type Read = { rows: Row[]; closed: Row[]; play: Play };
+  type Read = { rows: Row[]; closed: Row[]; play: Play; review: string | null; interview: Watch['interview'] | null };
   const read = async (): Promise<Read> => {
     const w = await turnsWatch(root, { home, env });
     touchHome(root, { home, env });
     const rows = w.rows.filter((r) => wants(r.kind));
-    return { rows: rows.filter(waitable), closed: rows.filter((r) => r.state === 'closed'), play: wants('play') ? w.play : null };
+    return { rows: rows.filter(waitable), closed: rows.filter((r) => r.state === 'closed'), play: wants('play') ? w.play : null,
+      review: wants('mark') && w.review ? w.review : null, interview: wants('interview') && w.interview ? w.interview : null };
   };
   const closedData = (rows: Row[]) => rows.map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, reopen: r.reopen }));
   const answered = async (row: Handed, read: Read): Promise<CommandResult> => told(row, await handOver(ctx, row, read.play), read);
   /** What `row`'s own wait handed over (`r`), with the rows still waiting and the pages that closed. */
-  const told = (row: Handed, r: CommandResult, { rows, closed }: Read): CommandResult => {
-    const still = rows.filter((x) => x.id !== row.id);
+  const told = (row: Handed, r: CommandResult, { rows, closed, interview }: Read): CommandResult => {
+    // A sent round and the player's subsequent edits can share one Home address.
+    const still = row.kind === 'mark' && (r.exitCode ?? 0) === 0 ? rows : rows.filter((x) => x.id !== row.id);
     const shut = closed.filter((x) => x.id !== row.id);
     // a wait that failed (a page that timed out, a round nobody sent) says so itself: the row closed, unanswered
     const lines = [`${(r.exitCode ?? 0) === 0 ? 'answered' : 'closed'}: ${rowName(row)}`, String(r.text ?? '').trimEnd(), ...shut.map(closedLine)];
     if (still.length) lines.push(`still waiting: ${still.map(rowName).join(' · ')}`);
+    if (interview?.move === 'again' && row.kind !== 'interview') lines.push(interviewLine(interview));
     lines.push('next: pixelriver turn wait');
     return { data: { answered: { id: row.id, kind: row.kind, subject: row.subject }, result: r.data ?? null, waiting: still, closed: closedData(shut) }, text: lines.filter(Boolean).join('\n'), exitCode: r.exitCode ?? 0 };
   };
@@ -339,6 +389,7 @@ async function wait(ctx: TurnCtx): Promise<CommandResult> {
     listen.stop();
   }
   async function waitForTurn(): Promise<CommandResult> {
+    const since = Date.now();
     const start = await read();
     const deadline = Date.now() + timeoutMs;
     let known = new Map<string, Row>(start.rows.map((r) => [r.id, r]));
@@ -358,8 +409,28 @@ async function wait(ctx: TurnCtx): Promise<CommandResult> {
     for (;;) {
       listen.beat();
       const now = await read();
+      // what they asked or sent in the interview: the page waits on it
+      if (now.interview?.move === 'chat' || now.interview?.move === 'sent') {
+        const got = await interviewHandOver(root, now.interview.round, since, env);
+        if (got) return told({ id: 'interview', kind: 'interview', subject: now.interview.review ? 'design review' : 'in Studio' }, got, now);
+      }
+      // their Approve and build no longer counts, and nobody but the agent can go on: told at once the first time, and by
+      // every wait that has nothing else to wait for
+      if (now.interview?.move === 'again') {
+        const { round, why } = now.interview;
+        const first = (await import('../interview.mts')).claimInterview(root, 'again-' + round);
+        if (first || (!known.size && !now.rows.length && !now.play)) return told({ id: 'interview', kind: 'interview', subject: 'design review' }, { data: { round, state: 'superseded', why }, text: why, exitCode: 1 }, now);
+      }
       // a round or a note sent before this wait began (or between two polls) is handed over first
-      if (wants('mark') && (await unsentHandOver(root))) return answered({ id: 'mark:target-images', kind: 'mark', subject: 'the round' }, { ...now, play: null });
+      let reviewError: CliError | undefined;
+      if (now.review) {
+        const receipt = await sentRound(root, now.review).catch((e: unknown) => {
+          if (only || !(e instanceof CliError)) throw e;
+          reviewError = e;
+          return null; // another independent answer can still be collected
+        });
+        if (receipt) return told({ id: 'mark:target-images', kind: 'mark', subject: 'the round' }, receipt, await read());
+      }
       if (now.play?.waiting) return answered({ id: 'play:notes', kind: 'play', subject: count(now.play.waiting, 'note') }, now);
       // the picks, or a setup request, the owner gave in the Style Browser before this wait began (or between two polls)
       const styles = wants('styles') ? await stylesHandOver(root) : null;
@@ -399,6 +470,21 @@ async function wait(ctx: TurnCtx): Promise<CommandResult> {
       // a row that is gone (answered, or its page closed), or one with something new to hand over
       for (const [id, was] of known) {
         const is = now.rows.find((r) => r.id === id);
+        // Undo, a new round and a replaced review can all move this row without an answer.
+        if (was.kind === 'mark') {
+          if (is) known.set(id, is);
+          else known.delete(id);
+          continue;
+        }
+        // The interview's row goes while the agent owes a reply, and moves with a new round. What the owner sent was handed
+        // over above, here or by another wait: only a round that is gone, with none in its place, is told.
+        if (was.kind === 'interview') {
+          if (is) known.set(id, is);
+          else known.delete(id);
+          const closed = is || now.interview ? null : await interviewClosed(root, was.stamp, env);
+          if (closed) return told(was, closed, now);
+          continue;
+        }
         // a styles row whose stamp moved has nothing left to hand over (the check above took what there was, or another
         // wait did): it goes on waiting
         if (is && is.kind === 'styles' && is.stamp !== was.stamp) known.set(id, is);
@@ -414,21 +500,22 @@ async function wait(ctx: TurnCtx): Promise<CommandResult> {
           known.delete(id);
         } else if (!is || is.stamp !== was.stamp) return answered(was, now);
       }
+      if (reviewError) throw reviewError;
       // rows that arrived while waiting are waited on too
       known = new Map<string, Row>([...known, ...now.rows.filter((r) => !known.has(r.id)).map((r): [string, Row] => [r.id, r])]);
       const waiting = [...known.values()];
-      // a Home tab that is open is waited on: the owner may start Play there, or answer what comes
-      const homeOpen = !waiting.length && !now.play && only === undefined && homeTabOpen(root);
-      const homeFresh = !waiting.length && !now.play && only === undefined && !homeOpen && (await homeUnopened());
+      // a Home tab that is open and that the owner used lately is waited on (the Stop hook's rule): the owner may start
+      // Play there, or answer what comes; a tab that opened by itself and was never touched holds nothing
+      const homeOpen = !waiting.length && !now.closed.length && !now.play && only === undefined && homeTabOpen(root) && homeUsedRecently(root);
+      const homeFresh = !waiting.length && !now.closed.length && !now.play && only === undefined && !homeOpen && (await homeUnopened());
       const homeOnly = homeOpen || homeFresh;
       if (!waiting.length && !now.play && !homeOnly && only !== 'wiki' && only !== 'requests' && requestsBlocked === null) {
         // nothing a wait can return for: a page that closed is told at once, with the command that opens it again
         if (!now.closed.length) return withDamaged({ data: { answered: null, waiting: [], closed: [] }, text: "owner's turn: nothing waiting" });
-        const again = now.closed.find((r) => r.reopen);
-        return withDamaged({ data: { answered: null, waiting: [], closed: closedData(now.closed) }, text: [...now.closed.map(closedLine), ...(again ? [`next: ${again.reopen}`] : [])].join('\n'), exitCode: 1 });
+        return withDamaged({ data: { answered: null, waiting: [], closed: closedData(now.closed) }, text: [...now.closed.map(closedLine), 'check the queue: pixelriver turn'].join('\n'), exitCode: 1 });
       }
       if (Date.now() >= deadline && requestsBlocked) return withDamaged({ data: { answered: null, waiting, closed: closedData(now.closed), requests: requestsBlocked.data }, text: String(requestsBlocked.text ?? ''), exitCode: 1 });
-      if (Date.now() >= deadline) return withDamaged({ data: { answered: null, waiting, closed: closedData(now.closed), ...(homeOnly ? { home: homeFresh ? 'unopened' : 'open' } : {}) }, text: homeFresh ? "owner's turn: nothing yet, and no tab has opened Home since it started: give the owner its link (pixelriver home prints it), then run pixelriver turn wait again (in the background)" : homeOnly ? "owner's turn: nothing yet, and Home is open: run pixelriver turn wait again (in the background) so what the owner does there reaches you" : only === 'wiki' ? 'wiki edit requests: none from the owner yet' : only === 'requests' ? 'run requests: none from the owner yet' : `owner's turn: still waiting (${waiting.length || 1})`, exitCode: 1 });
+      if (Date.now() >= deadline) return withDamaged({ data: { answered: null, waiting, closed: closedData(now.closed), ...(homeOnly ? { home: homeFresh ? 'unopened' : 'open' } : {}) }, text: homeFresh ? "owner's turn: nothing yet, and no tab has opened Home since it started: give the owner its link (pixelriver home prints it), then run pixelriver turn wait again (in the background)" : homeOnly ? "owner's turn: nothing yet, and Home is open: run pixelriver turn wait again (in the background) so what the owner does there reaches you" : only === 'wiki' ? 'wiki edit requests: none from the owner yet' : only === 'requests' ? 'run requests: none from the owner yet' : `owner's turn: still waiting (${waiting.length || 1})\ncheck the queue: pixelriver turn`, exitCode: 1 });
       await sleep(Math.min(POLL_MS, Math.max(1, deadline - Date.now())));
     }
   }

@@ -1,7 +1,7 @@
 // The game's own art style: the atlas style it is made in, recorded in two places that must agree.
 //   pixelriver/project.json `style`: { id, name, from, at, why? }: id and name from the style atlas (styles.mts), `from`
 //     how it was chosen (pick: in the Style Browser; picture: matched to the creator's own picture; named: the creator
-//     named it), `at` when it was recorded, `why` the agent's reasons and departures in a line (a picture matched by eye).
+//     named it; agent: the agent's own pick, in a build that asks nothing), `at` when it was recorded, `why` the agent's reasons and departures in a line (a picture matched by eye).
 //   the wiki's art/direction.md: the line `- Style: <id> (<name>)` under a `## Style` section, with a `why` as
 //     `- Style: <id> (<name>), <how it was chosen>: <why>`.
 // `pixelriver styles use` writes both, `pixelriver project set` checks the key (project.mts), `pixelriver status` and
@@ -10,8 +10,8 @@
 import { isIsoDateTime } from './dates.mts';
 import { styled, textStyle } from './eol.mts';
 
-/** How a style was chosen: picked in the Style Browser, matched to the creator's picture, or named by the creator. */
-export type StyleFrom = 'pick' | 'picture' | 'named';
+/** How a style was chosen: picked in the Style Browser, matched to the creator's picture, named by the creator, or the agent's own pick. */
+export type StyleFrom = 'pick' | 'picture' | 'named' | 'agent';
 /** project.json `style`: `why` (optional) is one line of the reasons and departures it was chosen with. */
 export type GameStyle = { id: string; name: string; from: StyleFrom; at: string; why?: string };
 /** What project.json says of the style: none recorded, a record, or a value that is no record (and why). */
@@ -21,7 +21,7 @@ export const WHY_MAX = 1000;
 /** The style line on art/direction.md: its id, the name in brackets (null when it has none) and its 1-based line. */
 export type DirectionStyle = { id: string; name: string | null; line: number };
 
-export const STYLE_FROM: readonly StyleFrom[] = Object.freeze(['pick', 'picture', 'named']);
+export const STYLE_FROM: readonly StyleFrom[] = Object.freeze(['pick', 'picture', 'named', 'agent']);
 /** The page that carries the style line, wiki-relative. */
 export const DIRECTION_REL = 'art/direction.md';
 /** The section that holds the style line. */
@@ -31,6 +31,7 @@ export const FROM_WORDS: Readonly<Record<StyleFrom, string>> = Object.freeze({
   pick: 'picked in the Style Browser',
   picture: "matched to the creator's picture",
   named: 'named by the creator',
+  agent: 'picked by the agent',
 });
 
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

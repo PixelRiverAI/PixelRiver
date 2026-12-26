@@ -1,71 +1,71 @@
 {
-  "description": "Every PixelRiver hook (Claude Code and Codex) runs one dispatcher, `pixelriver hook <Event>`, which records the run in .pixelriver/hooks/, adds short factual context (the services ready at session start, the budget clock) and, before a shell command, refuses a foreground sleep loop, a delete that goes through a link to outside the folder and a build command from a session the build lease moved away from, and holds a turn's end once while the owner's Play window or Home tab is open and no PixelRiver wait listens for them, and once per batch of questions while an asynchronous question tool (Codex request_user_input_async) only confirmed that they were shown and no message of the owner's has come since. It prints nothing outside a PixelRiver project, makes no network calls and exits 0 on any error. Like every pixelriver command, it also writes the launcher in ~/.pixelriver/bin, only when it is missing, damaged or out of date. Two exceptions to its silence, both at session start: in a blank folder (where a new game starts) it says how to call the PixelRiver CLI where a bare pixelriver may not run it (every host but Claude Code outside Windows) and warns when a bare pixelriver runs another PixelRiver copy; on a Node older than 24, in any folder, it tells the user and the agent that PixelRiver cannot run until Node 24 or newer is installed, and every other event stays silent then.",
+  "description": "Every PixelRiver hook on Claude Code runs one dispatcher, `pixelriver hook <Event>` (started without a shell; Codex has its own file, codex-hooks.json), which records the run in .pixelriver/hooks/, adds short factual context (the services ready at session start, the budget clock) and, before a shell command, refuses a foreground sleep loop, a delete that goes through a link to outside the folder and a build command from a session the build lease moved away from, and holds a turn's end while plan tasks are open in a hands-off build (never once the owner's pause is recorded: pixelriver hold), once while the owner's Play window or Home tab is open and no PixelRiver wait listens for them. It prints nothing outside a PixelRiver project, makes no network calls and exits 0 on any error. Like every pixelriver command, it also writes the launcher in ~/.pixelriver/bin, only when it is missing, damaged or out of date. Two exceptions to its silence, both at session start: in a blank folder (where a new game starts) it says how to call the PixelRiver CLI where a bare pixelriver may not run it (every host but Claude Code outside Windows) and warns when a bare pixelriver runs another PixelRiver copy; on a Node older than 24, in any folder, it tells the user and the agent that PixelRiver cannot run until Node 24 or newer is installed, and every other event stays silent then.",
   "hooks": {
     "SessionStart": [
       {
         "matcher": "startup|resume|clear|fork",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook SessionStart", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook SessionStart --host codex", "timeout": 10 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "SessionStart", "--host", "claude"], "timeout": 20 }]
       },
       {
         "matcher": "compact",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook SessionStart --source compact", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook SessionStart --source compact --host codex", "timeout": 10 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "SessionStart", "--host", "claude", "--source", "compact"], "timeout": 20 }]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|AskUserQuestion|request_user_input|request_user_input_async",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PreToolUse", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PreToolUse --host codex", "timeout": 15 }]
+        "matcher": "Bash|PowerShell|AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "PreToolUse", "--host", "claude"], "timeout": 30 }]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|Bash|PowerShell|apply_patch|AskUserQuestion|request_user_input|request_user_input_async|Agent|Task|spawn_agent|SendMessage",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PostToolUse", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PostToolUse --host codex", "timeout": 15 }]
+        "matcher": "Edit|Write|MultiEdit|Bash|PowerShell|AskUserQuestion|Agent|Task|SendMessage",
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "PostToolUse", "--host", "claude"], "timeout": 15 }]
       },
       {
         "matcher": "^(?:NotebookEdit|WebFetch|WebSearch|mcp__.*)$",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PostToolUse", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PostToolUse --host codex", "timeout": 15 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "PostToolUse", "--host", "claude"], "timeout": 10 }]
       }
     ],
     "UserPromptSubmit": [
       {
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook UserPromptSubmit", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook UserPromptSubmit --host codex", "timeout": 15 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "UserPromptSubmit", "--host", "claude"], "timeout": 30 }]
       }
     ],
     "SubagentStart": [
       {
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook SubagentStart", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook SubagentStart --host codex", "timeout": 15 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "SubagentStart", "--host", "claude"], "timeout": 30 }]
       }
     ],
     "SubagentStop": [
       {
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook SubagentStop", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook SubagentStop --host codex", "timeout": 15 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "SubagentStop", "--host", "claude"], "timeout": 30 }]
       }
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook Stop", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook Stop --host codex", "timeout": 15 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "Stop", "--host", "claude"], "timeout": 30 }]
       }
     ],
     "TaskCompleted": [
       {
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook TaskCompleted", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook TaskCompleted --host codex", "timeout": 15 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "TaskCompleted", "--host", "claude"], "timeout": 30 }]
       }
     ],
     "Notification": [
       {
         "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|elicitation_response|elicitation_complete",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook Notification", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook Notification --host codex", "timeout": 15 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "Notification", "--host", "claude"], "timeout": 10 }]
       }
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "Edit|Write|MultiEdit|Bash|PowerShell|apply_patch|AskUserQuestion|request_user_input|request_user_input_async|Agent|Task|spawn_agent|SendMessage",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PostToolUseFailure", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PostToolUseFailure --host codex", "timeout": 15 }]
+        "matcher": "Edit|Write|MultiEdit|Bash|PowerShell|AskUserQuestion|Agent|Task|SendMessage",
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "PostToolUseFailure", "--host", "claude"], "timeout": 10 }]
       },
       {
         "matcher": "^(?:NotebookEdit|WebFetch|WebSearch|mcp__.*)$",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs\" hook PostToolUseFailure", "commandWindows": "C:\\Windows\\System32\\cmd.exe /d /c call \"${CLAUDE_PLUGIN_ROOT}/bin/pixelriver.cmd\" hook PostToolUseFailure --host codex", "timeout": 15 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/cli/pixelriver.mjs", "hook", "PostToolUseFailure", "--host", "claude"], "timeout": 10 }]
       }
     ]
   }

@@ -449,7 +449,7 @@ export const wikiMedia = function wikiMedia(K, P, ctx) {
     } else pic.classList.add('is-free');
     return fig;
   }
-  /** A picture that failed to load gives way to the missing box, with Try again and Ask your agent. */
+  /** A picture that failed to load gives way to the missing box, with Try again and Agent Chat. */
   function failed(fig, m, o) {
     if (!fig || !fig.isConnected) return;
     const box = missingBox(m.label, 'error', () => {
@@ -797,7 +797,7 @@ export const wikiMedia = function wikiMedia(K, P, ctx) {
     g.clearRect(0, 0, W, H);
     const css = getComputedStyle(canvas);
     const played = css.getPropertyValue('--accent-text').trim();
-    const rest = css.getPropertyValue('--line-strong').trim();
+    const rest = css.getPropertyValue('--faint').trim();
     const wave = S.waves.get(url);
     const mid = H / 2;
     const step = 3 * dpr;
@@ -1888,8 +1888,8 @@ export const wikiMedia = function wikiMedia(K, P, ctx) {
     const moved = why !== 'error' && Boolean(elsewhere);
     const btn = (icon, text, run) => h('button', { class: 'btn btn-sm', type: 'button', on: { click: (ev) => run(ev.currentTarget) } }, ic(icon, 14), text);
     const act = why === 'error'
-      ? h('span', { class: 'wk-missacts' }, btn('refresh', 'Try again', () => retry && retry()), ask ? btn('pen', 'Ask your agent', ask) : null)
-      : btn('pen', moved ? 'Ask your agent to fix the path' : 'Ask your agent', (b) => askMissing(label, box, b, moved ? elsewhere : ''));
+      ? h('span', { class: 'wk-missacts' }, btn('refresh', 'Try again', () => retry && retry()), ask ? btn('pen', 'Agent Chat', ask) : null)
+      : btn('pen', 'Agent Chat', (b) => askMissing(label, box, b, moved ? elsewhere : ''));
     // "Not at this path. The file is at src/assets/backdrops/sky-2.webp", the path as code that wraps where it must
     const said = h('span', { class: 'wk-misswhy' }, MISS_WHY[why === 'error' ? 'error' : moved ? 'elsewhere' : 'missing'], moved ? [' ', h('span', { class: 'code wk-missthere', text: elsewhere })] : null);
     const box = h('div', { class: 'wk-missing' + (moved ? ' is-moved' : '') + (why === 'error' ? ' is-error' : ''), 'data-label': label, role: 'group', 'aria-label': name }, h('span', { class: 'wk-missin' }, missIcon(label, 26), h('span', { class: 'code wk-missname', text: why === 'error' ? label : name, title: label }), said, act));
@@ -1915,7 +1915,7 @@ export const wikiMedia = function wikiMedia(K, P, ctx) {
   function missingInline(label, alt, elsewhere) {
     const name = lastPart(label) || label;
     const said = elsewhere ? MISS_WHY.elsewhere + ' ' + elsewhere + '.' : MISS_WHY.missing + '.';
-    const b = h('button', { class: 'wk-missing is-inline' + (elsewhere ? ' is-moved' : ''), type: 'button', 'data-label': label, 'data-alt': alt || '', 'data-elsewhere': elsewhere || null, title: label + ': ' + said, 'aria-label': (alt || name) + ': ' + said.charAt(0).toLowerCase() + said.slice(1) + (elsewhere ? ' Ask your agent to fix the path' : ' Ask your agent to add it') }, elsewhere ? ic('link', 13) : missIcon(label, 13), h('span', { class: 'wk-missn', text: alt || name }), elsewhere ? h('span', { class: 'wk-misswrong', 'aria-hidden': 'true', text: 'wrong path' }) : null);
+    const b = h('button', { class: 'wk-missing is-inline' + (elsewhere ? ' is-moved' : ''), type: 'button', 'data-label': label, 'data-alt': alt || '', 'data-elsewhere': elsewhere || null, title: label + ': ' + said, 'aria-label': (alt || name) + ': ' + said.charAt(0).toLowerCase() + said.slice(1) + ' Agent Chat' }, elsewhere ? ic('link', 13) : missIcon(label, 13), h('span', { class: 'wk-missn', text: alt || name }), elsewhere ? h('span', { class: 'wk-misswrong', 'aria-hidden': 'true', text: 'wrong path' }) : null);
     b.addEventListener('click', () => askMissing(label, b, b, elsewhere || ''));
     return b;
   }
@@ -1944,7 +1944,7 @@ export const wikiMedia = function wikiMedia(K, P, ctx) {
     const st = heroState(page, kinds);
     const head = h('div', { class: 'card-head strip wk-hhead' });
     const stage = h('div', { class: 'wk-hstage' });
-    const el = h('section', { class: 'card wk-hero wk-wide', 'aria-label': 'Files', 'data-path': page.path }, head, stage);
+    const el = h('section', { class: 'card wk-hero wk-wide', 'aria-label': 'Media preview', 'data-path': page.path }, head, stage);
     /** The stage drawn now: what selecting an item in it does. */
     let cur = null;
     const draw = () => {
@@ -1952,8 +1952,9 @@ export const wikiMedia = function wikiMedia(K, P, ctx) {
       // a seg too wide for a phone's row scrolls, and says so at its edge
       const kindSeg = kinds.length > 1 ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Kind' }, kinds.map((k) => h('button', { class: 'seg-btn', type: 'button', 'aria-pressed': String(k === st.kind), on: { click: () => { st.kind = k; draw(); } } }, KIND_SEG[k] + ' ' + items.filter((m) => m.kind === k).length))) : null;
       fill(head,
-        h('span', { class: 'eyebrow', text: 'Files' }),
+        h('span', { class: 'eyebrow', text: 'Preview' }),
         h('span', { class: 'wk-hcount', text: summary(items) }),
+        page.media.length > items.length ? h('span', { class: 'wk-hcount', text: '+ ' + (page.media.length - items.length) + ' elsewhere on this page' }) : null,
         h('span', { class: 'grow' }),
         kindSeg,
         // the ground for pictures that may be see-through (a set of opaque ones has none to choose)
@@ -2853,6 +2854,11 @@ export const wikiMedia = function wikiMedia(K, P, ctx) {
     E.name.textContent = m.kind === 'palette' ? 'Palette' : m.name;
     E.name.title = m.label || m.name;
     E.count.textContent = L.items.length > 1 ? i + 1 + ' of ' + L.items.length : '';
+    const page = L.fromHero && pageOf();
+    const extra = page ? L.items.length - page.assets.length : 0;
+    E.count.title = extra ? extra + ' more from the rest of this page' : '';
+    E.title.title = m.label || m.name;
+    E.label.title = m.label || '';
     E.prev.disabled = i <= 0;
     E.next.disabled = i >= L.items.length - 1;
     E.root.classList.toggle('no-strip', L.items.length < 2);
@@ -3107,7 +3113,7 @@ export const wikiMedia = function wikiMedia(K, P, ctx) {
   /**
    * A picture of Look closer's (a pane of the stage, either picture of the compare slider) that didn't load says so in
    * its place (`holder`): the missing box with the file's path, "This file didn't load.", Try again and, for a file of
-   * the page, Ask your agent, laid out where the picture would be (failPane), and said to a screen reader. The rest of
+   * the page, Agent Chat, laid out where the picture would be (failPane), and said to a screen reader. The rest of
    * Look closer stays as it was: the strip, the steps, the tools, Back to the page. One that loads after all (Try
    * again, a later answer) is drawn, and its box goes. `item`: the page's item it shows (null: a picture by its address
    * alone); `name`: what it is called.

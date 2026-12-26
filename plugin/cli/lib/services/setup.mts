@@ -27,12 +27,13 @@
 // Needs come from --need, else from the game's traits (TRAIT_NEEDS: asset kinds only), else every asset kind.
 import { PROJECT_FILE, readProject } from '../project.mts';
 import { isRecord } from '../guards.mts';
-import { grantedView } from '../machine-record.mts';
+import { grantedView, grants } from '../machine-record.mts';
 import { programNameList } from './apppaths.mts';
 import { COST_TIERS, findCapability, isSignInRoute } from './cards.mts';
 import type { LoadedCard } from './cards.mts';
 import { USABLE_STATES, rowLicense } from './detect.mts';
 import type { Row } from './detect.mts';
+import { ID_RE, keyAddCommand } from './pathutil.mts';
 import { AGENT_PROVIDER, suggestResult } from './suggest.mts';
 
 /** Every asset kind setup asks about when the game has no traits yet. */
@@ -114,7 +115,7 @@ const PAID_MODES = Object.freeze(['approved', 'ask', 'free-only']);
  * What pixelriver/project.json records about paid calls, as the user's yes on this machine stands (machine-record.mts
  * grantedView): `{ mode, budgets }`. `mode` is `services.paid` (`approved`: the user or the first request said yes to
  * paid services for this project; `ask`; `free-only`) or null when unset; `budgets` the services with a budget
- * allowance (`services.<id>.allowance.mode: "budget"`, a yes up to that amount). An `approved` or a budget that a
+ * allowance with a sum (`services.<id>.allowance`, a yes up to that amount, but none in a free-only game). An `approved` or a budget that a
  * cloned or copied project.json carries, and nobody confirmed on this machine (`pixelriver project set`), is unset here
  * and named in `unconfirmed` (only when there is one). Null with no project or an unreadable project.json.
  * @param [opts] the PixelRiver home (default: the one `env` names) that holds the confirmations
@@ -132,7 +133,7 @@ export function paidApproval(projectRoot: string | null, { env = process.env, ho
   const paid = services.paid;
   const mode = typeof paid === 'string' && PAID_MODES.includes(paid) ? paid : null;
   const budgets = Object.entries(services)
-    .filter(([id, s]) => LIST_ITEM_RE.test(id) && isRecord(s) && isRecord(s.allowance) && s.allowance.mode === 'budget')
+    .filter(([id, s]) => LIST_ITEM_RE.test(id) && isRecord(s) && grants(`services.${id}.allowance`, s.allowance))
     .map(([id]) => id)
     .sort();
   const unconfirmed = granted.unconfirmed.filter((k) => k.startsWith('services.'));
@@ -177,7 +178,7 @@ function paidLines(handsOff: string, paid: ReturnType<typeof paidApproval> | und
   }
   return [
     `${head} Build with what is usable now, free sources and code; no paid call`,
-    "  without the user's yes (when the user's request says paid services are fine: pixelriver project set services.paid=approved).",
+    "  without the user's yes (when the user's request says paid services are fine: pixelriver project set services.paid=approved --user-approved \"<their words>\").",
     report,
   ];
 }
@@ -309,7 +310,7 @@ function connectOf(row: Row, card: LoadedCard | undefined, host: string | null, 
       const credential = isText(row.credential) ? row.credential : id;
       // through the gateway a key goes to its tool, never a shell command (under Codex: no network, a read-only key store)
       if (gateway) return { via: 'keys-add' as const, tool: 'keys_add', args: { name: credential, provider: id }, then: 'keys_wait', credential, provider: id };
-      return { via: 'keys-add' as const, command: `pixelriver keys add ${credential}`, then: `pixelriver keys wait ${credential}`, credential, provider: id };
+      return { via: 'keys-add' as const, command: keyAddCommand(credential, id), then: `pixelriver keys wait ${credential}`, credential, provider: id };
     }
     case 'needs-login':
       return mcpConnect();
@@ -490,15 +491,6 @@ export function setupResult({ rows, errors = [], cards, credentials = {}, needs,
   const rankOf = (r: Row) => commonRank(providers.get(r.provider));
   const isCommon = (r: Row) => rankOf(r) !== null;
   const signsIn = (r: Row) => isSignInRoute(providers.get(r.provider), capabilityOf(cards, r));
-  const signInRoutes = new Map<unknown, Row>(); // provider -> the sign-in route offered beside its asked-about row
-  /** A candidate, with its provider's sign-in route beside it (no key; the plan the account has, Free included). */
-  const candidate = (r: Row) => {
-    const c = candidateOf(r, providers.get(r.provider), cards, host, gateway);
-    const alt = signInRoutes.get(r.provider);
-    if (!alt || alt === r) return c;
-    const s = candidateOf(alt, providers.get(alt.provider), cards, host, gateway);
-    return { ...c, signIn: { capability: s.capability, state: s.state, price: s.price, priceVerified: s.priceVerified, cost: s.cost, freeTier: s.freeTier, license: s.license, connect: s.connect } };
-  };
   // suggest's one-line why names the CLI's key step; through the gateway a key goes to its tool instead
   const whyFor = (why: unknown) => (gateway && typeof why === 'string' ? why.replace(/\(pixelriver keys add [^)]*\)/g, '(keys_add, then keys_wait)') : why);
   const askAbout = [];
@@ -511,11 +503,18 @@ export function setupResult({ rows, errors = [], cards, credentials = {}, needs,
     for (const n of ranked.notes) notes.push(n);
     const have = new Set(ranked.rows.filter((r) => USABLE.has(r.state) && r.review === 'approved').map((r) => r.provider));
     const routes = routesPerProvider(
-      ranked.rows.filter((r) => ASK.has(r.state) && r.review === 'approved' && r.provider !== AGENT_PROVIDER && r.surface !== 'host-native' && !have.has(r.provider) && providers.has(r.provider)),
+      ranked.rows.filter((r) => !r.keyIssue && ASK.has(r.state) && r.review === 'approved' && r.provider !== AGENT_PROVIDER && r.surface !== 'host-native' && !have.has(r.provider) && providers.has(r.provider)),
       signsIn,
     );
     const pool = routes.pool;
-    for (const [p, r] of routes.signIn) signInRoutes.set(p, r);
+    /** A candidate, with its provider's sign-in route beside it (no key; the plan the account has, Free included). */
+    const candidate = (r: Row) => {
+      const c = candidateOf(r, providers.get(r.provider), cards, host, gateway);
+      const alt = routes.signIn.get(r.provider);
+      if (!alt || alt === r) return c;
+      const s = candidateOf(alt, providers.get(alt.provider), cards, host, gateway);
+      return { ...c, signIn: { capability: s.capability, state: s.state, price: s.price, priceVerified: s.priceVerified, cost: s.cost, freeTier: s.freeTier, license: s.license, connect: s.connect } };
+    };
 
     // Common accounts first and always (up to MAX_ASK + ASK_OVERFLOW of them), then the trait-ranked ones; the list
     // may run ASK_OVERFLOW past the common accounts so that the best fits for this game still show. A local server
@@ -546,7 +545,7 @@ export function setupResult({ rows, errors = [], cards, credentials = {}, needs,
   // the needs (a key for them helps later, for dialogue and decisions), the most widely held first.
   const generalRows = list.filter((r) => isCommon(r) && GENERAL_KINDS.has(r.kind) && r.review === 'approved');
   const usableGeneral = new Set(generalRows.filter((r) => USABLE.has(r.state)).map((r) => r.provider));
-  const general = bestPerProvider(generalRows.filter((r) => ASK.has(r.state) && !usableGeneral.has(r.provider)))
+  const general = bestPerProvider(generalRows.filter((r) => !r.keyIssue && ASK.has(r.state) && !usableGeneral.has(r.provider)))
     .sort((a, b) => rankOf(a) - rankOf(b) || (a.provider < b.provider ? -1 : 1))
     .slice(0, MAX_GENERAL);
 
@@ -578,10 +577,11 @@ export function setupResult({ rows, errors = [], cards, credentials = {}, needs,
   const listed = new Set(checklist.map((c) => c.provider));
   const generalAccounts = general.map((r) => ({ provider: r.provider, name: r.name ?? r.provider, state: r.state, connect: connectOf(r, providers.get(r.provider), host, gateway), inChecklist: listed.has(r.provider) }));
 
-  const attention = bestPerProvider(list.filter((r) => ATTENTION_STATES.includes(r.state))).map((r) => ({
+  const attention = bestPerProvider(list.filter((r) => r.keyIssue || ATTENTION_STATES.includes(r.state))).map((r) => ({
     provider: r.provider,
     name: r.name ?? r.provider,
     state: r.state,
+    ...(r.keyIssue ? { keyIssue: r.keyIssue, detail: r.detail } : {}),
     // through the gateway the fix for a rejected key is its tool, and an approval is the user's (the gateway lists the
     // absolute command): never a shell `pixelriver keys add` or `pixelriver services approve`
     how: gateway && r.state === 'invalid-key' && isText(r.credential) ? `keys_add (name "${r.credential}", provider "${r.provider}"), then keys_wait` : gateway && r.state === 'unreviewed' ? 'the user approves it with the absolute command the gateway lists (userRelays)' : r.how,
@@ -641,16 +641,30 @@ function wrapList(indent: string, label: string, items: string[], sep = ' · ') 
   return lines;
 }
 
+/** Key setup and replacement use the same account on both steps. Keep commands free of prose. */
+function keySteps(name: string | undefined, provider: string, gateway: boolean, standalone = false) {
+  if (!name || !ID_RE.test(name) || !ID_RE.test(provider)) return gateway ? 'check the project with services_status' : 'check the project with pixelriver services status';
+  const intro = standalone ? '' : gateway ? 'call in order\n' : 'run in order\n';
+  return intro + (gateway
+    ? `      keys_add (name "${name}", provider "${provider}")\n      keys_wait (name "${name}")`
+    : `      ${keyAddCommand(name, provider)}\n      pixelriver keys wait ${name}`);
+}
+
+function accountLabel(name: string, provider: string, account?: string) {
+  if (!account || account === provider) return name;
+  return `${name}${norm(name) === provider ? '' : ` (${provider})`} · account ${account}`;
+}
+
 /** The connect step, marked by who does it: "you run" (the agent), "you call" (a gateway tool), "the user …". */
 function connectText(c: ReturnType<typeof connectOf>, host: string | null) {
   if (!isRecord(c)) return '';
   switch (c.via) {
     case 'keys-add':
-      return c.tool ? `you call ${c.tool} (name "${c.args.name}", provider "${c.args.provider}"), then ${c.then}` : `you run ${c.command}, then ${c.then ?? `pixelriver keys wait ${(c as Extract<ReturnType<typeof connectOf>, { via: 'keys-add' }>).credential}`}`; // the cast: the case label above (the checker reads c.then as never missing)
+      return keySteps(c.credential, c.provider, Boolean(c.tool));
     case 'mcp-by-hand':
       return `the user adds it to ${c.host}'s MCP config by hand (you run ${c.command} for the server entry; pixelriver services connect registers only with Claude Code or Codex)`;
     case 'mcp-connect':
-      return host ? `you run ${c.command} (a dry run; again with --apply after the user says yes)` : `you run ${c.hosts.claude} (Claude Code) or --host codex (Codex): dry run, then --apply on a yes`;
+      return host ? `dry run first. Use --apply only with approval.\n      ${c.command}` : `you run ${c.hosts.claude} (Claude Code) or --host codex (Codex): dry run, then --apply on a yes`;
     case 'login':
     case 'start':
       return `the user: ${c.hint}`;
@@ -662,9 +676,7 @@ function connectText(c: ReturnType<typeof connectOf>, host: string | null) {
 }
 
 function attentionText(a: ReturnType<typeof setupResult>['attention'][number], gateway: boolean) {
-  if (a.state === 'invalid-key' && a.credential) {
-    return gateway ? `you call keys_add (name "${a.credential}", provider "${a.provider}"), then keys_wait: the user pastes a new key` : `you run pixelriver keys add ${a.credential}: the user pastes a new key`;
-  }
+  if (a.state === 'invalid-key') return keySteps(a.credential, a.provider, gateway);
   if (a.state === 'unreviewed') {
     return gateway ? 'the user approves it: relay the absolute command listed below, exactly' : `you run pixelriver services approve ${a.provider}: the user approves it on the page`;
   }
@@ -690,21 +702,37 @@ function foundItems(group: string, entries: ReturnType<typeof foundGroups>[strin
   });
 }
 
-/** One block per service across askAbout and the suggestions: its needs, price and cost per need, license, connect, why. */
-function detailBlocks(data: ReturnType<typeof setupResult>) {
-  const blocks = new Map();
-  const add = (need: string, o: ReturnType<typeof candidateOf> & { why?: unknown; local?: boolean }, suggested: boolean) => {
-    const b = blocks.get(o.provider) ?? { o, needs: [], lines: new Map(), licenses: new Map(), why: null, local: false, signIn: null };
-    if (o.signIn) b.signIn ??= o.signIn;
+/** Preserve plan conditions and amounts, including the alternative without a key. */
+function routeTerms(o: SignInRoute) {
+  const tier = freeTierText(o);
+  const plan = tier && norm(tier) !== 'free' ? tier : null;
+  return uniq([priceText(o), o.cost, plan].filter(isText)).join(' · ');
+}
+
+type DetailBlock = {
+  o: Candidate;
+  needs: string[];
+  lines: Map<string, string>;
+  licenses: Map<string, string>;
+  local: boolean;
+  signIns: Map<string, SignInRoute>;
+};
+
+/** Combine needs sharing a destination and method. Keep sign-in alternatives specific to their task. */
+function detailBlocks(data: SetupResult) {
+  const blocks = new Map<string, DetailBlock>();
+  const add = (need: string, o: Candidate & { local?: boolean }) => {
+    const key = JSON.stringify([o.provider, o.state, o.connect]);
+    const b: DetailBlock = blocks.get(key) ?? { o, needs: [], lines: new Map(), licenses: new Map(), signIns: new Map(), local: false };
+    if (o.signIn) b.signIns.set(need, o.signIn);
     if (!b.needs.includes(need)) b.needs.push(need);
-    b.lines.set(need, [priceText(o), o.cost ? clip(o.cost, 80) : null, freeTierText(o) ? `free tier: ${freeTierText(o)}` : null].filter(Boolean).join(' · '));
+    b.lines.set(need, routeTerms(o));
     b.licenses.set(need, o.license);
-    if (suggested && o.why) b.why ??= o.why;
     if (o.local) b.local = true;
-    blocks.set(o.provider, b);
+    blocks.set(key, b);
   };
-  for (const { need, candidates } of data.askAbout) for (const c of candidates) add(need, c, false);
-  for (const { need, options } of data.suggest) for (const o of options) if (!o.codeMade) add(need, o, true);
+  for (const { need, candidates } of data.askAbout) for (const c of candidates) add(need, c);
+  for (const { need, options } of data.suggest) for (const o of options) if (!o.codeMade) add(need, o);
   // the checklist's order first (the most important), then what only the suggestions name
   const order = new Map(data.checklist.map((c, i) => [c.provider, i]));
   return [...blocks.values()].map((b, i) => ({ b, i })).sort((x, y) => (order.get(x.b.o.provider) ?? 1e6 + x.i) - (order.get(y.b.o.provider) ?? 1e6 + y.i)).map(({ b }) => b);
@@ -715,6 +743,54 @@ const BLOCK_STATE: Readonly<Record<string, string>> = Object.freeze({ 'not-runni
 
 /** A setup view as the callers pass it on: setupResult's, with the hands-off mark and the paid go-ahead they add. */
 export type SetupResult = ReturnType<typeof setupResult> & { handsOff?: string; paid?: ReturnType<typeof paidApproval> };
+
+/** The user chooses a connection separately from allowing paid work. Show key instructions only when relevant. */
+function guidance(data: SetupResult, blocks: DetailBlock[], gateway: boolean) {
+  const keys = blocks.some((b) => b.o.connect.via === 'keys-add') || data.attention.some((a) => !a.keyIssue && a.state === 'invalid-key' && a.credential);
+  if (data.handsOff || (!blocks.length && !keys && !data.attention.some((a) => a.state === 'unreviewed'))) return [];
+  const lines = [blocks.length ? 'Connect only with permission. Ask separately before spending.' : 'Check cost and license first. Ask separately before spending.'];
+  if (blocks.length > 1) lines.push('Connect one service at a time.');
+  if (keys) {
+    lines.push('The user enters the key on the page. Never ask for it in chat.');
+    if (gateway) lines.push('Relay any command for the user exactly. Wait once the page opens.');
+  }
+  return lines;
+}
+
+function signInLabel(tasks: string[], total: number) {
+  return tasks.length === total ? 'key or sign-in' : `key required except for ${tasks.join(', ')} (sign-in available)`;
+}
+
+/** Keep one service's limits close to its action, including any alternative account plan. */
+function serviceLines(b: DetailBlock, host: string | null, beforeAction: string[], handsOff: boolean) {
+  const c = b.o.connect;
+  const label = handsOff ? b.o.name : accountLabel(b.o.name, b.o.provider, c.via === 'keys-add' ? c.credential : undefined);
+  const state = b.signIns.size && c.via === 'keys-add' ? signInLabel([...b.signIns.keys()], b.needs.length) : BLOCK_STATE[b.o.state] ?? STATE_PHRASE[b.o.state] ?? b.o.state;
+  const pair = c.via === 'keys-add' && !beforeAction.length && b.signIns.size === 0;
+  const header = `  ${label} · ${b.local ? 'local · ' : ''}${state}`;
+  const lines = [header];
+  const licenses = uniq(b.licenses.values());
+  for (const need of b.needs) {
+    const price = `    ${need}: ${b.lines.get(need)}`;
+    const license = b.licenses.get(need);
+    if (license && (b.needs.length === 1 || licenses.length > 1)) {
+      const together = `${price} · ${license}`;
+      if (together.length <= 80) lines.push(together);
+      else lines.push(price, `      ${license}`);
+    } else lines.push(price);
+  }
+  if (b.needs.length > 1 && licenses.length === 1) lines.push(`    ${licenses[0]}`);
+  const alternatives = new Map([...b.signIns.values()].map((alt) => [alt.capability, alt]));
+  for (const alt of alternatives.values()) {
+    lines.push(`    Sign-in option for ${alt.capability} · ${routeTerms(alt)}`);
+    if (licenses.length > 1 || alt.license !== licenses[0]) lines.push(`      ${alt.license}`);
+  }
+  if (handsOff) return lines;
+  if (pair) lines.push(keySteps(c.credential, c.provider, Boolean(c.tool), true));
+  else lines.push(...beforeAction, `    ${alternatives.size && c.via === 'keys-add' ? 'with a key' : 'connect'}: ${connectText(c, host)}`);
+  for (const alt of alternatives.values()) lines.push(`    or sign in${alternatives.size > 1 ? ' for ' + alt.capability : ''}: ${connectText(alt.connect, host)}`);
+  return lines;
+}
 
 /**
  * The setup view as text a person reads and an agent turns into one checklist question: what is usable, the one
@@ -727,74 +803,94 @@ export function renderSetup(data: SetupResult, { host = data.host ?? null, gatew
   const from = data.needsFrom === 'traits' ? ` (from traits ${data.traits.join(', ')})` : data.needsFrom === 'default' ? ' (every asset kind: no traits recorded yet)' : '';
   lines.push(`PixelRiver services setup for ${data.needs.join(', ')}${from}. Read-only.`);
 
-  lines.push('', 'Usable now:');
+  const all = detailBlocks(data);
+  // The default spans every asset kind. A focused read uses the same ranking and shows all terms and steps.
+  const overview = !data.handsOff && data.needsFrom === 'default' && all.length > MAX_CHECKLIST;
+  const named = (b: DetailBlock) => b.o.connect.via === 'keys-add' && b.o.connect.credential !== b.o.provider;
+  const blocks = data.handsOff ? all : overview ? all.filter(named) : [...all.filter(named), ...all.filter((b) => !named(b))];
+  const tips = guidance(data, all, gateway);
+  if (tips.length) lines.push(...tips);
+  const attention = data.handsOff ? data.attention : data.attention.filter((a) => !a.keyIssue);
+  const repair = !data.handsOff && !blocks.length && !data.checklist.length && attention.length === 1 && attention[0].state === 'invalid-key';
+  // A single keyed service can carry its question, terms and action together.
+  const solo = !data.handsOff && data.checklist.length === 1 && !data.checklistMore && !data.attention.length &&
+    blocks.length === 1 && blocks[0].o.provider === data.checklist[0].provider && blocks[0].o.connect.via === 'keys-add' &&
+    !data.suggest.some((s) => s.options.some((o) => o.codeMade));
   const groups = Object.keys(FOUND_GROUPS).filter((g) => data.found[g]?.length);
-  if (groups.length === 0) lines.push('  nothing yet');
-  for (const g of groups) lines.push(...wrapList('  ', FOUND_GROUPS[g], foundItems(g, data.found[g])));
+  const noBuiltIn = !groups.length && !data.handsOff && data.notes.length === 1;
+  if (groups.length || data.handsOff) {
+    lines.push('', 'Usable now:');
+    if (!groups.length) lines.push('  nothing yet');
+    for (const g of groups) lines.push(...wrapList('  ', FOUND_GROUPS[g], foundItems(g, data.found[g])));
+  } else lines.push(noBuiltIn ? `Nothing usable yet · ${data.notes[0]}` : 'Nothing usable yet.');
 
-  lines.push('');
+  // A selected account can be blocked even when several other services are available.
+  if (!data.handsOff) {
+    for (const a of data.attention) {
+      if (a.keyIssue) lines.push(`  ${a.name}${a.detail ? ` · ${a.detail}` : ''}`, `    ${a.how}`);
+    }
+  }
   if (data.handsOff) {
-    lines.push(...handsOffPaidLines(data.handsOff, data.paid));
+    lines.push('', ...handsOffPaidLines(data.handsOff, data.paid));
     if (data.checklist.length) lines.push(...wrapList('  ', 'Could add later', data.checklist.map((c) => c.name)));
-  } else if (data.checklist.length) {
-    lines.push('Ask the user ONE question: which of these do they already have?', '  Default: "none for now: free sources and code".');
+  } else if (data.checklist.length && !solo) {
+    lines.push('', 'Ask the user ONE question: which of these do they already have?', '  Default: "none for now: free sources and code".', '  Skip answered questions.');
     for (const c of data.checklist) {
       const kind = c.general ? 'general AI account' : c.common ? 'common account' : null;
       const what = c.needs.length ? c.needs.join(', ') : 'text and decisions later';
-      lines.push(`  [ ] ${c.name}: ${[kind, what, STATE_PHRASE[c.state] ?? c.state].filter(Boolean).join(' · ')}`);
+      const label = accountLabel(c.name, c.provider, c.connect.via === 'keys-add' ? c.connect.credential : undefined);
+      const signed = all.filter((b) => b.o.provider === c.provider).flatMap((b) => [...b.signIns.keys()]);
+      const state = signed.length ? signInLabel(signed, c.needs.length) : STATE_PHRASE[c.state] ?? c.state;
+      lines.push(`  [ ] ${label}: ${[kind, what, state].filter(Boolean).join(' · ')}`);
     }
     // what did not fit: those with a need have a block under Details; a general account with no need here has none
     const moreGeneral = data.checklistMoreGeneral ?? [];
     const moreDetailed = (data.checklistMore ?? 0) - moreGeneral.length;
     if (moreDetailed > 0) lines.push(`  Not listed: ${moreDetailed} more under Details.`);
     if (moreGeneral.length) lines.push(`  Not listed: the general AI account${moreGeneral.length === 1 ? '' : 's'} ${moreGeneral.join(', ')}.`);
-  } else {
-    lines.push('Nothing to ask about: no service for these needs is waiting for a key, a login, a start or an install.');
   }
 
-  lines.push('', data.handsOff ? 'Services a key would add (for the final report; do not ask):' : 'Suggest a few they do not have (skip any they said they have; offer, never push):');
-  for (const { need, options } of data.suggest) {
-    const names = options.map((o) => (o.codeMade ? `code-made (${o.capability})` : o.local ? `local/offline: ${o.name}` : o.name));
-    lines.push(...wrapList('  ', need, names.length ? names : ['none']));
-  }
-
-  const blocks = detailBlocks(data);
-  if (blocks.length) {
-    lines.push('', 'Details (price · cost · license · how to connect):');
-    for (const b of blocks) {
-      lines.push(clip(`  ${b.o.name}: ${b.local ? 'the local/offline option · ' : ''}${BLOCK_STATE[b.o.state] ?? STATE_PHRASE[b.o.state] ?? b.o.state}`, LINE));
-      for (const need of b.needs) lines.push(clip(`    ${need}: ${b.lines.get(need)}`, LINE));
-      const licenses = [...new Set(b.licenses.values())];
-      if (licenses.length === 1) lines.push(clip(`    license: ${licenses[0]}`, LINE));
-      else for (const need of b.needs) lines.push(clip(`    license (${need}): ${b.licenses.get(need)}`, LINE));
-      // hands-off: nothing is connected, so no "you run pixelriver keys add" line an agent could act on
-      lines.push(data.handsOff ? '    not connected: a stop rule decides (hands-off: connect nothing; name it in the final report)' : `    connect: ${connectText(b.o.connect, host)}`);
-      if (b.signIn) {
-        const s = b.signIn;
-        const terms = s.freeTier && s.freeTier !== 'yes' && s.freeTier !== 'free' ? `free tier: ${s.freeTier}` : priceText(s);
-        lines.push(clip(`    or sign in instead (no key; ${terms})${data.handsOff ? '' : `: ${connectText(s.connect, host)}`}`, LINE));
-        if (licenses.length > 1 || s.license !== licenses[0]) lines.push(clip(`    license signed in: ${s.license}`, LINE));
-      }
-      // hands-off: the how-to-connect part of a reason ("needs a key (pixelriver keys add x)") is left out
-      const why = data.handsOff && b.why ? b.why.replace(/\s*\([^()]*\b(?:pixelriver\s+(?:keys|services)\s+\w+|keys_\w+|mcp\s+add)\b[^()]*\)/g, '') : b.why;
-      if (why) lines.push(clip(`    why: ${why}`, LINE));
+  if (!solo && (data.suggest.some((s) => s.options.length) || (data.handsOff && !data.attention.length))) {
+    lines.push('', data.handsOff ? 'Services a key would add (for the final report; do not ask):' : all.length ? 'Suggest a few only if new to the user. Keep them optional.' : 'Code options');
+    for (const { need, options } of data.suggest) {
+      if (!data.handsOff && !options.length) continue;
+      const names = options.map((o) => (o.codeMade ? `${!data.handsOff && o.fallback ? 'stand-in' : 'code-made'} (${o.capability})` : o.local ? `local/offline: ${o.name}` : o.name));
+      lines.push(...wrapList('  ', need, names.length ? names : ['none']));
     }
   }
 
-  if (data.attention.length) {
-    lines.push('', data.handsOff ? 'Needs attention (for the final report; do not act on it now):' : 'Needs attention:');
-    for (const a of data.attention) lines.push(data.handsOff ? `  ${a.name}: ${a.state} (not fixed now: a stop rule decides; name it in the final report)` : `  ${a.name}: ${a.state} → ${attentionText(a, gateway)}`);
+  if (overview) {
+    lines.push('', 'Details by task', 'Check price, license and steps before offering a service.');
+    for (const need of data.needs) {
+      const matches = all.filter((b) => b.lines.has(need));
+      if (!matches.length || !ASSET_NEEDS.includes(need)) continue;
+      const choices = matches.map((b) => accountLabel(b.o.name, b.o.provider, b.o.connect.via === 'keys-add' ? b.o.connect.credential : undefined));
+      lines.push(...wrapList('  ', need, choices));
+      lines.push(gateway ? `    services_status (setup true, need "${need}")` : `    pixelriver services setup --need ${need}`);
+    }
   }
-  if (data.notes.length) lines.push('', ...data.notes.map((n) => `note: ${n}`));
-  lines.push(
-    '',
-    data.handsOff
-      ? 'Next: record your choices (pixelriver project set sourcing.default=decide sourcing.reviewer=agent: no pick is ever asked in Home) and build; connect nothing that needs the user.'
-      : 'Next: connect what the user says yes to, one at a time, then record the choices (pixelriver-services skill).',
-    ...(data.handsOff
-      ? []
-      : [gateway ? '  A key: keys_add then keys_wait. Relay exactly any command a tool gives for the user.' : '  A key: the user pastes it on the page; never ask for it in chat.']),
-  );
+  if (blocks.length) {
+    if (!solo) lines.push('', data.handsOff ? 'Details (price · cost · license · how to connect):' : overview ? 'Project accounts' : 'Details');
+    if (data.handsOff) lines.push('  Services not connected: a stop rule decides. Report them without connecting.');
+    for (const b of blocks) {
+      const prompt = solo ? ['', 'Ask once if they have this account. Default to free sources and code.'] : [];
+      lines.push(...serviceLines(b, host, prompt, Boolean(data.handsOff)));
+    }
+  }
+  if (attention.length) {
+    if (!repair) lines.push('', data.handsOff ? 'Needs attention (for the final report; do not act on it now):' : 'Needs attention:');
+    for (const a of attention) {
+      const label = accountLabel(a.name, a.provider, a.credential);
+      if (data.handsOff) lines.push(`  ${a.name}: ${a.state} (not fixed now: a stop rule decides; name it in the final report)`);
+      else if (a.state === 'invalid-key') {
+        lines.push(`  ${label}: key rejected`);
+        lines.push(`    To replace it with permission, ${attentionText(a, gateway)}`);
+      } else lines.push(`  ${label}: ${a.state} → ${attentionText(a, gateway)}`);
+    }
+  }
+  if (data.notes.length && !noBuiltIn) lines.push('', ...data.notes.map((n) => `note: ${n}`));
+  if (data.handsOff) lines.push('', 'Next: record your choices (pixelriver project set sourcing.default=decide sourcing.reviewer=agent: no pick is ever asked in Home) and build; connect nothing that needs the user.');
+  else if (data.checklist.length || tips.length) lines.push('Record the choices with pixelriver-services.');
   for (const e of data.errors) lines.push(`warning: ${e.source}: ${e.message}`);
   return lines.join('\n');
 }

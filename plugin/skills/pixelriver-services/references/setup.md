@@ -13,6 +13,17 @@ prices and licenses below are placeholders: yours come from `pixelriver services
 
 ## 1. What `pixelriver services setup` gives you
 
+The default view can group services by task. Check the relevant task before making an offer, for
+example `pixelriver services setup --need 3d-gen` or `services_status` with `setup: true` and
+`need: "3d-gen"`. Skip questions already answered. The JSON keeps all the task details. A sign-in
+available for images may leave models or music on the key route.
+
+When an account has its own name, keep both IDs from setup. For example, on Claude Code or Copilot
+run `pixelriver keys add models-a --provider meshy`, then `pixelriver keys wait models-a`. On Codex
+use `keys_add` with `name: "models-a"` and `provider: "meshy"`, then `keys_wait` for `models-a`.
+If `keyIssue` is present, follow the guidance in `how` before trying to connect. Confirm a conflicting
+account choice with the user. Keep the original project when checking status after expiry.
+
 - `needs`: what it covered and why (`needsFrom`: `flag`, `traits` or `default`).
 - `found`: usable now, by source: `keys` (credential names and where the key lives: `key store`,
   `env` or `command`, never a value), `clis`, `apps` (`userPath: true` when found at a path
@@ -71,13 +82,13 @@ is not the user's answer.) On "1: OpenAI, 2: ask each time":
 
 | What | Claude Code | Codex on Windows | Codex elsewhere | Copilot (experimental) |
 |---|---|---|---|---|
-| A key | `pixelriver keys add <name>` (a page opens; the user pastes the key), then `pixelriver keys wait <name>` | `keys_add` (for an approved card it opens the page itself; for one the user has not approved it answers `needs-user`, as elsewhere), then `keys_wait` | `keys_add` answers `needs-user` with an absolute command: relay it exactly; the user runs it in a terminal outside Codex; then `keys_wait` | as Claude Code: you run `pixelriver keys add <name>`, then `pixelriver keys wait <name>` |
+| A key | `pixelriver keys add <name> --provider <id>` (a page opens; the user pastes the key), then `pixelriver keys wait <name>` | `keys_add` with `name` and `provider` (for an approved card it opens the page itself; for one the user has not approved it answers `needs-user`, as elsewhere), then `keys_wait` | `keys_add` with `name` and `provider` answers `needs-user` with an absolute command: relay it exactly; the user runs it in a terminal outside Codex; then `keys_wait` | as Claude Code: you run `pixelriver keys add <name> --provider <id>`, then `pixelriver keys wait <name>` |
 | An MCP server | `pixelriver services connect <id> --host claude` (dry run), then `--apply` after a yes | `pixelriver services connect <id> --host codex`, same | same | PixelRiver cannot register one here (below) |
 | An app detection missed | ask where it is installed, then `pixelriver services app-path <id> "<full path>"` | the same command, run with an escalation the user approves (it writes `$PIXELRIVER_HOME`) | same | as Claude Code |
 
 - **An MCP server on Copilot.** `pixelriver services connect` registers servers only in Claude
   Code and Codex, and even its dry run needs the claude or codex CLI on PATH. Read the server from
-  the card instead: `pixelriver services show <id>` prints it, and its `mcp` block holds `command`,
+  the card instead: `pixelriver services show <id> --json` prints it, and its `mcp` block holds `command`,
   `args` and `env` (a local server) or `url` (a hosted one); the name is `mcp.name`, else the id.
   Show the user the exact entry to add by hand:
   `{"mcpServers": {"<name>": {"command": "<command>", "args": ["<arg>"], "env": {"<NAME>": "<value>"}}}}`
@@ -121,9 +132,14 @@ is not the user's answer.) On "1: OpenAI, 2: ask each time":
 ## 4. Recording the result
 
 ```bash
-pixelriver project set services.openai.why="sprites and UI art" services.openai.allowance.mode=ask
+pixelriver project set services.openai.why="sprites and UI art"
 pixelriver project set services.zzfx.why="sound effects" sourcing.default=ask sourcing.reviewer=both
+pixelriver project set services.meshy.allowance.mode=budget services.meshy.allowance.credits=200 --user-approved "<their words>"
 ```
+
+A budget and `services.paid=approved` are their yes to paying: each takes their words and a command of its own, and a
+budget its sum. `services.<id>.allowance.mode=ask` holds that service before every call even where the rest is approved:
+set it only when they said so.
 
 **Art approval** is asked once, with the sourcing default (`pixelriver recipe run` refuses in an
 attended build until it is set): how much of the made art they approve before it goes into the
@@ -135,11 +151,15 @@ recipe run's takes is a second choice, said in the same question: `none` lets yo
 `sourcing.reviewer` decides (`agent`: you; anything else: they pick in Home). `pixelriver project show` says both.
 
 **Which service makes pictures** is asked in the same pass when `pixelriver capabilities` shows both an OpenAI key and
-Codex usable (until it is set, `pixelriver image` and a recipe's painting refuse with `image-provider-unset` in an
-attended build): the key (paid per picture; reference images and the other Images API options) or Codex (on their
-ChatGPT plan, nothing spent here; PNG only, no reference images). Record it:
-`pixelriver project set services.imageProvider=codex` (or `openai`). A budget on the key still caps it
-(`services.openai.allowance.mode=budget`).
+Codex usable (until it is set, `pixelriver image` and a recipe's painting refuse with `image-provider-unset`; with nobody
+to ask they use Codex, never the key): the key (recommended: the newest GPT Image or a pinned one, reference images and the other Images API
+options; paid per picture) or Codex (on their ChatGPT plan, nothing spent here; OpenAI picks the model, PNG only, no
+reference images). An OpenAI `--model` on a call is no
+such choice: record what the user named. Record it: `pixelriver project set services.imageProvider=codex` (or `openai`). A budget on the key still caps it
+(`services.openai.allowance.mode=budget` with its sum). When the policy line of `pixelriver capabilities` names their choice for
+every game (made under OpenAI in Studio > Settings), do not ask: it is settled, hands-off builds included, and only a
+game that should differ needs `services.imageProvider`. With the plan chosen, a picture that needs a reference image or
+a certain model needs the key: ask before using it for that call (`--provider openai`).
 
 On `pixelriver/wiki/tech/services.md`: one row per service you will use (free ones and `agent` too) with
 what it makes, why and its allowance; the sourcing default; license obligations; and under Open

@@ -696,7 +696,7 @@ export function ownerLine(wave: Wave, { now = new Date() }: { now?: Date } = {})
   // a reverted wave has its revert: revertWave sets both (waves.json, this module's own file, is not checked for it)
   if (wave.state === 'reverted') return `${head}: reverted ${wave.items.join('; ')}: ${count(wave.revert!.files.length, 'file')} back to ${wave.base.commit.slice(0, 7)}; capture ${wave.base.shot ?? wave.base.capture}`;
   // a committed outcome carries its sha (waveGateLines writes both; not checked here)
-  const gate = wave.keep?.committed ? `gate green, committed ${wave.keep.sha!.slice(0, 7)}` : `gate ${wave.keep?.gate ?? 'not run'}, NOT committed`;
+  const gate = wave.keep?.committed ? `${wave.keep.gate === 'green' ? 'gate green' : 'gate not proven in full (scenarios ran out of time)'}, committed ${wave.keep.sha!.slice(0, 7)}` : `gate ${wave.keep?.gate ?? 'not run'}, NOT committed`;
   return `${head}: kept ${wave.items.join('; ')}; regions ${deltasText(check?.regions, 4)}; ${gate}; capture ${check?.leadShot ?? wave.base.shot ?? wave.base.capture}`;
 }
 
@@ -709,7 +709,7 @@ export function waveGateLines(root: string, gate: ReturnType<typeof waveForGate>
   const w = data.waves.find((x) => x.n === gate.n);
   if (!w) return [];
   const committed = Boolean(report?.commit?.committed);
-  const outcome: Outcome = { at: iso(now), committed, gate: report?.ok ? 'green' : 'red', ...(committed ? { sha: report.commit!.sha } : { reason: report?.commit?.reason ?? report?.commit?.error ?? null }) };
+  const outcome: Outcome = { at: iso(now), committed, gate: report?.ok ? 'green' : committed ? 'not proven' : 'red', ...(committed ? { sha: report.commit!.sha } : { reason: report?.commit?.reason ?? report?.commit?.error ?? null }) };
   if (!committed) {
     w.attempts = [...(w.attempts ?? []), outcome];
     saveWaves(root, data);

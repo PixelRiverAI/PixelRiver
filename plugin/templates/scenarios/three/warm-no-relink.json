@@ -1,15 +1,19 @@
 {
   "name": "warm-no-relink",
-  "proves": "Template example (keep it green): the boot warm-up links every shader program before the title, so a run links none: mines, warning rings, explosions with their pooled flash lights and the game over all draw with programs linked at boot. game.gl counts programs by identity (a material disposed in play never hides a relink) and game.gl.late names any linked late: an effect warmUp never drew goes into play.effects(); load every model before warmUp, and after a later load (a level, a section) await warmUp again with { watch: gl }; a name with \"light count changed\" is a light added, removed or hidden in play, which no warm-up fixes: take lights from the lightPool and set their intensity (the relink gate line names it too). A program linked in play is a frame frozen for its compile (hundreds of ms per lit program on a real GPU)",
+  "example": true,
+  "proves": "Template example (keep it green; play it as far as the game's first explosion): the boot warm-up links every shader program before the title, so a run links none. game.gl counts programs by identity and game.gl.late names any linked late: an effect the warm-up never drew goes into game.effects(); load every model before the warm-up and warm again after a later load; a name with \"light count changed\" is a light added, removed or hidden in play: take lights from stage.lights and set their intensity. A program linked in play freezes its frame (hundreds of ms on a real GPU)",
   "seed": 1,
   "steps": [
-    { "act": { "id": "start" } },
-    { "watch": { "event": "hit", "maxFrames": 1800 } },
-    { "tick": 120 },
-    { "screenshot": "after-hit" }
+    { "act": "start" },
+    { "keys": { "press": ["Space"] } },
+    { "tick": 30 },
+    { "act": "win" },
+    { "watch": { "event": "victory", "maxFrames": 600 } },
+    { "tick": 30 },
+    { "screenshot": "after-a-run" }
   ],
   "expect": {
-    "events": [{ "name": "hit" }],
+    "events": [{ "name": "pressed" }, { "name": "victory" }],
     "state": [
       { "path": "game.gl.warmed", "op": ">", "value": 0 },
       { "path": "game.gl.relinked", "op": "==", "value": 0 },

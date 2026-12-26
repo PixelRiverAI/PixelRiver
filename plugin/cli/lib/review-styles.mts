@@ -19,8 +19,9 @@ import { PLUGIN_ROOT } from './paths.mts';
 import { readProject } from './project.mts';
 import { registerReviewKind } from './review-page.mts';
 import { STYLES_CSS, stylesView } from './review-styles-view.mts';
+import { styleUiButton } from './game-brief.page.mjs';
 import { MAX_REASON } from './services/bakeoff.mts';
-import { STYLE_FAMILIES, exampleProblem, loadAtlas } from './styles.mts';
+import { STYLE_FAMILIES, exampleProblem, loadAtlas, styleUiSheet } from './styles.mts';
 import type { Abilities, StyleEntry, StyleExample, StyleNeed, StyleRoute, StyleTier } from './styles.mts';
 import { SETUP_SERVICES, readStylesReview, requestSetup, sendPicks } from './styles-review.mts';
 import type { SetupService } from './styles-review.mts';
@@ -166,9 +167,18 @@ export function briefLooks(ctx: unknown) {
   const pictures = src.atlas.flatMap((s) => {
     const { examples } = pageStyle(s, index.found.get(s.id));
     const picture = examples.imagegen ?? examples.agent;
-    return picture ? [{ id: s.id, name: s.name, tags: s.genres.join(' '), src: picture.src, pixelated: picture.pixelated }] : [];
+    return picture ? [{ id: s.id, name: s.name, tags: s.genres.join(' '), src: picture.src, pixelated: picture.pixelated,
+      ui: { name: s.ui.name, direction: s.ui.direction } }] : [];
   });
   return { pictures, files: index.list };
+}
+
+/** Render just the requested style's interface, without opening a review or generating an asset. */
+export function previewStyleUi(ctx: unknown, id: string | null) {
+  const style = sourceOf(ctx).atlas.find(s => s.id === id);
+  if (!style) return { missing: true };
+  const { name, direction, type } = style.ui;
+  return { name, direction, type, sheet: styleUiSheet(style.ui) };
 }
 
 /** The game's name for the top bar, or '' when project.json cannot be read. */
@@ -258,4 +268,4 @@ export function onSubmit(form: FormData | URLSearchParams, root: string): Answer
   return refuse('Unknown action.');
 }
 
-registerReviewKind('styles', { data, files, render: stylesView, onSubmit, css: STYLES_CSS });
+registerReviewKind('styles', { data, files, render: stylesView, uses: { styleUiButton }, onSubmit, css: STYLES_CSS });

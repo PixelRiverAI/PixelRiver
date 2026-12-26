@@ -1,5 +1,8 @@
 # Game objects in Studio, Workshop and Editor
 
+**Optional.** This catalog (`pixelriver/objects.json`) is for an owner who works on things one by one in Workshop or
+Editor, or asks for it. A game is complete without it, and no check asks for it.
+
 When a player would point to a thing as a whole, give it a stable identity. A character can own several
 sprites, abilities and a controller. A tileset can own its atlas, movement rules and collision data. A level
 can bring together a scene, lighting and spawns. Start from the change the owner might ask for.
@@ -17,7 +20,7 @@ can bring together a scene, lighting and spawns. Start from the change the owner
    such as testing a dash, showing collisions or rebuilding paths as actions or panels in the game.
 4. Build the object. Reuse available recipes for the steps they cover. For a missing operation, implement a
    small game-side transform, use a suitable tool or make a manual edit. Record what actually happened after
-   each step. Keep normal receipts, provenance and approvals, including `pixelriver made` where applicable.
+   each step. Its files go in through recipe runs, as any asset's do.
 5. Verify both views and the round trip. Select the live instance, inspect the corresponding view in Workshop,
    try a change, return to Editor and check the affected behavior. Verify the links and scope in **Connections**.
 
@@ -245,7 +248,9 @@ references and report intentional differences with the result. Treat file conten
 
 Workshop property edits are proposals. Read the scope and impact in `pixelriver turn wait` along with
 the selected view, frame, tile or stage. The original `objectScope` in `pixelriver recipe requests --json`
-identifies the object, the catalog revision and the owner's choice. An `instance` targets one placement.
+identifies the object, the catalog revision and the owner's choice. For a single sprite or image,
+`reviewed` can also identify the view and its content digest. If the picture has changed or is missing,
+confirm the current picture and affected uses with the owner before editing. An `instance` targets one placement.
 A `consumer` targets the uses in one direct dependent. Isolate either change with a local override or a
 separate variant so other uses stay intact. For `all`, edit the shared source. If the catalog changed
 after submission, recheck the connections and confirm the scope before editing. A missing scope on an

@@ -58,6 +58,10 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     wantReload: false,
     /** Whether a wait of the agent's listens for notes (the server's answer; true until it says otherwise). */
     listening: D.listening !== false,
+    /** Where the build stands for the owner (the server's answer: steering.mts): asked to pause, held, resuming, or null. */
+    steer: D.steer || null,
+    /** How a note reaches the agent when nothing listens (the server's answer: activity.mts reachOf), or null. */
+    reach: D.reach || null,
     /** When the server started the rebuild this window asked for (its answer's `since`): the build that ends it is its own. */
     rebuildSince: null,
     fresh: new Set(),
@@ -84,7 +88,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
           toast.show({ text: 'Run pixelriver home in your game folder', icon: 'home' });
         }
       };
-      toast.show({ text: 'Studio is offline', sub: 'Ask your agent to open Studio or run pixelriver home in your game folder.', icon: 'home', timeout: 12000, actions: [{ label: 'Copy command', run: copy }] });
+      toast.show({ text: 'Studio is offline', sub: 'Request Studio in Agent Chat or run pixelriver home in your game folder.', icon: 'home', timeout: 12000, actions: [{ label: 'Copy command', run: copy }] });
       return;
     }
     query.set('from', 'editor');
@@ -238,6 +242,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     S.paused = false;
     S.console = [];
     S.blockTold = false;
+    blockedFile.hidden = true;
+    fill(blockedFile);
     S.loadedBuild = S.session.preview ?? S.session.build?.n ?? null;
     // an answered checkpoint that was opened by hand folds again with the next build
     vstate.open = false;
@@ -246,6 +252,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     renderPause();
   }
   function onGameLoad() {
+    interruptPad('The game reloaded. Start a new check.');
     const w = win();
     if (!w) return;
     S.loadedAt = performance.now();
@@ -277,9 +284,30 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       }
       w.addEventListener('error', (ev) => pushConsole('error', [ev.message || 'uncaught error']));
       w.addEventListener('unhandledrejection', (ev) => pushConsole('error', ['unhandled rejection: ' + (ev.reason && ev.reason.message ? ev.reason.message : String(ev.reason))]));
-      w.addEventListener('keydown', onKey, true);
+      // Bind at the start of the frame's capture phase when the served page installed that hook.
+      if (early?.editorKey === null) {
+        // A game menu may claim the same function key. Give it the same first chance it had before.
+        const editorFirst = (ev) => (ev.key === KEYS.pause || ev.key === 'F8') && !editor?.gameKey(ev.code);
+        early.editorKey = (ev) => {
+          if (ev.type === 'keydown' && editorFirst(ev)) onKey(ev);
+          else finishKey(ev);
+        };
+        w.addEventListener('keydown', (ev) => {
+          if (!editorFirst(ev)) onKey(ev);
+        }, true);
+      } else {
+        w.addEventListener('keydown', onKey, true);
+        w.addEventListener('keyup', finishKey, true);
+      }
+      w.addEventListener('gamepaddisconnected', disconnectPad);
       w.addEventListener('mousemove', wake, true);
       w.addEventListener('pointerdown', wake, true);
+      Object.assign(played, { presses: 0, shotAt: -Infinity });
+      for (const type of ['keydown', 'pointerdown']) w.addEventListener(type, (ev) => {
+        if (ev.repeat) return;
+        played.presses += 1;
+        played.at = performance.now();
+      }, true);
       // a press on the game closes the controller popover, as a press beside it does
       w.addEventListener('pointerdown', () => pad.open && closePad(false), true);
     } catch {
@@ -349,10 +377,16 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   }
   // the first thing this window kept the game from loading or reaching, said once per load: the game may look broken
   // here and whole in a plain browser tab
+  const blockedFile = h('details', { class: 'play-report blocked-file', hidden: true });
   function tellBlocked(what) {
     if (S.blockTold) return;
     S.blockTold = true;
-    toast.show({ text: 'This window blocked something the game asked for', sub: `${what.slice(0, 120)}. A game here loads only its own files, so it must ship this one. Send a note and your agent gets the address.`, icon: 'alert', timeout: 12000 });
+    blockedFile.open = false;
+    fill(blockedFile, h('summary', { text: 'Blocked file or connection', 'data-fk': 'blocked-file' }),
+      h('p', { text: 'In Agent Chat, request a local copy of this resource for the game.' }),
+      h('pre', { tabindex: '0' }, vis(what, true)));
+    blockedFile.hidden = false;
+    toast.show({ text: 'This window blocked something the game asked for', sub: `${what.slice(0, 120)}. This game can load only its own files. See Files for the blocked resource.`, icon: 'alert', timeout: 12000 });
   }
   function pushConsole(level, args) {
     // the game's Error objects come from its own realm (instanceof Error is false here): read them by shape; other
@@ -371,14 +405,20 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   }
   function setPaused(on) {
     const k = kitApi();
-    if (!k) return;
+    if (!k) return false;
+    let resumed = false;
     try {
       const r = on ? k.pause() : k.resume();
-      S.paused = r && r.clock ? r.clock.mode === 'paused' : on;
+      if (r?.ok === false) return false;
+      // A legacy game may change the clock without returning it. Only hand it the keyboard after confirmation.
+      const mode = r?.clock?.mode ?? (!on && k.state?.()?.clock?.mode);
+      S.paused = mode ? mode === 'paused' : on;
+      resumed = !on && mode === 'running';
     } catch {
-      // the kit refused: leave it
+      return false;
     }
     renderPause();
+    return resumed;
   }
   /**
    * The kit's clock can be paused by the game itself (an in-game menu with `pause: true`): the Pause button, the
@@ -517,7 +557,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
 
   function focusGame() {
     try {
-      frameEl.focus();
+      frameEl.focus({ preventScroll: true });
       const w = win();
       if (w) w.focus();
     } catch {
@@ -547,6 +587,18 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const editing = Boolean(toolbar && toolbar.classList.contains('editing'));
     const show = f.page && !f.game && !editing && !snap.open && !anyOpen() && !pad.open && !S.ended && Boolean(S.session.build);
     if (focusPill.hidden === show) focusPill.hidden = !show;
+    // Changing the label on pointer down can move the icon away from the pending click.
+    if (!show || focusPill.matches(':active')) return;
+    const shortcut = Boolean(canReturnFromTune(document.activeElement));
+    if (shortcut !== focusPill.hasAttribute('aria-keyshortcuts')) {
+      if (shortcut) focusPill.setAttribute('aria-keyshortcuts', 'Escape');
+      else focusPill.removeAttribute('aria-keyshortcuts');
+      focusPill.querySelector('.lbl').textContent = shortcut ? 'Focus game · Esc' : 'Focus game';
+      fitTools();
+    }
+    const title = S.paused ? 'Focus the game. Resume with ' + KEY_LABEL.pause + '.' :
+      shortcut ? 'Return keyboard control to the game (Esc)' : 'Return keyboard control to the game';
+    if (title !== focusPill.title) focusPill.title = title;
   }
 
   /**
@@ -611,8 +663,49 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   }
 
   // ------------------------------------------------------------------------------------------ keys
+  // Focus can move between a native press and its repeat or release.
+  // Keep only physical codes. A new press replaces a missing release of that code.
+  const owned = new Map();
+  const keyId = (ev) => ev.code && ev.code !== 'Unidentified' ? ev.code : ev.key;
+  function finishKey(ev) {
+    if (!ev.isTrusted) return false;
+    const id = keyId(ev);
+    const up = ev.type === 'keyup';
+    const owner = owned.get(id);
+    if (up || !ev.repeat) owned.delete(id);
+    if (!owner || ev.isComposing || ev.keyCode === 229 || (!up && !ev.repeat)) return false;
+    // Keep native releases and repeat navigation within the window. A held Enter must not click twice.
+    if (ev.currentTarget === document && (up || owner === 'navigation')) return false;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    return true;
+  }
+  function settledNumber(el) {
+    return el?.matches?.('.etune input[type=number]') && el.value !== '' && el.validity.valid && !el.hasAttribute('data-editing');
+  }
+  function fromTune(el) {
+    return el === document.activeElement && isTweak(S.tab) && Boolean(el?.closest?.('#play-properties')) &&
+      !S.ended && S.session.build && !snap.open && !anyOpen() && !pad.open && !pad.check &&
+      !document.hidden && document.hasFocus() && !editor?.active() && !gbox.classList.contains('ecam-away') &&
+      (el.matches('.etune input[type=range], .ptabs [data-tab=tweaks], .stabs [role=tab]') ||
+       settledNumber(el));
+  }
+  function canReturnFromTune(el) {
+    return !S.fs && !document.fullscreenElement && !S.paused && fromTune(el);
+  }
   function onKey(ev) {
     const k = ev.key;
+    if (finishKey(ev) || ev.isComposing || ev.keyCode === 229) return;
+    const own = (who = 'command') => {
+      if (ev.isTrusted && !ev.repeat) owned.set(keyId(ev), who);
+    };
+    if (ev.currentTarget === document && !ev.defaultPrevented) {
+      // Enter activates these buttons on keydown. Keep their native click.
+      if (k === 'Enter' && (pauseBtns.includes(ev.target) || ev.target === focusPill ||
+          ev.target?.matches?.('.emodes [data-mode=play], .pr-modes [data-mode=editor]'))) own();
+      if ((k.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown', ' ', 'Enter'].includes(k)) &&
+          ev.target?.closest?.('#play-properties')) own('navigation');
+    }
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && k.toLowerCase() === 'k' && ev.currentTarget !== document) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
@@ -639,20 +732,40 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       ev.stopImmediatePropagation();
       return;
     }
+    if (k === 'F8' || (k === KEYS.pause && editor?.active())) {
+      // In a game menu the event can be retargeted at the shadow host.
+      const field = ev.composedPath?.()[0] ?? ev.target;
+      if (!settledNumber(field) && (field?.isContentEditable ||
+          field?.closest?.('textarea, select, [role=textbox], input:not([type=range],[type=button],[type=radio],[type=checkbox])'))) return;
+    }
     if (editor && !snap.open && !anyOpen() && editor.onKey(ev)) {
+      if (k === 'F8' || k === 'Escape') own();
       ev.stopImmediatePropagation();
+      return;
+    }
+    if (k === 'Escape' && !mod && !ev.altKey && !ev.shiftKey && !ev.defaultPrevented &&
+        canReturnFromTune(ev.target)) {
+      own();
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (!ev.repeat) focusGame();
       return;
     }
     // the bare key only: Ctrl+F4, Shift+F2 and the like are the browser's or the game's
     if ((k === KEYS.snap || k === KEYS.fs || k === KEYS.pause) && !mod && !ev.altKey && !ev.shiftKey) {
+      if (k === KEYS.pause) {
+        own();
+        ev.stopImmediatePropagation();
+      } else ev.stopPropagation();
       ev.preventDefault();
-      ev.stopPropagation();
       if (ev.repeat) return;
       if (!snap.open && !anyOpen()) {
         // with an object selected in Edit mode, the note is about it
         if (k === KEYS.snap) contextualNote();
         else if (k === KEYS.fs) toggleFs();
-        else if (k === KEYS.pause && S.kit) setPaused(!S.paused);
+        else if (k === KEYS.pause && S.kit && !pad.open && !pad.check) {
+          if (setPaused(!S.paused) && fromTune(ev.target)) focusGame();
+        }
       }
       return;
     }
@@ -812,7 +925,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   // The note kit's (./note-kit.mts): a note is a name and points, each with tags, words and maybe a mark on the frame.
   // This window gives it the frame (a snap of the game, a file's picture) and hears when a note is saved or deleted.
   const noteHost = {
-    ink: D.ink, tags: TAGS, limits: L, mod: MOD, token: TOKEN, toast: { show: (o) => toast.show(o) }, post, autoName: autoNameText,
+    ink: D.ink, tags: TAGS, limits: L, mod: MOD, token: TOKEN, toast: { show: (o) => toast.show(o) }, post: postNote, repeats: true, autoName: autoNameText,
     notes: () => S.notes,
     // note n's pictures are the page's files 2n-2 (the frame with its marks, or the frame) and 2n-1 (the clean frame)
     frameUrl: (note, clean) => `f/${2 * (note.n - 1) + (clean ? 1 : 0)}?r=${note.rev}`,
@@ -826,20 +939,28 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     nameExample: 'e.g. Hold box too small',
     tooLarge: 'This snapshot is too large to send. Use a smaller window size (or the Desktop size), then snap again.',
     // a note on a file starts tagged as art or audio
+    fitSprites: true,
     firstTags: (subject) => (subject && subject.file ? [subject.kind === 'audio' ? 'audio' : 'art'] : []),
     onClose(snap) {
-      if (endWaiting) return endedHere(endWaiting);
+      if (endWaiting) {
+        holdGame(false);
+        return endedHere(endWaiting);
+      }
       if (snap.pausedByUs) setPaused(false);
-      return focusGame();
+      // the keys back to the game first: the hold then lets go, in the game, of a key let go while the note had them
+      focusGame();
+      holdGame(false);
     },
     onSaved(note, edited) {
       if (note) {
         S.notes = S.notes.filter((x) => x.n !== note.n).concat([note]).sort((a, b) => a.n - b.n);
         S.fresh.add(note.n);
       }
+      // the closing screen comes next: it lists the note, or says that this browser keeps it (postNote)
+      if (endWaiting) return;
       setTab('notes');
       renderNotes();
-      toast.show(edited ? { text: `Note ${edited} updated`, sub: 'Your agent gets the new version.', icon: 'check' } : { text: `Sent to your agent: note ${note ? note.n : ''}`, sub: `${note && note.name ? `"${note.name}". ` : ''}${S.listening ? 'Keep playing: replies show in Notes.' : 'Your agent is not listening right now: it gets this when it checks for notes again.'}`, icon: 'check' });
+      toast.show(edited ? { text: `Note ${edited} updated`, sub: 'Your agent gets the new version.', icon: 'check' } : { text: `Sent to your agent: note ${note ? note.n : ''}`, sub: `${note && note.name ? `"${note.name}". ` : ''}${S.listening ? 'Keep playing: replies show in Notes.' : sentSub()}`, icon: 'check' });
       renderTabs();
     },
     onDeleted(n) {
@@ -876,14 +997,27 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       state.edit ? null : h('button', { class: 'about-x', type: 'button', title: 'Take the object off this note', 'aria-label': `Take ${name} off this note`, on: { click: off } }, ic('x', 11)));
   }
   let snapping = false;
+  /**
+   * The game page's focus hold (game-focus.page.mjs): on from a snap until its note closes, so a game that pauses itself
+   * when it loses the focus hears no blur from the note and is snapped, and found again, as the owner left it.
+   */
+  function holdGame(on) {
+    try {
+      win()?.__pixelriverFocus?.hold(on);
+    } catch {
+      // a game page served without the hold, or gone
+    }
+  }
   /** Snap the frame and open the note editor; `about` ({ object, pin }) makes it a note about that object. */
   async function startSnap(about = null) {
     if (snap.open || snapping || S.ended) return;
     snapping = true;
+    holdGame(true);
     try {
       await takeSnap(about);
     } finally {
       snapping = false;
+      if (!snap.open) holdGame(false);
     }
   }
   /**
@@ -913,6 +1047,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       // no pointer lock
     }
     const wasPaused = S.paused;
+    // a moment the owner found worth a note: the build's picture, when they are playing it
+    if (inPlay()) rememberFrame();
     if (S.kit && !S.paused) setPaused(true);
     // already paused: a paused kit paints only after a change, and a WebGL canvas reads blank in a frame it did not paint
     else if (S.kit) repaintPaused();
@@ -981,37 +1117,249 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     if (!before || !after || next.project === was.project || next.own || was.own || before.place === after.place) return;
     toast.show({ text: `Your agent moved the object menu: ${MENU_WORDS[after.place]}.`, icon: 'rail', timeout: 12000, actions: [{ label: `Keep ${MENU_WORDS[before.place]}`, run: () => setMenuPref(before.place) }] });
   }
-  async function post(body) {
+  const HERE = location.pathname.replace(/\/?$/, '/');
+  const bytes = (text) => new TextEncoder().encode(text);
+  let proofKey = null;
+  /**
+   * Does one of this window's own servers hold its address? While none runs any program may take the port, so the window
+   * first asks for a nonce signed with the hash of its token, which only its servers know (services/pages.mts
+   * `resumes`), and says nothing of itself in that request.
+   */
+  async function proven(signal) {
+    const nonce = crypto.randomUUID().replaceAll('-', '');
     try {
-      const res = await fetch(location.pathname, { method: 'POST', body, credentials: 'same-origin', headers: { accept: 'application/json' } });
+      proofKey ??= await crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', bytes(TOKEN)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const res = await fetch(`/proof/${nonce}`, { signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const said = await res.json();
+      const signed = [...new Uint8Array(await crypto.subtle.sign('HMAC', proofKey, bytes(`${location.host} ${nonce}`)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      return Array.isArray(said?.proof) && said.proof.includes(signed);
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * Ask this window's server for `path` under the window's address; null when none answers there. The cookie, the words
+   * and the pictures go only to a server that proved itself. One that went on with this window (403: it knows none of
+   * the cookies of the server before it) gives this browser a session of its own for the window's token.
+   * @param {string} path
+   * @param {RequestInit} [init]
+   */
+  async function ask(path, init = {}) {
+    const go = (at, o) => fetch(HERE + at, { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' }, ...o });
+    if (!(await proven(init.signal))) return null;
+    const res = await go(path, init);
+    if (res.status !== 403) return res;
+    const again = await go('session', { method: 'POST', body: new URLSearchParams({ token: TOKEN }), signal: init.signal });
+    return again.ok ? go(path, init) : again.status === 403 ? res : again;
+  }
+  /**
+   * Send a form to the window's server. `over`: this window's session has ended. `later`: no server took it (one starts
+   * again, or still saves the send before), so the same form can go again; with `uncertain` it may have been saved.
+   */
+  async function post(body, signal = undefined) {
+    try {
+      const res = await ask('', { method: 'POST', body, signal });
+      if (!res) return { ok: false, later: true, error: 'Play did not answer. Try again in a moment.' };
       const type = res.headers.get('content-type') || '';
+      if (res.status === 410) return { ok: false, over: true, error: 'This Play session has ended.' };
+      if (res.status === 503 || res.status === 404) return { ok: false, later: true, error: 'Play is starting again. Try again in a moment.' };
       if (type.includes('application/json')) {
         const json = await res.json();
         if (res.ok && json && json.ok) return { ok: true, json };
         return { ok: false, error: (json && json.error) || `PixelRiver answered ${res.status}.` };
       }
-      if (res.status === 410) return { ok: false, error: 'This playtest window has ended. Ask your agent to open it again.' };
-      if (res.status === 409) return { ok: false, error: 'Your last send is still being saved. Wait a moment, then send again.' };
+      if (res.status === 409) return { ok: false, later: true, error: 'Your last send is still being saved. Wait a moment, then send again.' };
       if (res.status === 413) return { ok: false, error: 'That note is too large to send. Snap at a smaller size.' };
       return { ok: false, error: `PixelRiver could not save it (HTTP ${res.status}). Try again.` };
     } catch {
-      return { ok: false, error: 'PixelRiver could not be reached. Is the window still open on your agent\'s side? Try again.' };
+      return { ok: false, later: true, uncertain: true, error: 'Play did not answer. Try again in a moment.' };
+    }
+  }
+  /**
+   * Send a note (or an edit of one), however long its server is away: it goes when the window answers again. The server
+   * takes the same note twice as one, so a send whose answer was lost goes again too. A note no server has taken when the
+   * session ends, or for AWAY_LONG_MS, is kept in this browser: it goes with the next Play window (sendKept), and this
+   * tab may close.
+   */
+  async function postNote(body) {
+    const id = body.get('noteRequest') || crypto.randomUUID();
+    const lasts = body.get('action') !== 'delete';
+    let keeping = null;
+    for (;;) {
+      const r = await post(body);
+      if (r.ok) {
+        if (await keeping) await dropKept([id]);
+        return r;
+      }
+      if (endWaiting || r.over) {
+        if (!endWaiting) endedHere('done');
+        if (!lasts) return r;
+        return await keepNote(id, body) ? { ok: true, json: { ok: true, note: null } } : { ok: false, error: 'This browser could not keep the note. Copy its words before you close it.' };
+      }
+      if (!r.later) return r;
+      N.tell('Play is starting again. Your note goes as soon as it answers.');
+      const keep = lasts && setTimeout(async () => {
+        keeping = keepNote(id, body);
+        if (await keeping && !endWaiting && awayAt) N.tell('Play has stopped. This browser keeps your note: it goes when Play opens again.');
+      }, Math.max(0, AWAY_LONG_MS - awayFor()));
+      await answered();
+      clearTimeout(keep);
+      if (!endWaiting) N.tell(null);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------ notes kept for the next window
+  /** The notes this browser keeps for the next Play window of the game (its address stays the same), once it holds them. */
+  const keptNotes = (mode, use) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('pixelriver-play', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('notes', { keyPath: 'id' });
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('notes', mode);
+      const asked = use(tx.objectStore('notes'));
+      tx.oncomplete = () => {
+        open.result.close();
+        resolve(asked.result);
+      };
+      tx.onabort = () => {
+        open.result.close();
+        reject(tx.error);
+      };
+    };
+  });
+  /** The notes of this tab that wait in this browser, by their request ids, and how many another tab has handed over. */
+  const keptHere = new Set();
+  let handedOver = 0;
+  /** Says on the closing screen where this tab's kept notes are, once there is one. */
+  let retell = () => {};
+  /** What the tabs of this address tell each other: a session that ended, a note kept for a game's window, kept notes that went. */
+  const tabs = new BroadcastChannel('pixelriver-play');
+  /**
+   * Keep a note for the game's next window, whole, with its game (two games may share an address) and its session. An
+   * edit also takes what it is about and the frame it shows: another session has no such note to edit (keptForm).
+   */
+  async function keepNote(id, body) {
+    /** @type {Record<string, string>} */
+    const form = Object.fromEntries(body);
+    delete form.token;
+    if (form.action === 'update') {
+      const old = S.notes.find((n) => String(n.n) === form.n);
+      if (old && old.subject) form.subject = JSON.stringify(old.subject);
+      const frame = snap.open && String(snap.edit) === form.n ? shownFrame() : null;
+      if (frame) form.frame = frame;
+    }
+    try {
+      await keptNotes('readwrite', (store) => store.put({ id, at: Date.now(), game: D.page, session: S.session.id, form }));
+    } catch {
+      return false;
+    }
+    keptHere.add(id);
+    retell();
+    tabs.postMessage({ kept: D.page });
+    return true;
+  }
+  /** A kept note as this window sends it: as it was written, or, from another session, as a new note that names that one. */
+  function keptForm({ id, session, form }) {
+    if (session === S.session.id) return { ...form, token: TOKEN };
+    const { recording: _recording, n: _n, ...own } = form;
+    return { ...own, token: TOKEN, action: 'note', noteRequest: id, context: JSON.stringify({ ...JSON.parse(form.context || '{}'), from: session }) };
+  }
+  /** Forget kept notes a server has taken, here and in the tabs that kept them. */
+  async function dropKept(ids) {
+    await keptNotes('readwrite', (store) => ids.map((id) => store.delete(id)).at(-1));
+    for (const id of ids) keptHere.delete(id);
+    tabs.postMessage({ sent: ids });
+  }
+  /** The picture the note editor shows, as a PNG data URL, or null: an edit's own frame stays with its session. */
+  function shownFrame() {
+    const img = snapEl.querySelector('.spic img');
+    if (!(img instanceof HTMLImageElement) || !img.naturalWidth) return null;
+    try {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      return c.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }
+  let sendingKept = false;
+  /** Send the notes of this game that this browser keeps: the owner pressed Send on them already. */
+  async function sendKept() {
+    if (sendingKept || S.ended || endWaiting) return;
+    sendingKept = true;
+    try {
+      const waiting = await keptNotes('readonly', (store) => store.getAll());
+      const sent = [];
+      for (const note of waiting) {
+        // one this tab still sends itself goes from there
+        if (note.game !== D.page || keptHere.has(note.id)) continue;
+        const r = await post(new URLSearchParams(keptForm(note)));
+        if (r.later || r.over) break;
+        if (!r.ok) continue;
+        await dropKept([note.id]);
+        sent.push(note.id);
+      }
+      if (sent.length) {
+        toast.show({ text: sent.length === 1 ? 'Your kept note is with your agent' : `Your ${sent.length} kept notes are with your agent`, icon: 'check' });
+        poll();
+      }
+    } catch {
+      // a browser that keeps nothing has nothing to send
+    } finally {
+      sendingKept = false;
     }
   }
 
   // ------------------------------------------------------------------------------------------ live state
   let polling = 0;
+  let previewReceived = -1;
+  const readLive = (signal = undefined) => ask('api/live', { signal });
   /**
-   * Polls in a row that found no server for this window: refused (its server stopped: the session ended, timed out or
-   * was replaced, and the server closes at once), "not found" (a newer window's server on the same port) or an answer
-   * that is not this window's JSON. A few in a row end the window as `gone`.
+   * No server answers this window: one that starts again (`pixelriver play` once more, a crash) comes back at this
+   * address and goes on with it, so nothing ends here and nothing is lost. When it went, and what waits for its answer.
+   * Only a server says that a session ended (410, or `ended` in its answer).
    */
-  let unanswered = 0;
-  const GONE_AFTER = 3;
+  let awayAt = 0;
+  let waiters = [];
+  let askAgain = 0;
+  /** How often a window asks for its server while that is away; from when it says so, and from when it says what to do. */
+  const AWAY_ASK_MS = 1000;
+  const AWAY_SAY_MS = 2000;
+  const AWAY_LONG_MS = 30_000;
+  const awayFor = () => (awayAt ? performance.now() - awayAt : 0);
+  function wentAway() {
+    if (!awayAt) awayAt = performance.now();
+    renderTop();
+    renderErr();
+    clearTimeout(askAgain);
+    if (awayFor() < 4 * AWAY_LONG_MS) askAgain = setTimeout(poll, AWAY_ASK_MS);
+  }
+  function cameBack() {
+    const was = awayAt;
+    awayAt = 0;
+    const waiting = waiters;
+    waiters = [];
+    for (const go of waiting) go();
+    if (was) {
+      renderTop();
+      renderErr();
+      sendKept();
+    }
+  }
+  /** Once the window's server has answered an ask made from now on (or the window has ended). */
+  const answered = () => new Promise((resolve) => {
+    setTimeout(() => {
+      if (S.ended || endWaiting) return resolve(undefined);
+      waiters.push(resolve);
+      poll();
+    }, AWAY_ASK_MS / 2);
+  });
   /** One poll at a time: a slow answer is never applied after a newer one. */
   let pollBusy = false;
   async function poll() {
-    if (S.ended || pollBusy) return;
+    if (S.ended || endWaiting || pollBusy) return;
     pollBusy = true;
     try {
       await pollOnce();
@@ -1023,27 +1371,25 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     let body = null;
     const started = performance.now();
     try {
-      const res = await fetch(`${location.pathname.replace(/\/?$/, '/')}api/live`, { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
+      const res = await readLive();
+      if (!res) return wentAway();
       if (res.status === 410) {
         const b = await res.json().catch(() => null);
-        return endedHere(b && b.state);
+        return b && b.state === 'done' ? sessionEnded() : endedHere(b && b.state);
       }
       if (res.status === 403) return endedHere('lost');
       // a busy or failing server is still there: try again next round
-      if (!res.ok && res.status !== 404) return;
+      if (!res.ok && res.status !== 404 && res.status !== 503) return;
       body = res.ok && (res.headers.get('content-type') || '').includes('application/json') ? await res.json().catch(() => null) : null;
     } catch {
       body = null;
     }
-    if (!body || !body.session) {
-      unanswered += 1;
-      if (unanswered >= GONE_AFTER) endedHere('gone');
-      return;
-    }
-    unanswered = 0;
+    if (!body || !body.session) return wentAway();
+    cameBack();
     applyLive(body, started);
   }
   let notesKey = '';
+  let editReceived = -1;
   let lastHearKey = '';
   /** A note sent this long ago that no wait handed over is one the agent has not heard. */
   const UNHEARD_MS = 45_000;
@@ -1055,20 +1401,54 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   const notActedOn = () => (S.listening ? 0 : S.notes.filter((n) => n.owedSince && Date.now() - Date.parse(n.owedSince) > UNANSWERED_MS).length);
   /** Every note the agent has not heard or not acted on while nothing listens. */
   const unheard = () => unpicked() + notActedOn();
+  /** One step of the agent's this long gets the way to break in (Esc) in the banner. */
+  const LONG_STEP_S = 300;
+  /** A note the watch was to wake the agent for that still waits after this long: the wake did not take. */
+  const WAKE_MS = 180_000;
+  /**
+   * How the notes nothing listens for reach the agent now (S.reach, activity.mts reachOf): 'busy' (when the step it is
+   * on ends), 'waking', 'prompt' (once the owner answers it) or 'away' (only through the owner's word in its chat). A
+   * wake that did not take (a note still unpicked WAKE_MS on), or a note the agent picked up and left with its turn
+   * ended (the watch says nothing of those), is 'away'.
+   */
+  function reachNow() {
+    const r = S.reach;
+    if (!r || r.how === 'listening' || r.how === 'away') return { how: 'away' };
+    if (r.how === 'waking' && (notActedOn() || S.notes.some((n) => n.status === 'sent' && Date.now() - Date.parse(n.editedAt || n.sentAt) > WAKE_MS))) return { how: 'away' };
+    return r;
+  }
+  /** Where the agent's prompt waits on the owner, in the owner's words. */
+  const promptWhere = (r) => (r.chat ? 'its chat' : 'your terminal');
+  /** The line under a sent note when nothing listens: when and how the agent gets it. */
+  function sentSub() {
+    const r = reachNow();
+    if (r.how === 'busy') return 'Your agent is busy: it gets this when the step it is on ends.';
+    if (r.how === 'waking') return 'PixelRiver wakes your agent for it within a minute or so.';
+    if (r.how === 'prompt') return `Your agent is waiting on you in ${promptWhere(r)}: it gets this once you answer there.`;
+    return 'Your agent is not listening right now: it gets this when it checks for notes again.';
+  }
   function applyLive(body, started = performance.now()) {
     const before = S.session.build ? S.session.build.n : 0;
     const prevNotes = new Map(S.notes.map((n) => [n.n, n]));
-    const key = JSON.stringify(body.notes);
+    // A poll started before Keep cannot erase a receipt that has just arrived.
+    const notes = started <= editReceived ? S.notes : body.notes;
+    const key = JSON.stringify(notes);
     const notesChanged = key !== notesKey;
     notesKey = key;
+    // A poll already in flight when a preview was confirmed can still report the old choice.
+    if (started <= previewReceived) body.session.preview = S.session.preview;
     S.session = body.session;
-    S.notes = body.notes;
+    S.notes = notes;
     S.home = body.home || null;
     S.objects = body.objects || [];
     selectionTrail(editor?.selected());
     S.listening = body.listening !== false;
-    // whether the agent hears the notes changed: the Notes pane says so
-    const hearKey = `${S.listening}:${unheard()}`;
+    S.steer = body.steer || null;
+    S.reach = body.reach || null;
+    // whether the agent hears the notes changed, or how they reach it: the Notes pane says so
+    const r = reachNow();
+    // (a long step's minutes too: the banner says how long it has been on it)
+    const hearKey = `${S.listening}:${S.steer}:${unheard()}:${r.how}:${r.how === 'busy' && r.stepSec >= LONG_STEP_S ? Math.round(r.stepSec / 60) : ''}`;
     const hearChanged = hearKey !== lastHearKey;
     lastHearKey = hearKey;
     if (notesChanged || hearChanged) updateSteering();
@@ -1093,6 +1473,9 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       }
     }
     const after = S.session.build ? S.session.build.n : 0;
+    // a Play latest session names its builds by version ("M2 · Shelves")
+    const builtName = S.session.version ? S.session.version.label : 'Build ' + after;
+    if (S.wantReload && after > before && (endSheet.open || editor?.exitPlan().busy)) { S.wantReload = false; S.rebuildSince = null; }
     if (!S.wantReload && before && after > before && S.loadedBuild !== after) {
       toast.show({ text: 'Build ' + after + ' is ready', sub: 'You are still playing build ' + S.loadedBuild + '.', icon: 'check',
         actions: [{ label: 'Try build ' + after, run: () => switchVersion(after) }] });
@@ -1104,12 +1487,12 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     if (nothingNew && S.loadedBuild === after) {
       S.wantReload = false;
       S.rebuildSince = null;
-      toast.show({ text: `No changes since build ${after}`, sub: 'You are playing the latest build, so nothing was reloaded.', icon: 'check', timeout: 5000 });
+      toast.show(S.session.latest ? { text: 'You are playing the newest version', sub: 'Nothing was reloaded.', icon: 'check', timeout: 5000 } : { text: `No changes since build ${after}`, sub: 'You are playing the latest build, so nothing was reloaded.', icon: 'check', timeout: 5000 });
     } else if (S.wantReload && (after > before || nothingNew)) {
       S.wantReload = false;
       S.rebuildSince = null;
       const land = () => {
-        toast.show({ text: `Build ${after} is ready: reloading the game`, icon: 'refresh' });
+        toast.show({ text: `${builtName} is ready: reloading the game`, icon: 'refresh' });
         loadGame();
         if (S.tab === 'files') loadFiles();
       };
@@ -1117,7 +1500,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       // (a question already open about them gives way to this one)
       if (editor && editor.pending()) {
         if (reloadSheet.open) reloadSheet.close();
-        guardEdits({ title: `Build ${after} is ready`, verb: 'Loading it', go: land, keep: 'Keep playing this build' });
+        guardEdits({ title: `${builtName} is ready`, verb: 'Loading it', go: land, keep: 'Keep playing this build' });
       } else land();
     }
     if (S.session.buildError && S.wantReload) {
@@ -1125,7 +1508,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       S.rebuildSince = null;
     }
     // ended from outside the window (pixelriver play stop) before its server closed
-    if (S.session.ended) return endedHere('done');
+    if (S.session.ended) return sessionEnded();
     renderTop();
     renderErr();
     // a newer build loaded: an answered checkpoint folds to one line
@@ -1141,18 +1524,26 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
    * them. A page cannot close a tab the player opened, so it says how.
    */
   let endWaiting = null;
+  /** The session is over: the browser's other tabs of it end too (a hidden one asks its server nothing, and that is about to go). */
+  function sessionEnded() {
+    tabs.postMessage({ ended: S.session.id, notes: S.notes });
+    endedHere('done');
+  }
   function endedHere(state) {
     if (S.ended) return;
-    // a note being written stays until the player closes it (they may copy its words): then the closing screen
-    if (snap.open && dirty()) {
+    // a note being written stays until the player sends it (it is kept for the next window) or closes it: then the
+    // closing screen
+    if (snap.open && (dirty() || snap.sending)) {
       if (!endWaiting) {
         endWaiting = state || 'done';
         clearInterval(polling);
-        N.fail('This playtest window has ended: this note can no longer be sent. Copy its words if you want them, then close it.');
+        N.tell(`${{ timeout: 'This Play window timed out.', superseded: 'A newer Play window replaced this one.', lost: 'This window lost its session.' }[endWaiting] || 'This Play session has ended.'} Send still works: your note goes to your agent when Play opens again.`);
+        cameBack();
       }
       return;
     }
     S.ended = state || endWaiting || 'done';
+    interruptPad('');
     clearInterval(polling);
     clearInterval(pad.timer);
     clearInterval(buildClock);
@@ -1167,18 +1558,22 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     snap.open = false;
     const notes = [...S.notes].sort((a, b) => a.n - b.n);
     // the receipt: how many notes went, and what has become of them
-    const sum = { done: 0, work: 0, answer: 0, wontfix: 0 };
-    for (const n of notes) sum[n.status === 'fixed' ? 'done' : n.status === 'question' ? 'answer' : n.status === 'wontfix' ? 'wontfix' : 'work'] += 1;
-    const parts = [sum.done ? `${sum.done} done` : null, sum.work ? `${sum.work} in work` : null, sum.answer ? `${sum.answer} waiting on your answer` : null, sum.wontfix ? `${sum.wontfix} left as ${sum.wontfix === 1 ? 'it is' : 'they are'}` : null].filter(Boolean);
-    const went = notes.length ? `${notes.length} ${plural(notes.length, 'note')} went to your agent: ${parts.join(', ')}.` : 'You sent no notes this time.';
+    // Sending a note doesn't mean work on it has started. Its row carries the current status.
+    const went = notes.length ? `${notes.length} ${plural(notes.length, 'note')} sent to your agent.` : 'You sent no notes this time.';
     const words = {
-      done: ['Playtest ended', went],
-      timeout: ['This playtest window timed out', `${went} Ask your agent to open the window again to keep playing.`],
+      done: ['Playtest ended', notes.length ? 'Notes sent. Replies and open questions appear below.' : went],
+      timeout: ['This playtest window timed out', `${went} To keep playing, request a new link in Agent Chat.`],
       superseded: ['A newer playtest window replaced this one', 'Use the newer window: your agent gave you its link.'],
-      failed: ['This playtest window stopped', `${went} Ask your agent to open the window again.`],
+      failed: ['This playtest window stopped', `${went} Request a new link in Agent Chat.`],
       lost: ['This window lost its session', 'Open the link your agent gave you again: your notes are kept.'],
-      gone: ['This playtest window has closed', `It stopped answering: the session ended, timed out or a newer window replaced it. ${notes.length ? 'The notes you sent are with your agent.' : ''}`.trim()],
     }[S.ended] || ['This playtest window has ended', went];
+    const lead = h('p', { class: 'closing-lead', text: words[1] });
+    retell = () => {
+      const left = keptHere.size;
+      if (left) lead.textContent = `${words[1]} ${left === 1 ? '1 note waits' : left + ' notes wait'} in this browser and ${left === 1 ? 'goes' : 'go'} to your agent when Play opens again.`;
+      else if (handedOver) lead.textContent = `${words[1]} Your kept ${plural(handedOver, 'note')} ${handedOver === 1 ? 'is' : 'are'} with your agent.`;
+    };
+    retell();
     const tip = h('p', { class: 'ended-tip', role: 'status', hidden: true, text: `Your browser keeps tabs it did not open: close this one with ${MAC ? '⌘W' : 'Ctrl+W'}.` });
     const closeTab = () => {
       window.close();
@@ -1189,6 +1584,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       const said = n.thread.filter((m) => m.say).slice(-1)[0];
       return h('li', null,
         h('div', { class: 'ended-row' }, h('span', { class: 'num', text: String(n.n) }), h('span', { class: 'ended-name', text: n.name || `Note ${n.n}` }), h('span', { class: `st s-${n.status}` }, ic(st[1], 12), st[0])),
+        n.edit?.files.length ? h('div', { class: 'ended-said', text: 'Saved to ' + n.edit.files.join(', ') }) : null,
         said ? h('div', { class: 'ended-said' }, h('b', { text: 'Agent: ' }), vis(said.say, true)) : null);
     })) : null;
     document.title = `PixelRiver: playtest ended${S.session.title ? ` · ${S.session.title}` : ''}`;
@@ -1200,11 +1596,13 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const closing = h('section', { class: 'ended closing' + (done ? '' : ' k-closed') },
       h('div', { class: 'closing-icon' }, glyph),
       h('h1', { text: words[0] }),
-      h('p', { class: 'closing-lead', text: words[1] }),
+      lead,
       h('div', { class: 'closing-meta' }, fact(D.game || 'Your game'), S.session.build ? fact('Build ', h('b', { text: String(S.session.build.n) })) : null, fact(h('b', { text: String(notes.length) }), ` ${plural(notes.length, 'note')}`)),
       list ? h('div', { class: 'closing-body' }, list) : null,
-      h('p', { class: 'closing-next', text: 'You can close this tab and go back to your agent.' }),
-      h('div', { class: 'closing-actions' }, h('button', { class: 'btn btn-primary btn-lg', type: 'button', on: { click: closeTab } }, 'Close this tab')),
+      h('p', { class: 'closing-next', text: 'Return to Agent Chat when you’re ready.' }),
+      h('div', { class: 'closing-actions' },
+        !done && S.home && h('button', { class: 'btn btn-lg', type: 'button', on: { click: () => openStudio() } }, 'Open Studio'),
+        h('button', { class: 'btn btn-lg btn-primary', type: 'button', on: { click: closeTab } }, 'Close this tab')),
       tip);
     // the window becomes a document page: the kit's top bar, the closing screen in its column, the footer. The game's
     // frame goes with the app, so the game stops.
@@ -1234,6 +1632,10 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
    * were not kept: with some, it asks first. `go` runs after a Keep changes that landed, or when the player drops them.
    */
   function guardEdits({ title, verb, go, keep = 'Cancel' }) {
+    if (editor?.exitPlan().busy) {
+      toast.show({ text: 'An edit is still in progress', sub: 'Wait for it to finish, then try again.', icon: 'alert' });
+      return;
+    }
     const pending = editor ? editor.pending() : 0;
     if (!pending) return go();
     fill(reloadSheet, K.sheetHead({ id: 'reload-title', title, close: () => reloadSheet.close(), fk: 'reload-x' }),
@@ -1243,36 +1645,101 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         h('button', { class: 'btn', type: 'button', on: { click: () => { reloadSheet.close(); go(); } } }, `Drop ${pending === 1 ? 'it' : 'them'}`),
         h('button', { class: 'btn btn-primary', type: 'button', on: { click: async () => {
           reloadSheet.close();
-          if (await editor.applyAll()) go();
+          if (await editor.applyAll() && !editor.pending()) go();
           else toast.show({ text: 'Not everything was kept', sub: `Nothing was reloaded: your changes are still here. ${verb} once they are kept or you drop them.`, icon: 'alert' });
         } } }, 'Keep changes, then continue')));
     reloadSheet.showModal();
   }
   const thumbnails = new Map();
-  function rememberFrame() {
+  /** The owner's presses in the game since it loaded, when the last one was, and when a picture of their play was taken. */
+  const played = { presses: 0, at: 0, shotAt: -Infinity };
+  /** Enough presses to be past the title, a while into the run: a picture now shows the game being played. */
+  const PLAY_PRESSES = 8;
+  const PLAY_AFTER_MS = 10_000;
+  const PLAY_SHOT_MS = 120_000;
+  const inPlay = () => played.presses >= PLAY_PRESSES && !S.paused && performance.now() - S.loadedAt > PLAY_AFTER_MS;
+  /** While the owner plays, a picture of it now and then: Home shows the build by it, not by its title. */
+  function watchPlay() {
+    const now = performance.now();
+    if (now - played.at < 2000 && now - played.shotAt > PLAY_SHOT_MS && inPlay() && !snap.open && !snapping && !toolbar?.classList.contains('editing')) {
+      // one that comes out blank is tried again in ten seconds
+      played.shotAt = now - PLAY_SHOT_MS + 10_000;
+      rememberFrame();
+    }
+  }
+  /** The longest side of a build's picture: Home shows it across a card. A pixel-art canvas smaller than half of it is drawn larger, crisp. */
+  const PICTURE_SIDE = 1280;
+  async function rememberFrame() {
     try {
+      const n = S.loadedBuild;
       const game = gameCanvas();
-      if (!S.loadedBuild || !game?.width || !game.height) return;
-      const thumb = document.createElement('canvas');
-      thumb.width = 240;
-      thumb.height = 135;
-      const ctx = thumb.getContext('2d');
-      const scale = Math.min(240 / game.width, 135 / game.height);
-      ctx?.drawImage(game, (240 - game.width * scale) / 2, (135 - game.height * scale) / 2, game.width * scale, game.height * scale);
-      if (!ctx || !ctx.getImageData(0, 0, 240, 135).data.some((v, i) => i % 4 !== 3 && v > 0)) return;
-      const image = thumb.toDataURL();
-      if (!thumbnails.has(S.loadedBuild)) void post(new URLSearchParams({ token: TOKEN, action: 'build-frame', build: String(S.loadedBuild), frame: image }));
-      thumbnails.set(S.loadedBuild, image);
+      if (!n || !game?.width || !game.height) return;
+      const play = inPlay();
+      const fit = PICTURE_SIDE / Math.max(game.width, game.height);
+      const k = fit < 1 ? fit : Math.floor(fit);
+      const c = document.createElement('canvas');
+      c.width = Math.round(game.width * k);
+      c.height = Math.round(game.height * k);
+      const ink = c.getContext('2d');
+      ink.imageSmoothingEnabled = k < 1;
+      ink.drawImage(game, 0, 0, c.width, c.height);
+      if (looksBlank(c)) return;
+      const first = !thumbnails.has(n);
+      if (play) played.shotAt = performance.now();
+      // encoded off the game's thread; a browser that writes no WebP gives another type, and JPEG is as light
+      const encode = (type) => new Promise((resolve) => c.toBlob(resolve, type, 0.86));
+      let blob = await encode('image/webp');
+      if (blob?.type !== 'image/webp') blob = await encode('image/jpeg');
+      if (!blob) return;
+      const image = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = reject;
+        r.readAsDataURL(blob);
+      });
+      thumbnails.set(n, image);
       if (thumbnails.size > 6) thumbnails.delete(thumbnails.keys().next().value);
+      if (first || play) await post(new URLSearchParams({ token: TOKEN, action: 'build-frame', build: String(n), frame: image, ...(play ? { moment: 'play' } : {}) }));
     } catch {
       // A cross-origin canvas may not be read. The version and its notes are still available.
     }
   }
+  let openingBuild = false;
   function switchVersion(n, restore = false) {
+    if (openingBuild || S.ended || reloadSheet.open) return;
     guardEdits({ title: 'Switch playable builds?', verb: 'Switching builds', go: async () => {
+      if (openingBuild || S.ended) return;
       rememberFrame();
-      const r = await post(new URLSearchParams({ token: TOKEN, action: restore ? 'restore' : 'preview', build: String(n) }));
+      // A preview changes which build the server serves. Keep a second switch or a
+      // new property edit out of the gap between approval and loading that build.
+      openingBuild = true;
+      const hold = (ev) => ev.preventDefault();
+      reloadSheet.addEventListener('cancel', hold);
+      let r;
+      try {
+        fill(reloadSheet, h('div', { class: 'sheet-body' },
+          h('p', { id: 'reload-title', role: 'status', text: (restore ? 'Restoring build ' : 'Opening build ') + n + '…' })));
+        reloadSheet.showModal();
+        r = await post(new URLSearchParams({ token: TOKEN, action: restore ? 'restore' : 'preview', build: String(n) }), AbortSignal.timeout(15000));
+        // The server may already be serving this build when the reply is lost.
+        // Confirm its identity while edits are still blocked. Never replay a restore.
+        if (!r.ok && r.uncertain && !restore) {
+          try {
+            const current = await readLive(AbortSignal.timeout(5000));
+            const state = current?.ok && (await current.json()).session;
+            if (state && (state.preview ?? state.build?.n) === n) {
+              r = { ok: true, json: { preview: state.preview } };
+            }
+          } catch { /* Keep the connection warning. */ }
+        }
+      } finally {
+        openingBuild = false;
+        reloadSheet.removeEventListener('cancel', hold);
+        reloadSheet.close();
+      }
+      if (S.ended) return;
       if (!r.ok) return toast.show({ text: 'Could not open this build', sub: r.error, icon: 'alert' });
+      previewReceived = performance.now();
       S.session.preview = r.json.preview || null;
       if (restore) {
         S.wantReload = true;
@@ -1293,7 +1760,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   function updateSteering() {
     const queued = steering().filter((n) => n.status === 'sent').length;
     steerBtn.toggleAttribute('data-queued', queued > 0);
-    steerBtn.title = queued ? queued + ' queued for your agent' : 'Send a direction or ask your agent to pause or resume work';
+    steerBtn.title = queued ? queued + ' queued for your agent' : 'Send a direction, pause or resume work';
     refreshSteer?.();
   }
   function steerAgent() {
@@ -1324,9 +1791,19 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       selected ? h('button', { type: 'button', class: 'steer-target', 'aria-label': 'Remove ' + object + ' from this direction', title: object + ' · ' + entity,
         on: { click: (ev) => {
           if (steeringBusy) return;
+          const other = steerDrafts.get(JSON.stringify([build, undefined, mode]));
+          if (other && area.value && area.value !== other) {
+            result.hidden = false;
+            result.textContent = 'A draft for the whole game is already saved. Clear this field to use that draft, or finish this direction first.';
+            area.focus();
+            return;
+          }
           steerDrafts.delete(key());
           subject = null;
           if (area.value) steerDrafts.set(key(), area.value);
+          else area.value = other || '';
+          result.hidden = true;
+          ready();
           ev.currentTarget.remove();
           area.focus();
         } } }, ic('cube', 14), h('span', null, vis(object)), ic('x', 13)) : null);
@@ -1350,8 +1827,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     }
     function refresh() {
       const notes = steering();
-      const last = notes.find((n) => n.steer !== 'direction' && n.status !== 'wontfix');
-      const requested = last?.steer === 'pause';
+      // the build's state, wherever the pause was asked for: another window, Home or the chat
+      const requested = S.steer === 'asked' || S.steer === 'held';
       for (const [id, radio] of Object.entries(radios)) radio.disabled = steeringBusy || (id === 'pause' && requested) || (id === 'resume' && !requested);
       state.textContent = S.listening ? 'Agent listening' : 'New directions go to Notes';
       fill(history, notes.slice(0, 4).map((n) => {
@@ -1394,6 +1871,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         steerDrafts.delete(sentKey);
         if (!S.notes.some((item) => item.n === note.n)) S.notes.push(note);
         S.fresh.add(note.n);
+        if (mode === 'pause') S.steer = 'asked';
+        if (mode === 'resume') S.steer = S.steer === 'held' ? 'resuming' : null;
         renderNotes();
         renderTabs();
         if (sheet.open) choose('direction');
@@ -1428,7 +1907,9 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       const thumb = thumbnails.get(n) || (notes.find((note) => note.image) ? noteHost.frameUrl(notes.find((note) => note.image), false) : null);
       const meta = [here ? 'Playing' : latest ? 'Latest' : '', version.restored ? 'Copy of ' + version.restored : '', timeOf(version.builtAt)].filter(Boolean);
       const restore = h('button', { class: 'btn btn-sm', type: 'button', disabled: Boolean(S.session.building),
-        title: 'Make a new playable copy. Project files stay unchanged.', on: { click: () => {
+        title: 'Make a new playable copy. Project files stay unchanged.', on: { keydown: (ev) => {
+          if (ev.key === 'Enter' && ev.repeat) ev.preventDefault();
+        }, click: () => {
           if (restore.dataset.confirm) { done(); switchVersion(n, true); return; }
           restore.dataset.confirm = 'true';
           restore.textContent = 'Confirm copy';
@@ -1471,17 +1952,78 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     S.session.building = { since: since || new Date().toISOString(), n: (S.session.build ? S.session.build.n : 0) + 1 };
     renderTop();
   }
-  async function endSession() {
-    endSheet.close();
-    const body = new URLSearchParams();
-    body.set('token', TOKEN);
-    body.set('action', 'end');
-    const r = await post(body);
-    if (!r.ok && !/ended/.test(r.error || '')) {
-      toast.show({ text: 'Could not end the session', sub: r.error, icon: 'alert' });
+  let ending = false;
+  function askEnd(message = '') {
+    if (S.ended || ending) return;
+    const changes = editor.exitPlan();
+    if (changes.busy) {
+      if (endSheet.open) endSheet.close();
+      toast.show({ text: 'Finishing your changes', sub: 'Try End session again when they’re ready.', icon: 'info' });
       return;
     }
-    endedHere('done');
+    const n = changes.count;
+    const title = changes.review ? n + ' ' + plural(n, 'change') + ' in Tweaks' :
+      changes.uncertain ? 'Save unconfirmed' : n ? 'Keep ' + n + ' ' + plural(n, 'change') + '?' : 'End session?';
+    const detail = changes.uncertain ? 'Your changes may already be saved. Retry to confirm.' : n ? changes.detail : 'Your agent keeps sent notes and stops waiting for more.';
+    const cancel = () => { if (!ending) endSheet.close(); };
+    const back = h('button', { class: 'btn', type: 'button', on: { click: cancel } }, n ? 'Cancel' : 'Keep playing');
+    const keep = () => {
+      if (!changes.review) return finish(false);
+      cancel();
+      revealPanel(changes.review);
+      insp.querySelector('.ptabs [aria-selected=true]')?.focus();
+    };
+    const confirm = h('button', { class: 'btn btn-primary', type: 'button', on: { click: keep } },
+      changes.review ? 'Review in Tweaks' : changes.uncertain ? 'Retry and end' : n ? 'Keep and end' : 'End session');
+    const discard = n ? h('button', { class: 'btn btn-ghost', type: 'button', on: { click: () => finish(true) } }, changes.uncertain ? 'End without retrying' : 'Discard and end') : null;
+    async function finish(drop) {
+      if (ending || !endSheet.open || S.ended) return;
+      const check = editor.exitPlan();
+      if (check.busy || check.stamp !== changes.stamp) {
+        askEnd('Your changes have updated. Check them before ending.');
+        return;
+      }
+      ending = true;
+      for (const button of endSheet.querySelectorAll('button')) button.disabled = true;
+      const action = drop ? discard : confirm;
+      action.classList.add('is-busy');
+      action.textContent = n && !drop ? 'Keeping…' : 'Ending…';
+      const say = endSheet.querySelector('[role=status]');
+      say.textContent = action.textContent;
+      try {
+        if (n && !drop) {
+          const kept = await editor.applyAll();
+          if (S.ended) return;
+          if (!kept || editor.pending()) {
+            ending = false;
+            const left = editor.exitPlan();
+            askEnd(left.uncertain ? '' : left.error || 'Some changes are still live. Check Tweaks before ending.');
+            return;
+          }
+          action.textContent = 'Ending…';
+          say.textContent = action.textContent;
+        }
+        const result = await post(new URLSearchParams({ token: TOKEN, action: 'end' }));
+        if (S.ended) return;
+        if (result.ok) return sessionEnded();
+        if (result.over) return endedHere('done');
+        ending = false;
+        askEnd((n && !drop ? 'Changes kept. ' : '') + 'Couldn’t end the session. Try again.');
+      } catch {
+        ending = false;
+        askEnd('Couldn’t finish saving. Check your changes in Tweaks before ending.');
+      } finally {
+        ending = false;
+      }
+    }
+    fill(endSheet, K.sheetHead({ id: 'end-title', title, close: cancel, fk: 'end-x' }),
+      h('div', { class: 'sheet-body' },
+        h('p', { id: 'end-detail', role: changes.uncertain ? 'alert' : null, style: 'margin:10px 0;overflow-wrap:anywhere', text: detail }),
+        message ? h('p', { class: 'callout c-rej', role: 'alert', text: message }) : null,
+        h('div', { class: 'sr', role: 'status' })),
+      h('div', { class: 'sheet-foot' + (n ? ' end-options' : '') }, discard, h('span', { class: 'grow' }), back, confirm));
+    if (!endSheet.open) endSheet.showModal();
+    back.focus();
   }
   function restart(sure = false) {
     if (sure !== true) return guardEdits({ title: 'Restart without your changes?', verb: 'Restarting', go: () => restart(true) });
@@ -1536,29 +2078,38 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       clearInterval(buildClock);
       buildClock = 0;
     }
-    fillPills([b && b.builtAt, S.loadedBuild ?? (b && b.n), S.paused && !editing, S.muted, S.kit, S.kitStarting, g ? [nextN, Number.isFinite(sec) ? sec : 0] : null], () => [
-      h('span', { class: 'pill k-live' }, 'Live'),
+    const away = awayFor() >= AWAY_SAY_MS;
+    // the build this tab plays is no longer kept: what the game has not loaded of it yet is gone
+    const old = Boolean(b && S.loadedBuild && !S.session.versions.some((v) => v.n === S.loadedBuild));
+    fillPills([away, old, b && b.builtAt, S.loadedBuild ?? (b && b.n), S.paused && !editing, S.muted, S.kit, S.kitStarting, g ? [nextN, Number.isFinite(sec) ? sec : 0] : null], () => [
+      away ? h('span', { class: 'pill k-warn', role: 'status', 'data-away': '', title: 'Play is starting again. Your game and your notes stay as they are.' }, h('span', { class: 'spin' }), 'Reconnecting')
+        : old ? h('span', { class: 'pill k-warn', role: 'status', 'data-old': '', title: `Build ${S.loadedBuild} is no longer kept: parts of it may not load` }, 'Old build')
+        : h('span', { class: 'pill k-live' }, 'Live'),
       g ? h('span', { class: 'pill k-info', 'data-building': '', title: `You keep playing build ${S.loadedBuild ?? (b ? b.n : '?')} until the new one is ready` }, h('span', { class: 'spin' }), `Building build ${nextN}`, Number.isFinite(sec) ? ` · ${sec} s` : null, lastSec ? h('span', { class: 'wide-only', text: ` (about ${lastSec} s last time)` }) : null)
+        : b && S.session.version ? h('span', { class: 'pill', 'data-version': S.session.version.id, title: 'You are playing a kept version, not your agent\'s working copy' }, ic('history', 13), h('b', { text: S.session.version.label }))
         : b ? h('button', { type: 'button', class: 'pill version-open', 'aria-label': 'Build history', title: 'Build history · ' + b.builtAt, on: { click: buildHistory } }, ic('history', 13), S.session.preview ? 'Preview ' : 'Build ', h('b', { text: String(S.loadedBuild ?? b.n) })) : null,
       S.paused && !editing ? h('span', { class: 'pill k-warn', 'data-paused': '', title: `The game is paused: ${KEY_LABEL.pause} resumes it` }, 'Paused', h('span', { class: 'kbd', text: KEY_LABEL.pause })) : null,
       S.muted ? h('span', { class: 'pill', 'data-muted': '', title: 'The game is muted in this window: Mute in the tools row turns its sound on' }, ic('muted', 13), 'Muted') : null,
       S.kit === false ? h('span', { class: 'pill k-warn', title: 'Pause and the game state need the playtest kit; snapshots and notes still work' }, 'No playtest kit') : null,
       S.kitStarting ? h('span', { class: 'pill k-warn', title: 'The game has not finished starting. It may have failed: a note carries its errors' }, 'Game still starting…') : null]);
-    const fixes = fixesSinceBuild();
+    // Play latest: no rebuild from your agent's work; the reload loads a newer kept version when one is ready
+    const newer = S.session.latest ? S.session.newer : null;
+    const fixes = S.session.latest ? 0 : fixesSinceBuild();
     const failed = Boolean(S.session.buildError);
     const busy = Boolean(g);
     if (fixes && !hadFixes) fixesAt = performance.now();
     hadFixes = Boolean(fixes);
     const ready = b && S.loadedBuild && S.loadedBuild !== b.n;
-    const label = ready ? (S.session.preview ? 'Return to build ' : 'Try build ') + b.n : fixes ? 'Reload with fixes' : 'Reload latest';
+    const label = ready ? (S.session.preview ? 'Return to build ' : 'Try build ') + b.n : S.session.latest ? (newer ? newer.between ? 'Play newest' : 'Play ' + newer.label : 'Newest version') : fixes ? 'Reload with fixes' : 'Reload latest';
     // a rebuild that failed is tried again from the error bar, not from here; one in work is said by the build pill
-    reloadBtn.disabled = busy || (failed && !ready);
-    // the reload is offered when it brings fixes and can be pressed
-    const offer = Boolean(fixes || ready) && !busy && (!failed || Boolean(ready));
+    reloadBtn.disabled = busy || (failed && !ready) || (S.session.latest && !newer && !ready);
+    // the reload is offered when it brings fixes (Play latest: a newer version) and can be pressed
+    const offer = Boolean(fixes || ready || newer) && !busy && (!failed || Boolean(ready));
     reloadBtn.className = 'btn reload' + (offer ? ' btn-primary' : '') + (offer && performance.now() - fixesAt < 3600 ? ' pulse' : '');
     fill(reloadBtn, ic('refresh', 16), h('span', { class: 'lbl-wide', text: label }), h('span', { class: 'lbl-narrow', text: 'Reload' }), fixes ? h('span', { class: 'count', text: String(fixes) }) : null);
     reloadBtn.setAttribute('aria-label', fixes ? `${label} (${fixes})` : label);
     reloadBtn.title = failed ? 'The last rebuild failed. Fix it or press Try again.' : busy ? `Build ${nextN} is being made: the game reloads when it is ready` : fixes ? `Your agent fixed ${fixes} ${plural(fixes, 'note')} since this build: build its changes and reload the game` : 'Build your agent\'s latest changes and reload the game';
+    if (S.session.latest) reloadBtn.title = newer ? `${newer.label} is ready: play it` : 'You are playing the newest version. A new one comes when a milestone closes or your agent\'s playtests pass.';
     if (ready) reloadBtn.title = label;
     // one filled button: the reload when it is offered, else Keep changes while Tweaks has some, else Note
     if (noteBtn) P.notePrimary(noteBtn, !offer);
@@ -1577,16 +2128,31 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   let offered = false;
   /** Ticks the build pill's seconds while a build is being made. */
   let buildClock = 0;
+  let shownError = null;
   function renderErr() {
     const e = S.session.buildError;
-    errbar.hidden = !e;
-    if (!e) return;
+    const stopped = awayFor() >= AWAY_LONG_MS;
+    errbar.hidden = !e && !stopped;
+    if (stopped) {
+      if (shownError?.away) return;
+      shownError = { away: true };
+      fill(errbar, ic('alert', 16),
+        h('div', { class: 'errbar-text' }, h('span', { class: 'errbar-say', text: 'Play has stopped. Press Play in Studio or ask your agent.' })),
+        S.home ? h('button', { class: 'btn btn-sm', type: 'button', on: { click: () => openStudio() } }, 'Open Studio') : null);
+      return;
+    }
+    if (!e) { shownError = null; return; }
+    const n = S.loadedBuild ?? (S.session.build ? S.session.build.n : null);
+    // Polling must leave the same open log and its keyboard position alone.
+    if (shownError?.build === n && shownError.text === e.text && shownError.at === e.at) return;
+    shownError = { build: n, text: e.text, at: e.at };
     const raw = String(e.text).split('\n').map((l) => l.trim()).filter(Boolean);
     // the compiler's own line: the last one that names an error, else the last line
     const line = [...raw].reverse().find((l) => /error/i.test(l) && !/^build failed/i.test(l)) || raw[raw.length - 1] || '';
-    const n = S.loadedBuild ?? (S.session.build ? S.session.build.n : null);
     fill(errbar, ic('alert', 16),
-      h('div', { class: 'errbar-text' }, h('span', { class: 'errbar-say', text: `The new build failed. You are still on build ${n ?? '?'}. Your agent has the error.` }), line ? h('span', { class: 'errbar-raw', title: e.text }, vis(line.slice(0, 300))) : null),
+      h('div', { class: 'errbar-text' }, h('span', { class: 'errbar-say', text: `The new build failed. You are still on build ${n ?? '?'}. Your agent has the error.` }), line ? h('span', { class: 'errbar-raw', title: line }, vis(line.slice(0, 300))) : null,
+        line ? h('details', { class: 'play-report' }, h('summary', { text: 'Build log' }),
+          h('pre', { tabindex: '0' }, vis(String(e.text), true))) : null),
       h('button', { class: 'btn btn-sm', type: 'button', on: { click: () => rebuild() } }, 'Try again'));
   }
   function renderPause() {
@@ -1600,6 +2166,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       fill(b, ic(S.paused ? 'play' : 'pause', 15), b.classList.contains('tpause') ? [h('span', { class: 'tl', text: word }), K.kbd(KEY_LABEL.pause)] : null);
     }
     if (editor) editor.onPause(S.paused);
+    renderFocus();
     // the Paused pill of the top bar
     if (topMid) renderTop();
   }
@@ -1765,10 +2332,25 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       missed ? `Your agent has not picked up ${notes(missed)} yet. ${missed === 1 ? 'It is' : 'They are'} saved, and ${missed === 1 ? 'reaches' : 'reach'} your agent when it checks again.` : '',
       dropped ? `Your agent picked up ${notes(dropped)} but has not answered, and is not listening now.` : '',
     ].filter(Boolean).join(' ');
+    const r = reachNow();
+    const long = r.how === 'busy' && r.stepSec >= LONG_STEP_S;
+    const mins = (sec) => `${Math.max(1, Math.round(sec / 60))} min`;
+    // a host hands its agent nothing in the middle of a step, the owner's chat message included: while the agent is
+    // busy, a word in its chat is no faster, so the banner asks for none (after a long step: the way to break in)
+    const banner = !n ? null
+      : r.how === 'busy' ? P.banner({
+        tone: 'info', words: 'Agent busy: your notes reach it when this step ends',
+        help: `Your agent is in the middle of a step, and nothing reaches it until that step ends: not your notes, not a message in its chat. PixelRiver tells it then. Nothing to do here.${long ? ` It has been on this step for ${mins(r.stepSec)}.` : ''}`,
+        ...(long ? { say: 'check my playtest notes', lead: 'To have it read them now, press Esc in its chat (it drops the step it is on), then say:' } : {}),
+      })
+      : r.how === 'waking' ? P.banner({ tone: 'info', words: 'Waking your agent for your notes', help: 'Your agent finished what it was doing. PixelRiver wakes it for your notes within a minute or so. Nothing to do here.' })
+      : r.how === 'prompt' ? P.banner({ words: 'Agent waiting on you', help: `Your agent is waiting on you in ${promptWhere(r)}: ${r.what}. It gets your notes once you answer there.` })
+      : P.banner({ words: 'Agent not listening', help: what, say: 'check my playtest notes' });
     P.draw(notesList, {
-      banner: n ? P.banner({ words: 'Agent not listening', help: what, say: 'check my playtest notes' }) : null,
+      banner,
       cards: P.order(S.notes).map(card),
       empty: S.notes.length ? null : P.empty({
+        say: 'Capture the current frame, mark it and send a note to your agent.',
         keys: [[KEY_LABEL.snap, 'note'], [KEY_LABEL.pause, 'pause'], [KEY_LABEL.fs, 'full screen']],
       }),
     });
@@ -1823,7 +2405,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   function renderFiles() {
     if (S.tab !== 'files') return;
     if (!S.files) {
-      fill(filesPane, h('div', { class: 'empty' }, h('span', { class: 'card-ico' }, ic('alert', 20)), h('b', { text: 'The file list could not be read' }), h('p', { text: S.filesError || 'Reading it again may work.' }), h('button', { class: 'btn btn-sm', type: 'button', on: { click: () => loadFiles() } }, ic('refresh', 14), 'Try again')));
+      fill(filesPane, blockedFile, h('div', { class: 'empty' }, h('span', { class: 'card-ico' }, ic('alert', 20)), h('b', { text: 'The file list could not be read' }), h('p', { text: S.filesError || 'Reading it again may work.' }), h('button', { class: 'btn btn-sm', type: 'button', on: { click: () => loadFiles() } }, ic('refresh', 14), 'Try again')));
       return;
     }
     const all = S.files;
@@ -1869,6 +2451,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       h('div', { class: 'fbar' }, find || group ? h('div', { class: 'ftop' }, find, group) : null,
         chips.length > 2 || loadedChip ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }, chips.length > 2 ? chips.map(([k, label, c, tip]) => h('button', { class: 'chip', type: 'button', title: tip, 'data-chip': k, 'aria-pressed': String(filter === k), on: { click: () => pick(k) } }, label, h('span', { class: 'n', text: String(c) }))) : null, loadedChip) : null,
         h('p', { class: 'fnote' }, narrowed ? `${shown.length} of ${all.length} ${plural(all.length, 'file')}${words.length ? ' match' : ''}` : [some ? h('span', { class: 'ldot' }) : null, `${some ? 'The game has loaded these so far' : 'The game has loaded none of these yet'}`], ` · build ${S.filesBuild || '?'}${S.filesTruncated ? ' · not every file is listed' : ''}`)),
+      blockedFile,
+      S.filesTruncated ? h('p', { class: 'sec-hint', style: 'padding:0 14px', text: 'Search covers this list only. For an unlisted file, give its folder or filename in Agent Chat.' }) : null,
       groups.length ? groups.map(([k, l]) => [heading(k, l), h('div', { class: 'flist' }, l.slice(0, 400).map((f) => fileRow(f, loaded.has(f.path), words))), l.length > 400 ? h('p', { class: 'sec-hint', style: 'padding:0 14px', text: `${l.length - 400} more: narrow them by name.` }) : null])
         : h('div', { class: 'empty' }, all.length ? [h('b', { text: 'No file matches.' }), words.length ? h('p', { text: 'Search looks in file names, folders, families and what each file was made from. Try one word, or fewer.' }) : null] : 'No asset files: everything is code-made.')));
     // a file shown from elsewhere (an object's asset in Edit mode): its row is marked and in view, ready to open
@@ -2151,7 +2735,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       body = [vstage, h('div', { class: 'vtools' }, zseg, h('span', { class: 'grow' }), dims)];
       noteBtn = h('button', { class: 'btn btn-primary', type: 'button', on: { click: () => noteOnTexture(f, img) } }, ic('pen', 16), 'Note on this file');
     } else if (f.kind === 'audio') {
-      const canvas = h('canvas', { class: 'wave', 'aria-label': 'Waveform: click to play from there' });
+      const canvas = h('canvas', { class: 'wave', 'aria-label': 'Seek in sound', role: 'slider', tabindex: '0', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0', 'aria-disabled': 'true' });
       const time = h('span', { class: 'atime', text: '0:00' });
       const playBtn = h('button', { class: 'btn btn-icon btn-lg', type: 'button', 'aria-label': 'Play' }, ic('play', 18));
       const a = new Audio(fileUrl(f));
@@ -2168,6 +2752,9 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
         }
         const d = a.duration || (wave ? wave.duration : 0);
         K.paintWave(canvas, W, H, { cols: wave ? wave.cols : null, duration: d, at: d ? (a.currentTime || 0) / d : 0 });
+        const position = Math.round((a.currentTime || 0) * 100 / (d || 1));
+        canvas.setAttribute('aria-disabled', String(!a.duration || !Number.isFinite(a.duration)));
+        canvas.setAttribute('aria-valuenow', String(position));
         time.textContent = `${K.clock(a.currentTime || 0, 0)} / ${d ? K.clock(d, 0) : '…'}`;
       };
       fetch(fileUrl(f), { credentials: 'same-origin' }).then((r) => r.arrayBuffer()).then((buf) => {
@@ -2185,6 +2772,22 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       a.addEventListener('play', () => { fill(playBtn, ic('pause', 18)); playBtn.setAttribute('aria-label', 'Pause'); tick(); });
       a.addEventListener('pause', () => { fill(playBtn, ic('play', 18)); playBtn.setAttribute('aria-label', 'Play'); cancelAnimationFrame(raf); draw(); });
       a.addEventListener('loadedmetadata', draw);
+      a.addEventListener('seeked', draw);
+      canvas.addEventListener('keydown', (ev) => {
+        if (!a.duration || !Number.isFinite(a.duration) || ev.altKey || ev.ctrlKey || ev.metaKey || ev.isComposing) return;
+        const step = Math.min(5, a.duration / 20);
+        const to = { Home: 0, End: a.duration, ArrowRight: a.currentTime + step, ArrowUp: a.currentTime + step,
+          ArrowLeft: a.currentTime - step, ArrowDown: a.currentTime - step }[ev.key];
+        if (to === undefined && ev.key !== ' ') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (to === undefined) {
+          if (!ev.repeat) playBtn.click();
+        } else {
+          a.currentTime = Math.max(0, Math.min(to, a.duration));
+          draw();
+        }
+      });
       playBtn.addEventListener('click', () => (a.paused ? a.play().catch(() => {}) : a.pause()));
       canvas.addEventListener('click', (ev) => {
         const r = canvas.getBoundingClientRect();
@@ -2367,9 +2970,12 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     let res;
     let body = null;
     try {
-      res = await fetch(`${location.pathname.replace(/\/?$/, '/')}api/files`, { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
-      if (res.ok) body = await res.json().catch(() => null);
+      res = await ask('api/files');
+      if (res?.ok) body = await res.json().catch(() => null);
     } catch {
+      res = null;
+    }
+    if (!res) {
       S.files = null;
       throw new Error('PixelRiver could not be reached.');
     }
@@ -2484,7 +3090,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   const PAD_CHECK_MS = 20000;
   const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'LS', 'RS', 'Up', 'Down', 'Left', 'Right', 'Home'];
   const PAD_STEPS = [['a', 'Press A (the bottom face button)'], ['b', 'Press B (the right face button)'], ['start', 'Press Start (the menu button)'], ['stick', 'Move the left stick']];
-  const pad = { timer: 0, check: null, last: null, open: false };
+  const pad = { timer: 0, check: null, last: null, open: false, isolated: false, notice: '' };
   let padKey = '';
   function readPads() {
     const lists = [];
@@ -2523,17 +3129,48 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       pad.timer = 0;
     }
   }
+  const canCheck = (p) => p && p.connected !== false && p.mapping === 'standard' && p.buttons.length > 9 && p.axes.length >= 2;
+  function padValues(p) {
+    const down = (i) => p.buttons[i]?.pressed || p.buttons[i]?.value > 0.5;
+    return { a: down(0), b: down(1), start: down(9), stick: Math.abs(p.axes[0]) > 0.6 || Math.abs(p.axes[1]) > 0.6 };
+  }
+  function interruptPad(reason) {
+    const c = pad.check;
+    if (!c) return;
+    pad.check = null;
+    c.release();
+    pad.notice = reason;
+    padKey = '';
+    padTimer();
+    if (pad.open && !S.ended) renderPad();
+  }
+  function disconnectPad(event) {
+    if (pad.check && (!event.gamepad || event.gamepad.index === pad.check.index)) interruptPad('Controller disconnected. Start a new check.');
+    renderChip();
+  }
   function padTick() {
-    if (pad.check) {
-      const c = pad.check;
-      for (const p of readPads()) {
-        const b = (i) => p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.5);
-        if (b(0)) c.checks.a = true;
-        if (b(1)) c.checks.b = true;
-        if (b(9)) c.checks.start = true;
-        if (Math.abs(p.axes[0] || 0) > 0.5 || Math.abs(p.axes[1] || 0) > 0.5) c.checks.stick = true;
+    const c = pad.check;
+    if (c) {
+      const p = readPads().find((candidate) => candidate.index === c.index);
+      if (!canCheck(p) || c.id !== p.id || c.buttons !== p.buttons.length || c.axes !== p.axes.length) {
+        interruptPad('Controller changed. Start a new check.');
+        return;
       }
-      if (Object.values(c.checks).every(Boolean) || performance.now() - c.started >= PAD_CHECK_MS) finishPadCheck();
+      if (document.hidden || !document.hasFocus()) {
+        interruptPad('Check stopped when this window lost focus.');
+        return;
+      }
+      if (performance.now() - c.started >= PAD_CHECK_MS) {
+        if (c.armed) finishPadCheck(p);
+        else interruptPad('Release the controls before starting a new check.');
+        return;
+      }
+      const values = padValues(p);
+      if (!c.armed) c.armed = !Object.values(values).some(Boolean);
+      else {
+        for (const [key, down] of Object.entries(values)) if (down) c.checks[key] = true;
+        if (Object.values(c.checks).every(Boolean)) finishPadCheck(p);
+      }
     }
     if (pad.open) renderPad();
   }
@@ -2556,25 +3193,58 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
   function closePad(back = true) {
     if (!pad.open) return;
     pad.open = false;
+    interruptPad('Check canceled. No result sent.');
     padPop.hidden = true;
     padTimer();
     renderChip();
     if (back && !padChip.hidden) padChip.focus({ preventScroll: true });
     renderFocus();
   }
-  function startPadCheck() {
-    pad.check = { started: performance.now(), checks: { a: false, b: false, start: false, stick: false } };
+  function inputHook(name) {
+    try {
+      const fn = win()?.[Symbol.for('game-editor.' + name)];
+      if (typeof fn === 'function') return fn;
+    } catch { /* Another origin. */ }
+    return null;
+  }
+  function reservePad() {
+    for (const key of ['pad-diagnostic', 'overlay-pad']) {
+      const hook = inputHook(key);
+      try {
+        if (hook?.(true) === true) {
+          pad.isolated = key === 'pad-diagnostic';
+          return () => {
+            try { hook(false); } catch { /* The game unloaded. */ }
+          };
+        }
+      } catch { /* Older builds may support the overlay only. */ }
+    }
+    pad.isolated = false;
+    return () => {};
+  }
+  function startPadCheck(index) {
+    if (pad.check || S.ended || !pad.open || document.hidden) return;
+    const p = readPads().find((candidate) => candidate.index === index);
+    if (!canCheck(p)) { renderPad(); return; }
+    // Only cooperating input adapters can reserve a controller. Never patch the browser's gamepad API.
+    const release = reservePad();
+    pad.check = { index, id: p.id, buttons: p.buttons.length, axes: p.axes.length,
+      armed: !Object.values(padValues(p)).some(Boolean), release, started: performance.now(),
+      checks: { a: false, b: false, start: false, stick: false } };
     pad.last = null;
+    pad.notice = '';
     padTimer();
     padKey = '';
     renderPad();
   }
-  async function finishPadCheck() {
+  async function finishPadCheck(p) {
     const c = pad.check;
     pad.check = null;
+    c.release();
     padTimer();
     const f = padFacts();
-    const result = { checks: c.checks, pads: f.pads.map((p) => ({ index: p.index, mapping: p.mapping, buttons: p.buttons.length, axes: p.axes.length })), focus: f.focus, menu: f.menu, durationMs: Math.round(performance.now() - c.started) };
+    // Report exactly the final sample from this connection. Never send a device name or other pads.
+    const result = { checks: c.checks, pads: [{ index: p.index, mapping: p.mapping, buttons: p.buttons.length, axes: p.axes.length }], focus: f.focus, menu: f.menu, durationMs: Math.round(performance.now() - c.started) };
     const pass = Object.values(c.checks).every(Boolean);
     const last = { pass, checks: c.checks, sent: null };
     pad.last = last;
@@ -2586,6 +3256,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     body.set('result', JSON.stringify(result));
     const r = await post(body);
     // the result this send was for (a new check started meanwhile has its own)
+    if (S.ended || pad.last !== last) return;
     last.sent = r.ok ? 'sent' : r.error;
     padKey = '';
     renderPad();
@@ -2597,8 +3268,9 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     if (!padPop || !pad.open) return;
     const f = padFacts();
     const c = pad.check;
+    const available = f.pads.filter(canCheck);
     const left = c ? Math.max(0, Math.ceil((PAD_CHECK_MS - (performance.now() - c.started)) / 1000)) : 0;
-    const key = JSON.stringify([f.pads.map((p) => [p.index, p.mapping, p.buttons.length, p.axes.length, pressedOf(p)]), f.focus, f.menu, c && c.checks, left, pad.last]);
+    const key = JSON.stringify([f.pads.map((p) => [p.index, p.mapping, p.buttons.length, p.axes.length, pressedOf(p)]), f.focus, f.menu, c?.armed, c?.checks, left, pad.last, pad.notice]);
     if (key === padKey) return;
     padKey = key;
     // where the keys go, and the menu row the game reports, as sentences
@@ -2611,10 +3283,11 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     const padsTip = f.pads.length ? f.pads.map((p) => `Pad ${p.index + 1}: ${p.mapping === 'standard' ? 'standard mapping' : 'not a standard mapping (buttons may be in other places)'}, ${p.buttons.length} buttons, ${p.axes.length} axes`).join('\n') : 'Plug one in and press any button: browsers show a pad only after a press.';
     const pressed = f.pads.flatMap((p) => pressedOf(p));
     // the check's outcome in words, and whether your agent has it
-    const outcome = pad.last ? (pad.last.pass ? 'Passed: A, B, Start and the stick all reached the game.' : `Not passed: ${PAD_STEPS.filter(([k]) => !pad.last.checks[k]).map(([, label]) => label.split(' (')[0]).join(', ')} did not come through.`) : null;
-    const sent = pad.last ? (pad.last.sent === 'sent' ? 'Sent to your agent as real-controller evidence.' : pad.last.sent ? `Not sent: ${pad.last.sent}` : 'Sending…') : null;
+    const outcome = pad.last ? (pad.last.pass ? 'Passed. This window detected all four inputs on one controller.' : `Not passed: ${PAD_STEPS.filter(([k]) => !pad.last.checks[k]).map(([, label]) => label.split(' (')[0]).join(', ')} did not come through.`) : null;
+    const sent = pad.last ? (pad.last.sent === 'sent' ? 'Result sent to your agent.' : pad.last.sent ? `Not sent: ${pad.last.sent}` : 'Sending…') : null;
     // a clock until the check has run; a tick only once it passed
     const checkIcon = pad.last && pad.last.pass && !c ? 'check' : 'clock';
+    const inside = padPop.contains(document.activeElement);
     K.keepFocus(padPop, () => fill(padPop,
       h('div', { class: 'padpop-head' }, h('h2', { id: 'pad-title', text: 'Controller' }), K.iconBtn('x', 'Close', () => closePad(), 'pad-x')),
       line('gamepad', 'Controllers', padsText, padsTip),
@@ -2622,12 +3295,21 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       say(f.focus.game ? 'check' : 'alert', focusText, 'A controller reaches the game only while this window, and the game in it, have the focus', f.focus.game ? 'ok' : 'warn'),
       f.menu && f.menu.selected ? line('rail', 'Menu row', `${f.menu.screen || '?'}: ${f.menu.selected}`, 'The menu row the game reports (state.game.menu)') : say('rail', 'No menu row is selected.', f.menu ? 'The game reports a menu (state.game.menu) with no row selected' : 'The game reports no state.game.menu'),
       h('div', { class: 'padpop-sec' },
-        line(checkIcon, '20-second check', c ? `${left} s left` : pad.last ? (pad.last.pass ? 'passed' : 'not passed') : 'not run yet', 'Press A, B, Start and move the stick within 20 seconds: your agent gets the result as proof a real controller works.', pad.last && pad.last.pass && !c ? 'ok' : ''),
+        line(checkIcon, c ? 'Controller ' + (c.index + 1) : '20-second check', c ? `${left} s left` : pad.last ? (pad.last.pass ? 'passed' : 'not passed') : 'not run yet', 'Checks what this window detects on a single controller.', pad.last && pad.last.pass && !c ? 'ok' : ''),
         c ? h('ul', { class: 'steps' }, PAD_STEPS.map(([k, label]) => h('li', { class: c.checks[k] ? 'ok' : '' }, ic(c.checks[k] ? 'check' : 'circle', 14), label))) : null,
-        !c && !pad.last ? h('p', { class: 'padout faint', text: 'Press A, B, Start and move the stick. Your agent gets the result as proof that a real controller works.' }) : null,
-        !c && outcome ? h('p', { class: 'padout' }, outcome) : null,
+        c && !c.armed && h('p', { class: 'padout', role: 'status', text: 'Release the buttons and center the stick to begin.' }),
+        !c && pad.notice && h('p', { class: 'padout', role: 'status', text: pad.notice }),
+        !c && !available.length && h('p', { class: 'padout faint', text: 'Connect a standard controller with a left stick.' }),
+        !c && !pad.last && available.length > 0 && h('p', { class: 'padout faint', text: 'Press A, B, Start and move the stick. The result goes to your agent.' }),
+        (c ? !pad.isolated : available.length && !inputHook('pad-diagnostic')) ? h('p', { class: 'padout warn', text: 'This game may also respond. Start from a safe screen.' }) : null,
+        !c && outcome ? h('p', { class: 'padout', role: 'status' }, outcome) : null,
         !c && sent ? h('p', { class: 'padout faint' }, sent) : null,
-        c ? null : h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'padcheck', on: { click: startPadCheck } }, ic('gamepad', 14), pad.last ? 'Run the check again' : 'Start the 20-second check'))));
+        c ? h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'pad-cancel', on: { click: () => interruptPad('Check canceled. No result sent.') } }, 'Cancel check')
+          : available.map((p) => h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': available.length > 1 ? 'padcheck-' + p.index : 'padcheck',
+            on: { click: () => startPadCheck(p.index) } }, ic('gamepad', 14), available.length > 1 ? 'Check controller ' + (p.index + 1) : pad.last ? 'Run the check again' : 'Start the 20-second check')))));
+    if (inside && !padPop.contains(document.activeElement)) {
+      (padPop.querySelector('.padpop-sec button') || padPop.querySelector('button'))?.focus({ preventScroll: true });
+    }
   }
 
   // ------------------------------------------------------------------------------------------ boot
@@ -2642,7 +3324,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     toast = K.toaster(toasts);
     topMid = h('div', { class: 'top-mid' });
     reloadBtn = h('button', { class: 'btn', type: 'button', on: { click: () => rebuild() } });
-    const endBtn = h('button', { class: 'btn btn-ghost', type: 'button', 'aria-label': 'End session', on: { click: () => endSheet.showModal() } }, h('span', { class: 'lbl-wide', text: 'End session' }), h('span', { class: 'lbl-narrow', text: 'End' }));
+    const endBtn = h('button', { class: 'btn btn-ghost', type: 'button', 'aria-label': 'End session', on: { click: () => askEnd() } }, h('span', { class: 'lbl-wide', text: 'End session' }), h('span', { class: 'lbl-narrow', text: 'End' }));
     steerBtn = h('button', { type: 'button', class: 'btn btn-ghost steer-open', 'aria-label': 'Steer your agent', 'aria-haspopup': 'dialog', on: { click: steerAgent } }, ic('send', 15), h('span', { class: 'lbl-wide' }, 'Steer'));
     updateSteering();
     padChip = h('button', { class: 'btn btn-ghost pad-chip', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'padpop', title: 'A controller is connected: what the browser sees of it, and a 20-second check', hidden: true, on: { click: () => (pad.open ? closePad() : openPad()) } }, ic('gamepad', 16), h('span', { class: 'lbl-wide', text: 'Controller' }));
@@ -2658,8 +3340,12 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     // the viewport presets as icons, named by their tooltips
     const SIZE_ICON = { Fit: 'fit', Desktop: 'desktop', Portrait: 'phone', Landscape: 'phonel' };
     sizeSeg = h('div', { class: 'seg tsizes', role: 'group', 'aria-label': 'Window size' }, D.sizes.map((s) => h('button', { class: 'seg-btn', type: 'button', 'data-size': s.id, 'aria-pressed': String(s.id === S.size), 'aria-label': s.w ? `${s.label} ${s.w}×${s.h}` : 'Fit: fill the stage', title: s.w ? `${s.label} · ${s.w}×${s.h}` : 'Fit: fill the stage', on: { click: () => setSize(s.id) } }, ic(SIZE_ICON[s.short] || 'desktop', 16))));
-    const pauseTool = h('button', { class: 'tbtn tpause', type: 'button', on: { click: () => { setPaused(!S.paused); focusGame(); } } });
-    const pauseFs = h('button', { class: 'tbtn', type: 'button', on: { click: () => { setPaused(!S.paused); focusGame(); } } });
+    const togglePlayback = () => {
+      const resuming = S.paused;
+      if (setPaused(!resuming) || !resuming) focusGame();
+    };
+    const pauseTool = h('button', { class: 'tbtn tpause', type: 'button', on: { click: togglePlayback } });
+    const pauseFs = h('button', { class: 'tbtn', type: 'button', on: { click: togglePlayback } });
     pauseBtns = [pauseTool, pauseFs];
     // Mute: beside Pause, in the tools row and in full screen's bar
     const muteTool = h('button', { class: 'tbtn tmute', type: 'button', 'data-fk': 'mute', on: { click: () => setMuted(!S.muted) } });
@@ -2667,6 +3353,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     muteBtns = [muteTool, muteFs];
     // Note: the panel's own button, at its foot (F2 anywhere)
     noteBtn = P.noteButton({ key: KEYS.snap, keyLabel: KEY_LABEL.snap, title: `Snap the frame and write a note (${KEY_LABEL.snap})`, onClick: contextualNote });
+    // a press leaves the focus where it is: a game that pauses itself when it loses the focus is snapped still playing
+    noteBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
     // Play tells its frame so: the game's own tweak menu (F10) stays closed while the window shows its knobs
     frameEl = h('iframe', { title: 'Your game', allow: 'fullscreen; gamepad; autoplay', 'data-pr-play': '1' });
     frameEl.addEventListener('load', onGameLoad);
@@ -2676,7 +3364,8 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       // the side panel's layout (pins, hidden items, order, folds) is kept per game, in this browser
       game: S.session.title || 'game',
       panelFiles: async () => {
-        const res = await fetch(`${location.pathname.replace(/\/?$/, '/')}api/panels`, { cache: 'no-store', credentials: 'same-origin' });
+        const res = await ask('api/panels');
+        if (!res) throw new Error('PixelRiver could not be reached.');
         const body = res.ok ? await res.json() : null;
         if (!body || !Array.isArray(body.panels)) throw new Error(res.ok ? 'PixelRiver sent something that is not a panel list.' : `PixelRiver answered HTTP ${res.status}.`);
         return body.panels;
@@ -2709,7 +3398,15 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
       visible: () => isTweak(S.tab),
       // the side panel (its tabs and panes): keys typed there are not the stage's
       inPanel: (el) => Boolean(el && el.closest && el.closest('.insp')),
-      addNote: (note) => { S.notes = S.notes.filter((x) => x.n !== note.n).concat([note]).sort((a, b) => a.n - b.n); S.fresh.add(note.n); renderNotes(); renderTabs(); },
+      addNote: (note) => {
+        editReceived = performance.now();
+        // A poll can already have delivered a newer answer to this note.
+        if (S.notes.some((x) => x.n === note.n)) return;
+        S.notes = S.notes.concat([note]).sort((a, b) => a.n - b.n);
+        S.fresh.add(note.n);
+        renderNotes();
+        renderTabs();
+      },
       // the object menu: its geometry, the setting (the owner's choice and the project's default), where the panel is,
       // and the note about an object
       menuGeo,
@@ -2736,7 +3433,7 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     // two groups, each named for a screen reader only: Playback (the size, pause, restart, full screen) and Editing
     // (Play | Edit, shown when the game has things to edit); between them, the pill that says where the keys go
     const group = (label, cls, ...kids) => h('div', { class: `tgroup ${cls}`, role: 'group', 'aria-labelledby': `${cls}-label` }, h('span', { class: 'tgroup-label sr', id: `${cls}-label`, text: label }), h('div', { class: 'tgroup-row' }, kids));
-    focusPill = h('button', { class: 'tfocus', type: 'button', hidden: true, 'aria-label': 'Click the game to play', title: 'The keys go to this window now, not to the game', on: { click: focusGame } }, ic('pointer', 13), h('span', { class: 'lbl', text: 'Click the game to play' }));
+    focusPill = h('button', { class: 'tfocus', type: 'button', hidden: true, 'aria-label': 'Focus game', title: 'Return keyboard control to the game', on: { click: focusGame } }, ic('pointer', 13), h('span', { class: 'lbl', text: 'Focus game' }));
     // while editing, the Edit tools take Playback's place (nothing of them sits on the game)
     camera = cameraTools(K, { kitApi, gbox, frameEl, editor, toast: (text) => toast.show({ text }) });
     const tools = h('div', { class: 'tools shell-tools' },
@@ -2784,18 +3481,21 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     renderTabs(true);
 
     viewer = h('dialog', { class: 'sheet sheet-md viewer', 'aria-labelledby': 'viewer-title' });
-    viewer.addEventListener('close', () => { stopAudio(); stopModel(); focusGame(); });
+    // The native close event arrives after “Note on this file” has already focused the first point.
+    viewer.addEventListener('close', () => { stopAudio(); stopModel(); if (!snap.open) focusGame(); });
     endSheet = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'end-title' });
     reloadSheet = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'reload-title' });
-    fill(endSheet, K.sheetHead({ id: 'end-title', title: 'End this playtest?', close: () => endSheet.close(), fk: 'end-x' }),
-      h('div', { class: 'sheet-body' }, h('p', { style: 'margin:10px 0', text: 'Your agent keeps every note you sent and stops waiting for new ones. The window closes the game.' })),
-      h('div', { class: 'sheet-foot' }, h('span', { class: 'grow' }), h('button', { class: 'btn', type: 'button', on: { click: () => endSheet.close() } }, 'Keep playing'), h('button', { class: 'btn btn-primary', type: 'button', on: { click: endSession } }, 'End session')));
+    endSheet.setAttribute('aria-describedby', 'end-detail');
+    endSheet.addEventListener('cancel', (ev) => { if (ending) ev.preventDefault(); });
+    endSheet.addEventListener('click', (ev) => { if (ending && ev.target === endSheet) ev.stopImmediatePropagation(); }, true);
+    endSheet.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.repeat) ev.preventDefault(); });
     help = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'help-title' });
     // the key list, in groups
     const keyRow = ([keys, text]) => [h('dt', null, keys.map((k) => (k === '/' ? h('span', { class: 'ksep', text: k }) : k === '–' ? h('span', { text: k }) : h('span', { class: 'kbd', text: k })))), h('dd', { text })];
     /** @type {Array<[string, Array<[string[], string]>]>} */
     const KEY_GROUPS = [
       ['Anywhere', [[[MOD, 'K'], 'Search the game'], [[KEY_LABEL.pause], 'Pause or resume the game (playtest kit)'], [[KEY_LABEL.fs], 'Full screen on or off'], [['F8'], 'Play or Edit (when the game has things to edit)'], [['Esc'], 'Leave full screen, or close the note']]],
+      ['Tweaks', [[['Esc'], 'Focus the running game from a slider, a finished number or a Tweaks tab']]],
       ['Notes', [[[KEY_LABEL.snap], 'Snap the frame and write a note'], [[MOD, 'Z'], 'Undo a mark'], [[MOD, '↵'], 'Send the note'], [['↵'], 'Send your answer to your agent']]],
       ['Edit mode', [[['Q', '/', 'W', '/', 'E', '/', 'R', '/', 'T'], 'Select, move, rotate, scale, box tool'], [['Space'], 'Next of move, rotate, scale'], [['G'], 'Show the grid'], [['`'], 'World or local axes'], [['.'], 'Run one frame'], [['Shift'], 'While dragging: flip snapping'], [['Tab'], 'The next object (Shift: the one before)'], [['↵'], "The selected object's menu"], [[KEY_LABEL.snap], 'With an object selected: a note about it'], [['←', '→', '↑', '↓'], 'Nudge the selection (Shift: ×10)'], [['Del'], 'Delete the selection'], [[MOD, 'D'], 'Duplicate the selection'], [[MOD, 'Z'], 'Undo an edit'], [[MOD, 'Shift', 'Z'], 'Redo an edit']]],
     ];
@@ -2805,6 +3505,11 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
 
     fill(app, top, stageWrap, insp, padPop, snapEl, viewer, deleteSheet, discardSheet, endSheet, reloadSheet, help);
     document.addEventListener('keydown', onKey, true);
+    document.addEventListener('keyup', finishKey, true);
+    document.addEventListener('focusin', renderFocus);
+    for (const type of ['input', 'change', 'keyup']) document.addEventListener(type, (ev) => {
+      if (ev.target instanceof HTMLInputElement && ev.target.matches('.etune input[type=number]')) renderFocus();
+    });
     document.addEventListener('fullscreenchange', onFsChange);
     // a press anywhere but the controller popover and its chip closes the popover
     document.addEventListener('pointerdown', (ev) => {
@@ -2830,19 +3535,33 @@ export const playApp = function playApp(K, captureGamePage, editorApp, gizmo, au
     }, 2500);
     // the first answer soon: whether Home runs was asked when the page was made
     setTimeout(poll, 600);
+    tabs.onmessage = ({ data }) => {
+      if (data.ended === S.session.id && !S.ended && !endWaiting) {
+        S.notes = data.notes;
+        endedHere('done');
+      } else if (data.kept && data.kept === D.page) sendKept();
+      else if (data.sent) {
+        for (const id of data.sent) if (keptHere.delete(id)) handedOver += 1;
+        retell();
+      }
+    };
+    sendKept();
     document.addEventListener('visibilitychange', () => !document.hidden && poll());
     // twice a second: the game's own pause, where the keys go, whether a controller is there
     setInterval(() => {
       syncClock(false);
       syncSound();
       if (document.hidden || S.ended) return;
+      watchPlay();
       renderFocus();
       renderChip();
     }, 500);
     window.addEventListener('focus', () => { syncClock(true); renderFocus(); });
     window.addEventListener('blur', () => setTimeout(renderFocus, 0));
     window.addEventListener('gamepadconnected', renderChip);
-    window.addEventListener('gamepaddisconnected', renderChip);
+    window.addEventListener('gamepaddisconnected', disconnectPad);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) interruptPad('Check stopped while this tab was hidden.'); });
+    window.addEventListener('pagehide', () => interruptPad('Check stopped when the page closed.'));
     document.addEventListener('visibilitychange', () => !document.hidden && syncClock(true));
     // for checks and tests: run either capture without opening the editor
     window.__pixelriverPlay = Object.freeze({ capture: () => captureGamePage(win(), { maxSide: 2048 }), canvas: () => captureFrame(), kit: () => S.kit, editor: () => editor.state(), tab: () => S.tab, sound: () => ({ muted: S.muted, linked: S.soundLinked }) });

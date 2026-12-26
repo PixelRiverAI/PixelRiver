@@ -13,7 +13,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { CliError, count as countOf, usage } from '../output.mts';
 import { PROJECT_FILE, findProjectRoot, nearestProjectRoot, readProject } from '../project.mts';
-import { outsideRunNext, toPosix } from '../paths.mts';
+import { toPosix } from '../paths.mts';
+import { outsideRunNext } from '../recipes/hand-in-words.mts';
 import { isoDateTime } from '../dates.mts';
 import { FACES_TOLERANCE, GLTF_TRANSFORM_INSTALL, GLTF_TRANSFORM_INSTALL_HINT, MODEL_WARNINGS, checkModels, failOnUnmeasured, mapsLine, optimizeModel, parseHeads, resolveGltfTransform, speedGroups } from '../model.mts';
 import { parseGlb, rigOf } from '../glb.mts';

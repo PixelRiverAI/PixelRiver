@@ -6,8 +6,8 @@ claim about this game. Copy the ones that apply into `design/progression.md` →
 names, counts and numbers. Defaults in brackets are starting values. "Avoid" lines are what a
 player or reviewer will notice.
 
-Write the claims during planning, build each one into the milestone that adds its content (not
-into the polish milestone), and tick it only with evidence from the running game, through
+In a new game write the claims when milestone 1 closes, from the running game; build each one into the milestone that adds
+its content (not into the polish milestone), and tick it only with evidence from the running game, through
 `pixelriver wiki tick design/progression.md "<item>" --evidence <ref> [--note "<what it shows>"]`
 (never by hand; it writes the line and its `(as of <sha>)` stamp):
 
@@ -36,7 +36,7 @@ multiplayer fairness).
 
 ## 1. Variety
 
-- [ ] The roster on `design/progression.md` is in the build. Counts are the user's own numbers wherever they gave one (as on `design/scope.md` `## Asked for`), otherwise the genre set in `pixelriver-new-game` references/genre-content.md; every genre-standard cut has a design reason on `design/scope.md`.
+- [ ] The roster on `design/progression.md` is in the build. Counts are the user's own numbers wherever they gave one (as on `design/scope.md` `## Asked for`), otherwise at least the genre's floor in `pixelriver-new-game` references/genre-content.md; a kind its players would miss that you left out has a design reason on `design/scope.md` (a quiet game needs no line for the threats or medals it does not have).
 - [ ] Each kind changes what the player does: a different input, route, timing or priority, named per kind ("the low branch only clears by sliding; the gap only by a long jump"). No two kinds share an answer.
 - [ ] Something new arrives every [30-90 s] of an average first run (bot median first-seen times). Endless games: nothing on the roster sits beyond a median first run. Games with an end: later stages and bosses are reachable by the median clumsy run within the target playtime, or from a level select.
 - [ ] Each new kind is introduced safely first (alone, slow or in open space), then combined with others.
@@ -104,3 +104,27 @@ and for every row met or measured at Finishing.
 - [ ] Each row is measured by a scenario whose bot plays that part of the loop as a person could: the `novice` bot (one character, `reactionMs` 300, dropped inputs, aim assist: proof label **experience**) for fun, feel and difficulty; `idle` (built in, no input) as the baseline that must not win; an all-characters, perfect-aim or full-information bot proves **reachability** only, never fun or difficulty.
 - [ ] A miss is tuned with the knobs on `## Tuning` (live in the play window's Tune, then their defaults in `defineKnobs`) and re-measured, or the target changed with the owner and why; "not fun" is never answered with particles while a row misses.
 - Avoid: a contract written after the art is done, combat rows in a game without combat, a "fun" scenario won by a bot that drives the whole party, numbers tuned until the bot passes but the owner never agreed them.
+
+## Fair difficulty for a first-time player
+
+Tune for someone playing for the first time, not
+for you: the first minute is survivable with sloppy play; the ramp starts only after each verb
+has been used; rewards come early (the first upgrade, level-up or medal within about a minute);
+every death is readable (you see what hit you) and restart is instant; and what the user asked
+to see (the boss at minute 5, level 3, the victory screen) is reachable by an average player
+within the target playtime. Harsh rules the user did not ask for and the genre does not require
+(instant death on touching a screen edge, one-hit kills in the opening of an action game) are
+bugs. Ease the opening only: later stakes stay and the player can still lose.
+
+**Forgiving, never empty.** Ease the opening with mercy, not absence: weaker or slower early
+threats, fodder instead of tough enemies, more HP or i-frames, generous pickups. Busy with weak
+or harmless things; the difficulty ramp still waits. From Start the player always has something
+to react to, and by about 10 s the screen shows the core fantasy in motion (a duel, race or
+puzzle counts when the opponent, track or live board is in play); a lone small enemy in a big
+arena reads as an unfinished game. **Range shows early:** the first new threat, mechanic or
+area, introduced safely, by about a minute; in a run over ~5 minutes, a foreshadowing of the
+biggest set piece (a telegraphed elite, a distant silhouette, a banner) within 2-3 minutes,
+never moving up anything the user timed in `## Asked for`. If the user asked for hard or
+punishing ("like Flappy Bird"), or for a slow, quiet or sparse opening, or the genre lives on it
+(horror, stealth, cozy), honor it: keep the first 30 seconds learnable and give the player a
+point of interest instead of a crowd.

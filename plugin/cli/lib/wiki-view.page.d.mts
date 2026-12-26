@@ -76,6 +76,7 @@ export type WikiBlock =
       ));
 /** An edit request as the page shows it (RequestView). */
 export interface WikiRequestView {
+  readonly identity?: string;
   readonly n: number;
   readonly page: string;
   readonly pageTitle: string;
@@ -83,9 +84,9 @@ export interface WikiRequestView {
   readonly quote: string | null;
   readonly kind: string;
   readonly words: string;
-  readonly items: readonly { readonly text: string; readonly mark?: unknown }[];
+  readonly items: readonly { readonly text: string; readonly tags?: readonly string[]; readonly mark?: unknown }[];
   readonly picture: string | null;
-  readonly subject: { readonly file: string; readonly kind?: string } | null;
+  readonly subject: { readonly file: string; readonly kind?: string; readonly at?: unknown } | null;
   readonly status: 'sent' | 'seen' | 'working' | 'fixed' | 'wontfix' | 'question' | 'withdrawn';
   /** Taken back after a hand-over gave it to the agent (the two crossed): the agent is told to leave it. */
   readonly late?: true;
@@ -413,7 +414,7 @@ export type WikiViewHooks = WikiShellHooks & WikiMediaHooks & WikiAskHooks;
 /** What `wikiView` returns: Home's controls of the wiki. */
 export interface WikiViewApi {
   /** Show `path` ('' the front page, `<folder>/` a folder, `<page>` without .md a page) at heading `anchor`; false while Home is off. */
-  open(path: string, anchor: string | null): boolean;
+  open(path: string, anchor: string | null, question?: number): boolean;
   close(): void;
   isOpen(): boolean;
   /** Follow Home's state (stopped, a newer link): sends freeze. */

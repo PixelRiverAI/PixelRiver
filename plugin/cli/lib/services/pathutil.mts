@@ -6,6 +6,12 @@
 /** Provider ids (card ids, credential names, page names). */
 export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
+/** The first argument names the account. Only the provider's own account can omit the card id. */
+export function keyAddCommand(name: string, provider: string): string {
+  if (!ID_RE.test(name) || !ID_RE.test(provider)) return 'pixelriver services status';
+  return `pixelriver keys add ${name}${name === provider ? '' : ` --provider ${provider}`}`;
+}
+
 // The hosts a card may reach over plain http: exactly these three. probe.mts classifyHost, which guards outgoing
 // requests, is wider (it also counts *.localhost and all of 127.0.0.0/8 as loopback).
 export const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]']);

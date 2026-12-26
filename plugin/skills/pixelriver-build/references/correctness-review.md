@@ -1,41 +1,40 @@
 # Correctness review
 
-Across about 45 builds, fresh read-only reviews of the game's own diff found more real bugs than
-critic rounds, scenarios and sweeps together: a gamepad that could not buy or sell, a per-frame HUD
-leak (60 to 12 fps), a crash buying an upgrade, a game-winning shortcut that survived 4 critic
-rounds, a CRLF word list that made a fresh clone unwinnable, end cards skipped by a held key.
-Critics play the opening; a review reads every path the diff touches.
+Read every path the diff touches. Across about 45 builds this caught more bugs than play checks
+alone, including broken gamepad purchases and a HUD leak that cut frame rate from 60 to 12 fps.
 
 ## When
 
 - At content close, after the last critic round's fixes, and before the done audit when `src/`
   changed since the last review (`pixelriver review status` says so).
-- Under a time budget: at most `reviews` (`pixelriver budget`; 1 under 2 hours, at content close, alone, never batched
-  with the critic packet), each boxed to about 10 minutes (`--minutes`).
+- Any other time a lot of code changed. No number of reviews is too many when each finds real bugs; under an owner's
+  limit of less than 2 hours one is enough, at content close, on its own.
+- Time box: about 10 minutes per reviewer (`--minutes`).
 
 ## How
 
-1. `pixelriver review packet` writes `.pixelriver/review/r<n>/`: `brief.md` (the range from the end of the
-   last logged review, else the first commit (its files included), to HEAD; the changed files; win and lose, controls
-   and stages from the wiki, and the learnings and decisions that cite the changed files; the
-   focus checklist), `prompts/`, `workflow-input.json` and `review-workflow.js`.
+Use a new isolated session for each finder, skeptic and recheck. On Codex set `fork_turns="none"`.
+Send a skeptic only the claim and evidence at the reviewed commit. Keep verdicts and notes with the host.
+
+1. `pixelriver review packet` writes `brief.md`, `prompts/`, `workflow-input.json` and
+   `review-workflow.js` in `.pixelriver/review/r<n>/`. The brief covers changes through HEAD
+   since the last review (all files for the first one), relevant wiki entries and the checklist.
 2. Run it in the background and keep building, with the strongest orchestration your tools offer
    ([orchestration.md](orchestration.md)); brief.md "Run it" has the exact commands:
-   - A workflow tool the user opted in to (or a review command the user typed): `review-workflow.js`
+   - Workflows allowed (orchestration.md §1): `review-workflow.js`
      as the script path, or the `pixelriver:review` plugin workflow with args
      `{"packet": "<the round folder's absolute path>", "round": <n>}` (plus `"game": "<the game's
      absolute folder>"` when the session's folder is not the game's). Three read-only finder lenses, then skeptics with
      several findings per agent, skeptic 2 only where skeptic 1 did not confirm, under 10 agents
      (`--max-agents`); it returns the result with how it ran, for step 3's `--from`.
-   - A workflow tool the user has not opted in to: describe the review and its cost and ask, or use the
-     subagents version.
-   - A subagent tool (spawn, subagent or task) and no workflow: brief.md "Subagents version". You
+   - A subagent tool and no workflow: brief.md "Subagents version". You
      start the lens and skeptic subagents and write `result.json`, `orchestration` included. Start
      from the round's `result-template.json` (a draft in `notes/`, checked with `pixelriver review log
      --round <n> --check --from <draft>` before the subagents start): `notes`, `lenses` and
      `findings` are lists, never one string. The workflows check the shape before any reviewer
      starts.
-   - No subagent tool: brief.md "Single-agent version".
+   - Without subagents, run the "Single-agent version" in a fresh session or leave the review pending.
+     Its findings still need an independent check.
    Every agent gets its time box and appends partial results to its own notes file in
    `.pixelriver/review/r<n>/notes/`.
 3. `pixelriver review log --round <n>` checks result.json and writes `## Correctness review <n>` on

@@ -20,6 +20,10 @@
 // it has one) names the inner result's references, and an outer result from it with no parts of its own has the inner
 // result's parts. Nothing inner is a result of the outer recipe. A result's parts are written as its references are.
 //
+// A list decides more than its group: a step whose `when` asks whether a list input was given (`{ "input": <list>,
+// "given": … }`), and that no other step reads, is written only where that holds, with its results and without the
+// condition (the custom recipe's one file, or a step for each of its parts).
+//
 // With no inputs (`recipe check`, `recipe show`), each group is written once with a stand-in item of its list's type and
 // its steps keep their written ids, so every wiring rule runs on what a run would hold.
 import { isRecord } from '../guards.mts';
@@ -118,6 +122,29 @@ export function expandRecipe(written: Recipe, prompts: ReadonlyMap<string, strin
   const groupOf = (id: string): string | null => byId.get(id)?.each ?? null;
   const itemsOf = (list: string): readonly string[] => (standIn ? [standInItem(inputs.get(list)?.of)] : (own(items, list) ?? []));
   const instId = (id: string, item: string) => (standIn ? id : `${id}-${item}`);
+  /** Every step a step names: what it reads, picks among, waits on or is retried until, and a use step's bindings. */
+  const stepsNamedBy = (s: RecipeStep): string[] => {
+    const refs = [...bodiesOf(s).flatMap((b) => Object.values(b.needs).flat()), ...Object.values(s.use?.inputs ?? {}).flat(), ...Object.values(s.skip ?? {})];
+    const byRef = refs.flatMap((ref) => {
+      const r = typeof ref === 'string' ? parseRef(ref) : null;
+      return r?.kind === 'step' ? [r.step] : [];
+    });
+    const byId = bodiesOf(s).flatMap((b) => [b.from?.split('.')[0], b.retry?.until]);
+    return [...byRef, ...[...byId, s.when && 'step' in s.when ? s.when.step : null, s.when && 'runs' in s.when ? s.when.runs : null].filter((x) => typeof x === 'string')];
+  };
+  const partOf = new Set(written.results.flatMap((r) => (r.parts ?? []).flatMap((x) => {
+    const p = parseRef(x.from);
+    return p?.kind === 'step' ? [p.step] : [];
+  })));
+  /** The steps whose `when` a list alone decides (see the head): what is written of them has no condition left. */
+  const byList = new Map(written.steps.flatMap((s) => {
+    if (!s.when || !('given' in s.when) || inputs.get(s.when.input)?.type !== 'list') return [];
+    if (partOf.has(s.id) || written.steps.some((x) => stepsNamedBy(x).includes(s.id))) return [];
+    return [[s.id, (itemsOf(s.when.input).length > 0) === s.when.given] as const];
+  }));
+  const off = new Set(standIn ? [] : [...byList].flatMap(([id, holds]) => (holds ? [] : [id])));
+  // named by a preset or a flag, such a step stands for none
+  for (const id of off) out.groups.set(id, []);
   const writtenIds = new Set(written.steps.map((s) => s.id));
   const taken = new Set<string>();
   const problem = (code: string, where: RecipeProblem['where'], message: string, fix: string) => problems.push({ code, where, message, fix });
@@ -190,7 +217,7 @@ export function expandRecipe(written: Recipe, prompts: ReadonlyMap<string, strin
     return c;
   };
   const outerStep = (s: RecipeStep, id: string, item: string | null): RecipeStep => {
-    const when: When | null = s.when && 'step' in s.when ? { step: stepName(s.when.step, item), outcome: s.when.outcome } : s.when && 'runs' in s.when ? { runs: stepName(s.when.runs, item), as: [...s.when.as] } : s.when;
+    const when: When | null = byList.has(s.id) ? null : s.when && 'step' in s.when ? { step: stepName(s.when.step, item), outcome: s.when.outcome } : s.when && 'runs' in s.when ? { runs: stepName(s.when.runs, item), as: [...s.when.as] } : s.when;
     return { id, stage: s.stage, title: s.title, when, body: s.body ? outerBody(s.body, id, item) : null, variants: s.variants ? s.variants.map((v) => outerBody(v, id, item)) : null, ...passOut(s.skip, (ref) => outerRefs(ref, item)) };
   };
 
@@ -198,7 +225,7 @@ export function expandRecipe(written: Recipe, prompts: ReadonlyMap<string, strin
   // list, so the exact count is held when a run is made with its items. Past MAX_EXPANDED_STEPS it is refused and
   // nothing is written out
   let count = 0;
-  for (const s of written.steps) count += s.use ? (inner.get(s.id)?.steps.length ?? 0) : s.each === undefined ? 1 : standIn ? 1 : itemsOf(s.each).length;
+  for (const s of written.steps) count += off.has(s.id) ? 0 : s.use ? (inner.get(s.id)?.steps.length ?? 0) : s.each === undefined ? 1 : standIn ? 1 : itemsOf(s.each).length;
   const many = tooManySteps(written, count, standIn ? 'one' : 'given');
   if (many) {
     problems.push(many);
@@ -209,6 +236,7 @@ export function expandRecipe(written: Recipe, prompts: ReadonlyMap<string, strin
   const steps: RecipeStep[] = [];
   for (let i = 0; i < written.steps.length; i++) {
     const s = written.steps[i];
+    if (off.has(s.id)) continue;
     if (s.use) {
       const u = inner.get(s.id);
       if (!u) continue;
@@ -225,7 +253,7 @@ export function expandRecipe(written: Recipe, prompts: ReadonlyMap<string, strin
     // the group: the steps of this list that stand together here
     const list = s.each;
     const group: RecipeStep[] = [];
-    while (i < written.steps.length && written.steps[i].each === list) group.push(written.steps[i++]);
+    for (; i < written.steps.length && written.steps[i].each === list; i++) if (!off.has(written.steps[i].id)) group.push(written.steps[i]);
     i--;
     for (const g of group) out.groups.set(g.id, []);
     for (const item of itemsOf(list)) {
@@ -241,7 +269,13 @@ export function expandRecipe(written: Recipe, prompts: ReadonlyMap<string, strin
   // the results: one per item where it comes from a group
   const results: RecipeResult[] = [];
   const names = new Set<string>();
-  for (const r of written.results) {
+  for (const w of written.results) {
+    const from = w.refs.filter((ref) => {
+      const x = parseRef(ref);
+      return !(x?.kind === 'step' && off.has(x.step));
+    });
+    if (!from.length) continue;
+    const r = from.length === w.refs.length ? w : { ...w, from: from[0], refs: from };
     const lists = [...new Set(r.refs.map((ref) => parseRef(ref)).flatMap((x) => (x?.kind === 'step' && groupOf(x.step) !== null ? [groupOf(x.step) ?? ''] : [])))];
     const per: Array<{ item: string | null; name: string }> = lists.length === 1 && !standIn ? itemsOf(lists[0]).map((item) => ({ item, name: `${r.name}-${item}` })) : [{ item: lists.length === 1 ? itemsOf(lists[0])[0] ?? null : null, name: r.name }];
     if (lists.length === 1) out.results.set(r.name, per.flatMap((x) => (x.item !== null ? [{ item: x.item, name: x.name }] : [])));
@@ -254,7 +288,7 @@ export function expandRecipe(written: Recipe, prompts: ReadonlyMap<string, strin
       const innerName = u && fromUse?.kind === 'step' ? (fromUse.output ?? (u.results.size === 1 ? [...u.results.keys()][0] : null)) : null;
       const parts = [...((u && innerName !== null ? u.parts.get(innerName) : undefined) ?? []), ...(r.parts ?? []).flatMap((x) => outerRefs(x.from, item).map((from) => ({ from, suffix: x.suffix })))];
       if (name.length > MAX_RESULT_NAME) problem('expanded-name-too-long', { field: `results.${r.name}` }, `result ${r.name} for the item ${item ?? ''} becomes ${name}, longer than the ${MAX_RESULT_NAME} characters a result's name may have`, 'shorten the result\'s name, or the item');
-      else if (names.has(name) || written.results.some((x) => x.name === name && x !== r)) problem('expanded-id-taken', { field: `results.${r.name}` }, `result ${r.name} for the item ${item ?? ''} becomes ${name}, which is already the name of a result`, 'rename the result');
+      else if (names.has(name) || written.results.some((x) => x.name === name && x !== w)) problem('expanded-id-taken', { field: `results.${r.name}` }, `result ${r.name} for the item ${item ?? ''} becomes ${name}, which is already the name of a result`, 'rename the result');
       names.add(name);
       if (lists.length === 1 && item === null) continue;
       results.push({ name, from: refs[0] ?? r.from, refs: refs.length ? refs : [...r.refs], ...(parts?.length ? { parts } : {}) });

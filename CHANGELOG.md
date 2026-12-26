@@ -3,6 +3,78 @@
 Notable changes to PixelRiver, newest first. Versions follow the `version` in the plugin manifests; hosts cache a
 plugin by its version, so every release bumps it.
 
+## 0.15.0
+
+### Before you update
+
+- **PixelRiver needs Claude Code 2.1.139 or newer.** It starts its hooks without a shell now, and an older Claude Code runs none of them. Update with `claude update`.
+- **Codex asks you to trust PixelRiver's hooks once more.** They have a file of their own now. After the update open `/hooks` and trust the ten PixelRiver entries: until then none of them runs.
+- **Games you already have** keep their own starter code and play as before. The new toolkit is for new games.
+
+### From an idea to a first build
+
+- **Your agent writes every interview question,** the first ones too. No idea yet? **Help me find an idea** asks what you enjoy and turns your answers into three games to pick from. Its next questions, the gameplay text and the pictures it suggests follow the game you chose.
+- **An order starts the build at once.** Say "make me a game about moths": your agent tells you how it read the idea and builds, while target images come to you for marks. A vague idea still gets the interview.
+- **One press approves the design and starts the build.** Write "design only" to hold it. A design that changes after your yes comes back to you.
+- **The first playable comes sooner.** Your agent reads about half as much before it writes code and plans milestones that are each a complete game.
+- **No invented deadline.** A build has a time budget only when you name a time, and a full game gets its full set of content.
+- **A pause holds.** Say "pause" or press Request pause: your agent saves its work and stops until you ask for the build again. Home shows the hold with one **Resume**, and your last word counts wherever you said it.
+
+### Menus and a look of its own
+
+- **New games start from a toolkit, not a sample.** Phaser, Three.js, canvas and Babylon games get the parts that are easy to get wrong: input on every device, focus, saving, sound and scaling. There is no example game and no title, pause or settings screen to copy.
+- **Menus that belong to your game.** Your agent designs the title, pause, settings and HUD from your game's own places, tools and verbs. A choice can be a thing in the world, a shape on the canvas or a line of text. In the swap test a reader sees the screens with the name covered and says whether another game could use them. If one could, they go back.
+- **Plain is not finished.** Once real art is on screen your agent has the game's own view repainted much richer and builds towards that picture. Before a family of characters is made, first drafts in the running game come to you to pick from.
+- **Words that stay readable.** While you build, new games say which words run onto the next thing, over other words or off the screen, at desktop and phone size, also when they are drawn on a canvas.
+
+### Played and judged while it is built
+
+- **Fresh players try your game.** New agents who see only the pictures and the controls play it at the first complete loop and after each batch of content. They say where they got stuck and what was dull, unfair or good.
+- **Judges come earlier and are stricter.** The aim is 8 of 10, the graphics score is that of the weakest of three moments, and the final note names what is still weak. More polish goes on only while a fresh judge, choosing blind between the old and the new build, prefers the new one.
+- **Done means audited.** A fresh auditor plays the finished build and looks for what breaks in a player's hands. A game that changed since its audit is not called done.
+
+### Studio, the Editor and the Workshop
+
+- **Home opens by itself** when an agent session starts in a game, in one tab. Type `home` to bring it back. Studio → Settings → Home turns this off.
+- **Play latest, while your agent builds.** Each finished milestone, and a version whenever its playtests pass, waits in Home to be played. Send a note, change a setting or ask for a game change from there.
+- **Notes arrive once and are never lost.** An open Play window goes on when its server starts again, with the note you were writing. If the session ended, the note waits in your browser for the next one. A note no longer brings up the game's pause menu, and its picture no longer comes out blank in 3D games.
+- **Your picture beside the game.** Slide the look you picked over the game being played. Pictures your agent shows you open in Home, with what it says of them.
+- **You know whose turn it is.** Studio says what your agent is doing in plain words, whether it is busy, waiting for you or gone, and when its helpers are still at work.
+- **A whole folder of art in one recipe run.** Parts cut from a sheet, or sounds made in code, wait for you as one item with one **Approve all**. Each can still be set aside, compared or made again alone. The Workshop plays sounds, shows every result of a run by name with its own answer, and says which tool or script made a file.
+- **See what a Workshop request may cost** before you send it, step by step. Drafts, marks and choices survive a reload, a lost reply and a second tab.
+
+### Your money
+
+- **Nothing is paid without your words.** In a build you ordered and in one nobody watches, PixelRiver refuses every call that can be charged before it is sent, unless you approved it, gave that service a budget or picked it for that kind of asset. "No paid calls" always wins.
+- **A copied project brings no yes.** What you allowed counts on the computer where you said it.
+- **Pictures with an OpenAI key or your ChatGPT plan.** Settings says what each can do. With both, you choose once, and your agent asks before it uses a paid key in place of the plan.
+
+### For your agent
+
+- **See a change in seconds.** `pixelriver look` puts scenes of the running game on one sheet, beside a target picture with `--beside`. `pixelriver playtest step` plays move by move: the game stands still while the player thinks.
+- **Shorter answers.** `pixelriver status` fits in a dozen lines and names one next step. Help is short, reports open with their verdict and long guides with their contents. After a compaction on Claude Code the agent goes on without reading its rules again.
+- **A busy computer no longer fails your game.** A scenario that ran out of time runs again alone. A scene too heavy for software is checked on your graphics card, and a game that hangs only there fails its check.
+- **Less paperwork.** A commit ticks the plan tasks its scenarios prove, closing a milestone names everything still owed at once, and records that are behind warn with the one command that puts them right.
+- **Turns end faster in games with many assets:** about one second instead of 14 to 17 in a test game with 700 asset runs.
+
+### Codex
+
+- **Fewer permission prompts.** On Windows Studio opens through PixelRiver's gateway, helpers leave commits to the lead agent, and a blocked command says at once what to do.
+- **Hands-off builds no longer stand still overnight.** PixelRiver tells you beforehand how to change what Codex waits for. It turns down a request nobody is there to answer, brings it up when you write again and never approves anything for you.
+
+### Handheld games
+
+- Choose a portable player starter, package and verify a playable `.river`, edit a permitted copy offline without source or AI, and prepare a creator feed with a preview of its banner, icon and order. `feed add --source` adds a separate TypeScript ZIP for a remixable release.
+- The player SDK adds sounds with loudness and pitch, moving pictures, drawn paths, named layers and bigger levels. A game can fill its own editor with named settings (`pixelriver guide handheld-editor`), and asset packs come in seven groups.
+
+### More fixes
+
+- On a phone, the first tap after a swipe counts, and a second finger can pause while the first steers.
+- Players can change their keys and buttons in new games, and hints name the ones that are set.
+- A new Phaser game builds its shaders behind the loading text, a Babylon game goes on after a lost graphics device, and the Three.js bloom recipe keeps edges sharp.
+- On Windows, a page stuck in an endless loop no longer lives on after its run was stopped.
+- `pixelriver init` refuses to make a game inside a copy of PixelRiver's own source.
+
 ## 0.14.0
 
 ### From the first sketch to a playable game
@@ -526,8 +598,8 @@ Start with the thing you want to change. Open a character, tile map or prop, see
   their pictures, sprites at pixel scale, the sounds and music to play (the music keeps playing while you read on), 3D
   models to turn, videos and the captures its checks cite, a contents list and search. Big pictures load small copies
   where they show small (kept in `.pixelriver/cache/wiki-thumbs/`), a picture that doesn't load says so with its path,
-  Try again and Ask your agent, and a page over 4 MB is listed with its size but not shown. From a page, a section, a
-  line you select or a picture you mark up, you can ask your agent for a change, an addition, a removal or an answer;
+  Try again and a link to chat with your agent. A page over 4 MB is listed with its size. From a page, a section, a
+  line you select or a picture you mark up, you can request a change, an addition, a removal or an answer. In the Wiki,
   the page shows what your agent does about each request as it happens, and you can answer its questions or take a
   request back before your agent picks it up. Your agent gets them through `pixelriver turn wait` (`pixelriver wiki
   edits wait` waits for them alone), replies with `pixelriver wiki edits reply`, and links you to a page with

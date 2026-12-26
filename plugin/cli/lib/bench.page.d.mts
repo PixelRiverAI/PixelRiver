@@ -4,7 +4,7 @@ import type { ArtViewerFn } from './art-viewer.page.mjs';
 import type { ColourKitFn } from './colour-picker.page.mjs';
 import type { NoteKitFn } from './note-kit.page.mjs';
 import type { WorkshopLogic, WsDecision } from './workshop-logic.page.mjs';
-import type { WsBrought, WsCell, WsContext, WsFailed, WsDockAnswer, WsLane, WsRequestView, WsReviewAnswer, WsTake, WsThing, WsThingAnswer } from './workshop.page.mjs';
+import type { WsBrought, WsCell, WsContext, WsFailed, WsDock, WsDockAnswer, WsLane, WsLaneResult, WsRequestView, WsReviewAnswer, WsTake, WsThing, WsThingAnswer, WsWait } from './workshop.page.mjs';
 import type { BenchPanelFn } from './bench-panel.page.mjs';
 import type { ReviewView } from './review-media.page.mjs';
 
@@ -36,14 +36,36 @@ export interface BenchTarget {
 }
 /** The picture a stage read: its address, measures, words, what was brought for it, and the clean's art measure of it. */
 export interface BenchRead { readonly src: string | null; readonly measured: WsTake['measured']; readonly label: string | null; readonly brought: WsBrought | null; readonly art?: WsTake['art']; readonly model?: string | null; readonly clip?: WsTake['clip']; readonly sourceTake?: string | null }
+/**
+ * What a run's Result shows, read by its stage, the name beside it, its film, its note, Compare and the decision alike:
+ * the result (`name`), the step it names and that step's column, its take, how it was answered, its part's name (`item`)
+ * where it is one of several parts, what it is called where its run has several results (`title`), and every result the
+ * run has made (`all`), it among them.
+ */
+export interface BenchResult { readonly name: string | null; readonly step: string | null; readonly col: number; readonly take: WsTake | null; readonly state: WsLaneResult['state']; readonly item: string | null; readonly title: string | null; readonly all: readonly WsLaneResult[] }
+/** What the bench's buttons read of an approval: the result that waits, its review's words, and the parts it waits with. */
+export type BenchApproval = Pick<WsDecision, 'id' | 'kind' | 'open' | 'state' | 'failed'> & {
+  readonly wait: Pick<WsWait, 'result' | 'notChecked'> | null;
+  readonly data: { readonly review: string; readonly approve?: string; readonly unseen?: string; readonly together?: { readonly parts: readonly { readonly result: string; readonly review: string; readonly stamp: string }[] } | null } | null;
+};
+/** What the owner is asked for on the result on show: that result, its review and stamp. */
+export interface BenchAsked { readonly result: string | null; readonly review: string; readonly stamp: string }
 /** What the bench works out with no page (see the comment in bench.page.mjs). */
 export interface BenchLogic {
   cellMark(cell: WsCell | null): BenchMark;
   resultMark(lane: WsLane | null): BenchMark;
   chipState(lane: WsLane | null, cell: WsCell | null, picksBy?: string | null): BenchChipState;
   resultState(lane: WsLane | null): BenchChipState;
-  resultColOf(T: WsThing, lane: WsLane | null): number;
+  resultOn(T: WsThing, lane: WsLane | null, asked?: string | null, chosen?: string | null): BenchResult;
+  /** A result's name and what it measured, in order; a size, which is its own name, once. */
+  titled(title: string | null, words: string | null): string[];
   resultTake(T: WsThing, lane: WsLane | null): WsTake | null;
+  besideTake(T: WsThing, lane: WsLane | null, on: Pick<BenchResult, 'name' | 'item'>): WsTake | null;
+  reviewFor(dock: Pick<WsDock, 'reviews' | 'waits'>, lane: WsLane | null, name: string | null): string | null;
+  nextAsked(lane: WsLane | null, name: string | null, answered?: string | null): string | null;
+  askedOn(dec: BenchApproval | null, on: Pick<BenchResult, 'name'>): BenchAsked | null;
+  /** The buttons of an approval that waits: what Set aside is about, and the words on Approve or on the way to what waits; null where none waits. */
+  answerOn(dec: BenchApproval | null, on: Pick<BenchResult, 'name' | 'title' | 'all'>, at: { readonly result: boolean; readonly covered?: boolean; readonly unopened?: boolean; readonly tag: string }): { readonly at: BenchAsked | null; readonly approve: string | null; readonly back: string | null } | null;
   lastTake(T: WsThing, lane: WsLane | null): WsTake | null;
   pickOf(lane: WsLane | null): { readonly key: string; readonly holder: string } | null;
   isPicked(p: { readonly key: string; readonly holder: string } | null, t: Pick<WsTake, 'key' | 'holder'> | null): boolean;
@@ -59,7 +81,7 @@ export interface BenchLogic {
   noteCounts(T: WsThing, run: string | null, asked: readonly Pick<BenchRequest, 'parentRun' | 'state' | 'step' | 'stage'>[]): Record<string, number>;
   strip(T: WsThing, lane: WsLane | null, asked: readonly Pick<BenchRequest, 'parentRun' | 'state' | 'step' | 'stage'>[], picksBy?: string | null): BenchChip[];
   firstStage(T: WsThing, lane: WsLane | null): string;
-  waiting(dec: WsDecision | null): 'pick' | 'approval' | null;
+  waiting(dec: Pick<WsDecision, 'kind' | 'open' | 'state'> | null): 'pick' | 'approval' | null;
   takeWord(t: Pick<WsTake, 'holder' | 'step' | 'output' | 'attempt' | 'index'> | null): string | null;
   noteFields(at: Pick<BenchTarget, 'run' | 'step' | 'take' | 'spriteFrame' | 'modelClip' | 'modelTimeMs' | 'modelView' | 'modelJoint'> & { readonly result?: boolean }, body: { get(name: string): string | null }): Record<string, string>;
   /** What a note on a model is made on: `t` with the take on show and the viewer's pose (freezePose), or `t` without one. */
@@ -119,6 +141,8 @@ export interface BenchApi {
   /** Another thing asked for while its data comes: its name (null: not known yet) and a quiet stage at once. */
   waiting(id: string, name: string | null, run: string | null): void;
   openRun(T: WsThing | null): string | null;
+  /** The review the bench reads for a run: of the result on show, else what waits first; null for none. */
+  reviewOf(dock: WsDock, T: WsThing | null): string | null;
   isOpen(): boolean;
 }
 export type BenchViewFn = (X: WsContext, P: BenchParts) => BenchApi;

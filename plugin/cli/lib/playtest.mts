@@ -10,18 +10,20 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { CliError } from './output.mts';
 import { errorCode, errorMessage, field, isRecord } from './guards.mts';
 import {
-  caseMismatchReason, claimDevServer, devServerGone, devServerLog, forgetDevServer, handOverDevServer, liveDevServerUsers, portHeldByTree, portHolder, reapDevServers, reapNotes, recordDevServer,
-  recordDevServerTree, recordDevServerUser, startStaticServer,
+  caseMismatchReason, claimDevServer, closeDevServerRecord, devServerGone, devServerLog, devServerRecords, devServerState, forgetDevServer, handOverDevServer, liveDevServerUsers, portHeldByTree, portHolder,
+  killAllIfSame, processTree, reapDevServers, reapNotes, recordDevServer, recordDevServerUser, SAME_PROCESS_SLACK_MS, selfIdentity, startStaticServer,
 } from './serve.mts';
 import { analyzeFrame, decodePng, diffFrames, encodePng, frameDetail } from './png.mts';
 import { checkSide, GPU_LAUNCH_TIMEOUT_MS, gpuCheckSkipped, gpuChecking, gpuReason, onMainGpu, PACE_MAX_MS, resolveGpuCheckMode, sessionCheck, wallPace, withGpuBrowser } from './gpu-check.mts';
 import { cmdExeEnv, killTree, npmCommand, runProcess, scriptRunEnv, windowsCmdPath } from './proc.mts';
 import { chromiumMissing, INSTALL_BROWSER_COMMAND, PLAYWRIGHT_INSTALL_HINT, playwrightMissingHint, resolvePlaywright } from './resolve-playwright.mts';
+import { clearLeftBrowsers, closesPromptly } from './browser-close.mts';
 import { browserProblem } from './browser-install.mts';
 import type { ResolvedPlaywright } from './resolve-playwright.mts';
 import { PROJECT_FILE, findProjectRoot, readProject } from './project.mts';
 import { stampForPath } from './dates.mts';
 import { pixelriverHome } from './services/home.mts';
+import { pathLookup, untrustedRoots } from './services/detect.mts';
 import { renameWithRetry } from './services/fsutil.mts';
 import { contextOptions, DEFAULT_VIEWPORT, orientationNotes, orientationOf, parseSizes, phoneSizesFor, SizeError, sizeRecord } from './viewports.mts';
 import type { Viewport } from './viewports.mts';
@@ -29,6 +31,7 @@ import {
   assetWarnings, AUDIO_PROBE_SCRIPT, coverageReport, crispnessErrors, mergeLegibility, mergeUiSystem, mergeWarnings, PAD_INIT_SCRIPT, padInfoLine, pixelScale, probeRenderer, readAudioStats, readLegibility, readPadInfo,
   shippedAudio, summarizeAudio, TARGET_PROBE_SCRIPT, watchPage, captureBlock, GL_PROBE_SCRIPT, readCaptureDiagnostics,
 } from './page-watch.mts';
+import type { PageWatch } from './page-watch.mts';
 import { BUILD_LOCK_WAIT_MS, buildNote, PROD_BUILD_DIR, snapshotBuild } from './build-cache.mts';
 import { gridBySize, writeSheet } from './sheet.mts';
 import { capped } from './three-probe.mts';
@@ -198,6 +201,16 @@ export async function isPortOpen(port: number) {
 function startCommandLine(commandLine: string, cwd: string, env: Record<string, string | undefined> | undefined, logFd: number) {
   const opts: SpawnOptions = { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', logFd, logFd] };
   if (process.platform === 'win32') {
+    // Hold the actual server handle even when a sandbox blocks process enumeration. Only bypass cmd.exe for a
+    // simple executable and literal arguments. Preserve its quoting, expansion, scripts and operators otherwise.
+    const plain = commandLine.trim();
+    const tokens = plain.match(/"[^"]*"|[^\s"]+/g);
+    if (tokens && tokens.join(' ') === plain && tokens.every((t) => /^(?:[\w.:/\\=-]+|"[\w.:/\\= -]+")$/.test(t))) {
+      const [name, ...args] = tokens.map((t) => t.replaceAll('"', ''));
+      const exe = /^[A-Za-z]:[\\/]/.test(name) ? name : pathLookup({ env, exclude: untrustedRoots(cwd) })(name);
+      // A direct server handed to a concurrent run must survive the first CLI leaving its Windows job.
+      if (exe && /\.exe$/i.test(exe)) return spawn(exe, args, { ...opts, env: cmdExeEnv(env), detached: true });
+    }
     return spawn(windowsCmdPath({ ...process.env, ...(env ?? {}) }), ['/d', '/s', '/c', `"${commandLine}"`], { ...opts, env: cmdExeEnv(env), windowsVerbatimArguments: true });
   }
   return spawn('/bin/sh', ['-c', commandLine], { ...opts, detached: true });
@@ -294,8 +307,12 @@ async function claimPort(projectRoot: string, port: number, cmd: string, deadlin
   let claim = claimDevServer(projectRoot, { port, cmd });
   if (!claim.taken) return claim;
   const user = recordDevServerUser(projectRoot, port);
+  let closing = false;
   for (let i = 1; ; i++) {
-    if (await isPortOpen(port)) return { reuse: { user, by: claim.taken } };
+    // a server its run is stopping is not used: the claim is free once it is gone
+    const state = devServerState(projectRoot, port);
+    closing = state === 'closing' || (closing && state === null);
+    if (!closing && (await isPortOpen(port))) return { reuse: { user, by: claim.taken } };
     if (Date.now() >= deadline) {
       forgetDevServer(user);
       const by = Number.isInteger(claim.taken.owner?.pid) ? ` (pid ${claim.taken.owner.pid})` : '';
@@ -311,9 +328,48 @@ async function claimPort(projectRoot: string, port: number, cmd: string, deadlin
     claim = claimDevServer(projectRoot, { port, cmd });
     if (!claim.taken) {
       forgetDevServer(user);
+      for (const until = Date.now() + REAPED_PORT_WAIT_MS; closing && Date.now() < until && (await isPortOpen(port)); ) await sleep(100);
       return claim;
     }
   }
+}
+
+/** How long a run waits for a dev server another run is stopping: a server that takes longer is used after all. */
+const CLOSING_WAIT_MS = 30_000;
+
+/**
+ * Use the server that listens on the game's port already: this run is recorded as its user, so the run that started it
+ * leaves it up, or hands it over, when it ends (leaveDevServer when this one is done). Null when the run that has it is
+ * stopping it: its port is free again, for a server of this run's own.
+ */
+export async function joinDevServer(projectRoot: string, port: number): Promise<{ user: string | null } | null> {
+  const user = recordDevServerUser(projectRoot, port);
+  let closing = false;
+  for (const until = Date.now() + CLOSING_WAIT_MS; ; await sleep(100)) {
+    const state = devServerState(projectRoot, port);
+    closing = state === 'closing' || (closing && state === null);
+    if (closing && !(await isPortOpen(port))) break;
+    if (!closing || Date.now() >= until) return { user };
+  }
+  forgetDevServer(user);
+  return null;
+}
+
+/**
+ * This run is done with a dev server it did not start (joinDevServer's `user`). One that was handed over to it meanwhile
+ * is its to stop, unless another run uses it too: that one has it then.
+ */
+export async function leaveDevServer(projectRoot: string, port: number, user: string | null): Promise<void> {
+  forgetDevServer(user);
+  const me = selfIdentity();
+  const r = devServerRecords(projectRoot).find((x) => x.port === port);
+  if (!r || r.owner?.pid !== me.pid || Math.abs((r.owner.startedAt ?? 0) - me.startedAt) > SAME_PROCESS_SLACK_MS) return;
+  closeDevServerRecord(r.file, r.pid);
+  const users = liveDevServerUsers(projectRoot, port);
+  if (users.length && handOverDevServer(r.file, users[0])) return;
+  killAllIfSame(processTree(r.pid, r.spawnedAt, { known: r.tree }));
+  for (const until = Date.now() + REAPED_PORT_WAIT_MS; Date.now() < until && (await isPortOpen(port)); ) await sleep(100);
+  forgetDevServer(r.file, { pid: r.pid });
 }
 
 /** The file a started dev server writes its output to: beside its record, else in a fresh temp folder. */
@@ -338,12 +394,12 @@ export async function startDevServer({ cmd, port, cwd, env, timeoutMs, projectRo
     const { user, by } = claim.reuse;
     const who = Number.isInteger(by.owner?.pid) ? ` (pid ${by.owner.pid})` : '';
     notes.push(`Reused the dev server another pixelriver run${who} started on port ${port}; it stays up while this run uses it.`);
-    return { stop: async () => forgetDevServer(user), output: () => '', notes, reused: true };
+    return { stop: () => leaveDevServer(projectRoot, port, user), output: () => '', notes, reused: true };
   }
   let record = claim.file;
   if (await isPortOpen(port)) {
     forgetDevServer(record, { pid: null });
-    throw new CliError(`Port ${port} is already in use${holderText(port)}. Stop that server first, or playtest it directly: pixelriver playtest http://localhost:${port}/`, 1);
+    throw new CliError(`Port ${port} is already in use${holderText(port)}. Left that listener running. Choose another port in both --cmd and --port. If this is your game, run pixelriver playtest http://localhost:${port}/`, 1);
   }
   let log;
   let child;
@@ -379,16 +435,32 @@ export async function startDevServer({ cmd, port, cwd, env, timeoutMs, projectRo
     spawnError += `\n${err.message}`;
   });
   const mine = { pid: child.pid ?? null };
+  let known: ReturnType<typeof processTree> = [];
+  const stopOwnedTree = () => {
+    if (!child.pid) return;
+    if (process.platform !== 'win32') {
+      if (!exited) killTree(child.pid);
+      return;
+    }
+    // cmd.exe can exit before its server. Keep the identities we saw at readiness even when the root is gone.
+    // Never infer ownership from a listening port or send taskkill /T to a recycled pid.
+    const tree = exited ? known : processTree(child.pid, spawnedAt, { known });
+    if (!exited && child.exitCode === null && child.signalCode === null) child.kill();
+    killAllIfSame((tree.length ? tree : known).filter((p) => p.pid !== child.pid), { exact: true });
+  };
   const cleanup = () => {
     forgetDevServer(record, mine);
     if (log.temp) rmSync(path.dirname(log.file), { recursive: true, force: true });
   };
   const signalCleanup = installSignalCleanup(() => {
-    if (!exited) killTree(child.pid);
+    closeDevServerRecord(record, child.pid);
+    stopOwnedTree();
     cleanup();
   });
   const shutdown = async ({ handOver }: { handOver: boolean }) => {
     signalCleanup.uninstall();
+    // from here on a run that comes waits for the port, and one that came before is in the list below
+    closeDevServerRecord(record, child.pid);
     // another run reused this server and still runs: leave it up and hand the record to that run; a later run stops it
     // once nobody uses it (reapDevServers). Nothing of this process may then keep it waiting for the server.
     const users = handOver && !exited && record ? liveDevServerUsers(projectRoot, port) : [];
@@ -396,8 +468,12 @@ export async function startDevServer({ cmd, port, cwd, env, timeoutMs, projectRo
       child.unref();
       return;
     }
-    if (!exited) killTree(child.pid);
+    stopOwnedTree();
     for (let i = 0; i < 50 && !exited; i++) await sleep(100);
+    if (!exited) {
+      child.unref();
+      throw new CliError(`Could not stop the dev server on port ${port}. Check which process is listening before retrying.`, 1);
+    }
     cleanup();
   };
   const stop = () => shutdown({ handOver: true });
@@ -411,21 +487,23 @@ export async function startDevServer({ cmd, port, cwd, env, timeoutMs, projectRo
         break;
       }
       // the tree as it is now (Windows): what a later run stops if this one is killed and its root cmd.exe goes with it
-      // (the '!': Node leaves pid undefined only for a spawn that failed, whose 'error' event, on the next tick and so
-      // before isPortOpen answered, set exited in the handler at line 375)
-      if (record && !exited) recordDevServerTree(projectRoot, { pid: child.pid!, port, cmd, spawnedAt });
+      if (process.platform === 'win32' && !exited && child.pid) {
+        known = processTree(child.pid, spawnedAt);
+        if (record && known.length) recordDevServer(projectRoot, { pid: child.pid, port, cmd, spawnedAt, tree: known });
+      }
       return { stop, output, notes };
     }
     if (exited) break;
     await sleep(250);
   }
   const text = output();
+  const exitedBeforeReady = exited;
   // a server that never listened is stopped even when a run waiting on it recorded itself as a user
   await shutdown({ handOver: false });
   throw new CliError(
     other !== null
       ? `Dev server command exited before opening port ${port}, which another server now holds${other}: ${cmd}\n${tail(text)}`
-      : exited
+      : exitedBeforeReady
         ? `Dev server command exited before opening port ${port}: ${cmd}\n${tail(text)}`
         : `Dev server did not open port ${port} within ${Math.round(timeoutMs / 1000)}s: ${cmd}\n${tail(text)}`,
     1,
@@ -753,15 +831,19 @@ export function launchChromium<B = Launched>(chromium: Launcher<B>, mode = 'webg
  * that another install is still writing, that one left half-written or pruned, or that is another version's, is said
  * as that (browser-install.mts browserProblem), so a session waits instead of reinstalling over another's install.
  */
-export function launchError(err: unknown, who: { pw?: ResolvedPlaywright | Pick<ResolvedPlaywright, 'scope' | 'dir'> | null; dir?: string | null } = {}) {
+export function launchError(err: unknown, who: { pw?: ResolvedPlaywright | Pick<ResolvedPlaywright, 'scope' | 'dir'> | null; dir?: string | null; serverReady?: boolean } = {}) {
   const msg = String((err !== null && typeof err === 'object' && 'message' in err ? err.message : undefined) ?? err);
+  const denied = /\b(?:EACCES|EPERM|access (?:is )?denied|permission denied)\b/i.exec(msg);
+  if (denied && who.pw && who.serverReady) {
+    return new CliError(`Chromium launch denied (${denied[0]}). Check this session's permission to run Playwright's browser, then retry the same command.`, 1);
+  }
   if (/missing dependencies|error while loading shared libraries|install-deps/i.test(msg)) {
     return new CliError(`Chromium for Playwright cannot start: this system lacks libraries it needs. In the game folder run: ${INSTALL_BROWSER_COMMAND} --with-deps (it may ask for sudo)`, 1);
   }
   if (/Executable doesn't exist|npx playwright install\b/i.test(msg)) {
     const pw = who.pw && 'chromium' in who.pw ? who.pw : null;
     const why = pw && (!pw.scope || pw.scope === 'project') ? browserProblem(pw) : null;
-    return new CliError(why ? `Chromium for Playwright could not start: ${why}` : chromiumMissing(who.pw, who.dir), 1);
+    return new CliError(why ? `Chromium for Playwright could not start: ${why}` : chromiumMissing(who.pw, who.dir, { serverReady: who.serverReady }), 1);
   }
   const line = msg.replace(/^\s*browserType\.launch:\s*/i, '').split('\n').map((l) => l.replace(/[─-╿]/g, '').trim()).find(Boolean);
   return new CliError(`Could not launch headless Chromium: ${line ?? 'no reason given'}`, 1);
@@ -769,11 +851,14 @@ export function launchError(err: unknown, who: { pw?: ResolvedPlaywright | Pick<
 
 /**
  * The WebGL launch (`opts` as launchOptions takes them: { gpu, args }); a missing or broken Chromium becomes a
- * CliError that says how to fix it (launchError, told `who` launched).
+ * CliError that says how to fix it (launchError, told `who` launched). In the game at `who.dir`, what the browser of a run
+ * that was killed there left running is ended first, and this one's processes are kept on record (browser-close.mts).
  */
 export async function launchWebgl<W = Awaited<Launched>>(chromium: Launcher<PromiseLike<W>>, opts: Parameters<typeof launchOptions>[1] = {}, who: Parameters<typeof launchError>[1] = {}): Promise<NoInfer<W>> {
+  const root = who.dir ? findProjectRoot(who.dir) : null;
+  if (root !== null) clearLeftBrowsers(root);
   try {
-    return await launchChromium(chromium, 'webgl', opts);
+    return closesPromptly(await launchChromium(chromium, 'webgl', opts), { root });
   } catch (err) {
     throw launchError(err, who);
   }
@@ -808,6 +893,8 @@ export async function playtest(opts: {
   /** The other test-browser Chromium processes running, read when a capture stalled (pool.mts chromiumProcesses; tests pass their own). */
   chromiumCount?: () => Promise<number | null>;
   limit?: TimeLimit | null;
+  /** The run on the graphics card, as PIXELRIVER_PLAYTEST_GPU=1 asks for one (default: what the variable says): pictures for a judge. */
+  gpu?: boolean;
 } = {}) {
   const started = Date.now();
   const {
@@ -863,20 +950,8 @@ export async function playtest(opts: {
     throw err;
   }
   timings.buildMs = Date.now() - t0;
-  const notes = [...prepared.notes, ...orientationNotes(project, sizes ?? [])];
-  const costNote = keysCostNote(keys, viewports.map((vp) => keysForSize(keys, vp, { keysGiven })));
-  if (costNote) notes.push(costNote);
-  // The build is done: before anything is shown, check that no stored key ended up in what it produced.
-  t0 = Date.now();
-  const secretsReport = await scanBuildOutput({
-    dir: prepared.servedDir && prepared.servedDir !== prepared.projectDir ? prepared.servedDir : null,
-    base: prepared.projectDir ?? cwd,
-    env,
-    secrets: opts.secrets,
-    reason: prepared.servedDir ? 'the game is served from its own folder, so there is no build output folder (dist/, build/ or out/) to scan: run pixelriver scan <folder>' : undefined,
-  });
-  if (prepared.build && prepared.projectDir) mapBuildPaths(secretsReport, path.relative(prepared.projectDir, prepared.servedDir), prepared.build.from ?? 'dist');
-  timings.scanMs = Date.now() - t0;
+  const notes = prepared.notes.slice();
+  let secretsReport: Awaited<ReturnType<typeof scanBuildOutput>>;
   const named = Boolean(sizes);
   const sessionOpts = (vp: (typeof viewports)[number]) => ({ seconds, keys: keysForSize(keys, vp, { keysGiven }), click, shots, outDir, viewport: vp, shotName: named ? (n: number) => `shot-${n}-${vp.id}.png` : (n: number) => `shot-${n}.png`, stopAt });
   let browser: Browser | undefined;
@@ -894,7 +969,8 @@ export async function playtest(opts: {
   let renderer = null;
   // the GPU check (gpu-check.mts): one session at the first size in an extra browser (the GPU; SwiftShader under
   // PIXELRIVER_PLAYTEST_GPU=1, whose run is on the GPU), beside the first session, the other sizes and the smoke paths
-  const gpuMode = resolveGpuCheckMode(opts.gpuCheck);
+  const gpu = opts.gpu ?? gpuWanted();
+  const gpuMode = resolveGpuCheckMode(opts.gpuCheck ?? (opts.gpu ? 'gpu-run' : undefined));
   const side = checkSide(gpuMode);
   let gpuCheck: ReturnType<typeof gpuCheckSkipped> | ReturnType<typeof sessionCheck> = gpuCheckSkipped(gpuMode);
   let gpuRun = null;
@@ -903,8 +979,22 @@ export async function playtest(opts: {
   // a launch's own cap, cut to the time the limit leaves (Playwright's own is 3 min)
   const launchCap = (ms: number) => (stopAt === null ? {} : { timeout: untilStop(ms, stopAt) });
   try {
+    notes.push(...orientationNotes(project, sizes ?? []));
+    const costNote = keysCostNote(keys, viewports.map((vp) => keysForSize(keys, vp, { keysGiven })));
+    if (costNote) notes.push(costNote);
+    // Teardown also covers errors before browser launch.
+    secretsReport = await scanBuildOutput({
+      dir: prepared.servedDir && prepared.servedDir !== prepared.projectDir ? prepared.servedDir : null,
+      base: prepared.projectDir ?? cwd,
+      env,
+      secrets: opts.secrets,
+      reason: prepared.servedDir ? 'the game is served from its own folder, so there is no build output folder (dist/, build/ or out/) to scan: run pixelriver scan <folder>' : undefined,
+    });
+    if (prepared.build && prepared.projectDir) mapBuildPaths(secretsReport, path.relative(prepared.projectDir, prepared.servedDir), prepared.build.from ?? 'dist');
+    timings.scanMs = Date.now() - t0;
+    t0 = Date.now();
     try {
-      browser = await launchWebgl(pw.chromium, launchCap(BROWSER_LAUNCH_MS), { pw, dir: isUrl ? cwd : path.resolve(cwd, target) });
+      browser = await launchWebgl(pw.chromium, { gpu, ...launchCap(BROWSER_LAUNCH_MS) }, { pw, dir: isUrl ? cwd : path.resolve(cwd, target), serverReady: !isUrl });
     } catch (err) {
       // a launch that ran out of the time the limit left: the limit stopped it, whatever the launch error says
       if (limit && over()) throw nothingChecked(limit, `before the browser started (${String(errorMessage(err) ?? err).split('\n')[0]})`, { leak: secretsReport.leak === true });
@@ -922,7 +1012,7 @@ export async function playtest(opts: {
       const gpuSession = (b: Browser) => runSession(b, prepared.url, { ...sessionOpts(viewports[0]), shots: 1, shotName: () => side.shot, stopIfWebgpuMissing: false, pace: side.reverse ? { lead: pace } : { follow: pace } });
       const gpuTimeout = untilStop(GPU_LAUNCH_TIMEOUT_MS, stopAt);
       gpuLaunchCut = gpuTimeout < GPU_LAUNCH_TIMEOUT_MS;
-      gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: gpuTimeout }, gpuSession, { launch: opts.launchGpu, reverse: side.reverse });
+      gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: gpuTimeout }, gpuSession, { launch: opts.launchGpu, reverse: side.reverse, dir: isUrl ? cwd : path.resolve(cwd, target) });
       // a leading SwiftShader session that never ran (its launch failed) leaves the run's own GPU session no wait
       if (side.reverse) gpuJob.then(() => pace!.close());
     }
@@ -934,7 +1024,7 @@ export async function playtest(opts: {
     if (wantsWebgpu(session.webgpu) && session.webgpu.granted === 0 && !session.cut) {
       let gpuBrowser = null;
       try {
-        gpuBrowser = await launchChromium(pw.chromium, 'webgpu', launchCap(BROWSER_LAUNCH_MS));
+        gpuBrowser = closesPromptly(await launchChromium(pw.chromium, 'webgpu', launchCap(BROWSER_LAUNCH_MS)), { root: findProjectRoot(isUrl ? cwd : path.resolve(cwd, target)) });
       } catch (err) {
         // the launch ran out of the time the limit left: the WebGPU run is cut, not a game without WebGPU
         if (over()) session = { ...session, cut: true };
@@ -968,7 +1058,7 @@ export async function playtest(opts: {
     const sizeRun = (vp: (typeof viewports)[number]) => runSession(launched, prepared.url, { ...sessionOpts(vp), stopIfWebgpuMissing: false });
     const smokeRun = (p: (typeof smokePaths)[number]) => runSmokePath(launched, prepared.url, { viewport: p.viewport, outDir, smoke: p.smoke, stopAt });
     const pages = pool<{ size: PlaytestSession } | { smoke: SmokeResult }>([...viewports.slice(1).map((vp) => async () => ({ size: await sizeRun(vp) })), ...smokePaths.map((p) => async () => ({ smoke: await smokeRun(p) }))], atOnce);
-    const [done, gpu] = await Promise.all([pages, gpuJob]);
+    const [done, gpuDone] = await Promise.all([pages, gpuJob]);
     const others = done.flatMap((d) => ('size' in d ? [d.size] : []));
     const smokes = done.flatMap((d) => ('smoke' in d ? [d.smoke] : []));
     // a page that timed out while others ran beside it (a busy machine starves a software renderer) runs once more
@@ -1010,7 +1100,7 @@ export async function playtest(opts: {
     if (gpuJob) {
       if (browserMode !== 'webgl') gpuCheck = { status: 'not-run', why: 'the game runs on WebGPU' };
       // the GPU session the limit cut, or its browser's launch the limit cut short: no frames to compare
-      else if (gpu?.value?.cut === true || (gpuLaunchCut && !gpu?.value && !gpu?.noHardware && over())) {
+      else if (gpuDone?.value?.cut === true || (gpuLaunchCut && !gpuDone?.value && !gpuDone?.noHardware && over())) {
         gpuCheck = { status: 'not-run', why: `cut by ${byLimit()}` };
         cut.gpu = true;
       } else if (session.cut) gpuCheck = { status: 'not-run', why: `the first size was cut by ${byLimit()}: it runs with the rest` };
@@ -1018,7 +1108,7 @@ export async function playtest(opts: {
       else if (session.stalled) gpuCheck = { status: 'not-run', why: `the capture stalled (${session.stalled})` };
       // the GPU session followed the first run's timeline, not the rerun's: their frames are not the same moments
       else if (session.retriedAlone) gpuCheck = { status: 'not-run', why: `the first size ran again alone (${session.retriedAlone.firstReason ?? 'a time-out'}), off the GPU session's timeline: run again for the check` };
-      else gpuRun = gpu;
+      else gpuRun = gpuDone;
     }
     // what the limit cut is left out of the report (what a cut page saw so far is no check of it) and named instead
     for (const [i, s] of all.entries()) {
@@ -1035,10 +1125,13 @@ export async function playtest(opts: {
     timings.sessionMs = Date.now() - t0;
     renderer = await probeRenderer(browser);
   } finally {
-    if (browser) await browser.close().catch(() => {});
-    // a run that threw before it waited for the extra session: let it finish (it closes its own browser)
-    if (gpuJob) await gpuJob;
-    await prepared.stop().catch(() => {});
+    try {
+      if (browser) await browser.close().catch(() => {});
+      // a run that threw before it waited for the extra session: let it finish (it closes its own browser)
+      if (gpuJob) await gpuJob;
+    } finally {
+      await prepared.stop();
+    }
   }
   // every size cut: no size was checked (what a smoke path saw is no report of the game's sizes)
   if (limit && !sessions.length) throw nothingChecked(limit, `before ${andList(cut.sizes)} ran to the end`, { leak: secretsReport.leak === true });
@@ -1081,6 +1174,8 @@ export async function playtest(opts: {
     inputChangedFrame: session.inputChangedFrame,
     inputVerdict: session.inputVerdict,
     inputEvidence: session.inputEvidence,
+    ...inputModes(session),
+    textWarnings: sessions.flatMap((s, i) => textWarnings(s.uiSystem, finished[i].id)),
     audioContextCreated: session.audio.contextCreated,
     audio: session.audio,
     testHook: session.testHook,
@@ -1093,7 +1188,7 @@ export async function playtest(opts: {
     // 'not-requested' (the game never asked: WebGL/2D games), else whether the page got a WebGPU adapter.
     webgpu: !wantsWebgpu(session.webgpu) ? 'not-requested' : session.webgpu.granted > 0 ? 'available' : 'unavailable',
     webgpuRequested: wantsWebgpu(session.webgpu),
-    browser: browserLabel(browserMode),
+    browser: browserLabel(browserMode, { gpu }),
     renderer: renderer ? { ...renderer, capture: 'native game loop (the page runs on its own; no kit stepping)' } : null,
     ...(gpuCheck ? { gpuCheck } : {}),
     ...(session.capture ? { capture: session.capture } : {}),
@@ -1275,6 +1370,14 @@ const shortUrl = (u: string) => {
   }
 };
 
+type VerdictErrors = Partial<Pick<PageWatch, 'failedRequests' | 'pageErrors' | 'consoleErrors'>>;
+type VerdictSource = VerdictErrors & {
+  loadOk: boolean; loadError?: string | null; captureStalled?: Parameters<typeof stalledReason>[0][]; chromiumProcesses?: number;
+  consoleWarnings?: PageWatch['consoleWarnings']; smoke?: Record<string, VerdictErrors & { kind: string }>;
+  audio?: { files?: unknown; warnings?: unknown } | null; secrets?: { leak?: unknown }; crispness?: { errors: string[] };
+  project?: { stage?: unknown }; gpuCheck?: Parameters<typeof gpuReason>[0];
+};
+
 /**
  * The one-line verdict of `pixelriver playtest`: CLEAN, or NOT CLEAN with each reason: the page did not load, a page
  * that loaded and whose capture stalled even run again alone (stalledReason), failed
@@ -1285,13 +1388,13 @@ const shortUrl = (u: string) => {
  * captureDirt also checks (failed requests, page or console errors, asset warnings), so a capture whose page logged it
  * is refused as evidence; the other reasons never refuse a capture.
  */
-export function playtestVerdict(r): { clean: boolean; reasons: string[]; blocking: boolean; capturesRefused: boolean } {
+export function playtestVerdict<T extends VerdictSource>(r: T): { clean: boolean; reasons: string[]; blocking: boolean; capturesRefused: boolean } {
   const smoke = Object.values(r.smoke ?? {});
-  const all = (k: string) => [...(r[k] ?? []), ...smoke.flatMap((s) => (s[k] ?? []).map((x) => (typeof x === 'string' ? `[${s.kind} smoke] ${x}` : { ...x, size: `${s.kind} smoke` })))];
+  const all = (k: 'consoleErrors' | 'pageErrors') => [...(r[k] ?? []), ...smoke.flatMap((s) => (s[k] ?? []).map((x) => `[${s.kind} smoke] ${x}`))];
   const reasons = [];
   if (!r.loadOk) reasons.push(`the page did not load${r.loadError ? ` (${r.loadError})` : ''}`);
   for (const st of Array.isArray(r.captureStalled) ? r.captureStalled : []) reasons.push(stalledReason({ ...st, chromium: r.chromiumProcesses }));
-  const failed = all('failedRequests');
+  const failed = [...(r.failedRequests ?? []), ...smoke.flatMap((s) => s.failedRequests ?? [])];
   if (failed.length) reasons.push(`${count(failed.length, 'failed request')} (${[...new Set(failed.map((f) => `${f.status ? `HTTP ${f.status}` : f.error ?? 'failed'} ${shortUrl(f.url)}`))].slice(0, 3).join(', ')})`);
   const pageErrors = all('pageErrors');
   if (pageErrors.length) reasons.push(`${count(pageErrors.length, 'page error')} (${String(pageErrors[0]).slice(0, 100)})`);
@@ -1309,7 +1412,7 @@ export function playtestVerdict(r): { clean: boolean; reasons: string[]; blockin
   const gpu = gpuReason(r.gpuCheck);
   if (gpu) reasons.push(gpu);
   const stage = typeof r.project?.stage === 'string' ? r.project.stage : null;
-  return { clean: reasons.length === 0, reasons, blocking: reasons.length > 0 && BLOCKING_STAGES.includes(stage), capturesRefused };
+  return { clean: reasons.length === 0, reasons, blocking: reasons.length > 0 && stage !== null && BLOCKING_STAGES.includes(stage), capturesRefused };
 }
 
 /**
@@ -1504,6 +1607,25 @@ function stallFilters(s: PlaytestSession): CanvasFilter[] | null {
   return s.retriedAlone?.canvasFilters?.length ? s.retriedAlone.canvasFilters : null;
 }
 
+/** The first tap or click is separate from keyboard probes. A wait-only sequence sends no keys. */
+function inputModes(s: PlaytestSession) {
+  const pointer = s.inputVia;
+  const input = pointer === 'none' && s.inputEvidence.perKey.length ? 'keyboard' : pointer;
+  return { input, pointer };
+}
+
+/** Only flag common UTF-8 decoding artifacts in sampled labels. A deliberate glyph can match too. */
+export function textWarnings(ui: ReturnType<typeof mergeUiSystem>, size: string) {
+  const seen = new Set<string>();
+  const warnings = [];
+  if (ui) for (const { text, el, at } of [...ui.sizes.values, ...ui.families.values]) {
+    if (typeof text !== 'string' || seen.has(text) || !/\uFFFD|\u00c3[\u0080-\u00bf]|\u00e2[\u0080-\u009f\u20ac\u2020\u2021\u0153]/u.test(text)) continue;
+    seen.add(text);
+    warnings.push({ size, el, at, text });
+  }
+  return warnings;
+}
+
 /** The per-size block of a multi-size report. */
 function sizeResult(s: PlaytestSession, vp: Parameters<typeof sizeRecord>[0]) {
   const filters = stallFilters(s);
@@ -1523,7 +1645,7 @@ function sizeResult(s: PlaytestSession, vp: Parameters<typeof sizeRecord>[0]) {
     inputChangedFrame: s.inputChangedFrame,
     inputVerdict: s.inputVerdict,
     inputEvidence: s.inputEvidence,
-    input: s.inputVia,
+    ...inputModes(s),
     audio: s.audio,
     ...(s.legibility ? { legibility: s.legibility } : {}),
     ...(s.uiSystem ? { uiSystem: s.uiSystem } : {}),

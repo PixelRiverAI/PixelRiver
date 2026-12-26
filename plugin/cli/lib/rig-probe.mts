@@ -10,7 +10,7 @@
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { errorMessage, isRecord } from './guards.mts';
-import { capped, slugOf, writeDataUrl } from './three-probe.mts';
+import { capped, NOT_DRAWN, slugOf, writeDataUrl } from './three-probe.mts';
 import type { RigCloseupShot, RigEntry, RigJoint, RigSummary, RigWorstAt } from './three-probe.mts';
 import { count as countOf } from './output.mts';
 import { animEndProbe, animWatchInstall, rigCloseupProbe } from './rig-probe.page.mjs';
@@ -299,6 +299,10 @@ export async function takeRigCloseups(page: Pick<Page, 'evaluate'>, report: RigR
       report.error = `a close-up did not render within ${Math.round(closeupMs / 1000)} s: the rest were skipped`;
       r.closeup = { files: [], share: null, at: null, error: 'timed out' };
       break;
+    }
+    if ((shot as Shot)?.drawn === false) {
+      r.closeup = { files: [], share: (shot as RigCloseupShot).share ?? null, at: (shot as RigCloseupShot).at ?? null, error: NOT_DRAWN };
+      continue;
     }
     const files: string[] = [];
     const base = `${prefix}rig-${slugOf(r.id)}`;

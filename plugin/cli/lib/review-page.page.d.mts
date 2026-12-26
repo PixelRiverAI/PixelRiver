@@ -3,7 +3,7 @@
 // into the page check.
 import type { KitChild, KitHelpRow, KitToast, KitToaster, ReviewKit } from './review-kit.page.mjs';
 import type { NoteKitFn } from './note-kit.page.mjs';
-import type { ModelKitFn, ReviewMediaFn, ReviewView } from './review-media.page.mjs';
+import type { ModelKitFn, ReviewMediaFn, ReviewView, SoundView } from './review-media.page.mjs';
 
 /** The note namer as the page gets it (play.mts autoNameText, sent as source text; review-page.mts pins the two). */
 export type AutoNameTextFn = (text: string) => string;
@@ -25,8 +25,10 @@ export interface ReviewShellState<D = unknown> {
   notes: ReviewNoteOf<D>[];
   cur: number;
   mode: string;
+  readonly flipB: boolean;
   sending: boolean;
-  unsent: { readonly fields: ReviewFields; readonly sent: (json: unknown) => KitToast; readonly why: string } | null;
+  saving: number;
+  unsent: { readonly why: string } | null;
   over: boolean;
 }
 /** The shell's elements a kind may draw in or beside. */
@@ -63,7 +65,7 @@ export interface ReviewShellParts<D = unknown> {
   readonly toast: KitToaster;
   say(text: string): void;
   post(fields: ReviewFields): Promise<ReviewPosted>;
-  send(fields: ReviewFields, sent: (json: unknown) => KitToast, unsentSay?: string): Promise<boolean>;
+  send(fields: ReviewFields, sent: (json: unknown) => KitToast, unsentSay?: string, receipt?: () => object | null): Promise<boolean>;
   draw(): void;
   show(n: number, at?: object | null): boolean;
   images(): readonly ReviewItemOf<D>[];
@@ -74,12 +76,15 @@ export interface ReviewShellParts<D = unknown> {
   imageName(im: ReviewItemOf<D>): string;
   isPicture(im: ReviewItemOf<D> | null): boolean;
   frozen(): boolean;
+  off(): string;
   locked(): boolean;
   focusStage(): void;
   addSheet(d: HTMLDialogElement): HTMLDialogElement;
   noteOpen(): boolean;
   /** A lean 3D view of the .glb at `src` (reviewMedia's modelAt): three.js loads when the first is made. */
   modelAt(src: string): ReviewView;
+  /** A sound at an address, with its waveform and Play (reviewMedia's soundAt). */
+  soundAt(src: string): SoundView;
   /** How many of a model's clips a page offers (reviewMedia's clipMost). */
   clipMost: number;
 }
@@ -88,7 +93,7 @@ export interface ReviewKindView<D = unknown> {
   mark(n: number): string | null;
   first(): { readonly n: number } | null;
   pills(): readonly (readonly unknown[])[];
-  main(): { readonly label: string; readonly filled?: boolean; readonly title?: string } | null;
+  main(): { readonly label: string; readonly filled?: boolean; readonly title?: string; readonly disabled?: boolean } | null;
   act(box: HTMLDivElement, im: ReviewItemOf<D>): void;
   panel(): KitChild;
   key(k: string, ev: KeyboardEvent): boolean;

@@ -21,7 +21,7 @@ TODO(pixelriver): who the player gets to be and what it feels like at the best m
 
 ## References and inspirations
 
-TODO(pixelriver): games, films or images the user named, each with what to take from it (mechanic, look, feel) and what NOT to take. Keep: for a named reference game, what stays from it (camera, layout, rules); each departure the user chose gets a `[^interview]` footnote. Write "None named." if the user gave none.
+TODO(pixelriver): per named game, film or picture three lines. Take: what this game wants from it (a mechanic, a feel, a look). Keep: for a named reference game, what stays from it (camera, layout, rules); each departure the user chose gets a `[^interview]` footnote. Do not take: what would make this a copy (its characters, its world, its signature trick, its palette). Write "None named." if the user gave none.
 
 ## Audience
 
@@ -31,7 +31,7 @@ TODO(pixelriver): who it is for and how they play (session length, device, skill
 
 TODO(pixelriver): emotional register in concrete terms (e.g. "playful menace: bright colors, cartoon threat, no gore"); it must agree with /art/direction.md and /audio/direction.md.
 
-TODO(pixelriver): "### Voice card": three to five lines (Speaker, Sentences, Humour: where it may show and where never, Marks, Never: two lines this game would not say); and "### Word sheet": a table | Thing | Its one name | Where it shows | with a row for the currency, each enemy, pickup, upgrade and stage, the main verbs, the fail states and the unit of progress. Every screen, prompt and banner uses these names (pixelriver-polish references/words.md).
+TODO(pixelriver): "### Voice card": three to five lines (Speaker, Sentences, Humour: where it may show and where never, Marks, Never: two lines this game would not say); and "### Word sheet": a table | Thing | Its one name | Where it shows | with a row for each thing the player sees named (currency, enemies, pickups, places, main verbs, fail states). Every screen uses these names (pixelriver guide words).
 
 ## Pillars rationale
 

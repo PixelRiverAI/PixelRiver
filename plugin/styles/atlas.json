@@ -55,7 +55,7 @@
     "more": 15,
     "total": 112
   },
-  "layers": ["crt", "tilt-shift", "film-grain", "vhs", "bloom", "pop-graphic-ui"],
+  "layers": ["crt", "tilt-shift", "film-grain", "vhs", "bloom"],
   "presets": [
     {
       "id": "side-2d",
@@ -196,6 +196,19 @@
       "confidence": "high on hardware numbers; years †; sprite-flicker and frame counts [unverified]",
       "scene": "Moon-surface platformer in side view: a small astronaut with a wrench hops between grey rock ledges toward a broken radio dish that sparks on the rim of a crater; two crater crabs scuttle below, a satellite drifts overhead, a spare battery blinks on a ledge, the Earth hangs as a tiled blue disc in the black sky.",
       "hud": "a black bar along the top: three heart icons at the left, a battery icon with the count '03' in the middle, the score '004200' at the right; digits only",
+      "ui": {
+        "name": "Lunar tiles",
+        "direction": "Set bright badges and block digits on a hard black strip. Use only two shades in each symbol.",
+        "title": "Moon Hop",
+        "frame": "bit",
+        "layout": "pips",
+        "motif": "heart",
+        "plate": "#080b20",
+        "ink": "#fffcea",
+        "accent": "#ffb632",
+        "signal": "#ff4c54",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/nes-8bit/imagegen.webp",
@@ -259,6 +272,19 @@
       "confidence": "medium; palette counts cited, the visual result is inferred from the limits",
       "scene": "Volcano-island action platformer at midday: a young volcano scout in a tin helmet swings from a vine over a stream of lava toward a golden conch shell; fire-frogs hop along the black rock shelf, palm trees and a lava fall stand behind, the cone smokes into a clear blue sky, a parrot watches from a stump.",
       "hud": "three heart icons top-left and a shell icon with the count '12' top-right; digits only",
+      "ui": {
+        "name": "Shell tokens",
+        "direction": "Give warm, curling symbols a one-pixel rim and a second, brighter inner step.",
+        "title": "Lava Leap",
+        "frame": "bit",
+        "layout": "pips",
+        "motif": "shell",
+        "plate": "#291542",
+        "ink": "#fff1ae",
+        "accent": "#ffb128",
+        "signal": "#ff553d",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/8bit-plus/imagegen.webp",
@@ -322,6 +348,19 @@
       "confidence": "medium; the cell and wide-pixel rules are unverified",
       "scene": "Library-tower platformer on a single screen at midnight: a tiny librarian climbs ladders between crooked shelves to collect five flashing books; a bookworm inches along the top shelf, two flapping books patrol the middle floor, a candle drips on a reading desk, a round window shows a yellow crescent moon on black.",
       "hud": "the score '001350' top-left, a candle icon that burns down as the timer top-right, three small librarian life icons bottom-left; digits only",
+      "ui": {
+        "name": "Candle clock",
+        "direction": "Carve tiny marks out of black with amber dots. Shorten a single bright stroke to show a dwindling reserve.",
+        "title": "Last Wick",
+        "frame": "bit",
+        "layout": "timer",
+        "motif": "flame",
+        "plate": "#181028",
+        "ink": "#fff4d1",
+        "accent": "#ffb92b",
+        "signal": "#fa7452",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/micro-8bit/imagegen.webp",
@@ -385,6 +424,19 @@
       "confidence": "high on palette and resolution; tile and sprite sizes [unverified]",
       "scene": "Hedge-maze adventure seen from above: a young beekeeper in a veiled hat walks a gravel path with a smoke pot toward a giant hive hanging in an old apple tree; three fat bees circle a sundial, a rake stands by a shed, a ladder leans on a gate, a tile-bordered box at the bottom shows three dots.",
       "hud": "a honey-jar icon with the count '07' top-right; a tile-bordered box along the bottom holding only three dots",
+      "ui": {
+        "name": "Honeycomb tiles",
+        "direction": "Use four green values and dark outlines. Reserve the palest square for a glint or selection.",
+        "title": "Bee Line",
+        "frame": "bit",
+        "layout": "counter",
+        "motif": "jar",
+        "plate": "#142e20",
+        "ink": "#e0f691",
+        "accent": "#9bc25c",
+        "signal": "#638740",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/pocket-4shade/imagegen.webp",
@@ -448,6 +500,19 @@
       "confidence": "medium",
       "scene": "Tulip-village adventure seen from above: a girl with a red kite and a letter in her hand stops at a wooden canal bridge blocked by three hissing geese; rows of red, yellow and pink tulips run to the edges, a windmill turns behind a bakery, a rowing boat is tied up below the bridge.",
       "hud": "three small heart icons top-left and an envelope icon with the count '2' top-right; digits only",
+      "ui": {
+        "name": "Postmark squares",
+        "direction": "Give each badge its own little palette. Draw symbols and counters with the same navy outer step.",
+        "title": "Kite Mail",
+        "frame": "bit",
+        "layout": "pips",
+        "motif": "letter",
+        "plate": "#253965",
+        "ink": "#fff8cf",
+        "accent": "#ffc44a",
+        "signal": "#f25466",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/gbc/imagegen.webp",
@@ -511,6 +576,19 @@
       "confidence": "high on hardware numbers; translucency and Mode 7 details [unverified]",
       "scene": "Top-down three-quarter JRPG town: a party of three adventurers walks through a harbour fish market at sunset during a lantern festival; striped awnings, crates of fish, a cat on a barrel, paper lanterns strung between rooftops, sailing boats at the dock; a merchant greets them in a blue gradient dialogue box shown with a portrait and three dots instead of words.",
       "hud": "party portraits with HP bars along the bottom; blue gradient dialogue box",
+      "ui": {
+        "name": "Harbour portraits",
+        "direction": "Nest game icons in deep indigo panels with bright brass corners and stepped inner shadows.",
+        "title": "Tide Tales",
+        "frame": "console",
+        "layout": "party",
+        "motif": "shield",
+        "plate": "#131b56",
+        "ink": "#fff6e1",
+        "accent": "#fbd57d",
+        "signal": "#5de3bb",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/snes-16bit/imagegen.webp",
@@ -574,6 +652,19 @@
       "confidence": "medium; the dither habit is inferred",
       "scene": "Train-roof run-and-gun at stormy dusk: a stowaway heroine with a rivet gun sprints along the wagons of an armoured freight train as crab-legged walker robots drop from a hovering gunship; the train crosses a steel trestle bridge, refinery chimneys flare on the horizon, sparks and shell casings fly, dithered storm clouds scroll behind.",
       "hud": "a segmented health bar and two life icons top-left, the score '0125400' top-right; digits only",
+      "ui": {
+        "name": "Rivet rail",
+        "direction": "Divide dark gunmetal tracks with square rivets. Pair dense amber numbers with a straight racing stripe.",
+        "title": "Rail Rush",
+        "frame": "console",
+        "layout": "meters",
+        "motif": "bolt",
+        "plate": "#191437",
+        "ink": "#feeed1",
+        "accent": "#ecb743",
+        "signal": "#ee5970",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/genesis-16bit/imagegen.webp",
@@ -637,6 +728,19 @@
       "confidence": "medium; resolution and palette habit [unverified]",
       "scene": "Low-tide beach tactics: four chibi heroes (a lancer, a healer with a parasol, an archer and a small mage) stand on blue movement tiles facing three giant hermit crabs that wear a teapot, a bucket and a helmet as shells; tide pools, starfish and a beached rowing boat break up the bright sand, a hand cursor points at the lancer.",
       "hud": "a small unit panel bottom-left with the lancer's portrait, a green health bar and the digits '24', and a turn counter '3' top-right; digits only",
+      "ui": {
+        "name": "Tide badges",
+        "direction": "Use sunlit cream edging, sea-blue wells and tiny cut-corner labels.",
+        "title": "Low Tide",
+        "frame": "console",
+        "layout": "party",
+        "motif": "shield",
+        "plate": "#293c56",
+        "ink": "#fffbcf",
+        "accent": "#f7df6d",
+        "signal": "#81e098",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/gba/imagegen.webp",
@@ -700,6 +804,19 @@
       "confidence": "medium; resolutions conflict across sources; animation cost is the known problem",
       "scene": "Circus-ring fighting game at night: a broad-shouldered blacksmith woman with a hammer gauntlet lands a rising uppercut, drawn with a smear, on a wiry acrobat on short stilts; sawdust and splinters fly, strings of bulbs sag across the tent, a brass band and a crowd in the stands cheer behind them.",
       "hud": "two long health bars across the top with a round timer '57' between them, two small round-win pips under each bar, a power gauge in each bottom corner; digits only",
+      "ui": {
+        "name": "Ring lights",
+        "direction": "Trim mirrored rails in marquee gold with broad red impact cuts and star-shaped success marks.",
+        "title": "Ring Out",
+        "frame": "edge",
+        "layout": "duel",
+        "motif": "star",
+        "plate": "#201439",
+        "ink": "#fffaed",
+        "accent": "#ffca39",
+        "signal": "#f25572",
+        "type": "Lean a condensed title forward. Keep combat numbers wide and tabular."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/arcade-sprite/imagegen.webp",
@@ -754,6 +871,19 @@
       "confidence": "medium; specs come from community and vendor sources read via search summaries",
       "scene": "Late-night radio mystery: a young woman DJ in headphones leans toward a microphone in a small booth, one hand on a row of faders; behind the glass a rainy city of neon signs with no letters glows magenta and cyan, a reel-to-reel deck turns, a phone line blinks on the switchboard, a blank message box waits below.",
       "hud": "a blank message box along the bottom with a small arrow, and a column of four command icons (eye, hand, speech bubble, door) at the left; no words or numbers",
+      "ui": {
+        "name": "Midnight tuner",
+        "direction": "Float violet glass under a thin double rule. Echo round buttons in small command tiles.",
+        "title": "On Air",
+        "frame": "console",
+        "layout": "dialogue",
+        "motif": "eye",
+        "plate": "#231741",
+        "ink": "#ffefea",
+        "accent": "#e8b1fc",
+        "signal": "#8ad2ec",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/pc98-anime/imagegen.webp",
@@ -808,6 +938,19 @@
       "confidence": "medium",
       "scene": "Balloon-workshop point-and-click adventure at sunset: a young inventor in goggles studies a half-inflated patchwork balloon inside an old barn while a goat chews the anchor rope; warm light falls through gaps in the planks onto a wicker basket, a sewing machine, hanging sandbags and a blueprint pinned to a beam, an arrow cursor hovers over a pair of shears.",
       "hud": "a bar along the bottom with six verb icons (eye, hand, mouth, boot, gear, bag) at the left and four inventory slots at the right holding a spanner, a candle and a coil of rope; no words or numbers",
+      "ui": {
+        "name": "Brass verb tray",
+        "direction": "Group chunky tool silhouettes in a cast brass tray with shaded wells and engraved separators.",
+        "title": "Updraft",
+        "frame": "iron",
+        "layout": "bag",
+        "motif": "gear",
+        "plate": "#2b1c20",
+        "ink": "#fff1cb",
+        "accent": "#e3b863",
+        "signal": "#68bfba",
+        "type": "Use stamped capitals and square, fixed-width counter digits."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/dos-vga/imagegen.webp",
@@ -870,6 +1013,19 @@
       "confidence": "medium",
       "scene": "Rocket-diner mystery adventure at dusk: a teenager with a flashlight stands by a pickup truck with its hood up outside a desert roadside diner shaped like a rocket; a coyote watches from the cacti, a sign of bare bulbs flickers with no letters, one window glows cyan, the sky is a dithered blend of magenta and blue over flat mesas.",
       "hud": "a blank parser line along the bottom with a blinking cursor, and the score digits '12' top-right; no words",
+      "ui": {
+        "name": "Diner cursor",
+        "direction": "Use hard magenta and cyan rule lines, a white block cursor and tiny checks confined to the frame.",
+        "title": "Last Stop",
+        "frame": "crt",
+        "layout": "command",
+        "motif": "star",
+        "plate": "#071047",
+        "ink": "#ffffff",
+        "accent": "#55ffff",
+        "signal": "#ff55ff",
+        "type": "Use a monospaced bitmap face with distinct zero and O. Keep letters clear of scan lines."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/ega-dither/imagegen.webp",
@@ -933,6 +1089,19 @@
       "confidence": "high (palette and resolution cited)",
       "scene": "Deep-sea pearl-diving arcade game: a tiny yellow submarine with a grabbing claw lifts a pearl from a giant clam; pink jellyfish drift up the screen in a loose column, an anglerfish with a glowing lure waits in the bottom-right corner, bubbles rise past orange coral, the water is flat navy over a black sea floor.",
       "hud": "three heart icons top-left and a pearl icon with the count '08' top-right; digits only",
+      "ui": {
+        "name": "Pearl lights",
+        "direction": "Use luminous pearl and coral pips with a single dark outline on the native grid.",
+        "title": "Dive Bell",
+        "frame": "bit",
+        "layout": "pips",
+        "motif": "heart",
+        "plate": "#1a1843",
+        "ink": "#fff4d6",
+        "accent": "#ffe06c",
+        "signal": "#ff6088",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/fantasy-console/imagegen.webp",
@@ -995,6 +1164,19 @@
       "confidence": "high as PixelRiver's default; \"hi-bit\" has no authoritative definition",
       "scene": "Overgrown-subway action platformer: a one-eyed scavenger with a lantern staff leaps from the roof of a rusted train car toward a hanging vine in an abandoned station taken over by plants; daylight falls through the broken ceiling in stepped bands, a vending machine still glows warm, a moss-backed tortoise robot blocks the platform, ferns crowd the tracks.",
       "hud": "four small leaf-shaped health pips and a lantern charge bar top-left, a gear icon with the count '31' top-right; digits only",
+      "ui": {
+        "name": "Lantern circuitry",
+        "direction": "Interlock tiny silhouettes with a copper line. Keep the light on the filled end of the scale.",
+        "title": "Root Rail",
+        "frame": "console",
+        "layout": "meters",
+        "motif": "leaf",
+        "plate": "#111d2a",
+        "ink": "#f5f4d6",
+        "accent": "#b5df65",
+        "signal": "#f69c45",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/hi-bit/imagegen.webp",
@@ -1069,6 +1251,19 @@
       "confidence": "high for the code route (two independent builds reached the look from these rules); the reference list is short",
       "scene": "Side-view platformer at night: a little witch carrying a pumpkin lantern walks the moonlit ramparts of a ruined castle; jack-o-lanterns glow on the stones, a banner hangs from an iron pole, a lamp post spills dithered light, a hill town with lit windows and an observatory fades into fog, a small ghost floats on a far ledge.",
       "hud": "3 hearts and a lantern icon top-left; no text",
+      "ui": {
+        "name": "Ember marks",
+        "direction": "Place tiny warm pips against a nearly black violet cutout. Light only the centre pixel.",
+        "title": "Wick Walk",
+        "frame": "bit",
+        "layout": "pips",
+        "motif": "flame",
+        "plate": "#19182d",
+        "ink": "#f9e1c3",
+        "accent": "#f6ad4f",
+        "signal": "#ef6667",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/moody-pixel/imagegen.webp",
@@ -1131,6 +1326,19 @@
       "confidence": "medium; placement of the reference games is a judgement",
       "scene": "Mountain-pass narrative adventure at blue hour: a young cartographer with a rolled map talks to an old tea seller whose wagon is parked under strings of prayer flags; a shaggy yak dozes in harness, steam rises from a brass kettle on a lamp-lit counter, ranges fade one behind another toward a pale sky, snow dusts a cairn.",
       "hud": "a small compass icon top-left and three satchel slots top-right holding a map, a cup and a coin; no words or numbers",
+      "ui": {
+        "name": "Pass markers",
+        "direction": "Pick gold points and stitched panel corners out of the blue dusk with clusters of solid pixels.",
+        "title": "Blue Pass",
+        "frame": "console",
+        "layout": "compass",
+        "motif": "compass",
+        "plate": "#1a2841",
+        "ink": "#fff3d9",
+        "accent": "#ebca90",
+        "signal": "#94c9ce",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/painterly-pixel/imagegen.webp",
@@ -1193,6 +1401,19 @@
       "confidence": "medium; normal-map pipelines cited, smoothing risk documented",
       "scene": "Drilling-platform action roguelite on a stormy night: a diver welder with a lit torch faces an electric eel creature coiled round a crane on a rig far out at sea; the torch throws warm banded light across wet steel gantries, the eel pulses cold blue, rain streaks past a swinging hook, waves break white against the legs below.",
       "hud": "a health bar and a fuel bar stacked top-left, two round ability icons bottom-left, a small cell counter '14' top-right; digits only",
+      "ui": {
+        "name": "Torch banks",
+        "direction": "Sink short luminous segments into blue steel housings. Guard the bright tips with a dark separator.",
+        "title": "Rig Nine",
+        "frame": "iron",
+        "layout": "meters",
+        "motif": "bolt",
+        "plate": "#102338",
+        "ink": "#fff2cb",
+        "accent": "#f2be51",
+        "signal": "#7edbd6",
+        "type": "Use stamped capitals and square, fixed-width counter digits."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/lit-pixel/imagegen.webp",
@@ -1255,6 +1476,19 @@
       "confidence": "medium",
       "scene": "Frozen-lake atmospheric adventure under an aurora: a tiny tall figure leads a tiny reindeer on a rope across the flat ice toward one lit cabin window; three standing stones break the horizon, the aurora is stacked bands of green and violet, the mountains are two flat triangles, a single crack in the ice runs toward the foreground.",
       "hud": "none",
+      "ui": {
+        "name": "Aurora trace",
+        "direction": "Use a single line of ice pixels and a slim crescent for the pause screen. Preserve a large field of still colour.",
+        "title": "Still Ice",
+        "frame": "bit",
+        "layout": "bare",
+        "motif": "moon",
+        "plate": "#0a2041",
+        "ink": "#d9feec",
+        "accent": "#76d9b5",
+        "signal": "#92a6ef",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/minimal-pixel/imagegen.webp",
@@ -1318,6 +1552,19 @@
       "confidence": "high on the technique; dither details from secondary write-ups",
       "scene": "Point-and-click horror adventure in two colours: a lighthouse keeper's study at night during a storm; rain lashes the round window, the lighthouse beam sweeps the sea outside, an old telephone rings on the desk, a long shadow climbs the spiral stairs, a hand cursor hovers over a brass key.",
       "hud": "an inventory bar along the bottom with three item icons; hand cursor",
+      "ui": {
+        "name": "Keeper’s tools",
+        "direction": "Cut white silhouettes from solid black. Invert the selected tile and keep shading away from small glyphs.",
+        "title": "Night Watch",
+        "frame": "bit",
+        "layout": "bag",
+        "motif": "key",
+        "plate": "#111111",
+        "ink": "#fdfdfd",
+        "accent": "#fdfdfd",
+        "signal": "#fdfdfd",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/one-bit/imagegen.webp",
@@ -1381,6 +1628,19 @@
       "confidence": "medium; practically one canonical game",
       "scene": "Observatory first-person mystery at night: a huge brass telescope on a geared mount points through the open slit of a mountain dome at a field of stars; a spiral stair curls up the wall, star charts are pinned above a desk, a chair lies overturned beside a spilled inkwell, an astrolabe glints on the table, snow has blown in across the floorboards.",
       "hud": "none",
+      "ui": {
+        "name": "Star finder",
+        "direction": "Use etched white circles and cutout lettering. Keep fine stipple out of the controls.",
+        "title": "Zenith",
+        "frame": "etched",
+        "layout": "bare",
+        "motif": "eye",
+        "plate": "#101010",
+        "ink": "#ffffff",
+        "accent": "#ffffff",
+        "signal": "#ffffff",
+        "type": "Use high-contrast woodcut capitals and heavier book text below."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/one-bit-3d/imagegen.webp",
@@ -1443,6 +1703,19 @@
       "confidence": "medium; palette and UI (obs.); the 3D-rendered characters rest on a forum post",
       "scene": "Redwood-forest platformer at sunrise: a small child in bark armour glides on a leaf between giant backlit ferns above a waterfall gorge; a stag beetle the size of a cart climbs a root bridge ahead, glowing seeds float in gold shafts of light, teal shadow fills the hollows, moss hangs in dark foreground shapes.",
       "hud": "four seed-shaped life pips and a thin glow gauge top-left; no words or numbers",
+      "ui": {
+        "name": "Seed halos",
+        "direction": "Tuck gold veins into seed-shaped beads. Let light bloom gently outside the outline and leave the core sharp.",
+        "title": "Canopy",
+        "frame": "lacquer",
+        "layout": "dots",
+        "motif": "seed",
+        "plate": "#163333",
+        "ink": "#fff9da",
+        "accent": "#ffdf8d",
+        "signal": "#9ce6a0",
+        "type": "Use tapered display strokes with a plain, open text face at small sizes."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/luminous-painted/imagegen.webp",
@@ -1497,6 +1770,19 @@
       "confidence": "medium; palette and UI (obs.)",
       "scene": "Chimney-rooftop metroidvania on a foggy night: a small chimney sweep with a long brush pole vaults from a slate ridge to a leaning chimney stack; attic lanterns glow dim through the fog, an iron weathercock that has come loose stalks the next roof on clawed feet, smoke wraiths curl from the pots, spires fade one behind another into blue-grey.",
       "hud": "three small smoke-puff icons bottom-left as health and a brush icon with the count '2' bottom-right; digits only",
+      "ui": {
+        "name": "Chimney curls",
+        "direction": "Carve soot curls into a black silhouette. Leave a single warm spark at the end of the active stroke.",
+        "title": "Sootfall",
+        "frame": "etched",
+        "layout": "pips",
+        "motif": "moon",
+        "plate": "#181924",
+        "ink": "#e6e7de",
+        "accent": "#bbd2d1",
+        "signal": "#ec995d",
+        "type": "Use high-contrast woodcut capitals and heavier book text below."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/inked-atmospheric/imagegen.webp",
@@ -1551,6 +1837,19 @@
       "confidence": "medium; fills and palette (obs.); the 3D pipeline is cited",
       "scene": "Opera-stage action roguelike at night: an exiled duellist in a long coat dashes with a rapier through three masked marionettes that swing down on their strings; toppled scenery flats, a painted moon and velvet curtains ring the boards, brass footlights burn along the edge, cut strings and splinters hang in the air.",
       "hud": "a red health bar in an ornamented frame top-left, three round ability icons bottom-centre, and a dialogue box bottom-left with a full-body painted portrait of a stage manager and only three dots; no words or numbers",
+      "ui": {
+        "name": "Stage gilding",
+        "direction": "Frame wine-red enamel with thin, asymmetric gold scrolls. Give a painted cameo the strongest contour.",
+        "title": "Encore",
+        "frame": "relic",
+        "layout": "meters",
+        "motif": "sword",
+        "plate": "#241928",
+        "ink": "#fff1d4",
+        "accent": "#f0bf75",
+        "signal": "#d74b59",
+        "type": "Use wide cut capitals and a sturdy serif for short words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/inked-painterly/imagegen.webp",
@@ -1605,6 +1904,19 @@
       "confidence": "medium; the pipeline is unconfirmed",
       "scene": "Lotus-pond action RPG under a full moon: a fan dancer in ornate lacquered armour leaps from an arched red bridge, two iron war fans spread, at a giant catfish spirit that rears out of the water wearing a crown of reeds; floating paper lanterns rock on the ripples, pink lotus flowers as big as shields fold in the spray.",
       "hud": "a portrait medallion with a green health bar and a blue spirit bar top-left, a combo count '18' top-right; digits only",
+      "ui": {
+        "name": "Lotus medallion",
+        "direction": "Overpaint midnight lacquer with a fine gilt petal rim. Use pearl highlights on the raised edge.",
+        "title": "Lotus Moon",
+        "frame": "lacquer",
+        "layout": "meters",
+        "motif": "flower",
+        "plate": "#172536",
+        "ink": "#fff0d6",
+        "accent": "#e3c18b",
+        "signal": "#7bd6c1",
+        "type": "Use tapered display strokes with a plain, open text face at small sizes."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/oil-painted-anime/imagegen.webp",
@@ -1659,6 +1971,19 @@
       "confidence": "medium; palette and film overlay (obs.)",
       "scene": "Barbershop boss fight in side view: a plucky mail-carrier pup on roller skates jumps a pair of snipping scissor hands and swats a soap bubble back with his mail bag at a towering living barber chair with a striped pole for a neck; hopping shaving brushes march along the checkered floor, foam drifts up, combs and mirrors rattle on the wall.",
       "hud": "three stamp-shaped life icons top-left and the hand-drawn score digits '0350' top-right; digits only",
+      "ui": {
+        "name": "Rubber stamps",
+        "direction": "Use uneven black ink, fluted stamp edges and cream stock. Bend the title above a compact black shadow.",
+        "title": "Post Haste",
+        "frame": "slap",
+        "layout": "pips",
+        "motif": "letter",
+        "plate": "#f7dfaa",
+        "ink": "#292023",
+        "accent": "#a72f31",
+        "signal": "#316466",
+        "type": "Draw an expressive slanted title and short upright, heavy words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/rubber-hose/imagegen.webp",
@@ -1720,6 +2045,19 @@
       "confidence": "medium; details (obs.); no rotoscoping confirmed",
       "scene": "Stone-pillar canyon narrative adventure in late afternoon: a falconer prince and an elderly mapmaker lead two laden mules along a ledge trail toward a rope bridge whose far end has been cut; a condor circles in the gap, patterned scrub clings to the towering striped rock, long shadows stripe the trail.",
       "hud": "a row of five small supply dots top-left, three of them filled; no words or numbers",
+      "ui": {
+        "name": "Falcon feathers",
+        "direction": "Carve restrained tapered shapes into warm cream letters. Keep the corners open to the scene.",
+        "title": "Upwing",
+        "frame": "quiet",
+        "layout": "dots",
+        "motif": "feather",
+        "plate": "#332b33",
+        "ink": "#fff6d6",
+        "accent": "#fed18e",
+        "signal": "#f59472",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/feature-animation/imagegen.webp",
@@ -1773,6 +2111,19 @@
       "confidence": "medium; visual features (obs.); frame counts cited",
       "scene": "Museum after-hours platformer: a lanky janitor pole-vaults on his mop over a snapping dinosaur skeleton that has climbed off its stand in a natural history hall; a stuffed mammoth blinks, a suit of armour tiptoes behind a pillar, soap bubbles float up from a spilled bucket, a golden ticket spins above a display case.",
       "hud": "three soap-bubble hearts top-left and a ticket icon with the count '12' top-right; digits only",
+      "ui": {
+        "name": "Bubble tickets",
+        "direction": "Use thick navy outlines and bright sticker shapes. Trim labels with a clean perforated edge.",
+        "title": "After Hours",
+        "frame": "slap",
+        "layout": "pips",
+        "motif": "ticket",
+        "plate": "#183653",
+        "ink": "#fff1c3",
+        "accent": "#fed351",
+        "signal": "#76e0e5",
+        "type": "Draw an expressive slanted title and short upright, heavy words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/tv-cartoon/imagegen.webp",
@@ -1835,6 +2186,19 @@
       "confidence": "medium",
       "scene": "Birthday-party co-op brawler: two big-headed kids in cardboard armour whack a stampede of grinning piñata monsters with pool noodles in a suburban backyard; sweets burst out of a striped donkey, a bouncy castle wobbles behind the fence, a cake with one candle waits on a picnic table, a garden gnome looks on in horror.",
       "hud": "two round player portraits with health bars top-left and top-right, a combo counter '7' under the left one; digits only",
+      "ui": {
+        "name": "Party punches",
+        "direction": "Cut flat stars and cardboard labels from saturated colours. Add a broad offset shadow to the focus shape.",
+        "title": "Box Bash",
+        "frame": "slap",
+        "layout": "duel",
+        "motif": "star",
+        "plate": "#302145",
+        "ink": "#fff2cc",
+        "accent": "#ffda44",
+        "signal": "#fe6062",
+        "type": "Draw an expressive slanted title and short upright, heavy words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/flash-cartoon/imagegen.webp",
@@ -1896,6 +2260,19 @@
       "confidence": "medium; visual details (obs.); frame counts cited",
       "scene": "Skyscraper-girder fighting game at sunrise: a stunt skater in jet-powered roller boots throws a flying kick, the boot foreshortened toward the camera, at a giant rigger in a hard hat who swings a chained beam; speed lines and a white impact flash cross the frame, a crane and the hazy city lie far below.",
       "hud": "two angular health bars slanting in from the top corners with a three-segment gauge under each, and a small round counter '42' at the bottom centre; digits only",
+      "ui": {
+        "name": "Dash blades",
+        "direction": "Slice mirrored rails into wing shapes with a narrow white glint. Contrast opposing states with strong colours.",
+        "title": "Air Duel",
+        "frame": "edge",
+        "layout": "duel",
+        "motif": "wing",
+        "plate": "#121b39",
+        "ink": "#fff8dd",
+        "accent": "#56d9f4",
+        "signal": "#fd6b5f",
+        "type": "Lean a condensed title forward. Keep combat numbers wide and tabular."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/anime-cel/imagegen.webp",
@@ -1949,6 +2326,19 @@
       "confidence": "medium",
       "scene": "Rainy bus-stop visual novel: a classmate with a broken umbrella and a kitten peeking from her school bag turns to the player with an embarrassed smile; behind her a tin-roofed shelter, a round mirror on a pole, wet rice fields and a single country road fade into grey summer rain, a blank text box waits below.",
       "hud": "a semi-transparent text box across the bottom with a blank name plate and a small advance arrow; no words or numbers",
+      "ui": {
+        "name": "Rain glass",
+        "direction": "Lay a translucent blue wash below the action with one bright bead on the label. Underline choices in rose.",
+        "title": "Rain Check",
+        "frame": "wash",
+        "layout": "dialogue",
+        "motif": "drop",
+        "plate": "#252b45",
+        "ink": "#fff6fb",
+        "accent": "#f2b8d4",
+        "signal": "#89d9e2",
+        "type": "Hand-letter the title. Keep small labels in a generous book face."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/visual-novel/imagegen.webp",
@@ -2002,6 +2392,19 @@
       "confidence": "medium; gacha pipelines unconfirmed",
       "scene": "School sports-field RPG battle: four chibi students from different clubs (a kendo captain, a tennis ace, a chemistry prefect with a fizzing flask and a drum major) line up against three mischievous fox spirits in gym bibs; chalk lanes, a scoreboard showing only digits and a row of cherry trees frame the bright field.",
       "hud": "four small portrait tiles with green health bars along the bottom-left, a turn counter '2' top-centre, four round skill icons bottom-right; digits only",
+      "ui": {
+        "name": "Club pins",
+        "direction": "Inset round enamel pins into thick cream sockets. Separate the active icon with a scalloped rim.",
+        "title": "Club Day",
+        "frame": "gummy",
+        "layout": "party",
+        "motif": "flower",
+        "plate": "#3d3157",
+        "ink": "#fff7da",
+        "accent": "#ffd866",
+        "signal": "#93df91",
+        "type": "Use wide rounded lettering with a dark keyline and open counters."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/chibi/imagegen.webp",
@@ -2064,6 +2467,19 @@
       "confidence": "medium; naming the studio risks a refusal (image models refuse a living artist's style)",
       "scene": "Summer-countryside life sim: a travelling vet on a bicycle with a sidecar full of ducklings pedals up a lane between flooded rice paddies toward a thatched farmhouse; towering cumulus clouds fill the sky, an egret lifts off the water, a scarecrow wears a straw hat, dappled sunlight falls through a persimmon tree.",
       "hud": "a small sundial clock icon top-left and a satchel icon with the count '3' top-right; digits only",
+      "ui": {
+        "name": "Summer almanac",
+        "direction": "Use cream paper, a green cloth tab and a red pointer. Leave wide margins around small labels.",
+        "title": "Meadow Run",
+        "frame": "wood",
+        "layout": "dial",
+        "motif": "sun",
+        "plate": "#f9edc3",
+        "ink": "#303e34",
+        "accent": "#426d48",
+        "signal": "#b75132",
+        "type": "Pair a round sign-painted title with clear, slightly heavier small labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/pastoral-anime/imagegen.webp",
@@ -2117,6 +2533,19 @@
       "confidence": "medium; shader techniques cited (academic)",
       "scene": "Flooded-village narrative adventure on a grey rainy morning: a small figure in a red scarf carries a birdcage along a plank laid between two rooftops that stand alone above the water beside a church spire; a weathervane turns, a chair floats by, a stork nests on a chimney, pale washes of rain bleed into the white of the paper.",
       "hud": "none",
+      "ui": {
+        "name": "River washes",
+        "direction": "Float a dry red brush mark on diluted slate blue. Leave a paper reserve beneath the lettering.",
+        "title": "Rain River",
+        "frame": "wash",
+        "layout": "bare",
+        "motif": "drop",
+        "plate": "#f3eedc",
+        "ink": "#293f51",
+        "accent": "#37666b",
+        "signal": "#b6423a",
+        "type": "Hand-letter the title. Keep small labels in a generous book face."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/watercolour/imagegen.webp",
@@ -2170,6 +2599,19 @@
       "confidence": "medium; few pure-2D references",
       "scene": "River-gorge ink adventure in morning mist: a lone ferryman poles a bamboo raft past a leaning plum branch as an enormous carp leaps in an arc of ink splashes; the cliffs are a few dry brush strokes fading into wash, two cranes cross the empty upper paper, a red seal sits in the corner.",
       "hud": "three small red seal dots top-left as lives; no words or numbers",
+      "ui": {
+        "name": "Seal impressions",
+        "direction": "Dry-brush the top bar, leave an open white margin and use a single vermilion seal for focus.",
+        "title": "Drift Ink",
+        "frame": "wash",
+        "layout": "dots",
+        "motif": "sun",
+        "plate": "#f3eddc",
+        "ink": "#242621",
+        "accent": "#9b302d",
+        "signal": "#6e6258",
+        "type": "Hand-letter the title. Keep small labels in a generous book face."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/sumi-e/imagegen.webp",
@@ -2223,6 +2665,19 @@
       "confidence": "medium",
       "scene": "Ocean-liner hidden-object puzzle: dozens of tiny passengers fill four decks of a ship drawn in cross-section, with cabins, a ballroom with a band, a steaming kitchen and an engine room of pistons; somewhere a stowaway cat sleeps in a lifeboat, a magnifying-glass cursor hovers over the funnel, waves and gulls are hatched in fine lines.",
       "hud": "a strip along the bottom with five small target silhouettes (a cat, a trumpet, a hat, a key, a teapot), two of them ticked; no words or numbers",
+      "ui": {
+        "name": "Deck register",
+        "direction": "Set small engraved silhouettes between ruled columns. Use precise check marks, leaving hatch marks in the margins.",
+        "title": "Deck List",
+        "frame": "etched",
+        "layout": "bag",
+        "motif": "key",
+        "plate": "#efe6cd",
+        "ink": "#252629",
+        "accent": "#7e382e",
+        "signal": "#35566a",
+        "type": "Use high-contrast woodcut capitals and heavier book text below."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/pen-and-ink/imagegen.webp",
@@ -2284,6 +2739,19 @@
       "confidence": "medium; the textures are observed in the games, with no source; a merge of two earlier entries (crayon-chalk and notebook-doodle)",
       "scene": "Floor-is-lava living-room platformer: a crayon-drawn kid in a saucepan helmet jumps from a sofa cushion to a wobbling footstool across a carpet scribbled red and orange; a cat sits safe on a bookshelf, a paper boat sails the lava, a lamp, a goldfish bowl and a drawn sun in the window look on.",
       "hud": "a handwritten score '37' top-right and three scribbled hearts top-left; digits only",
+      "ui": {
+        "name": "Pencil hearts",
+        "direction": "Draw doubled wax strokes around symbols and hand-printed numerals. Let one edge overshoot the corner.",
+        "title": "Hot Floor",
+        "frame": "wash",
+        "layout": "pips",
+        "motif": "heart",
+        "plate": "#fff0c9",
+        "ink": "#332d48",
+        "accent": "#a63143",
+        "signal": "#257585",
+        "type": "Hand-letter the title. Keep small labels in a generous book face."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/crayon-doodle/imagegen.webp",
@@ -2345,6 +2813,19 @@
       "confidence": "medium",
       "scene": "Royal-menagerie narrative adventure painted as a manuscript page: a young scribe carries a sealed scroll past an elephant drawn with a trumpet for a trunk, a lion with a human face and an ostrich eating a horseshoe; keepers in pointed shoes hold gilded chains, a rabbit knight rides a snail along the page edge.",
       "hud": "a blank caption banner along the bottom and three wax-seal tokens top-left; no words or numbers",
+      "ui": {
+        "name": "Illuminated seals",
+        "direction": "Use flat leaf gold, crimson initials and small ivy spurs at the page corners. Keep the text ground clean.",
+        "title": "Bestiary",
+        "frame": "etched",
+        "layout": "dialogue",
+        "motif": "book",
+        "plate": "#f3e0ad",
+        "ink": "#3d291d",
+        "accent": "#902e26",
+        "signal": "#315849",
+        "type": "Use high-contrast woodcut capitals and heavier book text below."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/manuscript-woodcut/imagegen.webp",
@@ -2406,6 +2887,19 @@
       "confidence": "medium",
       "scene": "Moon-ladder storybook adventure above the clouds at night: a little girl in a nightgown and her patchwork elephant climb a ladder of knotted bedsheets toward a crescent moon hung with lanterns; star-moths flutter around them, a sleepy owl gatekeeper holds a ring of keys on a cloud ledge, a tiny village twinkles far below.",
       "hud": "a blank parchment ribbon along the bottom with only an ornamental flourish, and three star tokens top-left; no words or numbers",
+      "ui": {
+        "name": "Moon ribbons",
+        "direction": "Fold a midnight ribbon under stars picked out in gold. Let a crescent underline the illustrated title.",
+        "title": "Sky Steps",
+        "frame": "scroll",
+        "layout": "dialogue",
+        "motif": "star",
+        "plate": "#232b4a",
+        "ink": "#fff3cd",
+        "accent": "#f5ce81",
+        "signal": "#c6b6f0",
+        "type": "Pair illustrated initials with open book lettering and aligned figures."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/storybook/imagegen.webp",
@@ -2459,6 +2953,19 @@
       "confidence": "medium",
       "scene": "Printing-hall beat-'em-up after midnight: a masked reporter heroine kicks a trench-coated robot gangster into a rolling newspaper press while a second swings a wrench; blank newspapers fly off the conveyor, heavy black shadows cut the machines, a jagged impact burst without letters fills the gap between two panels.",
       "hud": "a yellow health bar with a small portrait top-left, the score digits '04800' top-right, a speech balloon holding only an exclamation mark; no words",
+      "ui": {
+        "name": "Press cuts",
+        "direction": "Back torn captions in black and confine halftone dots to the shadow. Use yellow speed wedges for focus.",
+        "title": "Night Press",
+        "frame": "slap",
+        "layout": "meters",
+        "motif": "bolt",
+        "plate": "#19213b",
+        "ink": "#fff4dd",
+        "accent": "#fedd32",
+        "signal": "#ef545a",
+        "type": "Draw an expressive slanted title and short upright, heavy words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/comic-halftone/imagegen.webp",
@@ -2521,6 +3028,19 @@
       "confidence": "medium; the line and black-pooling quote is second-hand",
       "scene": "Drowned-graveyard roguelike RPG on a foggy night: four weary expedition members (a lamplighter widow with a lantern halberd, a one-armed bell-ringer, a gravedigger with a spade and a ratcatcher with a caged ferret) stand knee-deep in black water before a towering sexton whose head is a cracked bell; leaning crosses and one red ribbon break the grey.",
       "hud": "four small iron-framed portraits with red health bars along the bottom-left and a row of four ability icons bottom-centre; no words or numbers",
+      "ui": {
+        "name": "Iron reliquary",
+        "direction": "Surround pale icons with black iron spires. Leave thin bone highlights on the inner lip and red at the break.",
+        "title": "Black Mire",
+        "frame": "relic",
+        "layout": "party",
+        "motif": "skull",
+        "plate": "#201c22",
+        "ink": "#f7ead2",
+        "accent": "#d5ac68",
+        "signal": "#e0504c",
+        "type": "Use wide cut capitals and a sturdy serif for short words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/gothic-ink/imagegen.webp",
@@ -2582,6 +3102,19 @@
       "confidence": "medium",
       "scene": "Crypt-bakery management game: a chubby bat in a little apron slides a tray of skull-shaped buns into an oven marked with chalk symbols while a toad stirs a cauldron of pink soup with a bone ladle; small ghosts queue at the counter holding coins, candles drip on stacked coffins used as shelves.",
       "hud": "a row of three order tickets with bun icons top-left, a coin counter '86' top-right and a round timer ring beside it; digits only",
+      "ui": {
+        "name": "Crypt orders",
+        "direction": "Stamp tiny cream glyphs into icing-coloured slips. Give the main indicator a thick, dark ring.",
+        "title": "Bun Bones",
+        "frame": "gummy",
+        "layout": "timer",
+        "motif": "skull",
+        "plate": "#302442",
+        "ink": "#fff3df",
+        "accent": "#f7bcde",
+        "signal": "#a4dfce",
+        "type": "Use wide rounded lettering with a dark keyline and open counters."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/cute-macabre/imagegen.webp",
@@ -2643,6 +3176,19 @@
       "confidence": "high (code recipe straightforward)",
       "scene": "Undersea paper-theatre puzzle adventure: a paper diver in a round brass helmet pulls a paper tab that raises the mast of a cut-out wreck as a ladder; layered blue paper waves hang above, paper fish dangle on threads, a red paper octopus peeks from a porthole, seaweed strips curl up from the floor with small shadows behind them.",
       "hud": "three paper star tokens top-left, one still blank; no words or numbers",
+      "ui": {
+        "name": "Folded currents",
+        "direction": "Stack torn blue layers with one offset shadow. Fold a contrasting facet into each icon and selected tab.",
+        "title": "Blue Fold",
+        "frame": "cutout",
+        "layout": "pips",
+        "motif": "star",
+        "plate": "#14374d",
+        "ink": "#fbf1c9",
+        "accent": "#f9d177",
+        "signal": "#f98964",
+        "type": "Use hand-cut display letters and a solid, simple face for small words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/paper-cutout/imagegen.webp",
@@ -2704,6 +3250,19 @@
       "confidence": "medium",
       "scene": "Patchwork-hills platformer: a little felt mouse in a thimble helmet bounces from one thread spool to the next over a river of blue ribbon; a pincushion hedgehog rolls along a seam, button flowers nod on yarn stems, yarn clouds hang from stitches in a pale blue felt sky, a patch pocket hides an acorn.",
       "hud": "three heart-shaped buttons top-left and an acorn counter '25' top-right; digits only",
+      "ui": {
+        "name": "Button loops",
+        "direction": "Sew blanket stitches around a cream patch and put two thread holes into each rounded button.",
+        "title": "Thimble",
+        "frame": "stitch",
+        "layout": "pips",
+        "motif": "heart",
+        "plate": "#ffe5b9",
+        "ink": "#513230",
+        "accent": "#96443c",
+        "signal": "#396a5a",
+        "type": "Use soft, thick letterforms and leave clear fabric between labels and seams."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/felt-and-yarn/imagegen.webp",
@@ -2765,6 +3324,19 @@
       "confidence": "medium",
       "scene": "Cloud-railway point-and-click adventure: a conductor with a pocket watch for a head, cut from an old engraving, checks tickets on a platform in the clouds beside a locomotive built from a photographed kettle and typewriter keys; the passengers are marble torsos with bird heads, a jointed paper hand cursor reaches for a ticket on the floor.",
       "hud": "an inventory strip along the bottom with three cut-out items (a key, a feather, a spoon); no words or numbers",
+      "ui": {
+        "name": "Ticket scraps",
+        "direction": "Overlap newsprint edges, torn tickets and a clipped red tab. Back each object with a white cut contour.",
+        "title": "Cloud Line",
+        "frame": "cutout",
+        "layout": "bag",
+        "motif": "ticket",
+        "plate": "#e9d9b2",
+        "ink": "#272d37",
+        "accent": "#95422a",
+        "signal": "#305968",
+        "type": "Use hand-cut display letters and a solid, simple face for small words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/collage/imagegen.webp",
@@ -2788,7 +3360,7 @@
       "aka": ["gradient-flat landscape", "minimalist landscape", "layered-parallax flat", "\"moving art\""],
       "description": "Big simple landscape shapes in flat colour, layered in parallax, where mood comes from the sky, time of day and weather.",
       "adjectives": ["calm", "airy", "elegant"],
-      "tells": ["large silhouette-like hills and simple tree and rock glyphs", "no outlines", "each layer one flat fill tinted toward the sky with distance", "2-3 stop gradient skies", "a soft sun or moon disc with glow", "sparse particles (snow, dust, fireflies)", "thin widely tracked sans type"],
+      "tells": ["large silhouette-like hills and simple tree and rock glyphs", "no outlines", "each layer one flat fill tinted toward the sky with distance", "2-3 stop gradient skies", "a soft sun or moon disc with glow", "sparse particles (snow, dust, fireflies)", "richness from the number of layers, varied silhouettes along each ridge, small lit landmarks and weather, never from texture", "thin widely tracked sans type"],
       "cameras": ["side"],
       "genres": ["Arcade"],
       "genresAll": ["endless-runner", "exploration", "platformer", "narrative"],
@@ -2813,11 +3385,24 @@
         "light": "sky gradient, glowing sun disc",
         "ditherNote": "none"
       },
-      "prompt": "2D side-scrolling game frame as a flat vector landscape: large simple layered hills in flat colours, each farther layer lighter and closer to the sky colour, a soft three-stop dusk gradient sky with a glowing sun disc, simple tree glyphs, a few drifting fireflies, no outlines, a limited palette of about six colours.",
+      "prompt": "2D side-scrolling game frame as a flat vector landscape: large simple layered hills in flat colours, each farther layer lighter and closer to the sky colour, a soft three-stop dusk gradient sky with a glowing sun disc, varied tree and rock silhouettes along every ridge, a small lit cabin, birds and drifting mist, a few fireflies, no outlines, a limited palette of about six colours.",
       "avoid": "detailed, realistic, photoreal, painterly, brush texture, watercolour, low poly, cartoon, vector icon, logo",
       "confidence": "high (code recipe), medium on prompt words",
       "scene": "Power-line endless runner at dusk: a tightrope walker with a long balancing pole and a lantern runs along cables that sag between pylons across layered hills; three crows wait on the wire ahead, a line of wind turbines turns on a far ridge, fireflies drift over simple tree shapes, a huge sun disc sinks behind the last layer.",
       "hud": "a thin balance meter at the bottom centre and a pylon count '86' top-right; digits only",
+      "ui": {
+        "name": "Balance wire",
+        "direction": "Run a single fine line through flat dusk colours. Match the cursor to the weight of the line.",
+        "title": "Wirewalk",
+        "frame": "quiet",
+        "layout": "needle",
+        "motif": "moon",
+        "plate": "#222a42",
+        "ink": "#fff4d1",
+        "accent": "#faba64",
+        "signal": "#f48369",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/flat-scenic/imagegen.webp",
@@ -2879,6 +3464,19 @@
       "confidence": "high",
       "scene": "Mail-boat route puzzle laid out as a diagram of an archipelago: thick red, yellow and green lines hop between pale sand islands at 45 and 90 degrees; small boat tokens slide along them, each island has a ring, diamond or half-moon dock, parcel crates pile up at one diamond dock, a grey storm blob drifts across the green line.",
       "hud": "a delivered-parcel counter '148' top-right and a small tide gauge top-left; digits only",
+      "ui": {
+        "name": "Route key",
+        "direction": "Use heavy route strokes, circular interchanges and square-ended labels on warm white.",
+        "title": "Tide Route",
+        "frame": "grid",
+        "layout": "line",
+        "motif": "pin",
+        "plate": "#f4eee0",
+        "ink": "#202c39",
+        "accent": "#005f7b",
+        "signal": "#bf372a",
+        "type": "Use a heavy grotesque title, plain sentence case and fixed-width figures."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/transit-diagram/imagegen.webp",
@@ -2910,7 +3508,7 @@
       "aka": ["geometric minimalism", "primitive-shape minimalism", "rectangle platformer"],
       "description": "Characters and worlds are plain geometric shapes in flat colour; personality comes from size, colour, motion and words.",
       "adjectives": ["minimal", "witty", "heartfelt"],
-      "tells": ["rectangles and polygons as characters, no faces", "saturated primary accents on a grey or black world", "soft cast shadows and a light vignette (common modern addition)", "narration captions", "squash and stretch, character-specific jump arcs"],
+      "tells": ["rectangles and polygons as characters, no faces", "saturated primary accents on a grey or black world", "soft cast shadows and a light vignette (common modern addition)", "narration captions", "squash and stretch, character-specific jump arcs", "richness from light and motion: moving shadows, dust in the beam, depth in the grey, parts of the level that react"],
       "cameras": ["side", "front"],
       "genres": ["Puzzle", "Platformer"],
       "genresAll": ["puzzle", "platformer", "arcade", "narrative"],
@@ -2940,6 +3538,19 @@
       "confidence": "high",
       "scene": "Three-shape puzzle platformer: a big slow orange circle carries a small teal triangle on its back toward a ledge neither could reach alone, while a long yellow bar tips a seesaw to lift them; the level is dark grey blocks, one light throws soft shadows to the right, a ring of small yellow dots marks the goal above.",
       "hud": "three small white dots top-right, one filled; no words or numbers",
+      "ui": {
+        "name": "Three marks",
+        "direction": "Cut circles, squares and triangles out of uninterrupted solid fields. Use equal spaces and one visual weight.",
+        "title": "Trio",
+        "frame": "grid",
+        "layout": "dots",
+        "motif": "gem",
+        "plate": "#202735",
+        "ink": "#f9f7f1",
+        "accent": "#f69645",
+        "signal": "#63cec1",
+        "type": "Use a heavy grotesque title, plain sentence case and fixed-width figures."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/shape-minimal/imagegen.webp",
@@ -2971,7 +3582,7 @@
       "aka": ["flat isometric illustration", "impossible-geometry diorama", "\"little worlds\""],
       "description": "Small floating worlds drawn in parallel projection, every face one flat tone: light top, mid left, dark right.",
       "adjectives": ["serene", "puzzling", "precious"],
-      "tells": ["perfectly parallel lines, no vanishing point", "three flat tones per block", "thin or no outlines", "pastel or jewel palette per level", "soft vertical gradient around a floating island", "slow eased rotations", "Escher-like connections"],
+      "tells": ["perfectly parallel lines, no vanishing point", "three flat tones per block", "thin or no outlines", "pastel or jewel palette per level", "soft vertical gradient around a floating island", "slow eased rotations", "Escher-like connections", "richness from architecture: arches, steps, windows, trims, tiny trees and flags, water that falls off the edge"],
       "cameras": ["iso"],
       "genres": ["Puzzle"],
       "genresAll": ["puzzle", "city-builder", "strategy", "tactics"],
@@ -2996,11 +3607,24 @@
         "light": "fixed top-left, baked into the tones",
         "ditherNote": "none"
       },
-      "prompt": "Isometric orthographic puzzle game frame as a flat illustration: a small floating architectural island drawn with perfectly parallel lines and no perspective, each face a single flat tone (light top, mid left, dark right), a pastel palette, a soft vertical gradient background, minimal clean shapes, impossible architecture.",
+      "prompt": "Isometric orthographic puzzle game frame as a flat illustration: a small floating architectural island drawn with perfectly parallel lines and no perspective, each face a single flat tone (light top, mid left, dark right), a pastel palette, a soft vertical gradient background, clean shapes with arches, steps, windows and tiny trees, impossible architecture.",
       "avoid": "perspective, wide angle, voxel, low poly render, pixel art, realistic lighting, depth of field",
       "confidence": "high; often rendered in 3D with an orthographic camera",
       "scene": "Floating-oasis isometric puzzle: a tiny white goat waits on the stair of an adobe tower above three sluice gates; turning a gate sends a thin channel of water down stepped terraces to a palm-ringed pool, one channel is still dry, a rope ladder and a striped awning hang from flat walls.",
       "hud": "three small droplet icons top-centre, two of them filled, and a round undo arrow bottom-left; no words or numbers",
+      "ui": {
+        "name": "Oasis counters",
+        "direction": "Split each icon on an isometric seam. Use the third colour for the lit facet and the active action.",
+        "title": "Oasis",
+        "frame": "grid",
+        "layout": "dots",
+        "motif": "drop",
+        "plate": "#222f54",
+        "ink": "#fff5da",
+        "accent": "#65dbda",
+        "signal": "#fff5da",
+        "type": "Use a heavy grotesque title, plain sentence case and fixed-width figures."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/tri-tone-diorama/imagegen.webp",
@@ -3032,7 +3656,7 @@
       "aka": ["hyper-casual", "one-tap minimal", "simple-shader casual"],
       "description": "Instantly readable basic shapes, one hero colour against calm pastel surroundings, and loud bouncy feedback.",
       "adjectives": ["snappy", "clean", "satisfying"],
-      "tells": ["basic geometry told apart by colour", "one hero colour on pastel", "smooth simple shading (soft shadow, gentle gradient)", "confetti and coin bursts", "elastic easing", "a big central score that pops", "chunky rounded type", "portrait framing"],
+      "tells": ["basic geometry told apart by colour", "one hero colour on pastel", "smooth simple shading (soft shadow, gentle gradient)", "confetti and coin bursts", "elastic easing", "richness from finish: a soft bevel and highlight on every shape, a shadow that moves with it, a background with slow depth", "a big central score that pops", "chunky rounded type", "portrait framing"],
       "cameras": ["front", "top-down", "side"],
       "genres": ["Arcade"],
       "genresAll": ["arcade", "puzzle", "endless-runner"],
@@ -3062,6 +3686,19 @@
       "confidence": "medium; sources disagree on pastel vs bright",
       "scene": "Pastel-planet one-tap arcade game: a bright red ball rocket swings on a dotted orbit around a small mint moon, about to let go toward a peach planet with a ring; star dots and two lilac moons wait further on, a burst of confetti marks the last landing, the background is calm pale lavender.",
       "hud": "a big rounded score number '27' at the top centre; no other text",
+      "ui": {
+        "name": "Orbit number",
+        "direction": "Use one enormous round numeral, a clean shadow and a red orbit dot on the selected control.",
+        "title": "Orbit",
+        "frame": "gummy",
+        "layout": "counter",
+        "motif": "star",
+        "plate": "#fff1dc",
+        "ink": "#382456",
+        "accent": "#b32652",
+        "signal": "#285792",
+        "type": "Use wide rounded lettering with a dark keyline and open counters."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/hyper-casual/imagegen.webp",
@@ -3123,6 +3760,19 @@
       "confidence": "medium; visual features inferred",
       "scene": "Sushi-bar match-3 puzzle: a seven-by-seven board of glossy sushi pieces (salmon, prawn, omelette, cucumber roll and wasabi drop) shines on a bamboo mat as a row of three salmon pops into sparkles; a big-eyed cat chef mascot waves a paddle at the left, a conveyor of tiny plates loops along the top.",
       "hud": "a moves counter '18' and a score '2450' in chunky bevelled panels at the right, three star slots above them, a round pause button top-left; digits only",
+      "ui": {
+        "name": "Bento counters",
+        "direction": "Nest candy-bright icons, glossy sockets and a big count in deep plum bevels.",
+        "title": "Sushi Pop",
+        "frame": "gummy",
+        "layout": "gauge",
+        "motif": "fish",
+        "plate": "#332256",
+        "ink": "#fff4d2",
+        "accent": "#ffcd52",
+        "signal": "#ff8186",
+        "type": "Use wide rounded lettering with a dark keyline and open counters."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/glossy-casual/imagegen.webp",
@@ -3154,7 +3804,7 @@
       "aka": ["cozy pastel flat", "wholesome", "slice-of-life illustration"],
       "description": "Soft low-contrast pastel or warm colours, rounded forms and small intimate rooms that feel safe and slow.",
       "adjectives": ["cozy", "gentle", "tactile"],
-      "tells": ["bright or pastel, low-contrast colour", "rounded corners everywhere", "thin warm outlines (brown or plum, not black) or none", "gentle paper grain", "soft drop shadows", "plants, mugs, books, pets", "rounded or handwritten-feel type", "slow bobs and satisfying snaps"],
+      "tells": ["bright or pastel, low-contrast colour", "rounded corners everywhere", "thin warm outlines (brown or plum, not black) or none", "gentle paper grain", "soft drop shadows", "a full room of small particular things (plants, mugs, books, pets, a rug, notes on the wall), light from a lamp or window falling across them", "rounded or handwritten-feel type", "slow bobs and satisfying snaps"],
       "cameras": ["top-down", "three-quarter", "side", "iso", "front"],
       "genres": ["Puzzle"],
       "genresAll": ["life-sim", "puzzle", "narrative", "farming"],
@@ -3184,6 +3834,19 @@
       "confidence": "medium",
       "scene": "Houseboat tidying puzzle seen from above on a rainy morning: a hand cursor lowers a record onto a small player beside a rounded bunk; a kettle steams on a pot-bellied stove, a dog sleeps on a rag rug, potted herbs line the sill, books and a mug wait to be shelved, rain rings dot the canal outside.",
       "hud": "a small row of five item dots top-centre, three of them filled; no words or numbers",
+      "ui": {
+        "name": "Shelf labels",
+        "direction": "Use warm flat labels, a small leaf tab and the same soft edge as the scenery.",
+        "title": "Afloat",
+        "frame": "wood",
+        "layout": "dots",
+        "motif": "leaf",
+        "plate": "#f8e6c4",
+        "ink": "#384841",
+        "accent": "#486b51",
+        "signal": "#a24432",
+        "type": "Pair a round sign-painted title with clear, slightly heavier small labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/cozy-flat/imagegen.webp",
@@ -3245,6 +3908,19 @@
       "confidence": "medium; few pure games use it whole",
       "scene": "Air-traffic poster puzzle: three red triangle planes queue on a diagonal toward three black runway bars marked with the huge numerals 1, 2 and 3; a yellow circle marks the tower, a blue square a storm cell drifting in, a giant pale numeral 7 fills the empty left third, thin grid lines show through.",
       "hud": "the numeral '7' as the landed count, used as a graphic at the left, and a thin black timer bar along the bottom; digits only",
+      "ui": {
+        "name": "Arrival grid",
+        "direction": "Anchor an oversized black numeral to a strict margin. Use a single red bar to interrupt the grid.",
+        "title": "Approach",
+        "frame": "grid",
+        "layout": "line",
+        "motif": "wing",
+        "plate": "#f6f2e7",
+        "ink": "#14171c",
+        "accent": "#b72819",
+        "signal": "#14171c",
+        "type": "Use a heavy grotesque title, plain sentence case and fixed-width figures."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/swiss-modernist/imagegen.webp",
@@ -3306,6 +3982,19 @@
       "confidence": "low; one confirmed game",
       "scene": "Bank-vault stealth game seen from straight above: a jagged cut-paper burglar with a sack slips between the off-white vision wedges of two angular guards; the vault door is a huge black circle, desks are blocky rectangles, a revolving door is a cross inside a ring, dropped coins are a trail of burnt-orange dots.",
       "hud": "three small sack icons top-left and a loot count '9' top-right; digits only",
+      "ui": {
+        "name": "Vault cutouts",
+        "direction": "Cut jagged silhouettes from bone stock with one displaced ink shadow. Reserve brick red for the active slip.",
+        "title": "Getaway",
+        "frame": "cutout",
+        "layout": "pips",
+        "motif": "mask",
+        "plate": "#efe4b8",
+        "ink": "#202931",
+        "accent": "#96351f",
+        "signal": "#255e62",
+        "type": "Use hand-cut display letters and a solid, simple face for small words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/mid-century-poster/imagegen.webp",
@@ -3368,6 +4057,19 @@
       "confidence": "high",
       "scene": "Foggy-marsh puzzle platformer: a hatted figure on tall stilts wades between black reeds and stilt huts; a giant heron stands motionless ahead, its neck a hook against the grey, a rope and a broken ladder hang from a hut, a jar of fireflies tied to one stilt is the only light.",
       "hud": "none",
+      "ui": {
+        "name": "Marsh trace",
+        "direction": "Use fine black shapes and broad empty mist. Let the only pointer be a tiny break in the silhouette.",
+        "title": "Stillwater",
+        "frame": "quiet",
+        "layout": "bare",
+        "motif": "feather",
+        "plate": "#131b21",
+        "ink": "#e5eddf",
+        "accent": "#c3d9cf",
+        "signal": "#8faeb5",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/silhouette/imagegen.webp",
@@ -3429,6 +4131,19 @@
       "confidence": "medium",
       "scene": "Sunset-savanna platformer: a nimble runner carrying a glowing lantern on a pole dashes along the backs of a migrating herd of giant long-necked beasts wading a shallow delta; flat-topped acacia trees, termite mounds and a line of flamingos are solid black against an orange, magenta and violet sky, water rings shine where the herd steps.",
       "hud": "three small glowing dots top-left as lives; no words or numbers",
+      "ui": {
+        "name": "Ember beads",
+        "direction": "Cut clean black borders against sunset bands. Keep a warm core inside each glowing bead.",
+        "title": "Dusk Run",
+        "frame": "quiet",
+        "layout": "dots",
+        "motif": "flame",
+        "plate": "#241b31",
+        "ink": "#fff0ce",
+        "accent": "#f9c36a",
+        "signal": "#f47e55",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/silhouette-colour/imagegen.webp",
@@ -3499,6 +4214,19 @@
       "confidence": "high",
       "scene": "Clock-dial arena shooter seen from above: a tiny bright pendulum ship at the centre of a round neon dial fires twin streams of light at swarms of outline gears, keys and coiled springs rolling in from the rim; a huge outline cog turns in one corner, explosions throw spark bursts, the twelve hour ticks flare one by one.",
       "hud": "the score '36400' at the bottom centre and three small pendulum icons bottom-left; digits only",
+      "ui": {
+        "name": "Pendulum trace",
+        "direction": "Draw luminous tick marks around a broken orbital ring. Keep the white core of a digit clear of bloom.",
+        "title": "Pulse Arc",
+        "frame": "glow",
+        "layout": "dial",
+        "motif": "clock",
+        "plate": "#090e22",
+        "ink": "#e6faff",
+        "accent": "#38ffe2",
+        "signal": "#fc539f",
+        "type": "Use a geometric display face and clear stroke digits. Confine glow to edges."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/neon-vector/imagegen.webp",
@@ -3560,6 +4288,19 @@
       "confidence": "high",
       "scene": "Space-salvage arcade game drawn in white lines on black: a small wireframe tug fires a tow line toward a tumbling derelict satellite while wireframe comets cross the screen; a ringed planet is a few arcs in one corner, broken panels drift as open polygons, a thin exhaust trail fades behind the tug.",
       "hud": "the score '03450' in vector-stroke numerals top-left and three small tug outlines top-right as lives; digits only",
+      "ui": {
+        "name": "Tow lines",
+        "direction": "Construct labels from single white strokes on black. Make each outline distinct from either end.",
+        "title": "Towline",
+        "frame": "glow",
+        "layout": "pips",
+        "motif": "wing",
+        "plate": "#06090b",
+        "ink": "#f7faf8",
+        "accent": "#f7faf8",
+        "signal": "#f7faf8",
+        "type": "Use a geometric display face and clear stroke digits. Confine glow to edges."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/vector-line/imagegen.webp",
@@ -3622,6 +4363,19 @@
       "confidence": "medium",
       "scene": "Storm-coast rescue strategy on a glowing chart: cyan wireframe contour lines trace cliffs, a bay and a reef; four blinking ship icons crawl toward harbour, a helicopter icon draws a light trail to a flashing distress marker, a storm cell turns as a spiral of dashes, a radar sweep crosses the screen.",
       "hud": "a squared readout panel bottom-left with the digits '04' and '17', and a wind arrow top-right; digits only",
+      "ui": {
+        "name": "Chart bearings",
+        "direction": "Set cyan marks over deep blue grid cells. Use a warm dart to distinguish the active direction.",
+        "title": "Breakers",
+        "frame": "tactical",
+        "layout": "compass",
+        "motif": "compass",
+        "plate": "#081d26",
+        "ink": "#ecfff6",
+        "accent": "#50e7e0",
+        "signal": "#f7d271",
+        "type": "Pair a condensed heading with tabular instrument digits and compact labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/wire-grid/imagegen.webp",
@@ -3683,6 +4437,19 @@
       "confidence": "low; no sources were fetched for this entry",
       "scene": "Wireframe-canyon arcade flyer: the view skims a magenta grid floor between cyan mesas and under a stone arch drawn only in glowing edges; three wireframe hawks dive from the right, a line of ring gates recedes toward the horizon, the nose of the player's glider shows at the bottom edge, speed lines streak past.",
       "hud": "the score '018200' top-left and a thin shield bar top-right; digits only",
+      "ui": {
+        "name": "Horizon locks",
+        "direction": "Draw neon corners on the perspective grid and carry one thin horizon line through the selection.",
+        "title": "Grid Dive",
+        "frame": "glow",
+        "layout": "line",
+        "motif": "bolt",
+        "plate": "#0f0a28",
+        "ink": "#f7f3ff",
+        "accent": "#51e3f4",
+        "signal": "#f568c8",
+        "type": "Use a geometric display face and clear stroke digits. Confine glow to edges."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/wireframe-3d/imagegen.webp",
@@ -3744,6 +4511,19 @@
       "confidence": "medium; the word \"synthwave\" drags its whole iconography in",
       "scene": "Laser-grid coast-road racing at night: a wedge-shaped hover truck with two glowing tail bars chases a rival toward a huge striped sun; wireframe mountains rise on the left, palm silhouettes whip past on the right, a neon dolphin statue marks the next bend, scanlines cross the frame.",
       "hud": "a speed readout '212' in chrome digits bottom-right, a race position '2' top-left and a timer '48' top-centre; digits only",
+      "ui": {
+        "name": "Chrome tachometer",
+        "direction": "Angle chrome digits over a split cyan and pink arc. Keep the dark scene visible through the gaps.",
+        "title": "Sunshift",
+        "frame": "glow",
+        "layout": "speed",
+        "motif": "bolt",
+        "plate": "#181139",
+        "ink": "#fff4fa",
+        "accent": "#4ef4fa",
+        "signal": "#ff5ba3",
+        "type": "Use a geometric display face and clear stroke digits. Confine glow to edges."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/synthwave/imagegen.webp",
@@ -3805,6 +4585,19 @@
       "confidence": "low; no authoritative game list exists",
       "scene": "Flooded-mall first-person exploration: ankle-deep still water mirrors a pink-to-teal skylight over a pastel checkerboard floor in an empty shopping atrium; a marble bust stands on a plinth between potted palms, an escalator climbs to nowhere, a floating grey window with bevelled edges shows a blank panel and one button under a pointer cursor.",
       "hud": "the floating grey window with one blank button and the pointer cursor; no words or numbers",
+      "ui": {
+        "name": "Poolside windows",
+        "direction": "Float a bevelled grey window against pastel reflections. Give its title strip a violet-to-aqua edge.",
+        "title": "Mirage",
+        "frame": "window",
+        "layout": "command",
+        "motif": "moon",
+        "plate": "#e9d6f1",
+        "ink": "#2d2149",
+        "accent": "#623579",
+        "signal": "#176d75",
+        "type": "Use a plain bitmap system face with unambiguous, fixed-width values."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/vaporwave/imagegen.webp",
@@ -3866,6 +4659,19 @@
       "confidence": "medium; a new group over four earlier entries",
       "scene": "Pawn-shop desk-inspection sim on a rainy evening: on the green baize desk lie a pocket watch, a magnifier, a ledger of blank lines, a brass scale and a tag punch; through the small counter hatch above, a customer's gloved hands slide a violin case forward, rain runs down the shop window behind them.",
       "hud": "a small clock showing '18:40' and a coin total '35' on the desk's top edge; digits only",
+      "ui": {
+        "name": "Pawnbroker’s desk",
+        "direction": "Rule ivory panels with thin green lines, brass fittings and a blunt red stamp for confirmation.",
+        "title": "Appraise",
+        "frame": "etched",
+        "layout": "clock",
+        "motif": "clock",
+        "plate": "#e9dbb6",
+        "ink": "#342e25",
+        "accent": "#793629",
+        "signal": "#255847",
+        "type": "Use high-contrast woodcut capitals and heavier book text below."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/interface-game/imagegen.webp",
@@ -3927,6 +4733,19 @@
       "confidence": "medium",
       "scene": "Weather-station desktop mystery during a storm: one bevelled grey window loops a pixel radar map, another holds a chat with a distant keeper shown as grey placeholder bars, a third shows a kite club's web page with a tiled cloud background and a blinking banner; buoy icons dot the teal desktop of the station's old computer.",
       "hud": "a taskbar along the bottom with four pixel icons and a clock reading '23:47'; every other piece of text is a grey placeholder bar",
+      "ui": {
+        "name": "Weather console",
+        "direction": "Use cool grey bevels, a blue title strip and tiny status symbols on the taskbar.",
+        "title": "Storm Desk",
+        "frame": "window",
+        "layout": "clock",
+        "motif": "eye",
+        "plate": "#d8d8d0",
+        "ink": "#131421",
+        "accent": "#1c3679",
+        "signal": "#7e311e",
+        "type": "Use a plain bitmap system face with unambiguous, fixed-width values."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/desktop-os/imagegen.webp",
@@ -3988,6 +4807,19 @@
       "confidence": "high (its quotes come from search summaries)",
       "scene": "Deep-sea habitat terminal sim: a green phosphor screen in the control room shows a box-drawn map of six linked modules, one flashing where water is coming in; columns of pressure numbers scroll in a side panel, a bar gauge drops, a block cursor blinks after a prompt arrow at the bottom.",
       "hud": "a side panel of pressure digits such as '0412' and '0388', a bar gauge, and a prompt arrow with a blinking block cursor; digits and symbols only, no words",
+      "ui": {
+        "name": "Pressure monitor",
+        "direction": "Build the console from phosphor lines, fixed cells and one reverse-video cursor. Mark danger by breaking the rule.",
+        "title": "Depth Log",
+        "frame": "crt",
+        "layout": "command",
+        "motif": "beacon",
+        "plate": "#04160f",
+        "ink": "#c1ffcc",
+        "accent": "#65f599",
+        "signal": "#f8de89",
+        "type": "Use a monospaced bitmap face with distinct zero and O. Keep letters clear of scan lines."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/terminal/imagegen.webp",
@@ -4049,6 +4881,19 @@
       "confidence": "high",
       "scene": "Mushroom-cavern roguelike drawn in typed characters: a white @ stands in a ring of torchlight beside green fungus glyphs; a red D sleeps on a heap of yellow $ signs, a blue river of ~ is crossed by a bridge of = signs, a pack of small g glyphs comes down a corridor of # walls.",
       "hud": "a side panel at the right with a row of heart symbols, the digits '34' and '12', and a depth number '7'; single glyphs and digits only, no words",
+      "ui": {
+        "name": "Cave glyphs",
+        "direction": "Build the panel from box characters and one-cell symbols. Invert the active character and leave dark gutters.",
+        "title": "Deep Spores",
+        "frame": "crt",
+        "layout": "command",
+        "motif": "seed",
+        "plate": "#10111c",
+        "ink": "#f6f1d4",
+        "accent": "#f5c967",
+        "signal": "#b0d574",
+        "type": "Use a monospaced bitmap face with distinct zero and O. Keep letters clear of scan lines."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/ascii-glyph/imagegen.webp",
@@ -4110,6 +4955,19 @@
       "confidence": "high",
       "scene": "Three-lane rhythm game on a black field: a small white dot runs along three glowing lane lines, switching lanes as blocks of amber and violet slide in on the beat; a ring pulses outward from the centre, equaliser columns sweep along the bottom, six mirrored petals spin behind the lanes, motion streaks trail every shape.",
       "hud": "a thin progress line along the top edge and a streak count '64' top-right; digits only",
+      "ui": {
+        "name": "Beat markers",
+        "direction": "Draw luminous tracks with tiny solid cuts. Use wide figures that stay still when the scene pulses.",
+        "title": "Sync Line",
+        "frame": "glow",
+        "layout": "line",
+        "motif": "note",
+        "plate": "#0d0c20",
+        "ink": "#ffedf8",
+        "accent": "#f878bd",
+        "signal": "#61eedf",
+        "type": "Use a geometric display face and clear stroke digits. Confine glow to edges."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/rhythm-abstract/imagegen.webp",
@@ -4171,6 +5029,19 @@
       "confidence": "high",
       "scene": "Tide-pool ambient sandbox at night: a soft ring cursor steers a drifting swarm of gold plankton toward a sleeping anemone that opens into a glowing rosette when they touch; translucent cells and pale orbs float through deep blue water, thin tendrils sway in from the edges, two rosettes already shine cyan.",
       "hud": "none",
+      "ui": {
+        "name": "Tide circles",
+        "direction": "Use a soft ring and a scattering of light points. Keep lettering calm and evenly spaced in the pause view.",
+        "title": "Drift",
+        "frame": "quiet",
+        "layout": "bare",
+        "motif": "drop",
+        "plate": "#062333",
+        "ink": "#e2fff4",
+        "accent": "#edd18d",
+        "signal": "#6bcaca",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/ambient-generative/imagegen.webp",
@@ -4232,6 +5103,19 @@
       "confidence": "medium",
       "scene": "Weather-deck card battle on a wooden table: a fanned hand of five cards (a lightning bolt, a rain cloud, a gust, a sun and a snowflake) faces a scarecrow enemy token wearing a crown of dry wheat; the lightning card is lifted and glowing, three rain tokens sit beside the scarecrow, a draw pile sits at the right.",
       "hud": "an energy dial showing '3' at the right end of the hand, a draw pile count '12' beside it, a round health badge '41' under the scarecrow, cost gems with single digits on each card; rules boxes blank",
+      "ui": {
+        "name": "Storm sockets",
+        "direction": "Set ceramic markers into carved corners. Echo the same bright brass rim around the main indicator.",
+        "title": "Gale Deck",
+        "frame": "relic",
+        "layout": "gauge",
+        "motif": "bolt",
+        "plate": "#242130",
+        "ink": "#fff2cd",
+        "accent": "#f5c365",
+        "signal": "#7fdcdb",
+        "type": "Use wide cut capitals and a sturdy serif for short words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/card-frame/imagegen.webp",
@@ -4293,6 +5177,19 @@
       "confidence": "medium",
       "scene": "Travelling-theatre swipe-card game: one large card shows a flat faceted portrait of a haughty tenor in a ruff holding out a contract; the field behind is deep curtain red, two small arrows hint left and right, three plain meters for coins, audience and troupe mood sit down the left edge.",
       "hud": "three vertical meters with a coin, an eye and a mask icon at the left, and a season number '4' top-right; digits only",
+      "ui": {
+        "name": "Theatre meters",
+        "direction": "Stack faceted icons above plain meter tracks. Use a crisp block of ink for each label.",
+        "title": "Curtain",
+        "frame": "grid",
+        "layout": "meters",
+        "motif": "mask",
+        "plate": "#fce4bf",
+        "ink": "#32213b",
+        "accent": "#9d3445",
+        "signal": "#2a5b64",
+        "type": "Use a heavy grotesque title, plain sentence case and fixed-width figures."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/card-flat/imagegen.webp",
@@ -4355,6 +5252,19 @@
       "confidence": "high on the technique; a new group over three entries",
       "scene": "Hot-spring town 3D adventure on a misty morning: a young porter with an oversized backpack climbs a zigzag of wooden stairs past steaming pools toward a cable-car station; three macaques soak up to their chins, towels flap on a line, a red gondola fades into pale green fog that closes off the peaks.",
       "hud": "a parcel icon with the count '3' top-left and a round stamina ring top-right; digits only",
+      "ui": {
+        "name": "Parcel wraps",
+        "direction": "Use chunky stamps, a broad inner highlight and a circular badge with stepped edges.",
+        "title": "Hot Spring",
+        "frame": "console",
+        "layout": "gauge",
+        "motif": "parcel",
+        "plate": "#303359",
+        "ink": "#fff6cc",
+        "accent": "#f5c365",
+        "signal": "#9fdfbe",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/retro-console-3d/imagegen.webp",
@@ -4417,6 +5327,19 @@
       "confidence": "medium; a split of one PS1 entry by tone",
       "scene": "Funfair-pier 3D platformer on a sunny afternoon: a chunky mustard-yellow tapir in a striped scarf bounces off a drum-top trampoline toward a row of spinning golden tickets; wind-up tin seagulls patrol the boardwalk, a Ferris wheel and a helter-skelter stand against pink-orange haze over the sea, flags snap along the rail.",
       "hud": "a golden ticket icon with the count '23' top-left and three small scarf-shaped life icons top-right; digits only",
+      "ui": {
+        "name": "Pier tickets",
+        "direction": "Use bright low-resolution icons and blocky bevels with a darker bottom edge.",
+        "title": "Fun Pier",
+        "frame": "console",
+        "layout": "pips",
+        "motif": "ticket",
+        "plate": "#192b64",
+        "ink": "#fff2cb",
+        "accent": "#fcc84d",
+        "signal": "#f66d62",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/ps1-bright/imagegen.webp",
@@ -4479,6 +5402,19 @@
       "confidence": "high on the technique; the Nun Massacre year comes from a wiki mirror flagged as unreliable",
       "scene": "Empty swimming-hall survival horror at night: a weak flashlight beam crosses cracked tiles to a drained pool; lane ropes hang slack, a lifeguard chair lies on its side, a sign of dead bulbs has no letters, and at the far end of the deep end a tall figure stands facing the wall.",
       "hud": "a small battery icon with three bars bottom-left; no words or numbers",
+      "ui": {
+        "name": "Pool battery",
+        "direction": "Use a thin phosphor outline and square segments. Keep smudges outside the active digits.",
+        "title": "Night Swim",
+        "frame": "crt",
+        "layout": "meters",
+        "motif": "bolt",
+        "plate": "#10181e",
+        "ink": "#d7e8dc",
+        "accent": "#91bfae",
+        "signal": "#df875e",
+        "type": "Use a monospaced bitmap face with distinct zero and O. Keep letters clear of scan lines."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/ps1-horror/imagegen.webp",
@@ -4541,6 +5477,19 @@
       "confidence": "high on the hardware facts",
       "scene": "Autumn treehouse-village 3D platformer: a round dormouse knight with a walnut-shell shield bounces across giant mushroom caps toward a rope bridge strung with lanterns; golden leaves float as pickups, a fat owl in a nightcap guards a door in a trunk, thick orange fog swallows the far trees.",
       "hud": "a golden leaf icon with the count '45' top-left and a ring of five nut-shaped health pips top-right; digits only",
+      "ui": {
+        "name": "Acorn dial",
+        "direction": "Shape soft shaded pips around a polished wood circle. Pair chunky numerals with a gold accent.",
+        "title": "Oak Guard",
+        "frame": "wood",
+        "layout": "gauge",
+        "motif": "leaf",
+        "plate": "#352532",
+        "ink": "#fff1c6",
+        "accent": "#ffcd5c",
+        "signal": "#9ddb5d",
+        "type": "Pair a round sign-painted title with clear, slightly heavier small labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/n64-soft/imagegen.webp",
@@ -4603,6 +5552,19 @@
       "confidence": "high",
       "scene": "Cathedral-nave first-person shooter: red and blue light from stained glass pools on checkered tiles as three stone-winged gargoyle sprites swoop between the pillars and a floating brass censer swings in trailing smoke; a pixel-art crossbow fills the bottom of the view, a glowing green key hangs over the altar.",
       "hud": "a heart icon with '100' bottom-left, a bolt icon with '50' bottom-right and a small key icon top-right; digits only",
+      "ui": {
+        "name": "Cathedral metal",
+        "direction": "Press raised bronze numbers into dark stone brackets with hard-edged emblems.",
+        "title": "Bell Tower",
+        "frame": "iron",
+        "layout": "meters",
+        "motif": "bolt",
+        "plate": "#2c2424",
+        "ink": "#ffe7b9",
+        "accent": "#e9b757",
+        "signal": "#f37652",
+        "type": "Use stamped capitals and square, fixed-width counter digits."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/retro-fps/imagegen.webp",
@@ -4665,6 +5627,19 @@
       "confidence": "high",
       "scene": "Pyramid-tomb first-person shooter: two bandaged guard sprites lurch down a blocky corridor of painted stone lit by torches while a swarm of scarab sprites pours from a cracked jar; a gold sarcophagus leans at the far end, sand trickles from the ceiling, a pixel-art flare pistol points up from the bottom of the view.",
       "hud": "a status bar along the bottom with health '86', flares '12' and a scarab count '3'; digits only",
+      "ui": {
+        "name": "Scarab plate",
+        "direction": "Stamp a bold seal and heavy digits into a sand-coloured status rail with deep carved wells.",
+        "title": "Sun Tomb",
+        "frame": "iron",
+        "layout": "bag",
+        "motif": "eye",
+        "plate": "#352420",
+        "ink": "#fff3c7",
+        "accent": "#fac854",
+        "signal": "#64cdc6",
+        "type": "Use stamped capitals and square, fixed-width counter digits."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/retro-fps-sprites/imagegen.webp",
@@ -4727,6 +5702,19 @@
       "confidence": "medium",
       "scene": "Volcanic-foundry first-person shooter: a four-armed low-poly forge golem strides across a basalt bridge out of the heat haze, lit orange from the lava river below and green from glowing wall panels; chains and a huge ladle hang overhead, slag drips, a chunky slag cannon juts in from the bottom right.",
       "hud": "a simple number HUD: health '74' bottom-left and ammo '30' bottom-right; digits only",
+      "ui": {
+        "name": "Forge counters",
+        "direction": "Cut thick straight digits into iron tabs. Heat only the inside edge of the active counter.",
+        "title": "Red Forge",
+        "frame": "iron",
+        "layout": "counter",
+        "motif": "bolt",
+        "plate": "#211c20",
+        "ink": "#fff1d3",
+        "accent": "#ff973d",
+        "signal": "#ed5745",
+        "type": "Use stamped capitals and square, fixed-width counter digits."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/retro-fps-models/imagegen.webp",
@@ -4758,7 +5746,7 @@
       "aka": ["low poly flat-shaded", "faceted", "polygon art"],
       "description": "Few, visible polygons, each face one flat colour lit per face, usually with no textures.",
       "adjectives": ["clean", "calm", "crafted"],
-      "tells": ["tens to low hundreds of triangles per prop", "per-face normals so every facet reads as its own tone", "untextured or one-texel palette textures", "6-20 colours, often analogous", "sun + hemisphere light", "soft or no shadows", "distance fog or gradient sky for depth", "no outlines", "simple rigid animation"],
+      "tells": ["tens to low hundreds of triangles per prop", "per-face normals so every facet reads as its own tone", "untextured or one-texel palette textures", "6-20 colours, often analogous", "sun + hemisphere light", "soft or no shadows", "distance fog or gradient sky for depth", "no outlines", "simple rigid animation", "richness from form and light: many different silhouettes, dense planting, colour varied between neighbouring facets and instances, a warm key against cool shadow"],
       "cameras": ["chase", "iso", "side-3d", "birds-eye"],
       "genres": ["Exploration", "Adventure"],
       "genresAll": ["puzzle", "city-builder", "exploration", "arcade"],
@@ -4772,7 +5760,7 @@
       },
       "refs": ["Kentucky Route Zero (2013-2020)", "Lara Croft GO (2015)", "Grow Home (2015)", "Islanders (2019)", "Sable (2021, as a base)"],
       "neighbours": "`retro-console-3d`: textured, noisy, wobbly; `white-minimal`: facets hidden under white; `voxel`: axis-aligned cubes; `papercraft-3d`: paper grain and edges",
-      "method": "Three.js `flatShading: true` on Lambert or Standard materials, hemisphere light, fog; primitives carry most scenes (icosahedron trees, cone mountains, displaced planes); generated models need decimation and per-face recolour, so primitives are often faster (E1)",
+      "method": "Three.js `flatShading: true` on Lambert or Standard materials, hemisphere light, fog; primitives carry most scenes (icosahedron trees, cone mountains, displaced planes); generated models need decimation and per-face recolour, so primitives are often faster (E1); bare means unfinished here too: vary each instance in shape, size and hue, fill the ground with small rocks, tufts and paths, and put contact shadow under everything",
       "cookoff": ["code-3d primitives", "3d-models decimated + recoloured"],
       "defaults": {
         "fidelity": "full resolution, AA",
@@ -4783,11 +5771,24 @@
         "light": "sun + hemisphere, fog",
         "ditherNote": "none"
       },
-      "prompt": "A low-poly 3D game frame from a high third-person camera: deliberately few visible polygons, each face a single flat colour lit per face, untextured, simple geometric trees and rocks, a soft gradient sky, gentle distance fog, a small palette of warm analogous colours, soft directional sunlight.",
+      "prompt": "A low-poly 3D game frame from a high third-person camera: deliberately few visible polygons, each face a single flat colour lit per face, untextured, geometric trees and rocks of many different shapes, dense small plants and stones on the ground, a soft gradient sky, gentle distance fog, a small palette of warm analogous colours, soft directional sunlight.",
       "avoid": "detailed, realistic, high poly, subsurface, photorealistic, pixel art, PS1, papercraft",
       "confidence": "high",
       "scene": "Third-person sailing exploration at golden hour: a small sailboat glides between low-poly islands with faceted cliffs, a lighthouse and a few pine trees; a whale breaches beside the boat, seabirds circle, the low sun lights faceted waves, distant islands fade into warm fog.",
       "hud": "a small compass top-right and a map shard icon top-left; no text",
+      "ui": {
+        "name": "Sail bearings",
+        "direction": "Fold symbols from two-tone facets. Pair them with a single torn silhouette.",
+        "title": "Windward",
+        "frame": "grid",
+        "layout": "compass",
+        "motif": "compass",
+        "plate": "#f9eac6",
+        "ink": "#233c4c",
+        "accent": "#20616e",
+        "signal": "#99432e",
+        "type": "Use a heavy grotesque title, plain sentence case and fixed-width figures."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/low-poly/imagegen.webp",
@@ -4819,7 +5820,7 @@
       "aka": ["low-poly gradient", "graphic flat colour 3D"],
       "description": "Simple 3D shapes in big smooth fields of graphic colour, with gradient skies and strong colour grading.",
       "adjectives": ["painterly", "nostalgic", "wistful"],
-      "tells": ["simple geometry with smooth (not faceted) shading", "large flat colour fields", "strong colour grading by time of day", "layered distance colour like a poster", "minimal texture"],
+      "tells": ["simple geometry with smooth (not faceted) shading", "large flat colour fields", "strong colour grading by time of day", "layered distance colour like a poster", "minimal texture, made rich by silhouettes, light shafts, long shadows, drifting particles and layers of planting"],
       "cameras": ["first-person", "chase"],
       "genres": ["Exploration"],
       "genresAll": ["narrative", "exploration"],
@@ -4844,11 +5845,24 @@
         "light": "strong graded sun, layered fog",
         "ditherNote": "none"
       },
-      "prompt": "First-person 3D game frame of a forest lookout at sunset in a graphic flat-colour style: simple smoothly shaded shapes, big fields of warm orange and teal colour, layered distance fog in poster-like bands, minimal texture, strong colour grading.",
+      "prompt": "First-person 3D game frame of a forest lookout at sunset in a graphic flat-colour style: simple smoothly shaded shapes, big fields of warm orange and teal colour, layered distance fog in poster-like bands, minimal texture, long shadows and light shafts, many layers of trees and rocks, strong colour grading.",
       "avoid": "faceted, photoreal, detailed textures, pixel art",
       "confidence": "low; one reference, named only as a neighbour in the sources",
       "scene": "Dry-seabed narrative exploration at dawn: a rusted fishing trawler leans on its keel far from any water, its long shadow reaching the viewer; tyre tracks lead to a striped tent and a parked motorbike, a line of camels crosses the horizon, the sky runs from deep teal to orange in clean bands.",
       "hud": "none",
+      "ui": {
+        "name": "Salt horizons",
+        "direction": "Thin the boundary to a single warm line. Let the title sit in a large patch of unbroken colour.",
+        "title": "Low Water",
+        "frame": "quiet",
+        "layout": "bare",
+        "motif": "drop",
+        "plate": "#efe0cc",
+        "ink": "#373749",
+        "accent": "#605273",
+        "signal": "#944932",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/low-poly-gradient/imagegen.webp",
@@ -4880,7 +5894,7 @@
       "aka": ["blocky", "cube-world", "coloured voxel"],
       "description": "The world and often the characters built from small cubes in solid colours, soft shadows in the corners.",
       "adjectives": ["buildable", "toy-like", "playful"],
-      "tells": ["axis-aligned cube silhouettes", "solid-colour voxels, no textures", "per-face flat light with corner ambient occlusion", "saturated palette", "soft shadows", "destructible geometry common"],
+      "tells": ["axis-aligned cube silhouettes", "solid-colour voxels, no textures", "per-face flat light with corner ambient occlusion", "saturated palette", "soft shadows", "destructible geometry common", "richness from small voxels: chipped edges, colour varied from cube to cube, moss, signs, clutter, lit windows"],
       "cameras": ["iso", "chase", "first-person"],
       "genres": ["Adventure", "Sandbox"],
       "genresAll": ["sandbox", "survival", "arcade", "rpg"],
@@ -4905,11 +5919,24 @@
         "light": "sun + soft shadows",
         "ditherNote": "none"
       },
-      "prompt": "A 3D voxel game frame from a high isometric angle: everything built from small solid-coloured cubes, blocky characters, flat per-face lighting with soft ambient occlusion in the corners, soft shadows, a bright saturated palette, a tiny island chunk.",
+      "prompt": "A 3D voxel game frame from a high isometric angle: everything built from small solid-coloured cubes, blocky characters, flat per-face lighting with soft ambient occlusion in the corners, soft shadows, a bright saturated palette with small colour changes from cube to cube, chipped edges, moss and tiny props, a tiny island chunk.",
       "avoid": "pixel art, low poly, studded bricks, realistic, textures",
       "confidence": "high",
       "scene": "Jungle-chunk voxel adventure: a blocky explorer with a torch and a backpack crosses a rope bridge over a waterfall toward a stepped stone temple; a voxel toucan sits on a branch, a jaguar crouches in the ferns, vines hang off the cut edge of the floating chunk, a chest glints on the temple's top step.",
       "hud": "three red cube hearts top-left and a gem icon with the count '5' top-right; digits only",
+      "ui": {
+        "name": "Jungle blocks",
+        "direction": "Build counters from three faces of a block. Reserve the brightest square for the top face.",
+        "title": "Vine Vault",
+        "frame": "bit",
+        "layout": "pips",
+        "motif": "cube",
+        "plate": "#162e30",
+        "ink": "#fff3bd",
+        "accent": "#fcba4c",
+        "signal": "#ef5e4b",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/voxel/imagegen.webp",
@@ -4972,6 +5999,19 @@
       "confidence": "high",
       "scene": "Snow-tundra block-building survival at dusk: a blocky builder in a red parka lifts an ice block onto the dome of a half-built block igloo; a campfire block glows beside a sled, two blocky reindeer graze by square pines, the first stars show in a purple sky above cubes of drifted snow.",
       "hud": "a satchel panel at the right edge with four block icons and the stack counts '24' and '8', and a small thermometer gauge top-left; digits only",
+      "ui": {
+        "name": "Frost sockets",
+        "direction": "Inset voxel stacks into a blue strip. Let a warm square flag the active item.",
+        "title": "Snow Stack",
+        "frame": "console",
+        "layout": "bag",
+        "motif": "cube",
+        "plate": "#1c3048",
+        "ink": "#edfaff",
+        "accent": "#8adeea",
+        "signal": "#f5ad5f",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/voxel-blocks/imagegen.webp",
@@ -5003,7 +6043,7 @@
       "aka": ["minimalist monochrome 3D", "white-box", "high-key"],
       "description": "A near-colourless white or grey world of clean geometry, where one or two accent colours carry all the meaning.",
       "adjectives": ["stark", "clear", "cool"],
-      "tells": ["untextured white or grey surfaces", "strong ambient occlusion and soft global light so form reads", "bright high-key exposure", "sharp bevels, architectural spaces", "one accent colour for threats or paths (red enemies, black pick-ups)", "minimal UI"],
+      "tells": ["untextured white or grey surfaces", "strong ambient occlusion and soft global light so form reads, with richness in the architecture and light (bevels, panel gaps, steps, deep openings, shafts of light, layered whites)", "bright high-key exposure", "sharp bevels, architectural spaces", "one accent colour for threats or paths (red enemies, black pick-ups)", "minimal UI"],
       "cameras": ["first-person"],
       "genres": ["Puzzle"],
       "genresAll": ["fps", "puzzle", "exploration"],
@@ -5028,11 +6068,24 @@
         "light": "high-key, soft AO",
         "ditherNote": "none"
       },
-      "prompt": "First-person 3D game frame of an all-white architectural space: clean untextured geometry with soft ambient occlusion, bright high-key lighting, a single red faceless humanoid enemy and one black pick-up as the only accents, minimal interface.",
+      "prompt": "First-person 3D game frame of an all-white architectural space: clean untextured geometry with bevels, panel gaps, stairs and deep openings, soft ambient occlusion, shafts of light, bright high-key lighting, a single red faceless humanoid enemy and one black pick-up as the only accents, minimal interface.",
       "avoid": "textures, detailed, colourful, realistic, neon, cel shaded",
       "confidence": "high",
       "scene": "White-atrium first-person puzzle: a single cobalt-blue thread runs from the viewer's feet across a narrow bridge and up a stair to a cobalt lantern hanging on a far landing; one orange cube rests on a plinth near at hand, stair flights hang at odd angles in soft shadow, everything else in the vast hall is white.",
       "hud": "a single small dot reticle in the centre; no words or numbers",
+      "ui": {
+        "name": "Thread point",
+        "direction": "Use one precise blue point and generous white space. Repeat the dominant angle in a thin focus mark.",
+        "title": "Thread",
+        "frame": "quiet",
+        "layout": "reticle",
+        "motif": "pin",
+        "plate": "#fafaf6",
+        "ink": "#1b2433",
+        "accent": "#1646cc",
+        "signal": "#1646cc",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/white-minimal/imagegen.webp",
@@ -5064,7 +6117,7 @@
       "aka": ["cel shading", "toon shading", "toon rendering", "comic shader"],
       "description": "3D lit in two or three flat bands with crisp shadow edges and dark outlines, so it reads like a cartoon.",
       "adjectives": ["bright", "lively", "playful"],
-      "tells": ["light quantised into 2-3 flat bands with a hard terminator", "usually dark outlines (inverted hull, variable width)", "saturated flat base colours", "shadows tinted blue or purple, not black", "sharp cartoon specular shapes", "rim light", "minimal textures", "big readable shapes", "squash and stretch, hand-drawn-looking VFX"],
+      "tells": ["light quantised into 2-3 flat bands with a hard terminator", "usually dark outlines (inverted hull, variable width)", "saturated flat base colours", "shadows tinted blue or purple, not black", "sharp cartoon specular shapes", "rim light", "few textures, made up for by drawn detail (interior ink lines, painted cracks and wear, patterns on cloth) and a second light", "big readable shapes", "squash and stretch, hand-drawn-looking VFX"],
       "cameras": ["chase", "orbit", "side-3d"],
       "genres": ["Action"],
       "genresAll": ["adventure", "platformer", "rhythm", "racing", "party"],
@@ -5097,11 +6150,24 @@
           "max": 0.12
         }
       },
-      "prompt": "A third-person 3D game frame in cartoon cel shading: flat saturated colours, lighting in two hard-edged tones with blue-tinted shadows, bold dark outlines around every shape, cartoon proportions, sharp stylised highlights, simple textures, hand-drawn-looking swirled smoke effects.",
+      "prompt": "A third-person 3D game frame in cartoon cel shading: flat saturated colours, lighting in two hard-edged tones with blue-tinted shadows, bold dark outlines around every shape, cartoon proportions, sharp stylised highlights, drawn interior lines for cracks, seams and cloth folds, hand-drawn-looking swirled smoke effects.",
       "avoid": "anime, realistic lighting, soft gradients, subsurface scattering, PBR, glossy CG feature-film look, watercolour",
       "confidence": "high; the hull and shadow-tint snippets in code-art.md were checked in a WebGL render",
       "scene": "Evening-market cartoon action: a young noodle chef with a giant wok strapped to her back slides down a canvas awning after a runaway dumpling as big as a beach ball; three grumpy pot-lid robots bounce along the stalls behind her, paper lanterns swing, steam rises in swirls, chunky outlined rooftops stand against flat bands of orange sky.",
       "hud": "a round heat dial top-left and a dumpling icon with the count '5' top-right; digits only",
+      "ui": {
+        "name": "Wok dial",
+        "direction": "Draw a heavy ink contour around the objective gauge and a single wedge of hard light over its rim.",
+        "title": "Hot Wok",
+        "frame": "slap",
+        "layout": "dial",
+        "motif": "flame",
+        "plate": "#252743",
+        "ink": "#fff1c6",
+        "accent": "#fbc455",
+        "signal": "#f06845",
+        "type": "Draw an expressive slanted title and short upright, heavy words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/toon-cel/imagegen.webp",
@@ -5163,6 +6229,19 @@
       "confidence": "medium; one reference",
       "scene": "Grass-steppe open-world adventure: a nomad boy riding a shaggy long-horned ox crests a windswept ridge; below, round felt tents and a herd sit beside a river bend, a hawk hangs on the wind, cloud shadows slide over the grass, snow peaks stand pale in the haze.",
       "hud": "a small round compass top-right and a thin waterskin gauge bottom-left; no words or numbers",
+      "ui": {
+        "name": "Nomad bearings",
+        "direction": "Set a softly shaded ivory indicator into a muted brass rim. Use a blue bead for progress.",
+        "title": "Grass Sea",
+        "frame": "lacquer",
+        "layout": "compass",
+        "motif": "compass",
+        "plate": "#263844",
+        "ink": "#fbf1d2",
+        "accent": "#e6c280",
+        "signal": "#90d7c9",
+        "type": "Use tapered display strokes with a plain, open text face at small sizes."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/soft-cel/imagegen.webp",
@@ -5224,6 +6303,19 @@
       "confidence": "medium; shader breakdowns are community analyses",
       "scene": "Salt-lake action RPG at sunset: an anime heroine with a long glaive dashes across ankle-deep water that mirrors the whole pink and gold sky; three crystal jellyfish float toward her trailing light, salt pillars stand like broken columns, her wake and a ring of petals break the reflection.",
       "hud": "a small portrait with a slim health bar top-left and two round skill icons bottom-centre, one showing a cooldown digit '4'; digits only",
+      "ui": {
+        "name": "Salt crystal",
+        "direction": "Fit polished crystal points to a slim bar. Rim action circles in cool pearl with one gold notch.",
+        "title": "Salt Sky",
+        "frame": "lacquer",
+        "layout": "meters",
+        "motif": "sword",
+        "plate": "#242944",
+        "ink": "#faf0d8",
+        "accent": "#99e9f1",
+        "signal": "#feb878",
+        "type": "Use tapered display strokes with a plain, open text face at small sizes."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/anime-3d/imagegen.webp",
@@ -5277,6 +6369,19 @@
       "confidence": "low on pipeline specifics (GDC handout not reachable in the research)",
       "scene": "Baseball-stadium fighting game on a rainy night: a brawler in a striped uniform holds a finishing pose after a swing of her bat that trails hand-drawn fire, while a giant in padded umpire armour reels back; rain streaks through the floodlights, the scoreboard shows only digits, the crowd is a wall of colour.",
       "hud": "two health bars along the bottom edge with a round counter '63' between them and one burst icon above each; digits only",
+      "ui": {
+        "name": "Stadium cuts",
+        "direction": "Shear thick speed lines around sharp labels. Drop a solid ink shadow behind the main readout.",
+        "title": "Last Pitch",
+        "frame": "edge",
+        "layout": "duel",
+        "motif": "bolt",
+        "plate": "#15203b",
+        "ink": "#fffadf",
+        "accent": "#f5d44d",
+        "signal": "#f4636c",
+        "type": "Lean a condensed title forward. Keep combat numbers wide and tabular."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/anime-2d-faithful/imagegen.webp",
@@ -5331,6 +6436,19 @@
       "confidence": "medium; the three.js pipeline is well documented",
       "scene": "Cloud-sea gondola exploration: a small explorer pedals a one-seat cable gondola strung between needle-thin rock spires; rope bridges, a tiny hut and a windsock cling to the nearest spire, a flock of manta-shaped kites drifts past, everything is flat pastel colour inside clean ink lines with hatching in the shadows.",
       "hud": "none",
+      "ui": {
+        "name": "Cable strokes",
+        "direction": "Extend a thin ink line through the title and end it in a tiny loop. Leave most of the background open.",
+        "title": "High Line",
+        "frame": "quiet",
+        "layout": "bare",
+        "motif": "wing",
+        "plate": "#f1ecdc",
+        "ink": "#23374b",
+        "accent": "#386480",
+        "signal": "#a3513b",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/ink-line-3d/imagegen.webp",
@@ -5392,6 +6510,19 @@
       "confidence": "medium",
       "scene": "Scrapyard-arena first-person shooter at harsh noon: a pack of scrap-built robot dogs bounds over crushed cars toward the viewer while a hulking junk golem swings a car door; a magnet crane dangles a fridge overhead, tyres burn with inked smoke, the player's hand holds a chunky revolver wrapped in tape.",
       "hud": "a single segmented health bar top-left and an ammo count '6' beside the weapon; digits only",
+      "ui": {
+        "name": "Scrap teeth",
+        "direction": "Bite a sawtooth edge into the status rail. Pair hot yellow fills with heavy black stencil lettering.",
+        "title": "Yard Dogs",
+        "frame": "edge",
+        "layout": "meters",
+        "motif": "gear",
+        "plate": "#24202a",
+        "ink": "#fff0b8",
+        "accent": "#fccc32",
+        "signal": "#f16644",
+        "type": "Lean a condensed title forward. Keep combat numbers wide and tabular."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/comic-cel-3d/imagegen.webp",
@@ -5445,6 +6576,19 @@
       "confidence": "medium",
       "scene": "Bamboo-grove 3D adventure in morning mist: a pilgrim under a huge red paper umbrella leaps across stepping stones in a stream; a stone fox statue wears a bib, a row of small cairns leads uphill, bamboo trunks are single brush strokes fading to wash, only the umbrella and the bib carry strong colour.",
       "hud": "a small paper charm icon with the count '3' top-left; digits only",
+      "ui": {
+        "name": "Paper charm",
+        "direction": "Tie an inked charm to the top edge and use a vermilion brush mark for focus.",
+        "title": "Red Rain",
+        "frame": "wash",
+        "layout": "counter",
+        "motif": "feather",
+        "plate": "#f3e7cb",
+        "ink": "#303b36",
+        "accent": "#aa332a",
+        "signal": "#466955",
+        "type": "Hand-letter the title. Keep small labels in a generous book face."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/painterly-3d/imagegen.webp",
@@ -5506,6 +6650,19 @@
       "confidence": "medium",
       "scene": "Sandstone-bazaar online RPG: a chunky badger warrior with an oversized mallet and a tiny owl mage turn from a spice stall under striped awnings as a sand wyrm bursts through the paving; baskets, rugs and brass lamps scatter, painted highlights edge every crate, a small diamond marker floats over a merchant.",
       "hud": "a round portrait with a health bar and a mana bar top-left, an action bar of eight square ability icons with cooldown digits bottom-centre, a round minimap top-right; digits only",
+      "ui": {
+        "name": "Bazaar enamel",
+        "direction": "Paint a thick brass rim around icons and action wells. Push turquoise enamel into each ready socket.",
+        "title": "Sand Gate",
+        "frame": "relic",
+        "layout": "party",
+        "motif": "shield",
+        "plate": "#332633",
+        "ink": "#fff0ca",
+        "accent": "#f5c064",
+        "signal": "#7ed7cb",
+        "type": "Use wide cut capitals and a sturdy serif for short words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/hand-painted-3d/imagegen.webp",
@@ -5560,6 +6717,19 @@
       "confidence": "medium",
       "scene": "Bright 3D platformer on a floating sky island during a harvest festival: a round raccoon hero bounces off a giant springy mushroom toward hot-air balloons, wind turbines spin, picnic blankets and pumpkins on the grass, puffy clouds and a bright sun, a co-op partner waves from a balloon basket.",
       "hud": "a collectible acorn counter top-left as a number '17' and a health ring top-right",
+      "ui": {
+        "name": "Festival pins",
+        "direction": "Pair polished enamel badges with a thick sculpted rim. Catch one soft highlight on each raised edge.",
+        "title": "Sky Fair",
+        "frame": "wood",
+        "layout": "gauge",
+        "motif": "seed",
+        "plate": "#32283a",
+        "ink": "#fff6d3",
+        "accent": "#fbb84d",
+        "signal": "#9ddd67",
+        "type": "Pair a round sign-painted title with clear, slightly heavier small labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/stylized-pbr/imagegen.webp",
@@ -5583,7 +6753,7 @@
       "aka": ["craft-material 3D", "handmade 3D", "tactile 3D"],
       "description": "A 3D world that pretends to be made of one physical material: glossy toy plastic, hand-pinched clay or folded paper.",
       "adjectives": ["tactile", "charming", "inventive"],
-      "tells": ["one dominant material across characters and world", "the material's own tells carry the look (gloss and seams, fingerprints and lumps, cut edges and folds)", "soft studio light with contact shadows", "a small-set or toy-box sense of scale, often with a slightly shallow depth of field", "the sub-style is the material"],
+      "tells": ["one dominant material across characters and world", "the material's own tells carry the look (gloss and seams, fingerprints and lumps, cut edges and folds), and they show on every object, the ground included", "soft studio light with contact shadows", "a small-set or toy-box sense of scale, often with a slightly shallow depth of field", "the sub-style is the material"],
       "cameras": ["chase", "side-3d", "birds-eye"],
       "genres": ["Platformer"],
       "genresAll": ["platformer", "party", "adventure", "puzzle"],
@@ -5613,6 +6783,19 @@
       "confidence": "medium; a new group over three entries; its sample must pick one material",
       "scene": "Wooden marble-run 3D platformer: a painted wooden duck on wheels rolls down a grooved ramp toward a seesaw; peg people watch from a block arch, a wooden train waits at a level crossing, marbles click along a spiral tower, every surface is carved, painted wood with visible grain on a miniature tabletop set.",
       "hud": "a marble icon with the count '9' top-left and three wooden star slots top-right; digits only",
+      "ui": {
+        "name": "Marble grooves",
+        "direction": "Carve shallow recesses and set a glossy bead against a matte surface. Keep grain away from digits.",
+        "title": "Duck Run",
+        "frame": "wood",
+        "layout": "dots",
+        "motif": "star",
+        "plate": "#f2d194",
+        "ink": "#382c22",
+        "accent": "#814023",
+        "signal": "#215555",
+        "type": "Pair a round sign-painted title with clear, slightly heavier small labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/material-3d/imagegen.webp",
@@ -5644,7 +6827,7 @@
       "aka": ["chunky toy", "vinyl figure look", "plastic toy", "jelly-bean style"],
       "description": "Rounded chunky shapes in candy-coloured glossy plastic, as if the world were a set of designer toys.",
       "adjectives": ["silly", "bouncy", "bright"],
-      "tells": ["primitive-based forms (capsules, spheres, rounded boxes, big bevels)", "very saturated candy pastels", "glossy clear-coat or satin plastic with broad soft speculars", "bright even light, soft contact shadows", "little texture (solid colours, simple decals)", "toy scale cues (seams, pegs)", "physics wobble", "sometimes shallow depth of field"],
+      "tells": ["primitive-based forms (capsules, spheres, rounded boxes, big bevels)", "very saturated candy pastels", "glossy clear-coat or satin plastic with broad soft speculars", "bright even light, soft contact shadows", "solid colours with no printed grain, made rich by the plastic itself (mould seams, bevels, pegs, screw caps, stickers, rubbed edges, translucent parts)", "a crowded toy-box set with small parts in every corner", "toy scale cues (seams, pegs)", "physics wobble", "sometimes shallow depth of field"],
       "cameras": ["chase", "birds-eye"],
       "genres": ["Party"],
       "genresAll": ["party", "platformer", "arcade"],
@@ -5658,7 +6841,7 @@
       },
       "refs": ["Fall Guys (2020)", "Astro's Playroom (2020†)", "The Legend of Zelda: Link's Awakening (2019†, toy diorama)", "Astro Bot (2024†)"],
       "neighbours": "`stylized-pbr`: many materials; `claymation`: matte, fingerprints; `cozy-3d`: matte, lower saturation",
-      "method": "Three.js capsules, spheres, rounded boxes, `MeshPhysicalMaterial` with clearcoat, `RoomEnvironment` reflections, soft shadows, spring wobble (E1); generated models fit when prompted toy-like and kept simple",
+      "method": "Three.js capsules, spheres, rounded boxes, `MeshPhysicalMaterial` with clearcoat, `RoomEnvironment` reflections, soft shadows, spring wobble (E1); the finish is in seams, bevels, decals, a second gloss level per object and clutter, so give those the time a texture would take; generated models fit when prompted toy-like and kept simple",
       "cookoff": ["code-3d primitives", "3d-models kept low-detail"],
       "defaults": {
         "fidelity": "full resolution, AA",
@@ -5669,11 +6852,24 @@
         "light": "bright even studio, contact shadows",
         "ditherNote": "none"
       },
-      "prompt": "A third-person 3D party game frame where everything looks like glossy designer vinyl toys: rounded chunky bean-shaped characters, candy-coloured shiny plastic with soft broad highlights, simple rounded obstacles, bright even studio lighting, soft contact shadows, a slightly shallow depth of field.",
+      "prompt": "A third-person 3D party game frame where everything looks like glossy designer vinyl toys: rounded chunky bean-shaped characters, candy-coloured shiny plastic with soft broad highlights, rounded obstacles with mould seams, pegs and stickers, a crowded toy-box set, bright even studio lighting, soft contact shadows, a slightly shallow depth of field.",
       "avoid": "clay, fingerprints, realistic, detailed textures, gritty, cel shading, game names",
       "confidence": "medium",
       "scene": "Water-park party minigame: eight glossy bath-toy animals in inflatable rings bump each other around a wave pool toward the mouth of a spiral slide; a rubber duck tips a wind-up whale over a float line, beach balls bob, a giant tipping bucket is about to spill, everything shines like new plastic.",
       "hud": "four small player badges across the top with the scores '3', '1', '2' and '0', and a round timer '28' top-centre; digits only",
+      "ui": {
+        "name": "Float badges",
+        "direction": "Shape badges like glossy inflatable rings with a firm dark lip. Give the main value a larger central socket.",
+        "title": "Pool Dash",
+        "frame": "gummy",
+        "layout": "duel",
+        "motif": "drop",
+        "plate": "#1b3860",
+        "ink": "#fff8de",
+        "accent": "#f9d655",
+        "signal": "#ff8265",
+        "type": "Use wide rounded lettering with a dark keyline and open counters."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/toy-plastic/imagegen.webp",
@@ -5735,6 +6931,19 @@
       "confidence": "medium",
       "scene": "Burrow post-office clay adventure: a lumpy clay mole postman in a peaked cap hands a parcel across a counter to a worm clerk in spectacles; clay roots curl through the ceiling, pigeonholes hold tiny letters, a snail waits with a mail cart in the next tunnel, thumbprints show on every wall.",
       "hud": "an inventory strip of four round slots along the bottom holding a stamp, a key and a ball of string; no words or numbers",
+      "ui": {
+        "name": "Clay impressions",
+        "direction": "Press uneven round hollows into warm clay. Embed a pale stamp relief into the selected item.",
+        "title": "Mud Mail",
+        "frame": "gummy",
+        "layout": "bag",
+        "motif": "letter",
+        "plate": "#462b30",
+        "ink": "#ffe6b9",
+        "accent": "#f3b968",
+        "signal": "#81ccc5",
+        "type": "Use wide rounded lettering with a dark keyline and open counters."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/claymation/imagegen.webp",
@@ -5796,6 +7005,19 @@
       "confidence": "medium",
       "scene": "Clay-swamp RPG battle: a lumpy heron wizard and a turnip squire with a fork face a three-eyed swamp blob that drips over a log; clay cattails and a painted backdrop of green dusk stand behind, photographed fingerprints and seams show on every figure, a plain menu box waits at the bottom.",
       "hud": "a plain menu box bottom-centre with four icons (a fork, a shield, a bottle, a running arrow) and two small health bars above the heroes; no words or numbers",
+      "ui": {
+        "name": "Clay commands",
+        "direction": "Nest chunky photographed-looking reliefs in simple wood blocks. Use a dark gutter around each control.",
+        "title": "Mud March",
+        "frame": "wood",
+        "layout": "bag",
+        "motif": "shield",
+        "plate": "#302837",
+        "ink": "#f5edc9",
+        "accent": "#d9bf79",
+        "signal": "#97cf89",
+        "type": "Pair a round sign-painted title with clear, slightly heavier small labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/clay-captured/imagegen.webp",
@@ -5849,6 +7071,19 @@
       "confidence": "medium",
       "scene": "Papercraft-castle 3D platformer: a folded paper knight on a corrugated cardboard horse charges across a fold-down drawbridge toward a castle of cardboard tubes; a paper dragon on threads breathes strips of orange tissue, confetti falls, printed brick patterns wrap the towers, white cut edges show on every fold.",
       "hud": "three folded paper hearts top-left and a paper star counter '120' top-right; digits only",
+      "ui": {
+        "name": "Cardboard crests",
+        "direction": "Fold icons on a centre seam. Use corrugated edges and a small cast shadow to lift the active crest.",
+        "title": "Fold Fort",
+        "frame": "cutout",
+        "layout": "pips",
+        "motif": "heart",
+        "plate": "#f2d8aa",
+        "ink": "#482e31",
+        "accent": "#a4393a",
+        "signal": "#215d63",
+        "type": "Use hand-cut display letters and a solid, simple face for small words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/papercraft-3d/imagegen.webp",
@@ -5880,7 +7115,7 @@
       "aka": ["cozy pastel 3D", "wholesome 3D", "soft island village"],
       "description": "Soft rounded small worlds in pastel colours with gentle light, chunky cute characters and slow friendly motion.",
       "adjectives": ["cozy", "gentle", "cute"],
-      "tells": ["pastel and warm palette (mint, peach, butter yellow, sky blue)", "rounded soft-edged shapes", "chibi characters", "soft diffuse low-contrast light, mild bloom", "subtle fabric, wood or noise textures", "a curved horizon or contained island", "gentle day-night grading", "bobbing squashy motion", "foliage as soft blobs"],
+      "tells": ["pastel and warm palette (mint, peach, butter yellow, sky blue)", "rounded soft-edged shapes", "chibi characters", "soft diffuse low-contrast light, mild bloom", "fabric, wood and knit textures seen up close, and lived-in clutter on every surface (mugs, plants, rugs, washing, lit windows)", "a curved horizon or contained island", "gentle day-night grading", "bobbing squashy motion", "foliage as soft blobs"],
       "cameras": ["chase", "birds-eye", "iso"],
       "genres": ["Simulation"],
       "genresAll": ["life-sim", "farming", "city-builder", "exploration"],
@@ -5905,11 +7140,24 @@
         "light": "soft diffuse, mild bloom",
         "ditherNote": "none"
       },
-      "prompt": "A cozy 3D life-sim game frame from a high third-person camera: a small island village with soft rounded shapes, pastel mint, peach and butter-yellow colours, a chunky cute character, gentle diffuse light with soft shadows, a curved horizon, blob-shaped trees, mild bloom, wholesome and calm.",
+      "prompt": "A cozy 3D life-sim game frame from a high third-person camera: a small island village with soft rounded shapes, pastel mint, peach and butter-yellow colours, a chunky cute character, gentle diffuse light with soft shadows, a curved horizon, blob-shaped trees, flower beds, washing lines, lit windows and small everyday objects, mild bloom, wholesome and calm.",
       "avoid": "dark, gritty, high contrast, neon, realistic, glossy plastic, game names",
       "confidence": "medium",
       "scene": "Hillside-farm cozy farming sim in early morning: a chunky farmer in overalls waters a row of round pumpkins beside a cottage with a domed roof; two alpacas lean over a fence, blob-shaped trees dot the slope, laundry lifts on a line, a mail flag is up on a pastel postbox.",
       "hud": "a round clock dial top-left reading '6:10', a coin count '480' top-right, a toolbar of six rounded tool icons bottom-centre; digits only",
+      "ui": {
+        "name": "Garden clock",
+        "direction": "Set a sunny indicator in a wooden hoop. Paint icons on cream labels with a deep green selected notch.",
+        "title": "Farm Day",
+        "frame": "wood",
+        "layout": "clock",
+        "motif": "sun",
+        "plate": "#ffebc4",
+        "ink": "#40332a",
+        "accent": "#41683e",
+        "signal": "#9b472c",
+        "type": "Pair a round sign-painted title with clear, slightly heavier small labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/cozy-3d/imagegen.webp",
@@ -5971,6 +7219,19 @@
       "confidence": "medium; the browser ceiling is inference",
       "scene": "Pebble-shore first-person mystery under an overcast sky: a stone fishing hut with a slate roof stands beside a beached wooden boat and a rusted winch; nets dry on a rack, a door hangs open on darkness, wet kelp marks the tide line, low cloud hides the top of the headland.",
       "hud": "a thin compass strip at the top centre with tick marks only; no words or numbers",
+      "ui": {
+        "name": "Coast bearings",
+        "direction": "Place tiny ivory ticks on smoked glass. Keep the line of sight clean and the scene in charge.",
+        "title": "Cold Shore",
+        "frame": "quiet",
+        "layout": "compass",
+        "motif": "compass",
+        "plate": "#142127",
+        "ink": "#f6f6ed",
+        "accent": "#d5dcd5",
+        "signal": "#dca96d",
+        "type": "Space the title widely. Give small text enough weight to hold over the scene."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/photoreal/imagegen.webp",
@@ -6024,6 +7285,19 @@
       "confidence": "medium; the painter influences come from a secondary source",
       "scene": "Rainforest survival adventure at golden hour: a lone botanist with a pack and a plant press wades a shallow stream as shafts of light cut the mist; a capybara drinks at the far bank, buttress roots and hanging vines frame the water, a specimen tin and a rolled tarp ride on the pack.",
       "hud": "a small round stamina ring bottom-left; no words or numbers",
+      "ui": {
+        "name": "Field notes",
+        "direction": "Echo a field notebook in chalk-thin arcs, olive cloth seams and an understated pressed leaf.",
+        "title": "Overstory",
+        "frame": "slate",
+        "layout": "gauge",
+        "motif": "leaf",
+        "plate": "#1c2928",
+        "ink": "#f1f1dc",
+        "accent": "#c6d891",
+        "signal": "#e6a764",
+        "type": "Use carved serif capitals above simple humanist text."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/grounded-real/imagegen.webp",
@@ -6077,6 +7351,19 @@
       "confidence": "medium; the grade description is inference",
       "scene": "Railway-yard military shooter in a fictional conflict: the view follows a squadmate who signals a halt behind sandbags; derailed freight wagons and a fallen signal gantry block the tracks, sunlight shafts through dust and smoke, a rifle is held low at the right, brick rubble covers the sleepers.",
       "hud": "an ammo count '28' bottom-right, a small compass strip top-centre and one squad marker dot; digits only",
+      "ui": {
+        "name": "Squad marks",
+        "direction": "Use open brackets, tight hashes and one warm alert chevron. Keep labels short.",
+        "title": "Rail Zero",
+        "frame": "tactical",
+        "layout": "compass",
+        "motif": "beacon",
+        "plate": "#1e2523",
+        "ink": "#f1f5ed",
+        "accent": "#e6cc83",
+        "signal": "#e79564",
+        "type": "Pair a condensed heading with tabular instrument digits and compact labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/military-gritty/imagegen.webp",
@@ -6130,6 +7417,19 @@
       "confidence": "low; the reference game has no release",
       "scene": "Flooded car-park search-and-rescue seen through a chest camera at night: gloved hands hold a flashlight low over knee-deep black water in an underground garage; traffic cones float past half-sunk cars, a ramp light flickers green, ripples spread from something behind a pillar, a white timestamp sits in the corner.",
       "hud": "none except a white timestamp '02:14:07' in the top-right corner; digits only",
+      "ui": {
+        "name": "Camera timecode",
+        "direction": "Overlay only hard white digits and a small status light. Leave lens noise outside the readout.",
+        "title": "Flood Cam",
+        "frame": "tactical",
+        "layout": "clock",
+        "motif": "eye",
+        "plate": "#101418",
+        "ink": "#f7f8f7",
+        "accent": "#dce5ee",
+        "signal": "#f46852",
+        "type": "Pair a condensed heading with tabular instrument digits and compact labels."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/bodycam/imagegen.webp",
@@ -6184,6 +7484,19 @@
       "confidence": "medium",
       "scene": "Ashen-moor action RPG: a lone pilgrim warrior in a tattered cloak, a great bell hammer on one shoulder, walks toward the petrified skeleton of a colossal serpent coiled round a broken aqueduct; mist fills the arches, crows lift from rusted spears, a single pale green beacon burns on a far tower.",
       "hud": "a thin white health bar and a thin amber stamina bar bottom-centre; no words or numbers",
+      "ui": {
+        "name": "Bell metal",
+        "direction": "Notch tarnished metal rails with a single pale diamond. Reserve ember gold for low values.",
+        "title": "Ash Bell",
+        "frame": "slate",
+        "layout": "meters",
+        "motif": "sword",
+        "plate": "#222123",
+        "ink": "#f3ebd9",
+        "accent": "#efb767",
+        "signal": "#e5e6d6",
+        "type": "Use carved serif capitals above simple humanist text."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/dark-fantasy/imagegen.webp",
@@ -6237,6 +7550,19 @@
       "confidence": "medium",
       "scene": "Sanatorium bath-ward survival horror: a row of rusted tubs on wet tiles runs down a derelict ward in the weak glow of a hand-held paraffin lamp; mould climbs the walls, a wheelchair faces the corner, a curtain rail hangs by one bracket, a trail of wet drag marks leads to a door that is slowly closing.",
       "hud": "a small lamp-oil gauge bottom-right; no words or numbers",
+      "ui": {
+        "name": "Lamp wick",
+        "direction": "Scratch a narrow gauge into worn black metal. Leave a small copper glint where the fill ends.",
+        "title": "Ward Nine",
+        "frame": "slate",
+        "layout": "timer",
+        "motif": "flame",
+        "plate": "#161c1d",
+        "ink": "#e7e4d9",
+        "accent": "#deb67b",
+        "signal": "#c96943",
+        "type": "Use carved serif capitals above simple humanist text."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/horror-real/imagegen.webp",
@@ -6291,6 +7617,19 @@
       "confidence": "high on the definition; the style is reported as overused by critics",
       "scene": "Monastery-library JRPG: two pixel sprites, a tinker girl and an old bard with a lute, stand before a great brass orrery in a candle-lit library; a monk sprite reaches from a ladder, shelves climb into shadow, evening light shafts fall through high windows onto floating dust, their shadows stretch across the flagstones.",
       "hud": "two small party plates bottom-right with portraits, green health bars and the digits '142' and '96'; digits only",
+      "ui": {
+        "name": "Library cameos",
+        "direction": "Frame pixel icons in narrow gilt spines. Keep their letter grid crisp over the softly lit scene.",
+        "title": "Folio",
+        "frame": "console",
+        "layout": "party",
+        "motif": "book",
+        "plate": "#25283b",
+        "ink": "#fff0cc",
+        "accent": "#e3be79",
+        "signal": "#77d097",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/pixel-diorama/imagegen.webp",
@@ -6353,6 +7692,19 @@
       "confidence": "medium",
       "scene": "Hill-fort gatehouse tactics RPG in grey rain: a shield-bearer, a slinger on the wall and a herbalist with a satchel hold a line of yellow range tiles against three bandit sprites and an ox-drawn battering ram; the low-polygon walls, stairs and moat form a square chunk floating on black.",
       "hud": "a unit status box top-right with the shield-bearer's portrait and the digits '38' and '52', and a round camera-turn icon bottom-left; digits only",
+      "ui": {
+        "name": "Garrison crests",
+        "direction": "Pin a pixel crest into a slate panel with a bevel on the lit edge. Reserve warm metal for the active selection.",
+        "title": "Hill Fort",
+        "frame": "console",
+        "layout": "party",
+        "motif": "shield",
+        "plate": "#2b3445",
+        "ink": "#f3eaca",
+        "accent": "#e6bb6f",
+        "signal": "#92c6d5",
+        "type": "Use a broad bitmap heading and compact digits on a shared baseline."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/sprites-on-polygons/imagegen.webp",
@@ -6414,6 +7766,19 @@
       "confidence": "medium; rendering details come from secondary write-ups and an independent recreation",
       "scene": "Walled-garden cozy exploration: a kid with a butterfly net crosses a brick path between sunflowers and bean poles toward a small glasshouse; koi turn in a round pond, a dog sleeps by a wheelbarrow, grass tufts sway as billboards, everything is rendered small and blown up into crisp pixels.",
       "hud": "a butterfly icon with the count '6' top-left; digits only",
+      "ui": {
+        "name": "Garden stamps",
+        "direction": "Set a little two-tone symbol beside chunky pixel numbers. Carry the same stepped corners into menus.",
+        "title": "Wing Hunt",
+        "frame": "bit",
+        "layout": "counter",
+        "motif": "wing",
+        "plate": "#233747",
+        "ink": "#fff1bc",
+        "accent": "#f8ca72",
+        "signal": "#f99796",
+        "type": "Draw the title on a 5 by 7 grid. Give each digit a full tile."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/pixel-3d/imagegen.webp",
@@ -6475,6 +7840,19 @@
       "confidence": "medium; the reference pipelines are community analysis",
       "scene": "Alpine-meadow paper-standee camp sim: a tall chef with a ladle stirs a standee cauldron while a tiny scout pitches a tent and a bear in a scarf fishes a paper stream, all of them flat card figures; standee flowers, rocks and a windmill cast soft shadows on real 3D grass that recedes to paper mountains.",
       "hud": "three round need meters (a bowl, a flame, a moon) top-left and a day counter '5' top-right; digits only",
+      "ui": {
+        "name": "Camp needs",
+        "direction": "Cut round tokens from doubled card, showing the pale underside as a value drops.",
+        "title": "Camp Cook",
+        "frame": "cutout",
+        "layout": "gauge",
+        "motif": "sun",
+        "plate": "#fcdfb3",
+        "ink": "#3f352e",
+        "accent": "#3e664b",
+        "signal": "#b5422a",
+        "type": "Use hand-cut display letters and a solid, simple face for small words."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/standees-3d/imagegen.webp",
@@ -6536,6 +7914,19 @@
       "confidence": "medium; a new group over three entries",
       "scene": "Glasshouse-laboratory isometric RPG: a small investigator sprite steps onto checkered tiles between brass pipes and glass domes that hold strange plants; a carnivorous flower turns toward her, a kettle-sized boiler hisses, every surface has the smooth baked highlights of an offline render lit from the upper left.",
       "hud": "a small portrait with a health bar top-left and a row of five item slots bottom-centre; no words or numbers",
+      "ui": {
+        "name": "Glasshouse tools",
+        "direction": "Turn brass rims around glass-and-iron wells with a static reflection matching the room light.",
+        "title": "Glasshouse",
+        "frame": "iron",
+        "layout": "bag",
+        "motif": "gear",
+        "plate": "#1e302d",
+        "ink": "#faf1ce",
+        "accent": "#dfbc74",
+        "signal": "#88d1b4",
+        "type": "Use stamped capitals and square, fixed-width counter digits."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/prerendered/imagegen.webp",
@@ -6590,6 +7981,19 @@
       "confidence": "medium",
       "scene": "Tin-toy assembly-line platformer: a glossy wind-up tin frog leaps from a conveyor belt to a giant brass gear; two round bomb-bots with shiny domes patrol the belt, steam vents puff, crates of marbles ride an overhead rail, every creature has the smooth baked highlights of a computer render lit from the upper left.",
       "hud": "three brass key icons top-left and a marble counter '36' top-right; digits only",
+      "ui": {
+        "name": "Wind-up brass",
+        "direction": "Seat raised brass controls in blue tin with bright bevels. Add a small fixed glint on the brass.",
+        "title": "Wind Up",
+        "frame": "iron",
+        "layout": "pips",
+        "motif": "key",
+        "plate": "#21304b",
+        "ink": "#fff0ce",
+        "accent": "#f7cd62",
+        "signal": "#72d2cd",
+        "type": "Use stamped capitals and square, fixed-width counter digits."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/prerendered-cg/imagegen.webp",
@@ -6651,6 +8055,19 @@
       "confidence": "medium; depth matching needs manual tuning",
       "scene": "Aquarium fixed-camera survival horror after closing: a low-poly night guard with a ring of keys walks a curved gallery lit only by tall tanks; rays glide overhead in a glass tunnel, a wet-floor cone has fallen, one great tank stands dark with its lid pushed aside and a trail of water leading away.",
       "hud": "none",
+      "ui": {
+        "name": "Watch log",
+        "direction": "Use restrained labels on a midnight panel. Break the thin edge with a tiny cutout.",
+        "title": "Night Tank",
+        "frame": "slate",
+        "layout": "bare",
+        "motif": "key",
+        "plate": "#122028",
+        "ink": "#e4f0ed",
+        "accent": "#a9c8c9",
+        "signal": "#edaf73",
+        "type": "Use carved serif capitals above simple humanist text."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/fixed-camera-stills/imagegen.webp",
@@ -6704,6 +8121,19 @@
       "confidence": "medium",
       "scene": "Winepress-yard isometric role-playing game in autumn drizzle: a tax inspector, a monk and a hired sword question a cooper beside stacked barrels in a hill town at harvest; an ox cart of grapes waits at the gate, wet cobbles shine, vine rows climb the slope behind, a panel at the right holds a portrait and blank lines.",
       "hud": "a dialogue panel down the right side with a painted portrait of the cooper and five blank grey lines, and three small party portraits bottom-left; no words or numbers",
+      "ui": {
+        "name": "Cooper’s ledger",
+        "direction": "Frame painted icons with wine-coloured paper and gilt folio corners. Leave a generous text column.",
+        "title": "Winepress",
+        "frame": "scroll",
+        "layout": "dialogue",
+        "motif": "book",
+        "plate": "#322830",
+        "ink": "#f3e3c6",
+        "accent": "#e7c585",
+        "signal": "#cf8778",
+        "type": "Pair illustrated initials with open book lettering and aligned figures."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/paintover-backdrops/imagegen.webp",
@@ -6758,6 +8188,19 @@
       "confidence": "medium",
       "scene": "Lagoon jet-ski racing at noon: the player's red jet-ski leans into a curve of striped water marked by buoys; rock arches, palm islets and a rival rider grow in chunky steps as they approach, a volcano island sits on the horizon under puffy clouds, spray fans out behind.",
       "hud": "a boost bar bottom-left, a timer '37' top-centre and a lap number '2' top-right; digits only",
+      "ui": {
+        "name": "Lagoon boost",
+        "direction": "Lean the digits into a striped rail and use bright cyan segments for the active value.",
+        "title": "Wake Rush",
+        "frame": "edge",
+        "layout": "speed",
+        "motif": "bolt",
+        "plate": "#142d54",
+        "ink": "#fbf8d6",
+        "accent": "#ffdf3c",
+        "signal": "#56dadc",
+        "type": "Lean a condensed title forward. Keep combat numbers wide and tabular."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/sprite-scaling/imagegen.webp",
@@ -6820,6 +8263,19 @@
       "confidence": "medium; image generation of people needs care (no real likenesses)",
       "scene": "Hotel night-desk video mystery: a performer dressed as a night porter in a burgundy uniform leans over a rendered reception counter with a brass bell and a board of room keys; a green-screen halo edges his shoulders, a rendered lobby clock and a revolving door sit behind, three choice buttons wait below.",
       "hud": "three choice buttons under the video window showing only icons (a key, a bell, a door) and a small inventory tray at the right; no words or numbers",
+      "ui": {
+        "name": "Porter’s keys",
+        "direction": "Inlay ivory symbols into a narrow burgundy rail. Hang the active selection just below the frame.",
+        "title": "Night Desk",
+        "frame": "lacquer",
+        "layout": "bag",
+        "motif": "key",
+        "plate": "#2e1b28",
+        "ink": "#f6eacb",
+        "accent": "#e2bd70",
+        "signal": "#ca847a",
+        "type": "Use tapered display strokes with a plain, open text face at small sizes."
+      },
       "examples": {
         "imagegen": {
           "file": "gallery/fmv/imagegen.webp",

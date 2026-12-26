@@ -1,7 +1,8 @@
 {
   "name": "perf-first-use",
-  "proves": "Template example (keep it; give each heavy first use its own as it arrives: the first explosion, a barrier break, a section load): the first dash in a run plays without a stall. pixelriver perf hitch plays this in real time on the GPU in a cold browser, first use then repeat, against its budgets (no gameplay frame over 50 ms, no lit program compiled after playable); in the gate it checks that Enter starts one run and one press dashes once",
-  "hitch": { "events": ["dash"] },
+  "example": true,
+  "proves": "Template example (keep it; give each heavy first use its own as it arrives: the first explosion, a barrier break, a level load): the first press in a run plays without a stall. pixelriver perf hitch plays this in real time on the GPU in a cold browser, first use then repeat, against its budgets (no gameplay frame over 50 ms, no lit program compiled after playable); in the gate it checks that Enter starts one run and one press acts once",
+  "hitch": { "events": ["pressed"] },
   "seed": 1,
   "steps": [
     "blur",
@@ -12,7 +13,7 @@
   ],
   "expect": {
     "state": [{ "path": "game.scene", "op": "==", "value": "play" }],
-    "counters": { "run_start": 1, "dash": 1 },
-    "countersAtMost": { "dash": 1 }
+    "counters": { "run_start": 1, "pressed": 1 },
+    "countersAtMost": { "pressed": 1 }
   }
 }

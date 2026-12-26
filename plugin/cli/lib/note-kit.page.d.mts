@@ -19,9 +19,9 @@ export interface NoteOpen {
 }
 /** The editor's state: open or not, the note being written (or edited) and its points, the tool and what is drawn. */
 export interface NoteSnap {
-  open: boolean; edit: number | null; image: string | null; iw: number; ih: number; name: string; items: NotePoint[]; hist: string[];
+  open: boolean; edit: number | null; image: string | null; iw: number; ih: number; name: string; items: NotePoint[]; hist: { item: NotePoint; mark: NoteMark | null }[][];
   tool: string; kind: string; subject: NoteSubject | null; context: object | null; pausedByUs: boolean | null; sending: boolean;
-  error: string | null; draft: object | null; sel: number | null; why: string | null; origin?: string; recording: object | null;
+  error: string | null; /** What the page says of the note while its server is away or gone (it can still be sent). */ tell: string | null; draft: object | null; sel: number | null; why: string | null; origin?: string; recording: object | null;
 }
 /** A mark as a page lists it: its box always (a pin's is a point), its pen line or its pin's point. */
 export interface NoteViewMark { kind: string; shape: string; box: number[]; points?: number[][]; at?: number[] }
@@ -39,17 +39,24 @@ export interface NoteView {
 /** What a page gives the note kit: its marks' ink, tags and limits, its send, its notes and what it says around them. */
 export interface NoteHost {
   ink: { change: string; keep: string; onKeep: string; edge: string; [kind: string]: string | undefined }; tags: string[][]; limits: { text: number; name: number; items: number; penPoints: number };
-  mod: string; token: string; toast: Pick<KitToaster, 'show'>; post: (body: URLSearchParams) => Promise<{ ok: boolean; json?: unknown; error?: string }>;
+  mod: string; token: string; toast: Pick<KitToaster, 'show'>; post: (body: URLSearchParams) => Promise<{ ok: boolean; json?: unknown; error?: string; uncertain?: boolean; conflict?: boolean }>;
   autoName: (text: string) => string; notes: () => readonly NoteView[]; frameUrl: (note: NoteView, clean: boolean) => string;
   title: (snap: NoteSnap) => string; sub: (snap: NoteSnap) => KitChild; hint?: (snap: NoteSnap) => string; hintLong?: (snap: NoteSnap) => string; noFrame?: (snap: NoteSnap) => string;
-  nameExample: string; saves?: boolean; crisp?: boolean; tooLarge?: string; firstTags?: (subject: NoteSubject | null) => string[];
+  /** The page's server takes the same new note twice as one (`noteRequest`), so `post` may send it again. */
+  repeats?: boolean;
+  nameExample: string; saves?: boolean; crisp?: boolean; requestKind?: string; fitSprites?: boolean; tooLarge?: string; firstTags?: (subject: NoteSubject | null) => string[];
   isFresh?: (n: number) => boolean; subjectChip?: (note: NoteView) => Element | null; noteChips?: (note: NoteView) => Element | null;
+  /** A review saves a numbered note before sending its round. Keep its background out of the tab order. */
+  round?: {
+    locked(): boolean; setModal(open: boolean): void; refresh(): void;
+    sent(n: number, rev?: number): boolean; afterDelete(n: number): void;
+  };
   onClose: (snap: NoteSnap, cancelled: boolean) => void; onSaved: (note: NoteView | null, edited: number | null) => void; onDeleted: (n: number) => void;
 }
 /** What the note kit gives the page: the editor's state and elements, and what opens, sends and draws a note. */
 export interface NoteKit {
   snap: NoteSnap; el: HTMLDivElement; sheets: HTMLDialogElement[]; open(o: NoteOpen): void; close(cancelled: boolean, sure?: boolean): void;
-  dirty: () => boolean; fail: (text: string) => void; undo(): void; send(): Promise<void>; edit: (n: number) => void; askDelete: (n: number) => void;
+  dirty: () => boolean; fail: (text: string) => void; tell: (text: string | null) => void; undo(): void; send(): Promise<void>; edit: (n: number) => void; askDelete: (n: number) => void;
   /** Delete note `n` once the page asked (the notes panel's ask): the agent is told, the host forgets it, a toast says so. */
   remove: (n: number) => Promise<void>;
   layout(): void; card: (note: NoteView) => HTMLElement; STATUS: Readonly<Record<string, readonly string[]>>;

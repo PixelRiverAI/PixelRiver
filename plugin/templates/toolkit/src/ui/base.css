@@ -1,0 +1,45 @@
+/* Structure, no look: what covers what, what takes taps, the safe areas, the fallback focus ring, reduced motion. The
+   look is the game's own, in its own stylesheet; every rule here gives way to it (:where), but for what hides a part.
+   Never a backdrop-filter over the game: it re-reads the canvas every frame. */
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#game { position: fixed; inset: 0; }
+#game canvas { display: block; touch-action: none; }
+/* VIEW.pixelArt (core/scale.ts): a whole number of device pixels per game unit, at whole-pixel offsets */
+#game canvas.pixel-canvas { position: absolute; left: var(--view-left); top: var(--view-top); image-rendering: pixelated; }
+
+/* #ui lies over the game and lets every tap through, but for what the player presses, drags or scrolls. */
+#ui { position: fixed; inset: 0; z-index: 10; pointer-events: none; -webkit-tap-highlight-color: transparent; }
+:where(#ui) :where([data-screen], [data-show], [data-rotate], [data-drawn]) { position: absolute; inset: 0; }
+:where(#ui) :where([data-action], [data-setting], [data-rebind], [data-touch], [data-scroll], [data-rotate], button, input, select, textarea, a[href], label, .ui-interactive) { pointer-events: auto; }
+/* where two drawn things overlap, the one that starts with the focus takes the press */
+:where([data-drawn] > [data-primary]) { z-index: 1; }
+/* a phone held the wrong way for a locked view: this covers all else, so no tap reaches what lies behind it */
+:where(#ui) :where([data-rotate]) { z-index: 2; }
+:where(#ui) :where([data-action], [data-rebind]) { cursor: pointer; touch-action: manipulation; }
+:where(#ui) :where([data-setting], [data-touch], [data-hold]) { touch-action: none; }
+:where(#ui) :where([data-scroll]) { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+[data-drawn] > * { position: absolute; }
+
+#ui [hidden] { display: none !important; }
+/* a part for one device or two: data-for="keys", "pad", "touch" or "keys pad"; the touch controls belong to touch */
+#ui:not([data-device]) [data-for],
+#ui[data-device='keys'] [data-for]:not([data-for~='keys']),
+#ui[data-device='pad'] [data-for]:not([data-for~='pad']),
+#ui[data-device='touch'] [data-for]:not([data-for~='touch']),
+#ui:not([data-device='touch']) [data-touch] { display: none !important; }
+
+/* The focus always shows: this ring stands until the game draws its own (over() with onFocus draws it in the scene). A
+   control that is no part of a screen keeps the browser's. */
+:where([data-screen], [data-show]):where(:focus), :where([data-screen], [data-show]) :where(:focus) { outline: none; }
+:where(#ui) :where([data-focused]:not([data-own-focus])) { outline: 3px dashed #fff; outline-offset: 2px; box-shadow: 0 0 0 7px #000; }
+
+[data-reduced-motion] #ui *, [data-reduced-motion] #ui *::before, [data-reduced-motion] #ui *::after { animation: none !important; transition: none !important; }

@@ -22,3 +22,9 @@ declare global {
  * clock, which would keep it from the page (kit-driver.page.mjs). Sent as kit-driver.mts TIMER_ERRORS_SCRIPT.
  */
 export function reportTimerErrors(w: Window): void;
+
+/**
+ * What says the game is still loading (its own state, or a visible loading element over the middle or a quarter of the
+ * view), or null (kit-driver.page.mjs). kit-driver.mts waitOutLoader sends it with LOADING_SELECTOR.
+ */
+export function loaderShows(sel: string): string | null;

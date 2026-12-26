@@ -1,10 +1,12 @@
-// The Studio target gallery reads this game's scratch images. Only an explicit form post can start a paid
+// The Studio target gallery reads this game's scratch images. Only an explicit form post can start an
 // image, through the same generator, receipt, usage ledger and provenance as "pixelriver image --purpose target".
 import { randomInt } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { beforeBuild } from './game-start.mts';
+import { gameBriefKit } from './game-brief.page.mjs';
 import { errorCode, field, isRecord } from './guards.mts';
+import { accountImageProvider, accountImageShown } from './image-choice.mts';
 import type { FetchLike } from './image.mts';
 import { interviewServices } from './interview-services.mts';
 import { findKeyShapes } from './key-shapes.mts';
@@ -15,11 +17,14 @@ import { decodePng, encodePng } from './png.mts';
 import { readProject } from './project-root.mts';
 import { fileHashNow, INTERVIEW_PICTURE, pictureSrc } from './recipe-home.mts';
 import { rawHash } from './recipes/hash.mts';
+import { outOfCreditsPolicy } from './services/credit-hold.mts';
 import { ensureScratch, spendSummary } from './services/ledger.mts';
 import { homeInside } from './services/relay.mts';
+import { styleById } from './styles.mts';
 import { DRAFTS_DIR, MAX_MARK_NOTE, MAX_PEN_POINTS, drawMarks, markFrom, sidecarsByOutput } from './targets.mts';
 
-type Job = { root: string; request: string; done: boolean; error?: string };
+type Maker = 'codex' | 'openai';
+type Job = { root: string; request: string; provider: Maker; startedAt: number; done: boolean; error?: string };
 export type InterviewArtHolder = { interviewArt?: Job };
 type Context = { home: string; env: Record<string, string | undefined>; state: InterviewArtHolder };
 const refused = (error: string) => ({ ok: false, error } as const);
@@ -28,6 +33,9 @@ const bad = refused('Check the image options and try again.');
 const lost = refused('This request was already received. Check your images before starting another.');
 export const interviewImageKinds = Object.freeze(['gameplay', 'character', 'menu', 'environment', 'other', 'reference']);
 const sizes = ['1536x864', '864x1536', '1536x1024', '1024x1536', '1024x1024'];
+const targetSizes = { default: '1536x864', character: '1024x1024' };
+// An environment pin or a sidecar is untrusted text. Only expose public image model IDs.
+const modelLabel = (id?: string | null) => id && /^gpt-image[-a-z0-9.]{0,64}$/.test(id) && !findKeyShapes(id).length ? id : null;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const dir = toPosix(DRAFTS_DIR);
 const MB = 1024 * 1024;
@@ -110,16 +118,22 @@ function editNotes(root: string, ref: string, points: InterviewPoint[]) {
 export const interviewLabel = (label: unknown): label is string =>
   typeof label === 'string' && label.length <= 60 && !BAD_CONTROLS.test(label) && !findKeyShapes(label).length;
 const labelPath = (name: string) => '.pixelriver/drafts/labels/' + name + '.txt';
-function labelOf(root: string, name: string) {
-  const file = labelPath(name);
+const titlePath = (name: string) => '.pixelriver/drafts/labels/' + name + '.title.txt';
+const uiPath = (name: string) => '.pixelriver/drafts/labels/' + name + '.ui.txt';
+const stylePath = (id: string) => '.pixelriver/drafts/labels/' + id + '.style.txt';
+const validStyleId = (id: string) => !!styleById(id);
+const { options } = gameBriefKit();
+const validUiMode = (mode: string) => options.uiMode.includes(mode);
+const validTitle = (title: string) => title.length <= 160 && !BAD_CONTROLS.test(title) && !findKeyShapes(title).length;
+function caption(root: string, file: string, valid: (s: string) => boolean) {
   try {
-    if (linkOnTheWay(root, file)) return '';
+    if (linkOnTheWay(root, file)) return;
     const full = path.join(root, file);
     const st = lstatSync(full, { throwIfNoEntry: false });
-    if (!st?.isFile() || st.nlink !== 1 || st.size > 256) return '';
+    if (!st?.isFile() || st.nlink !== 1 || st.size > 640) return;
     const value = readFileSync(full, 'utf8').trim();
-    return interviewLabel(value) ? value : '';
-  } catch { return ''; }
+    if (valid(value)) return value;
+  } catch { /* A legacy or unavailable caption leaves the image usable. */ }
 }
 
 function writeDraft(root: string, file: string, data: string | Buffer) {
@@ -129,27 +143,77 @@ function writeDraft(root: string, file: string, data: string | Buffer) {
   writeFileSync(full, data, { flag: 'wx', mode: 0o600 });
 }
 
+// A host can leave an unfinished or rejected preview in the gallery. Only a checked reply
+// makes those exact bytes eligible as a gameplay target, even after the chat is closed.
+const previewReceipt = (id: string) => '.pixelriver/drafts/.preview-' + id;
+function checkedPreview(root: string, id: string) {
+  const receipt = previewReceipt(id);
+  if (linkOnTheWay(root, receipt)) return false;
+  const st = lstatSync(path.join(root, receipt), { throwIfNoEntry: false });
+  return st?.isFile() && st.nlink === 1 && st.size === 0;
+}
+export function recordInterviewPreview(root: string, id: string, uiMode?: string, styleId?: string) {
+  if (!/^[0-9a-f]{24}$/.test(id)) throw new Error('Invalid preview ID');
+  if (styleId !== undefined) {
+    if (!validStyleId(styleId)) throw new Error('Invalid gallery style');
+    if (caption(root, stylePath(id), validStyleId) !== styleId) writeDraft(root, stylePath(id), styleId);
+  }
+  if (uiMode !== undefined) {
+    if (!validUiMode(uiMode)) throw new Error('Invalid UI mode');
+    if (caption(root, uiPath(id), validUiMode) !== uiMode) writeDraft(root, uiPath(id), uiMode);
+  }
+  if (!checkedPreview(root, id)) writeDraft(root, previewReceipt(id), '');
+}
+
 function available(root: string | null, ctx: Context): root is string {
   return !!root && beforeBuild(root, readProject(root)) && !homeInside(ctx.home, [root]) &&
     !linkOnTheWay(root, dir) && !linkOnTheWay(root, '.pixelriver/images-meta');
 }
 
-/** Only ready or configured built-in connections. Checking status reads metadata, never a key or a provider API. */
-async function providers(root: string, ctx: Context) {
+/**
+ * Whether the ChatGPT plan makes pictures here with nobody having chosen it: there is no OpenAI key, Codex is signed in
+ * with ChatGPT (an API key in Codex is billed apart from the plan) and the game does not stop when credits run out, as
+ * `pixelriver image` goes to Codex by itself. A choice for every game that cannot be read is not taken for none.
+ */
+async function planByDefault(root: string, ctx: Context): Promise<boolean> {
+  try {
+    if (accountImageProvider({ home: ctx.home }) !== undefined || outOfCreditsPolicy(root, 'openai') === 'stop') return false;
+  } catch {
+    return false;
+  }
+  const { codexSignIn, codexStatus } = await import('./image.mts');
+  return codexStatus({ env: ctx.env, cwd: root }).usable && await codexSignIn({ env: ctx.env, cwd: root }) === 'chatgpt';
+}
+
+/** The owner's rule for the whole game, as the project holds it: nothing paid (services.paid=free-only). */
+const noPaidCalls = (root: string) => field(readProject(root).services, 'paid') === 'free-only';
+
+/**
+ * What can make a picture here: `codex` where the game or the user chose their ChatGPT plan, or by default with no key
+ * (no reference picture, no charge), `openai` with a connected key. A game that names Codex pays for none. Reads
+ * metadata, never a key or an API.
+ */
+async function providers(root: string, ctx: Context): Promise<Maker[]> {
   const services: unknown = readProject(root).services;
   const selected = field(services, 'imageProvider');
   const allowance = field(field(services, 'openai'), 'allowance');
-  if ((selected && selected !== 'openai') || field(services, 'paid') === 'free-only' || field(allowance, 'mode') === 'free-only') return [];
+  const key = (await interviewServices(root, ctx)).providers.find((p) => p.id === 'openai')?.state;
+  if (!selected && key === 'missing' && await planByDefault(root, ctx)) return ['codex'];
+  const plan: Maker[] = [];
+  if ((selected ?? accountImageShown({ home: ctx.home })) === 'codex') {
+    const { codexStatus } = await import('./image.mts');
+    if (codexStatus({ env: ctx.env, cwd: root }).usable) plan.push('codex');
+  }
+  if ((selected && selected !== 'openai') || noPaidCalls(root) || field(allowance, 'mode') === 'free-only') return plan;
   if (field(allowance, 'mode') === 'budget') {
-    if (linkOnTheWay(root, '.pixelriver/spend.jsonl')) return [];
+    if (linkOnTheWay(root, '.pixelriver/spend.jsonl')) return plan;
     const spent = spendSummary(root, {}).byProvider.openai;
     for (const unit of ['usd', 'credits'] as const) {
       const cap = field(allowance, unit);
-      if (typeof cap === 'number' && (spent?.[unit] ?? 0) >= cap) return [];
+      if (typeof cap === 'number' && (spent?.[unit] ?? 0) >= cap) return plan;
     }
   }
-  const info = await interviewServices(root, ctx);
-  return info.providers.filter((p) => p.id === 'openai' && (p.state === 'configured' || p.state === 'verified')).map((p) => p.id);
+  return key === 'configured' || key === 'verified' ? [...plan, 'openai'] : plan;
 }
 
 /** Only a raster file in the draft directory. IDs bind both the name and the bytes so a replacement cannot be sent
@@ -171,10 +235,18 @@ function draft(root: string, name: string) {
   if (!hash || !src) return null;
   const id = rawHash(file + '\n' + hash).slice(7, 31);
   const ours = /^(upload-)?([a-z]+)-\d{13}-\d{8}\.png$/.exec(name);
-  const source = ours ? (ours[1] ? 'upload' : 'generated') : 'draft';
+  const preview = /^style-[0-9a-f]{24}\.png$/.test(name) && checkedPreview(root, id);
+  const source = ours ? (ours[1] ? 'upload' : 'generated') : preview ? 'generated' : 'draft';
   const kind = interviewImageKinds.find((k) => ours ? ours[2] === k : name.toLowerCase().includes(k)) ?? 'gameplay';
-  const label = ours ? labelOf(root, name) : '';
-  return { id, src, file, kind, source, hash, time: st.mtimeMs, ...(label ? { label } : {}) };
+  const label = ours && caption(root, labelPath(name), interviewLabel);
+  const menuTitle = kind === 'menu' && source === 'generated' ? caption(root, titlePath(name), validTitle) : undefined;
+  // Host previews are accepted by content ID. A paid image has a unique filename before its bytes arrive.
+  const uiMode = source === 'generated' ? caption(root, uiPath(preview ? id : name), validUiMode) : undefined;
+  // Gallery targets remain paired after the request has left the short chat history.
+  const styleId = preview ? caption(root, stylePath(id), validStyleId) : undefined;
+  return { id, src, file, kind, source, hash, time: st.mtimeMs, ...(label ? { label } : {}),
+    ...(uiMode ? { uiMode } : {}), ...(styleId ? { styleId } : {}),
+    ...(menuTitle !== undefined ? { menuTitle } : {}) };
 }
 
 function drafts(root: string, only?: string) {
@@ -185,9 +257,11 @@ function drafts(root: string, only?: string) {
   const names = only && INTERVIEW_PICTURE.test(only) ? [path.basename(only)] : readdirSync(base);
   return names.flatMap((name) => {
     try {
-      if (meta.get(dir + '/' + name)?.purpose === 'asset') return [];
+      const record = meta.get(dir + '/' + name);
+      if (record?.purpose === 'asset') return [];
       const image = draft(root, name);
-      return image && (!only || image.id === only || image.file === only) ? [image] : [];
+      const model = record?.purpose === 'target' && modelLabel(record.model);
+      return image && (!only || image.id === only || image.file === only) ? [{ ...image, ...(model ? { model } : {}) }] : [];
     } catch {
       return []; // a draft being replaced does not hide its neighbours
     }
@@ -221,8 +295,11 @@ export async function interviewArt(root: string | null, query: URLSearchParams, 
     const job = ctx.state.interviewArt;
     const request = query.get('request');
     if (request !== null) return status(root, request, job);
-    return { ok: true, images: drafts(root), providers: await providers(root, ctx),
-      pending: job?.root === root && !job.done ? job.request : null } as const;
+    const pin = ctx.env.PIXELRIVER_IMAGE_MODEL?.trim();
+    const active = job?.root === root && !job.done ? job : null;
+    return { ok: true, images: drafts(root), providers: await providers(root, ctx), ...(noPaidCalls(root) ? { noPaid: true } : {}),
+      targetSizes, model: pin ? modelLabel(pin) || 'Configured model' : 'GPT Image (automatic)',
+      pending: active?.request ?? null, pendingSince: active?.startedAt ?? null, pendingWith: active?.provider ?? null } as const;
   } catch {
     return refused('Could not open the target gallery. Check the project folder.');
   }
@@ -242,8 +319,12 @@ function uploadBytes(raw: string) {
   } catch { return null; }
 }
 
-function generationError(err: unknown) {
+function generationError(err: unknown, provider: Maker) {
   const code = field(field(field(err, 'details'), 'error'), 'code');
+  if (provider === 'codex') {
+    return code === 'codex-timeout' ? 'Codex took too long to make this image. Try again in a moment.'
+      : 'Codex could not make this image. Check that it is signed in with ChatGPT and has usage left, then try again.';
+  }
   if (code === 'no-credits') return 'OpenAI has no credits left. Check your balance or upload an image.';
   if (code === 'rate-limited') return 'OpenAI is busy. Wait a moment before making another image.';
   if (code === 'model-unavailable') return 'The image model is unavailable. Check your OpenAI model access.';
@@ -260,7 +341,8 @@ export async function interviewArtAction(root: string | null, form: URLSearchPar
     const kind = form.get('kind');
     const upload = action === 'interview-upload';
     const label = (form.get('label') ?? '').trim();
-    const allowed = ['token', 'action', 'kind', 'label', ...(upload ? ['image'] : ['prompt', 'provider', 'size', 'reference', 'points', 'request', 'confirm'])];
+    const allowed = ['token', 'action', 'kind', 'label', ...(upload ? ['image'] :
+      ['prompt', 'provider', 'size', 'reference', 'lead', 'menuTitle', 'uiMode', 'points', 'request', 'confirm'])];
     if (!kind || !interviewImageKinds.includes(kind) || !interviewLabel(label) ||
         [...form.keys()].some((key) => !allowed.includes(key) || form.getAll(key).length !== 1)) return bad;
     const file = dir + '/' + (upload ? 'upload-' : '') + kind + '-' + Date.now() + '-' + randomInt(10000000, 100000000) + '.png';
@@ -277,16 +359,24 @@ export async function interviewArtAction(root: string | null, form: URLSearchPar
 
     const request = form.get('request');
     const prompt = form.get('prompt')?.trim();
-    const size = form.get('size') ?? (kind === 'character' ? '1024x1024' : '1536x864');
+    const size = form.get('size') ?? (kind === 'character' ? targetSizes.character : targetSizes.default);
     const ref = form.get('reference');
+    const lead = form.get('lead');
+    const menuTitle = form.get('menuTitle')?.trim();
+    const uiMode = form.get('uiMode');
     const points = readPoints(form.get('points'));
-    if (action !== 'interview-generate' || form.get('confirm') !== 'generate' || form.get('provider') !== 'openai' ||
+    const maker = form.get('provider');
+    const provider = maker === 'openai' || maker === 'codex' ? maker : null;
+    if (action !== 'interview-generate' || form.get('confirm') !== 'generate' || !provider || (provider === 'codex' && ref) ||
         !request || !uuid.test(request) || !prompt || prompt.length > 4000 || findKeyShapes(prompt).length ||
         BAD_CONTROLS.test(prompt.replace(/[\r\n\t]/g, '')) || !points || (points.length && !ref) ||
+        (menuTitle !== undefined && (kind !== 'menu' || !validTitle(menuTitle))) ||
+        (uiMode !== null && (!['gameplay', 'menu', 'other'].includes(kind) || !validUiMode(uiMode))) ||
+        (lead && (!ref || kind === 'gameplay' || !/^[0-9a-f]{24}$/.test(lead))) ||
         !sizes.includes(size) || kind === 'reference' || (ref && !/^[0-9a-f]{24}$/.test(ref))) return bad;
 
     if (lstatSync(marker(root, request), { throwIfNoEntry: false })) return status(root, request, ctx.state.interviewArt);
-    if (!(await providers(root, ctx)).includes('openai')) return refused('Check your OpenAI connection and project spending settings.');
+    if (!(await providers(root, ctx)).includes(provider)) return refused(provider === 'codex' ? 'Your ChatGPT plan is not available here. Check OpenAI in Settings.' : 'Check your OpenAI connection and project spending settings.');
     const { generateImage } = await import('./image.mts');
     if (!available(root, ctx)) return closed;
     const previous = ctx.state.interviewArt;
@@ -295,6 +385,14 @@ export async function interviewArtAction(root: string | null, form: URLSearchPar
     }
     const reference = ref ? interviewImage(root, ref) : null;
     if (ref && !reference) return refused('The reference has changed. Choose it again.');
+    // Markup applies to the first image. Only a revision of that same subject can
+    // include a generated gameplay lead as the second visual reference.
+    const main = lead ? interviewImage(root, lead) : null;
+    if (lead && (main?.source !== 'generated' || main.kind !== 'gameplay' || main.label ||
+      reference?.source !== 'generated' || reference.kind !== kind || (reference.label || '') !== label))
+      return refused('Check your main image and the version you want to revise.');
+    const refs = reference ? [reference.file] : [];
+    if (main) refs.push(main.file);
     const notes = reference && points.length ? editNotes(root, reference.file, points) : { words: '', overlay: undefined };
     if (!notes) return refused('Mark up a picture up to 8 megapixels, with neither side over 4096 pixels.');
     ensureScratch(root, { noLinks: true });
@@ -315,12 +413,14 @@ export async function interviewArtAction(root: string | null, form: URLSearchPar
     const markup = notes.overlay && '.pixelriver/drafts/markup/' + path.basename(file);
     if (markup && notes.overlay) writeDraft(root, markup, notes.overlay);
     if (label) writeDraft(root, labelPath(path.basename(file)), label);
-    const job: Job = { root, request, done: false };
+    if (menuTitle !== undefined) writeDraft(root, titlePath(path.basename(file)), menuTitle);
+    if (uiMode) writeDraft(root, uiPath(path.basename(file)), uiMode);
+    const job: Job = { root, request, provider, startedAt: Date.now(), done: false };
     ctx.state.interviewArt = job;
     void generateImage({
-      projectRoot: root, home: ctx.home, env: ctx.env, provider: 'openai', purpose: 'target', n: 1, size,
-      prompt: prompt + notes.words, out, refs: reference ? [reference.file] : [], markup, fetch,
-    }).catch((err: unknown) => { job.error = generationError(err); }).finally(() => { job.done = true; });
+      projectRoot: root, home: ctx.home, env: ctx.env, provider, ownerClicked: true, purpose: 'target', n: 1, size,
+      prompt: prompt + notes.words, out, refs, markup, fetch,
+    }).catch((err: unknown) => { job.error = generationError(err, provider); }).finally(() => { job.done = true; });
     return pending(request);
   } catch {
     return refused('The target image could not be saved. Check the game folder.');

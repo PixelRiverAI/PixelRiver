@@ -157,10 +157,10 @@ export type RigSummary = {
 };
 /** A rig's body now (bodyOf): its hips in the world, the torso's tilt, where it is for the camera, why it is down. */
 export type RigBody = { pos: number[]; tilt: number | null; view: { off: number; z: number } | null; down: string | null };
-/** How renderFramed frames: the share of the frame, the grey pass and the meshes that wear it. */
-export type RenderFramedOpts = { fill?: number; grey?: boolean; mesh?: unknown; greyMeshes?: readonly unknown[] };
-/** A framed render: PNG data URLs, the share of the frame height the points fill, the canvas size, or what failed. */
-export type FramedShot = { lit?: string; grey?: string; greyError?: string; share?: number | null; width?: number; height?: number; error?: string };
+/** How renderFramed frames: the share of the frame, the grey pass and the meshes that wear it, the meshes the picture is of. */
+export type RenderFramedOpts = { fill?: number; grey?: boolean; mesh?: unknown; greyMeshes?: readonly unknown[]; body?: readonly unknown[] };
+/** A framed render: PNG data URLs, whether the meshes it is of are in it (left out when not measured), the share of the frame height the points fill, the canvas size, or what failed. */
+export type FramedShot = { lit?: string; grey?: string; greyError?: string; drawn?: boolean; share?: number | null; width?: number; height?: number; error?: string };
 /**
  * A rig's close-up (R.closeup): the framed render with the rig's id and the worst sample's moment; only an error for a
  * rig it has not got.

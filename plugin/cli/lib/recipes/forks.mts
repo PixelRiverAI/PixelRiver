@@ -172,7 +172,7 @@ function pinnedFolder(files: Readonly<Record<string, string>>, prefix: string, i
  * written that the run pinned and the run's lists (the used recipes read from the pin too). Empty for a recipe with no
  * group, or whose pinned files as written do not read.
  */
-function groupsOf(files: Readonly<Record<string, string>>, inputs: Readonly<Record<string, unknown>>, id: string, contracts: Readonly<Record<string, StepType>>): Map<string, Instance[]> {
+export function groupsOf(files: Readonly<Record<string, string>>, inputs: Readonly<Record<string, unknown>>, id: string, contracts: Readonly<Record<string, StepType>>): Map<string, Instance[]> {
   const folder = pinnedFolder(files, 'written/', id);
   if (!folder) return new Map();
   // each used recipe by its id, from the pinned copy of the first use step that names it

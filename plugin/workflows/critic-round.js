@@ -25,7 +25,7 @@ const DISPLAY = ['Core loop', 'Controls & feel', 'Challenge & pacing', 'Content 
 const RULES = [
   'PixelRiver rules for this job:',
   '- PixelRiver CLI: bare `pixelriver` (on PATH in the Bash tool), else in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs"` (in PowerShell `node "$(if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { "$HOME/.pixelriver" })/bin/pixelriver.mjs"`); never a versioned plugin path.',
-  '- Wiki first: run the `pixelriver wiki brief` command named below and read what it prints (if the command is unknown, read the ## Open questions and newest entries of pixelriver/wiki/learnings.md, never all of it, then pixelriver/wiki/design/scope.md).',
+  '- Use a new isolated session per assessment, including retries. No inherited conversation, earlier verdicts or reviewer notes. Read only the assigned packet evidence and current build.',
   '- Write each result to your notes file the moment you have it; when your time box ends, stop and return what you have.',
   '- Never sleep-poll and never run a foreground until/while ... sleep loop: run a command once, read its output, move on.',
   '- Run every command in the foreground, a long one (a playtest, a build) too, with a timeout that ends inside your box: nothing wakes you when a command of yours ends in the background. Never end your turn while a command of yours runs.',
@@ -197,7 +197,7 @@ function playedOwnRun(run = '') {
  * null with none of them. With no run of its own, an ending it calls seen was a packet capture, whose end states are
  * injected setups: not seen.
  */
-function cleanHandoff(a) {
+function cleanHandoff(/** @type {{ depth?: { furthest?: unknown, endingSeen?: unknown }, ownRun?: unknown, topFun?: unknown, topBug?: unknown } | null} */ a) {
   if (!a) return null;
   const d = a.depth && typeof a.depth === 'object' ? a.depth : null;
   const furthest = str(d && d.furthest);
@@ -313,7 +313,7 @@ const facts = await spawn(
     'Asked for: packet ' + (askedPacket || '(not given)') + ', round ' + (roundIn || '(not given)') + (gameArg ? ', game ' + gameArg : '') + '.',
     '1. ' + (knownRoot ? 'root: ' + knownRoot + ' (given).' : findRoot(askedAbsPacket || gameArg) + ' Then cd to it.'),
     '2. The packet is the folder asked for (a relative one is inside the game\'s folder); with none, <root>/.pixelriver/critic/r<round>/; with no round either, the highest-numbered <root>/.pixelriver/critic/r<n>/ that holds brief.md. Look only inside the game\'s folder.',
-    '3. ready is true only when <packet>/brief.md and <packet>/packet.json both exist; else problem says which is missing. Count the PNG files in <packet>/sheets/.',
+    '3. ready requires <packet>/judge.md and <packet>/packet.json with judging.session fresh. For an old packet, request regeneration. If scores*.md files already exist, report not ready and have the host set them aside before retrying. Count the PNG files in <packet>/sheets/.',
     '4. Run `pixelriver budget --json` once in the game\'s folder and read budget.caps.criticsPerRound and budget.caps.agentMinutes (with no budget set, use the values that command prints).',
     '5. scope: the dimension ids in <packet>/packet.json window.extra.dims (the scoped extra round after the round cap); an empty list when it has none.',
     'Return root and packet as absolute paths with forward slashes.',
@@ -378,7 +378,7 @@ const recordedScope = scope.length > 0 && scope.join() === packetScope.join();
 const inScope = scope.length ? scope : DIMENSIONS;
 if (scope.length) note('scoped round: only ' + scope.join(', ') + ' are scored; the other dimensions keep their last scores');
 const dimList = inScope.map((d) => d + ' (' + DISPLAY[DIMENSIONS.indexOf(d)] + ')').join(', ');
-const scopeLine = scope.length ? 'This is the scoped extra round after the round cap: score only the dimensions above (the ones below the bar); the others keep their last scores.' : '';
+const scopeLine = scope.length ? 'This is the scoped extra round after the round cap: score only the assigned dimensions.' : '';
 // a lone critic writes scores.md (references/critic-round.md, the critic agent's default); with more, each its own
 const scoresFile = (/** @type {number} */ k) => packet + (critics === 1 && k === 1 ? '/scores.md' : '/scores-' + k + '.md');
 // the steps file of a critic's own run (agents/critic.md: the one file besides its scores it writes)
@@ -399,16 +399,16 @@ function criticPrompt(k, of, dims, extra) {
     '',
     gameLine(root),
     'You are critic ' + k + (of ? ' of ' + of : '') + ' for critic round ' + round + ' of this PixelRiver game, in a fresh context: you did not build it.',
-    'Packet: ' + packet + '/ (brief.md is the brief and the 13 dimensions word for word; packet.json, sheets/, compare/). Follow brief.md.',
-    'Score these dimensions, 0-10 in halves, each with its single biggest flaw and the capture or state value that shows it (8 or more needs a capture): ' + dims + '.',
-    focus.length ? "This round's changes target: " + focus.join(', ') + '. Say for each whether the change shows; what no capture shows is not absent: read the code it names, or play it and compare two of your screenshots with `pixelriver diff <a.png> <b.png>`, before you mark it not addressed.' : '',
+    'Packet: ' + packet + '/. Read judge.md there first: it is your whole brief (what to do first, the dimensions and their anchors word for word, how your scores file ends). Follow it. Leave brief.md and other reviewers\' files to the host.',
+    'Score these dimensions: ' + dims + '.',
+    focus.length ? 'Give concrete observations for ' + focus.join(', ') + ' within your assigned dimensions. Use code or play to check what stills cannot show.' : '',
     scopeLine,
     extra || '',
     'Your notes file is ' + scoresFile(k) + (/\/scores\.md$/.test(scoresFile(k)) ? '' : ' (not scores.md: other critics write beside you)') + ': one row per dimension, | id | score | biggest flaw | evidence |, written the moment you have each score.',
-    'Wiki brief: `pixelriver wiki brief art design --for review`.',
+    'The packet supplies the current design. Skip `pixelriver wiki brief art design --for review` because it can reveal past reviews.',
     'Time box: ' + minutes + ' minutes.',
-    'Play it first' + (playIn.length ? ', before you score ' + playIn.join(', ') : '') + ': one run of your own from Start with real input, a few minutes long, in the foreground: `pixelriver playtest script ' + playFile(k) + ' --preview --reuse-build`, its steps file written to ' + playFile(k) + ' (the one file besides your notes file you may write) and starting with "resume", then the game\'s bot ({"bot": "<id>"}, the ids its definePlaytest declares) or held keys ({"keys": {"down": ["ArrowRight"], "frames": 120}}), with screenshot steps along the way; no inject (a setup is no play). Lay two of its screenshots side by side with `pixelriver diff <a.png> <b.png>`. Score ' + (playIn.length ? 'those dimensions' : 'what the stills cannot show') + ' from that run; the packet\'s stills and key states cannot show play.',
-    'End your notes file with your handoff, four lines: "Depth: <the furthest point you reached (level, wave, area or boss) and how it ended>; ending: seen | not seen" (seen only when a run reached it: an end screen seen only in a key state or scenario capture is an injected setup, "ending: not seen (injected)"), "Top fun issue: <the one thing that most stops it being fun>", "Top bug: <the worst bug you hit, with its capture or state value, or none found>", "Own run: <the command you played with, how long it ran and what it reached, or none>", then "Elapsed: <minutes used> of ' + minutes + ' min".',
+    playIn.length ? 'Play it first, before you score ' + playIn.join(', ') + ': your own play from Start with real input, no inject, as judge.md says. A steps file of yours goes to ' + playFile(k) + ' (the one file besides your notes file you may write).' : '',
+    'End your notes file with the handoff judge.md asks for (Depth, Top fun issue, Top bug, Own run), then "Elapsed: <minutes used> of ' + minutes + ' min".',
     'Return every score (dimension id, score, flaw, evidence), the one change you would make first, and the handoff: depth { furthest, endingSeen }, topFun, topBug, ownRun.',
   ].filter(Boolean).join('\n');
 }
@@ -503,5 +503,5 @@ return {
   // before it, so a row copied in would read as scored this round. pixelriver critic record writes that line from
   // packet.json alone, so lint and the floor read a round scoped by args by its 13 rows: the others keep their last
   // scores
-  next: 'In the game at ' + root + ': log round ' + round + ' in pixelriver/wiki/polish/juice.md "## Critic pass" (references/critic-round.md section 3: ' + (recordedScope ? 'only the scoped dimensions, ' + scope.join(', ') + ', and no rows for the others: lint, the floor and pixelriver status read them from the rounds before, and pixelriver critic record writes the "Scoped round:" line' : scope.length ? 'all 13 dimensions, the ones outside this scope (' + scope.join(', ') + ') with their last scores' : 'all 13 dimensions') + ', the lower score where critics disagree by more than 1, and why; the "Rated commit:" line and the handoff table: each critic\'s depth, top fun issue and top bug), then run pixelriver critic scores --round ' + round + ', ' + recordCommand + ' and pixelriver wiki lint.',
+  next: 'In the game at ' + root + ': log round ' + round + ' in pixelriver/wiki/polish/juice.md "## Critic pass" (references/critic-round.md section 3: ' + (recordedScope ? 'only the scoped dimensions, ' + scope.join(', ') + ', and no rows for the others: lint and pixelriver status read them from the rounds before, and pixelriver critic record writes the "Scoped round:" line' : scope.length ? 'all 13 dimensions, the ones outside this scope (' + scope.join(', ') + ') with their last scores' : 'all 13 dimensions') + ', the lower score where critics disagree by more than 1, and why; the "Rated commit:" line, the handoff table: each critic\'s depth, top fun issue and top bug, and a "Next round:" line with what a player would notice most), then run pixelriver critic scores --round ' + round + ', ' + recordCommand + ' and pixelriver wiki lint.',
 };

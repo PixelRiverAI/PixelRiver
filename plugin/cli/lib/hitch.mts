@@ -16,10 +16,12 @@ import { launchWebgl, makeRunDir } from './playtest.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import { findProjectRoot } from './project.mts';
 import { toPosix } from './paths.mts';
-import { checkKitTarget, editorStepRun, isViteProject, kitUrl, resolveKitTarget, runStep } from './kit-driver.mts';
+import { checkKitTarget, closeWhenStuck, editorStepRun, isViteProject, kitUrl, resolveKitTarget, runStep } from './kit-driver.mts';
 import type { KitTargetOptions } from './kit-driver.mts';
 import { GL_PROBE_SCRIPT, PAD_INIT_SCRIPT, probeRenderer, rendererLine, watchPage } from './page-watch.mts';
-import { loadScenarios, selectScenarioNames, targetRecord } from './scenarios.mts';
+import { exampleHints, loadScenarios, selectScenarioNames, targetRecord } from './scenarios.mts';
+import { exampleHint, exampleNote, isExample } from './example-scenarios.mts';
+import { goneExample, readRuns } from './scenario-runs.mts';
 import { describeStep, fileSafeName } from './scenario-spec.mts';
 import { contextOptions, DEFAULT_VIEWPORT, parseSizes, SizeError, sizeText } from './viewports.mts';
 import { isLoadEvent, lightsKey, lightsText, LOADING_SELECTOR, loadingVisible, programLabel, projectLoadEvents, variantHistory } from './gl-programs.mts';
@@ -1156,6 +1158,7 @@ async function hitchSession(pw: ResolvedPlaywright, { url, kit, viewport, start,
   const data: { pressT: number | null; kitReadyT: number | null; confirmed: string | false | null; loadingState: boolean; plays: PlayRecord[]; input?: string } = { pressT: null, kitReadyT: null, confirmed: null, loadingState: false, plays: [] };
   const out: { data: typeof data; raw: SamplerTake | null; programs: Array<{ t: number; n?: number }>; resources: Array<{ name: string; bytes: number; start: number; end: number }>; kitRings: HitchReport[]; renderer: Awaited<ReturnType<typeof probeRenderer>> | null; errors: { page: string[]; console: string[] } } = { data, raw: null, programs: [], resources: [], kitRings: [], renderer: known ?? null, errors: { page: [], console: [] } };
   let watch: ReturnType<typeof watchPage> | null = null;
+  let guard: ReturnType<typeof closeWhenStuck> | null = null;
   try {
     // the GPU unless --software (never PIXELRIVER_PLAYTEST_GPU's choice: the times are measured against the budgets); the
     // JS heap read exactly (performance.memory), so a spike's garbage collection shows as the heap falling
@@ -1166,6 +1169,7 @@ async function hitchSession(pw: ResolvedPlaywright, { url, kit, viewport, start,
     await context.addInitScript({ content: HITCH_SAMPLER_SCRIPT });
     if (spec?.steps.some((st) => st.kind === 'pad')) await context.addInitScript({ content: PAD_INIT_SCRIPT });
     const page = await context.newPage();
+    guard = closeWhenStuck(page);
     const watched = watchPage(page, { maxErrors: 50, textLength: 300 });
     watch = watched;
     try {
@@ -1265,7 +1269,12 @@ async function hitchSession(pw: ResolvedPlaywright, { url, kit, viewport, start,
     out.programs = merged.programs;
     out.kitRings = docs.map((d) => d.kit).filter((k): k is HitchReport => k !== null);
     out.resources = mergeResources(docs);
+  } catch (err) {
+    // the page was closed under the session: the game's own code held it for good
+    const held = guard?.stuck();
+    throw held ? new CliError(held, 1) : err;
   } finally {
+    guard?.stop();
     out.errors = { page: watch?.pageErrors?.slice(0, 10) ?? [], console: watch?.consoleErrors?.slice(0, 10) ?? [] };
     if (context) await context.close().catch(() => {});
     if (browser) await browser.close().catch(() => {});
@@ -1354,11 +1363,18 @@ export async function perfHitch(opts: PerfHitchOpts) {
   // --prod runs the production build without the kit: boot, the title and Play only. Hitch scenarios need the kit
   // (inject, actions, events): a named one is refused, the ones marked "hitch" are left to the default preview build
   if (opts.prod && picked) throw new CliError(prodScenarioRefusal(picked), 2);
-  const marked = hitchPlays(specs, picked);
+  // a starter's example the running game refused by name at the last gate has nothing left to time: it is out here too
+  const runs = readRuns(root);
+  const gone = picked ? [] : specs.filter((s) => s.spec.hitch && isExample(s.spec)).flatMap((s) => {
+    const why = goneExample(root, s, runs);
+    return why === null ? [] : [{ name: s.spec.name, file: s.file, why }];
+  });
+  const inGame = specs.filter((s) => !gone.some((x) => x.name === s.spec.name));
+  const marked = hitchPlays(inGame, picked);
   const plays = opts.prod ? [] : marked;
-  // the hitch scenarios a --prod run leaves out: said in a note, and recorded in the report for its readers
+  // the hitch scenarios a --prod run leaves out (recorded in the report for its readers) and the examples: said in a note
   const prodSkipped: string[] = opts.prod ? marked.map((s: { name: string }) => s.name) : [];
-  const prodNote = prodSkipped.length ? prodSkipNote(prodSkipped) : null;
+  const playsNote = [prodSkipped.length ? prodSkipNote(prodSkipped) : null, gone.length ? exampleNote(gone) : null].filter(Boolean).join('. ') || null;
   const pw = (opts.resolvePlaywright ?? resolvePlaywright)(gameDir, { game: true });
   if (!pw) throw new CliError(PLAYWRIGHT_INSTALL_HINT, 1);
   // the default target: a playtest-mode preview build (production code, with the kit), never the dev server's modules
@@ -1367,7 +1383,7 @@ export async function perfHitch(opts: PerfHitchOpts) {
   // what the target refuses with nothing served (a Babylon Lite game, a --url that is not http(s), ...) is refused at
   // once, never after the wait
   checkKitTarget(cwd, where);
-  return inBrowserTurn(root, { command: 'pixelriver perf hitch' }, () => hitchRun(opts, { root, gameDir, viewport, plays, prodSkipped, prodNote, pw, where }), { say: opts.say, inside: env[GATE_RUN_ENV] ?? null, ...opts.browserWait });
+  return inBrowserTurn(root, { command: 'pixelriver perf hitch' }, () => hitchRun(opts, { root, gameDir, viewport, plays, prodSkipped, playsNote, hints: exampleHints(gameDir, inGame.filter((s) => plays.some((p) => p.name === s.spec.name)), { root, runs }), pw, where }), { say: opts.say, inside: env[GATE_RUN_ENV] ?? null, ...opts.browserWait });
 }
 
 /** What `pixelriver perf hitch` takes (perfHitch). */
@@ -1379,9 +1395,10 @@ type PerfHitchOpts = {
 
 /**
  * perfHitch in its turn at the browser, its options and target checked: the build, the cold sessions and the report.
- * `where`: the target perfHitch checked (resolveKitTarget's options).
+ * `where`: the target perfHitch checked (resolveKitTarget's options); `hints`: the played examples whose events the
+ * game's files do not hold.
  */
-async function hitchRun(opts: PerfHitchOpts, { root, gameDir, viewport, plays, prodSkipped, prodNote, pw, where }: { root: string; gameDir: string; viewport: Viewport; plays: ReturnType<typeof hitchPlays>; prodSkipped: string[]; prodNote: string | null; pw: ResolvedPlaywright; where: KitTargetOptions }) {
+async function hitchRun(opts: PerfHitchOpts, { root, gameDir, viewport, plays, prodSkipped, playsNote, hints, pw, where }: { root: string; gameDir: string; viewport: Viewport; plays: ReturnType<typeof hitchPlays>; prodSkipped: string[]; playsNote: string | null; hints: ReturnType<typeof exampleHints>; pw: ResolvedPlaywright; where: KitTargetOptions }) {
   const { cwd, env = process.env, now = new Date() } = opts;
   const outDir = makeRunDir({ out: opts.out, cwd, now, kind: 'perf' });
   const target = await resolveKitTarget({ cwd, ...where, reuseBuild: opts.reuseBuild, env });
@@ -1392,7 +1409,7 @@ async function hitchRun(opts: PerfHitchOpts, { root, gameDir, viewport, plays, p
       ? 'this game is served as-is (no package.json "dev" script, no Vite), so the playtest kit never installs and hitch scenarios cannot play: set the game up with Vite and run "pixelriver kit add"'
       : 'this game is served as-is (no package.json "dev" script, no Vite), so the playtest kit never installs: pass --prod to time boot and Play without the kit, or set the game up with Vite and run "pixelriver kit add"', 2);
   }
-  const notes = [...target.notes, ...(prodNote ? [prodNote] : [])];
+  const notes = [...target.notes, ...(playsNote ? [playsNote] : [])];
   if (target.kind === 'dev-server' || target.kind === 'running-server') notes.push('measured on the dev server (unbundled modules, dev-only code): a preview build (--preview) or the production build (--prod) is what a player loads');
   const projectFile = path.join(root, 'pixelriver', 'project.json');
   const project = (() => {
@@ -1441,6 +1458,7 @@ async function hitchRun(opts: PerfHitchOpts, { root, gameDir, viewport, plays, p
   if (sessions.length > firstRound && opts.rounds === undefined) notes.push(`a second round: ${sessions.length - firstRound === 1 ? 'the session' : `the ${sessions.length - firstRound} sessions`} whose gameplay spiked played again in a fresh browser, to tell a steady spike from one that comes and goes (--rounds N plays every session N times; --rounds 1 plays each once)`);
   const renderer = sessions[0]?.renderer ?? null;
   const analysis = analyzeHitch(hitchInput(root, { renderer, budget: overrides, loadEvents, notes, sessions }));
+  for (const h of hints) if (analysis.failures.some((f) => f.startsWith(`scenario ${h.name}`))) analysis.notes.push(`${h.name}: ${exampleHint(h)}`);
   const report = {
     at: now.toISOString(),
     ...hitchStamp(root),

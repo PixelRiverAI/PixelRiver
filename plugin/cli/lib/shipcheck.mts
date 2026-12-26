@@ -30,13 +30,18 @@
 //   - html-sink (warning): otherwise, an HTML write built from a value;
 //   - template-defaults (error): index.html (else the build's) still holds a starter placeholder: the "Template
 //     defaults" comment, the grey-square favicon, theme-color #1e1e1e or the grey page background (html, body and
-//     :root only; per engine: the built-in values plus what plugin/templates/games/<stack>/index.html holds now);
-//     ship.templateColors="<why>" keeps a deliberate grey theme-color and background as warnings;
+//     :root only; per engine: the built-in values plus what the installed starter's index.html holds now);
+//     ship.templateColors="<why>" keeps a deliberate grey theme-color and background as warnings; or the source still
+//     holds the toolkit starters' placeholder game (class PlaceholderGame);
+//   - turn-phone (error): a toolkit game whose VIEW.orientation is locked to landscape or portrait and that has no
+//     element with data-rotate, the one a phone held the other way shows;
 //   - input-coverage (error): an Action in BINDINGS that the game reads (named anywhere besides BINDINGS, PAD_BUTTONS
 //     and a string union type) without a PAD_BUTTONS entry or without a touch control (a name passed to
 //     setVirtualButton/holdButton or to the game's own helper that forwards it there, a { action, label } touch button,
-//     a stick or d-pad for directions, a data-action control for pause and restart; confirm, back and mute come from
-//     the tapped menus); ship.inputCoverage.<action>="<how>" turns that action's findings into warnings;
+//     a toolkit game's data-touch="<action>" in markup or code and the `touch` of what it hands to menu.over(), itself or
+//     through a helper, a table or a loop, a stick or d-pad for directions, a data-action control for pause and restart;
+//     confirm, back and mute come from the tapped menus); ship.inputCoverage.<action>="<how>" turns that action's
+//     findings into warnings;
 //   - words-residue, words-zero (errors), words-stock, words-drift, words-default-name (warnings): the words lint
 //     (words-lint.mts) over text a player can reach: the string literals and template text of the game's source outside
 //     DEV code, index.html's text and the JSON content data under src/ and public/. Strings that never reach the
@@ -1705,7 +1710,7 @@ const CREDIT_ASKED =
 function creditMissingMessage(dist: string): string {
   return (
     `the production build in ${dist}/ shows no PixelRiver credit: ${CREDIT_ASKED}. ` +
-    `The starters' Credits screen (Title > Credits) shows the badge ${GAME_BRAND_DIR}/${STARTER_BADGES.dark}: keep it, or copy a badge or the logo unaltered from ${BRAND_ROOT} (BRAND.md there sets the sizes and backgrounds) onto the game's own credits page. ` +
+    `In a game from a starter creditBadge() (src/ui/credit.ts) puts the badge ${GAME_BRAND_DIR}/${STARTER_BADGES.dark} on an element of its credits page; otherwise copy a badge or the logo unaltered from ${BRAND_ROOT} (BRAND.md there sets the sizes and backgrounds) onto that page. ` +
     'An exception the license allows (a project with no screens of its own, or written terms from Pixel River Inc.) is the owner\'s to record in pixelriver/project.json ship.credit, never the agent\'s'
   );
 }
@@ -1939,6 +1944,8 @@ export function shipCheck({ projectRoot, dist = 'dist', src, project = null, fin
   const allowInputs = project?.ship?.inputCoverage && typeof project.ship.inputCoverage === 'object' && !Array.isArray(project.ship.inputCoverage) ? project.ship.inputCoverage : {};
   for (const { warning, ...f } of [
     ...templateDefaultFindings(projectRoot, { dist: distRel, stack: typeof project?.stack === 'string' ? project.stack : null, keepColors: strOf(project?.ship?.templateColors) }),
+    ...placeholderGameFindings(game.map((rel) => ({ rel, v: view(rel) }))),
+    ...turnPhoneFindings(game.map((rel) => ({ rel, v: view(rel) }))),
     ...inputCoverageFindings(game.map((rel) => ({ rel, v: view(rel) })), allowInputs),
   ]) {
     (warning ? warnings : errors).push(f);
@@ -2258,7 +2265,7 @@ function sourceFiles(projectRoot: string, src: Array<string>, skipped: Array<str
 // ------------------------------------------------------------------------------------------------- template defaults
 
 /**
- * The placeholder head every starter ships (plugin/templates/games/<engine>/index.html): the "Template defaults" comment,
+ * The placeholder head every starter ships (plugin/templates/toolkit/index.html, or a stack's own): the "Template defaults" comment,
  * the grey-square favicon data URI, theme-color #1e1e1e and the grey page background. Built in per engine (the values
  * every release so far shipped) and read again from the installed templates, so a changed template is caught too.
  */
@@ -2311,12 +2318,12 @@ export function templatePlaceholders(stack: string | null, templatesRoot = TEMPL
   // TEMPLATE_ENGINES holds only strings, so a stack it includes is one
   const engines = (TEMPLATE_ENGINES as ReadonlyArray<string | null>).includes(stack) ? [stack!] : TEMPLATE_ENGINES;
   const out: Record<string, Set<string>> = { favicons: new Set(BUILT_IN_DEFAULTS.favicons), themeColors: new Set(BUILT_IN_DEFAULTS.themeColors), backgrounds: new Set(BUILT_IN_DEFAULTS.backgrounds) };
-  for (const engine of engines) {
+  for (const folder of ['toolkit', ...engines.map((engine) => path.join('games', engine))]) {
     let html = '';
     try {
-      html = readFileSync(path.join(templatesRoot, 'games', engine, 'index.html'), 'utf8');
+      html = readFileSync(path.join(templatesRoot, folder, 'index.html'), 'utf8');
     } catch {
-      continue; // a plugin copy without that template: the built-in values stand
+      continue; // no page of its own there: the others and the built-in values stand
     }
     if (!DEFAULTS_COMMENT_RE.test(html)) continue; // a template that no longer marks its defaults has none to find
     const p = placeholdersOf(html);
@@ -2360,11 +2367,45 @@ export function templateDefaultFindings(projectRoot: string, { dist = 'dist', st
   return out.sort((a, b) => a.line - b.line);
 }
 
+/**
+ * template-defaults, in the source: the toolkit starters' placeholder game (a grey thing that moves, `class
+ * PlaceholderGame`) is still what the player gets. Their placeholder screens are found by their text (words-residue).
+ */
+function placeholderGameFindings(files: Array<{ rel: string; v: View }>): Array<LineFinding> {
+  return files.flatMap(({ rel, v }) => {
+    const at = v.code.search(/\bclass\s+PlaceholderGame\b/);
+    return at < 0 ? [] : [{ rule: 'template-defaults', file: rel, line: lineOf(v.code, at), message: "still holds the starter's placeholder game: replace it with the game (README.md, Where the game goes)" }];
+  });
+}
+
+/** The toolkit's own behaviour (plugin/templates/toolkit/src): it serves whatever controls and elements a game has, and is none itself. */
+const TOOLKIT_FILE_RE = /(?:^|\/)(?:core\/(?:audio|constants|controls|fatal|fit-model|flow|input|juice|kit|pixel-font|save|scale|testhook|text)|ui\/(?:credit|focus|menu|readouts|sight|touch))\.[jt]s$/;
+const VIEW_RE = /\bconst\s+VIEW\b[^=;]*=\s*\{/g;
+/** The toolkit's ui/menu.ts looks for the element: `querySelectorAll('[data-rotate]')`. */
+const ROTATE_ROUTER_RE = /\[data-rotate\]/;
+/** An element that has it (markup, dataset.rotate, setAttribute), or a game that watches the phone itself. */
+const ROTATE_RE = /(?<![[\w-])data-rotate\b|\bdataset\s*\.\s*rotate\s*=(?!=)/;
+
+/**
+ * turn-phone: a toolkit game whose VIEW.orientation is locked stops a phone held the other way and shows the game's
+ * [data-rotate] element. The one the placeholder brings goes with it, so a game that has none of its own is found here.
+ */
+function turnPhoneFindings(files: Array<{ rel: string; v: View }>): Array<LineFinding> {
+  if (!files.some(({ v }) => ROTATE_ROUTER_RE.test(v.code))) return [];
+  const view = findDeclaration(files, VIEW_RE);
+  if (!view) return [];
+  const lock = /\borientation\s*:\s*(['"])(landscape|portrait)\1/.exec(view.v.code.slice(view.open, view.close));
+  const own = files.filter(({ rel }) => !TOOLKIT_FILE_RE.test(rel));
+  if (!lock || own.some(({ v }) => ROTATE_RE.test(v.code) || /\bwatchOrientation\s*\(/.test(v.code))) return [];
+  const wrong = lock[2] === 'landscape' ? 'upright' : 'on its side';
+  return [{ rule: 'turn-phone', file: view.rel, line: lineOf(view.v.code, view.open + lock.index), message: `the game is locked to ${lock[2]} and has no element with data-rotate, so a phone held ${wrong} stops the game and nothing of the game's own says why: give #ui one that asks the player to turn the phone (README.md, Wire the interface)` }];
+}
+
 // ------------------------------------------------------------------------------------------------- input coverage
 
-/** Actions the starters' DOM menus give touch players without a touch button: menus are tapped, mute is a Settings switch. */
+/** Actions the menus give touch players without a touch button: menus are tapped, and mute is a value there. */
 const MENU_ACTIONS = new Set(['confirm', 'back', 'mute']);
-/** Actions a touch player reaches through a DOM control carrying data-action="<name>" (the HUD pause button, Restart). */
+/** Actions a touch player reaches through an element or drawn thing carrying data-action="<name>". */
 const DOM_ACTIONS = new Set(['pause', 'restart']);
 /** Actions a pause, end-screen or settings button may offer instead of a pad button: a warning, not an error, then. */
 const MENU_REACHED = new Set(['restart', 'mute']);
@@ -2406,7 +2447,6 @@ const namesIn = (v: View, a: number, b: number) => [...v.code.slice(a, b).matchA
 
 /** The touch-button calls every starter makes: any quoted name among their arguments is a touch control. */
 const BUTTON_SINKS = ['setVirtualButton', 'holdButton'];
-const IDENT_RE = /^[A-Za-z_$][\w$]*$/;
 const NOT_A_NAME = new Set(['if', 'for', 'while', 'switch', 'catch', 'with', 'return', 'typeof', 'await', 'new', 'function', 'async', 'void', 'delete', 'in', 'of', 'super', 'import']);
 /** What follows a parameter list that starts a body: an optional return type, then `{` or `=>`. */
 const BODY_AFTER_RE = /^\s*(?::\s*[^=;{}()?]*?)?\s*(=>|\{)/;
@@ -2470,37 +2510,106 @@ function callsTo(v: View, names: Array<string>) {
   return out;
 }
 
+/** What names a control: a call of setVirtualButton or holdButton, or the toolkit's data-touch and data-action. */
+type ControlKind = 'button' | 'touch' | 'action';
+/** One place that names a control: the code [from, to) whose value is the name. */
+interface ControlName { kind: ControlKind; v: View; from: number; to: number }
+
+/** The toolkit's ui/touch.ts: it reads data-touch from whatever elements the game has, so it builds no control itself. */
+const TOUCH_ROUTER_RE = /\bdataset\.touch\b(?!\s*=(?!=))/;
+/** The game reads the directions in play. */
+const STEERS_RE = /\.\s*axis\s*\(|\b(?:isDown|pressed)\s*\(\s*(["'])(?:left|right|up|down)\1/;
+/** What input.onPointer() tells the game goes by the touches: they are the touch controls' alone. */
+const NO_TOUCH_RE = /\bpointerType\s*(?:={2,3}\s*(["'])touch\1|!={1,2}\s*(["'])mouse\2)[^;{}]*\)\s*(?:\{\s*)?return\b/;
+/** data-touch or data-action given in code: el.dataset.touch = …, setAttribute('data-touch', …), { 'data-touch': … }, data-touch="${…}". */
+const GIVEN_ATTRIBUTE_RE = /\bdataset\s*(?:\.\s*|\[\s*["'])(touch|action)(?:["']\s*\])?\s*=(?!=)|(["'])data-(touch|action)\2\s*[,:]|(?<!\[)\bdata-(touch|action)\s*=\s*\\?["']?\$\{/g;
+/** A `touch` or `action` of an object literal, written out or in short. */
+const GIVEN_KEY_RE = /(?<=[{,]\s*)(touch|action)\b\s*(:|(?=[,}]))/g;
+
 /**
- * The game's own button helpers: functions that pass one of their parameters on to setVirtualButton or holdButton (or to
- * another such helper), as `make(cls, label, action, hold)` does in a HUD that builds its touch buttons. Maps each
- * helper's name to the positions of the parameters it forwards.
+ * Where a toolkit game names its touch controls and menu actions in code, besides markup: on an element, or as the
+ * `touch` or `action` of a thing for menu.over(). The thing may be a row of a table that a loop hands over, so an
+ * object that names one outright counts wherever it stands; one that takes the name from a variable counts beside what
+ * menu.over() always gets (box, label, screen).
  */
-function buttonHelpers(files: Array<{ v: View }>): Map<string, Set<number>> {
-  const defs = files.map(({ v }) => ({ v, fns: namedFunctions(v) }));
-  const helpers = new Map();
-  for (let round = 0, grew = true; grew && round < 6; round++) {
-    grew = false;
-    for (const { v, fns } of defs) {
-      for (const call of callsTo(v, [...BUTTON_SINKS, ...helpers.keys()])) {
-        const at = BUTTON_SINKS.includes(call.name) ? call.args.map((_, k) => k) : [...(helpers.get(call.name) ?? [])];
-        for (const k of at) {
-          const arg = call.args[k] && v.code.slice(...call.args[k]).trim();
-          if (!arg || !IDENT_RE.test(arg)) continue;
-          // the innermost enclosing named function that takes this name as a parameter
-          const owner = fns.filter((f) => f.body[0] < call.open && call.open < f.body[1] && f.params.includes(arg)).sort((a, b) => b.body[0] - a.body[0])[0];
-          if (!owner) continue;
-          const set = helpers.get(owner.name) ?? new Set();
-          const index = owner.params.indexOf(arg);
-          if (!set.has(index)) {
-            set.add(index);
-            helpers.set(owner.name, set);
-            grew = true;
-          }
-        }
-      }
+function toolkitNames(files: Array<{ v: View }>): Array<ControlName> {
+  const out: Array<ControlName> = [];
+  const drawn = files.some(({ v }) => /\bmenu\s*\.\s*over\s*\(/.test(v.code));
+  for (const { v } of files) {
+    const add = (kind: string, from: number) => {
+      const start = skipSpace(v.bare, from);
+      out.push({ kind: kind as ControlKind, v, from: start, to: exprEnd(v, start).end });
+    };
+    for (const m of v.code.matchAll(GIVEN_ATTRIBUTE_RE)) add(m[1] ?? m[3] ?? m[4], m.index + m[0].length);
+    for (const m of v.code.matchAll(GIVEN_KEY_RE)) {
+      const group = v.kind[m.index] === CODE ? enclosingGroup(v, m.index) : null;
+      if (!group || v.bare[group[0]] !== '{') continue;
+      const from = m[2] ? m.index + m[0].length : m.index;
+      const { end } = exprEnd(v, skipSpace(v.bare, from));
+      const value = v.code.slice(from, end);
+      const type = v.bare[end] === ';' || /(?<!\|)\|(?!\|)/.test(v.bare.slice(from, end)); // a member of a type, no value
+      const beside = /\b(?:box|label|screen)\b/.test(v.code.slice(group[0], group[1]));
+      if (!type && (beside || (/["']/.test(value) && (m[1] === 'touch' || drawn)))) add(m[1], from);
     }
   }
-  return helpers;
+  return out;
+}
+
+/** The list a loop around index `at` runs through with the variable `name`: `for (const name of LIST)`, `LIST.map((name) => …)`. */
+function loopList(v: View, name: string, at: number): [number, number] | null {
+  const binds = new RegExp(`(?<![\\w$])${escapeRe(name)}(?![\\w$])`);
+  let best: [number, number] | null = null;
+  for (const m of v.bare.matchAll(/\bfor\s*\(\s*(?:const|let)\s+([^;()]*?)\s+of\s+/g)) {
+    const close = v.pairs[v.bare.indexOf('(', m.index)];
+    if (!(close > 0 && close < at) || !binds.test(m[1])) continue;
+    // its body: up to the end of the first block or statement after the header
+    let end = close + 1;
+    while (end < v.bare.length && v.bare[end] !== ';' && v.bare[end] !== '}') end = v.pairs[end] > end ? v.pairs[end] + (v.bare[end] === '{' ? 0 : 1) : end + 1;
+    if (at < end) best = [m.index + m[0].length, close];
+  }
+  for (const m of v.bare.matchAll(/\.\s*(?:map|flatMap|forEach)\s*\(\s*(\([^()]*\)(?:\s*:[^=;()]*)?|[\w$]+)\s*=>/g)) {
+    if (m.index > at || !(v.pairs[v.bare.indexOf('(', m.index)] > at) || !binds.test(m[1]) || (best && best[0] > m.index)) continue;
+    const last = v.bare[m.index - 1];
+    best = [last === ']' || last === ')' ? v.pairs[m.index - 1] : m.index - /[\w$]*$/.exec(v.bare.slice(0, m.index))![0].length, m.index];
+  }
+  return best;
+}
+
+/**
+ * Every name the given places can hold, followed back through the game's own code: a parameter to the calls of its
+ * function (`make(cls, label, action)`, `thumb('action')`), a loop's variable to its list.
+ */
+function controlNames(files: Array<{ v: View }>, places: Array<ControlName>): Array<{ kind: ControlKind; v: View; name: string }> {
+  const fns = new Map(files.map(({ v }) => [v, namedFunctions(v)]));
+  const queue = [...places];
+  const followed = new Set<string>();
+  const out: Array<{ kind: ControlKind; v: View; name: string }> = [];
+  for (const place of queue) {
+    const { kind, v, from, to } = place;
+    for (const name of namesIn(v, from, to)) out.push({ kind, v, name });
+    const value = /^\s*([A-Za-z_$][\w$]*)(\s*\.\s*[\w$]+)?\s*(?:!|\bas\s+[\w$.]+)?\s*$/.exec(v.code.slice(from, to));
+    if (!value) continue;
+    // the innermost enclosing named function that takes this name as a parameter
+    const owner = value[2] ? undefined : fns.get(v)!.filter((f) => f.body[0] < from && from < f.body[1] && f.params.includes(value[1])).sort((a, b) => b.body[0] - a.body[0])[0];
+    if (owner) {
+      const k = owner.params.indexOf(value[1]);
+      const key = `${kind} ${k} ${owner.name}`;
+      if (followed.has(key)) continue;
+      followed.add(key);
+      for (const file of files) for (const call of callsTo(file.v, [owner.name])) if (call.args[k]) queue.push({ kind, v: file.v, from: call.args[k][0], to: call.args[k][1] });
+      continue;
+    }
+    const list = loopList(v, value[1], from);
+    if (!list) continue;
+    for (const name of namesIn(v, ...list)) out.push({ kind, v, name });
+    // a list declared elsewhere, or the keys of a table: Object.entries(HANDS)
+    const of = /^(Object\s*\.\s*(?:entries|keys)\s*\(\s*)?(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\)?$/.exec(v.code.slice(...list).trim());
+    const at = of && findDeclaration(files.map((f) => ({ rel: '', v: f.v })), new RegExp(`\\b${escapeRe(of[2])}\\b(?:\\s*:[^=;]*)?\\s*=\\s*[[{]`, 'g'));
+    if (!at) continue;
+    const names = of[1] ? topLevelEntries(at.v, at.open, at.close).map(([a, b]) => KEY_RE.exec(at.v.code.slice(a, b))).flatMap((m) => m?.[2] ?? m?.[3] ?? []) : namesIn(at.v, at.open, at.close);
+    for (const name of names) out.push({ kind, v, name });
+  }
+  return out;
 }
 
 /** A DOM control's opening tag in markup or a template string, with the text right after it (its label). */
@@ -2564,50 +2673,54 @@ function domControls(v: View) {
  * What the game's code gives touch players: actions passed by name to setVirtualButton/holdButton or to the game's own
  * helper that forwards them there, `{ action, label }` touch-button entries, DOM controls with data-action="<name>" or
  * another data-* attribute naming the action, DOM buttons named after it or whose click handler calls it (domControls),
- * and whether a stick (setVirtualAxis) or a d-pad (direction names next to a touch button call) moves. `offers`: the
- * actions (restart, mute) a DOM control offers, which pad players reach through that menu.
+ * a toolkit game's elements and drawn things (toolkitNames), and whether a stick (setVirtualAxis, data-touch="stick")
+ * or a d-pad (direction names next to a touch button call) moves. `offers`: the actions (restart, mute) a DOM control
+ * offers, which pad players reach through that menu. In a toolkit game the calls of the toolkit's own files prove no
+ * control, and `steered` says whether touch players can use its directions or need none: no code
+ * of the game's own reads them, or it takes the touches itself (input.onPointer).
  */
-function touchEvidence(files: Array<{ v: View }>) {
+function touchEvidence(files: Array<{ rel: string; v: View }>) {
   const named = new Set<string>();
   const words = new Set<string>();
   const calls = new Set<string>();
   const offers = new Set<string>();
+  const router = files.some(({ v }) => TOUCH_ROUTER_RE.test(v.code));
   let stick = false;
-  const helpers = buttonHelpers(files);
+  const touches = (name: string) => {
+    if (name === 'stick') stick = true;
+    named.add(DIRECTIONS.has(name) ? `dpad:${name}` : name);
+  };
+  const own = router ? files.filter(({ rel }) => !TOOLKIT_FILE_RE.test(rel)) : files;
+  const buttonCalls = own.flatMap(({ v }) => callsTo(v, BUTTON_SINKS).flatMap((c) => c.args.map(([from, to]): ControlName => ({ kind: 'button', v, from, to }))));
+  const buttonFiles = new Set(buttonCalls.map((c) => c.v));
+  for (const { kind, v, name } of controlNames(files, [...buttonCalls, ...(router ? toolkitNames(files) : [])])) {
+    if (kind === 'action') named.add(`dom:${name}`);
+    else if (kind === 'touch') touches(name);
+    else {
+      named.add(name);
+      buttonFiles.add(v);
+    }
+  }
   for (const { v } of files) {
     const dom = domControls(v);
     for (const n of dom.data) named.add(`dom:${n}`);
     for (const w of dom.words) words.add(w);
     for (const c of dom.calls) calls.add(c);
     for (const o of dom.offers) offers.add(o);
-    let buttonCall = false;
-    for (const m of v.code.matchAll(/\b(setVirtualButton|holdButton|setVirtualAxis)\s*\(/g)) {
-      const open = m.index + m[0].length - 1;
-      const close = v.pairs[open];
-      // a call, not the method or function that defines it (`name(…): void {` or `name(…) {`)
-      if (v.kind[m.index] !== CODE || !(close > open) || /^\s*[:{]/.test(v.bare.slice(close + 1, close + 40))) continue;
-      if (m[1] === 'setVirtualAxis') {
-        stick = true;
-        continue;
-      }
-      buttonCall = true;
-      for (const n of namesIn(v, open, close)) named.add(n);
-    }
-    for (const call of callsTo(v, [...helpers.keys()].filter((n) => !BUTTON_SINKS.includes(n)))) {
-      buttonCall = true;
-      // callsTo returns only calls to the names it was given: helpers' own keys
-      for (const k of helpers.get(call.name)!) if (call.args[k]) for (const n of namesIn(v, ...call.args[k])) named.add(n);
-    }
     for (const m of v.code.matchAll(/\baction\s*:\s*(['"])([\w$-]+)\1/g)) {
       if (v.kind[m.index] !== CODE) continue;
       const group = enclosingGroup(v, m.index, '{');
       if (group && /\blabel\s*:/.test(v.code.slice(group[0], group[1]))) named.add(m[2]);
     }
     for (const m of v.code.matchAll(/\bdata-action\s*=\s*\\?["']([\w-]+)\\?["']/g)) named.add(`dom:${m[1]}`);
-    if (buttonCall) for (const n of namesIn(v, 0, v.code.length)) if (DIRECTIONS.has(n)) named.add(`dpad:${n}`);
+    for (const m of v.code.matchAll(/(?<!\[)\bdata-touch\s*=\s*\\?["']([\w$-]+)\\?["']/g)) touches(m[1]);
+    if (buttonFiles.has(v)) for (const n of namesIn(v, 0, v.code.length)) if (DIRECTIONS.has(n)) named.add(`dpad:${n}`);
   }
+  if (own.some(({ v }) => callsTo(v, ['setVirtualAxis']).length)) stick = true;
   for (const n of named) if (n.startsWith('dom:') && (n === 'dom:restart' || n === 'dom:mute')) offers.add(n.slice(4));
-  return { named, stick, words, calls, offers };
+  const has = (re: RegExp) => own.some(({ v }) => re.test(v.code));
+  const steered = router && (!has(STEERS_RE) || (has(/\.\s*onPointer\s*\(/) && !has(NO_TOUCH_RE)));
+  return { named, stick, words, calls, offers, steered };
 }
 
 /**
@@ -2642,7 +2755,7 @@ function readActions(files: Array<{ rel: string; v: View }>, names: Array<string
 }
 
 /**
- * input-coverage: every Action in BINDINGS (core/input.ts in the starters) that the game reads has a pad button in
+ * input-coverage: every Action in BINDINGS (core/controls.ts or core/input.ts in the starters) that the game reads has a pad button in
  * PAD_BUTTONS and a touch control. Nothing to check when the game has no BINDINGS table. `allow` (pixelriver/project.json
  * ship.inputCoverage, { "<action>": "<why>" }) turns an action's findings into warnings that quote the reason: touch
  * read another way (taps on a lane or the play field), a dev-only key.
@@ -2670,7 +2783,7 @@ function inputCoverageFindings(files: Array<{ rel: string; v: View }>, allow: Re
   const optOut = (name: string) => `; when the game reads it another way, record how: pixelriver project set ship.inputCoverage.${name}="<how>"`;
   const out: Array<LineFinding> = [];
   if (!pad) {
-    out.push(at(lineOf(v.code, bindings.open), `BINDINGS has ${countOf(actions.length, 'action')} but the game has no PAD_BUTTONS table, so pad players get none: map every action to a pad button (PAD_BUTTONS in core/input.ts of the starters)`));
+    out.push(at(lineOf(v.code, bindings.open), `BINDINGS has ${countOf(actions.length, 'action')} but the game has no PAD_BUTTONS table, so pad players get none: map every action to a pad button (PAD_BUTTONS, beside BINDINGS in the starters)`));
   }
   const padNames = new Set(pad ? namesIn(pad.v, pad.open, pad.close) : []);
   const padStick = files.some(({ v: f }) => /\.axes\b/.test(f.code));
@@ -2689,10 +2802,11 @@ function inputCoverageFindings(files: Array<{ rel: string; v: View }>, allow: Re
       touch.named.has(name) ||
       (DOM_ACTIONS.has(name) && touch.named.has(`dom:${name}`)) ||
       domTouches(touch, name) ||
-      (DIRECTIONS.has(name) && (touch.stick || touch.named.has(`dpad:${name}`)));
+      (DIRECTIONS.has(name) && (touch.stick || touch.steered || touch.named.has(`dpad:${name}`)));
     if (!touched) {
-      const how = DOM_ACTIONS.has(name) ? `a control with data-action="${name}" (the starters' HUD and menus), or ` : '';
-      out.push(at(line, `action "${name}" has keys in BINDINGS but no touch control: give it ${how}a touch button (createTouchControls in ui/touch.ts), or call input.setVirtualButton('${name}', …) from the game's own touch control${optOut(name)}`, name));
+      const how = DOM_ACTIONS.has(name) ? `an element or drawn thing with data-action="${name}", or ` : '';
+      const what = DIRECTIONS.has(name) ? 'stick' : name;
+      out.push(at(line, `action "${name}" has keys in BINDINGS but no touch control: give it ${how}a touch control (data-touch="${what}" on an element of the play screen; or touch: '${what}' in what a drawn thing gives menu.over; in an older starter a button of createTouchControls, ui/touch.ts), or call input.setVirtualButton('${name}', …) from the game's own touch control${optOut(name)}`, name));
     }
   }
   return out;

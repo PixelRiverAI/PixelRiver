@@ -9,6 +9,12 @@ gives one entry to the agent; [choosing.md](choosing.md) says how the agent pick
 from six research notes (pixel; illustrative 2D; graphic and vector 2D; stylized 3D; realistic and hybrid; genres,
 cameras and choosing) that do not ship: "the notes" in a family file means those.
 
+**Menus and HUD.** A style says what an interface can be made of, never what its menus are: those come from the game
+(`pixelriver guide interface-design`). In `pixelriver styles show <id> --json`, `style.ui` holds the material, the
+lettering and sample colours. **Interface look** in the Style Browser shows them with a frame of play from another
+game. `style.hud` describes what the gallery picture shows. Take the game's actual readouts and the amount of interface
+from the interview and the chosen gameplay frame.
+
 **Names.** Games, studios and platforms are named here only as well-known examples of a style. They belong to their
 owners, and PixelRiver is not affiliated with them or endorsed by them.
 
@@ -203,8 +209,7 @@ More:
 - **Merged:** `crayon-doodle` (crayon and chalk + notebook doodle); `collage` (its two sub-styles folded in).
 - **Split:** the PS1 look into `ps1-bright` and `ps1-horror`; `retro-fps` into `retro-fps-sprites` and
   `retro-fps-models`.
-- **Dropped:** the early-2000s 3D entry. **Moved:** `pop-graphic-ui` to the finishing layers. **Became dials:** chunky
-  density and heavy dither on `hi-bit`.
+- **Dropped:** the early-2000s 3D entry. **Became dials:** chunky density and heavy dither on `hi-bit`.
 - **Prompts** may name console eras ("SNES-era", "PS1-era", "PICO-8"), never games, studios or artists.
 - **Era pixel looks** default to 16:9 at the era's colour rules; the original screen is an option in each entry.
 - **Gallery.** Each shipped example picture shows its style in a scene of the game type it is best known for (the

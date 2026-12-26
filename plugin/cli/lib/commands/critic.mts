@@ -1,5 +1,8 @@
-// `pixelriver critic packet --round <n> [--sizes all|<list>] [--opening 3,10,60] [--start <steps.json>] [--play <steps.json>] [--bot <id>|none] [--states a,b@6/18/40|none|<states.json>] [--frames N|6,18,40] [--keep-brief] [--reuse-build] [--early] [--dir <game dir>]`
+import { auditConflict, belowBar } from '../generation-core.mts';
+import { AUDIT_CHECK_IDS, LICENSE_CHECK, REVIEW_CHECK, auditFailBlocks, isAuditCheck, isRetiredCheck } from '../audit-checks.mts';
+// `pixelriver critic packet --round <n> [--sizes all|<list>] [--opening 3,10,60] [--start <steps.json>] [--play <steps.json>] [--bot <id>|none] [--states a,b@6/18/40|none|<states.json>] [--frames N|6,18,40] [--keep-brief] [--reuse-build] [--dir <game dir>]`
 // `pixelriver critic scores [--round <n>]`
+// `pixelriver critic pick (--old <r<n>|check-<n>|folder> --new <…> [--moments a,b] | --result <k>)`
 // `pixelriver critic record (--round <n> | --audit [--round <k> [--checks <n,…>]]) [--mode workflow|subagents|single] [--agents N] [--fallback "<why>"] (a flag left out comes from pixelriver/project.json orchestration, the build's last critic or audit record and .pixelriver/agents.jsonl when they say it) [--depth "<furthest point>" --ending seen|not-seen --top-fun "<…>" --top-bug "<…>"]`
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -8,15 +11,16 @@ import { KIT_STEPS, parseJsonText, parseScript, SpecError } from '../scenario-sp
 import { criticHandoffOf, criticPacket, formatPacket, handoffText, MAX_STRIP, OPENING_KIT_STEPS, PACKET_DIR, playedOwnRun } from '../critic-packet.mts';
 import type { CriticHandoff } from '../critic-packet.mts';
 import { readAgentRuns } from '../agent-ledger.mts';
+import { TAKE_OUT, notCleared, unclearedText } from '../recipes/shipped.mts';
 import { sizesFlag } from './playtest.mts';
 import { findProjectRoot, PROJECT_FILE, readProject } from '../project.mts';
-import { CRITIC_DIMENSIONS, GAME_COVERS, HEADING_RE, auditRecord, briefCapsAt, criticBarOf, criticLog, criticRoundScope, headCommit, projectHasCode, readWikiPage, roundScores, scopedRoundDims, wikiRootFor } from '../wiki.mts';
-import { criticSummary, dimLabel, orchestrationText } from '../progress.mts';
-import { markScopedRound } from '../wiki-records.mts';
+import { CRITIC_DIMENSIONS, GAME_COVERS, HEADING_RE, auditRecord, briefCapsAt, criticBarOf, criticLog, criticRoundScope, headCommit, readWikiPage, roundScores, scopedRoundDims, wikiRootFor } from '../wiki.mts';
+import { criticSummary, dimLabel, orchestrationText, targetsSummary } from '../progress.mts';
+import { markLookRound, markScopedRound } from '../wiki-records.mts';
+import { newestIsLookCheck } from '../checks-due.mts';
 import { ORCHESTRATION_MODES } from '../review-workflow.mts';
 import { orchestrationErrors, reviewStatus } from '../review.mts';
 import { isAuditorRun, readAuditStops, type AuditStop } from '../hooks/subagent-stop.mts';
-import { editorSurface } from '../editor-surface.mts';
 import { ensureLocalDir } from '../build-cache.mts';
 import { linkBelowScratch, toPosix } from '../paths.mts';
 import { errorMessage, isRecord } from '../guards.mts';
@@ -128,7 +132,8 @@ export async function run({ argv, flags, cwd, stderr }: CommandContext) {
   const [sub, ...extra] = argv;
   if (sub === 'scores') return runScores({ argv: extra, flags, cwd });
   if (sub === 'record') return runRecord({ argv: extra, flags, cwd });
-  if (sub !== 'packet') usage(`pixelriver critic needs a subcommand: packet, scores or record${sub ? ` (got "${sub}")` : ''}`);
+  if (sub === 'pick') return runPick({ argv: extra, flags, cwd });
+  if (sub !== 'packet') usage(`pixelriver critic needs a subcommand: packet, scores, pick or record${sub ? ` (got "${sub}")` : ''}`);
   if (extra.length) usage(`Unexpected argument${extra.length === 1 ? '' : 's'}: ${extra.join(' ')}`);
   const roundRaw = str(flags, 'round');
   if (roundRaw === undefined) usage('pixelriver critic packet needs --round <n> (the critic round the packet is for: 1, 2, …)');
@@ -155,7 +160,6 @@ export async function run({ argv, flags, cwd, stderr }: CommandContext) {
     ...(stateFrames !== undefined ? { stateFrames } : {}),
     keepBrief: flags['keep-brief'] === true,
     reuseBuild: flags['reuse-build'] === true,
-    early: flags.early === true,
     // the start line (it takes minutes) and any wait for another browser run, as they happen
     say: (line) => stderr.write(`${line}\n`),
   });
@@ -184,8 +188,10 @@ function roundBlock(body: unknown, headingLine: number) {
 }
 
 /**
- * Every critic dimension of a logged round (default: the last) under its display name, the change from the round
- * before, the bar and the dimensions below it, and the changes planned for the next round. Null when no round is logged.
+ * Every critic dimension of a logged round (default: the last) under its display name with its biggest flaw, the bar and
+ * the dimensions below it, and the changes planned for the next round. Null when no round is logged. No mean and no
+ * change from the round before: each round has its own critics, and two critics' numbers are not one scale
+ * (`pixelriver critic pick` asks which build is better).
  * @param root project root
  */
 export function criticScores(root: string, { round = null }: { round?: number | null } = {}) {
@@ -195,7 +201,6 @@ export function criticScores(root: string, { round = null }: { round?: number | 
   if (!log?.rounds.length) return null;
   const r = round === null ? log.rounds.at(-1) : log.rounds.find((x) => x.n === round);
   if (!r) throw new CliError(`critic round ${round} is not logged in polish/juice.md (logged: ${log.rounds.map((x) => x.n).join(', ')})`, 1);
-  const prev = log.rounds.filter((x) => x.n < r.n).at(-1) ?? null;
   const bar = criticBarOf(project, log);
   // the scoped extra round's left-out dimensions at their last earlier score, and the brief's caps, as lint reads them
   const capped = briefCapsAt(root, project);
@@ -203,11 +208,10 @@ export function criticScores(root: string, { round = null }: { round?: number | 
   const rows = CRITIC_DIMENSIONS.map((dim) => {
     const got = own.get(dim);
     const score = got?.score ?? null;
-    const previous = prev?.scores.get(dim)?.score ?? null;
     const carriedFrom = got && got.from !== r.n ? got.from : null;
     return {
-      dim, label: dimLabel(dim), score, previous, change: score !== null && previous !== null && carriedFrom === null ? Math.round((score - previous) * 10) / 10 : null,
-      belowBar: !capped.has(dim) && (score === null || score < bar), ...(carriedFrom !== null ? { carriedFrom } : {}), ...(capped.has(dim) ? { capped: capped.get(dim) } : {}),
+      dim, label: dimLabel(dim), score, flaw: log.rounds.find((x) => x.n === got?.from)?.scores.get(dim)?.flaw ?? null,
+      belowBar: belowBar(score, bar, capped.has(dim)), ...(carriedFrom !== null ? { carriedFrom } : {}), ...(capped.has(dim) ? { capped: capped.get(dim) } : {}),
     };
   });
   const block = roundBlock(page!.body, r.line);
@@ -215,17 +219,19 @@ export function criticScores(root: string, { round = null }: { round?: number | 
   // !: r is one of log.rounds (found or thrown on above), so criticSummary finds round r.n in the same log
   const s = criticSummary(log, project, r.n, { capped, root })!;
   const handoff = (r.handoff ?? []).map(({ critic, furthest, endingSeen, topFun, topBug }) => ({ critic, furthest, endingSeen, topFun, topBug }));
-  return { round: r.n, heading: block.heading, rounds: log.rounds.length, previous: prev?.n ?? null, bar, mean: s.mean, atBar: s.atBar, total: s.total, rows, below: rows.filter((x) => x.belowBar), built: pick(BUILT_RE), planned: pick(PLANNED_RE), handoff, commit: r.commit ?? null };
+  return { round: r.n, heading: block.heading, rounds: log.rounds.length, bar, atBar: s.atBar, total: s.total, rows, below: rows.filter((x) => x.belowBar), built: pick(BUILT_RE), planned: pick(PLANNED_RE), handoff, commit: r.commit ?? null, targets: targetsSummary(root) };
 }
 
 /** The scores as text: one row per dimension, then the dimensions below the bar and the next round's planned changes. */
 export function formatScores(s: NonNullable<ReturnType<typeof criticScores>>) {
   const width = Math.max(...s.rows.map((x) => x.label.length));
-  const change = (x: { change: number | null; previous: number | null; score: number | null }) => (x.change === null ? (x.previous === null && s.previous !== null && x.score !== null ? 'new' : '') : x.change > 0 ? `+${x.change}` : x.change < 0 ? `${x.change}` : '=');
-  const lines = [`critic round ${s.round} ("${s.heading}"; ${count(s.rounds, 'round')} logged${s.previous !== null ? `, change from round ${s.previous}` : ''}), bar ${s.bar}: ${s.mean !== null ? `mean ${s.mean}, ` : ''}${s.atBar} of ${s.total} at ${s.bar}+`];
-  const note = (x: { score: number | null; belowBar: boolean; carriedFrom?: number; capped?: string }) => [x.score === null && !x.capped ? 'not scored' : x.belowBar ? 'below the bar' : '', x.carriedFrom ? `from round ${x.carriedFrom} (scoped round)` : '', x.capped && (x.score === null || x.score < s.bar) ? `capped by the brief ("${x.capped.slice(0, 60)}")` : ''].filter(Boolean).join(', ');
-  for (const x of s.rows) lines.push(`  ${x.label.padEnd(width)}  ${String(x.score ?? '—').padEnd(4)}  ${change(x).padEnd(5)} ${note(x)}`.trimEnd());
+  const lines = [`critic round ${s.round} ("${s.heading}"; ${count(s.rounds, 'round')} logged), bar ${s.bar}: ${s.atBar} of ${s.total} at ${s.bar}+`];
+  const note = (x: { score: number | null; flaw: string | null; belowBar: boolean; carriedFrom?: number; capped?: string }) => [x.score === null && !x.capped ? 'not scored' : x.belowBar ? `below the bar${x.flaw ? `: ${x.flaw}` : ''}` : '', x.carriedFrom ? `from round ${x.carriedFrom} (scoped round)` : '', x.capped && (x.score === null || x.score < s.bar) ? `capped by the brief ("${x.capped.slice(0, 60)}")` : ''].filter(Boolean).join(', ');
+  for (const x of s.rows) lines.push(`  ${x.label.padEnd(width)}  ${String(x.score ?? '—').padEnd(4)}  ${note(x)}`.trimEnd());
   lines.push(s.below.length ? `below the bar (${s.bar}): ${s.below.map((x) => (x.score === null ? `${x.label} (not scored)` : `${x.label} ${x.score}`)).join(', ')}` : `every dimension is at ${s.bar}+`);
+  // a graphicsArt at the bar never closes the look: the target scorers judge it against the pictures
+  const look = s.targets;
+  if (look && !look.complete) lines.push(`the look verdict is the target check's, not graphicsArt's: ${look.invalid ? 'the Game Targets file does not read' : `weighted ${look.weighted?.toFixed(1)}, not complete`} (pixelriver targets check)`);
   for (const h of s.handoff ?? []) lines.push(`critic ${h.critic}: ${handoffText({ depth: { furthest: h.furthest, endingSeen: h.endingSeen }, topFun: h.topFun, topBug: h.topBug })}`);
   if (s.handoff && !s.handoff.length) lines.push(`no handoff logged for round ${s.round}: add each critic's depth (furthest point, ending seen or not), top fun issue and top bug under it (references/critic-round.md section 3)`);
   if (s.planned.length) lines.push(`planned for the next round: ${s.planned.join(' ')}`);
@@ -249,6 +255,24 @@ function runScores({ argv, flags, cwd }: Pick<CommandContext, 'argv' | 'flags' |
   }
   if (!s) return { data: { round: null, rows: [] }, text: "no critic round logged in polish/juice.md ## Critic pass yet: pixelriver critic packet --round 1 makes the first round's captures (pixelriver-build references/critic-round.md)" };
   return { data: s, text: formatScores(s) };
+}
+
+// ------------------------------------------------------------------------------------------------- pick
+
+/** `pixelriver critic pick`: the blind old-versus-new pick (blind-pick.mts), made or read back. */
+async function runPick({ argv, flags, cwd }: Pick<CommandContext, 'argv' | 'flags' | 'cwd'>) {
+  if (argv.length) usage(`Unexpected argument${argv.length === 1 ? '' : 's'}: ${argv.join(' ')}`);
+  const [oldBuild, newBuild, moments, result] = [str(flags, 'old'), str(flags, 'new'), str(flags, 'moments'), intFlag(flags, 'result', 1, 999, 'the pick to read back')];
+  const form = 'pixelriver critic pick --old <r<n>|check-<n>|folder> --new <r<n>|check-<n>|folder> [--moments <a,b>], then pixelriver critic pick --result <k>';
+  if (result !== null ? oldBuild !== undefined || newBuild !== undefined || moments !== undefined : !oldBuild || !newBuild) usage(form);
+  const root = findProjectRoot(cwd);
+  const { formatPick, formatPickMade, makePick, pickResult } = await import('../blind-pick.mts');
+  if (result !== null) {
+    const r = pickResult(root, result);
+    return { data: r, text: formatPick(r) };
+  }
+  const made = makePick(root, { cwd, oldBuild: oldBuild!, newBuild: newBuild!, moments: moments?.split(',').map((m) => m.trim()).filter(Boolean) }); // usage refused either one missing
+  return { data: made, text: formatPickMade(made) };
 }
 
 // ------------------------------------------------------------------------------------------------- record
@@ -290,8 +314,11 @@ export type OrchestrationRecord = {
 
 /** An auditor's fail that a later line of the lead's passes, standing when the audit was recorded: the check and the two lines. */
 export type RecordedOverride = { id: number; file: string; auditor: string; leadFile: string; lead: string };
-/** An auditor's fail that no later line passes, standing when the audit was recorded: the check and the auditor's line. */
-export type RecordedFail = { id: number; file: string; auditor: string };
+/**
+ * A fail that no later line passes, standing when the audit was recorded: the check and the line, the auditor's or (`by`)
+ * the lead's own, or the game's license problems, whatever the lines say (`licenses`).
+ */
+export type RecordedFail = { id: number; file: string; auditor: string; by?: 'lead' | 'licenses' };
 
 /**
  * Record which orchestration ran a critic round or a done audit: `{ kind, round, at, orchestration: { mode,
@@ -305,7 +332,7 @@ export type RecordedFail = { id: number; file: string; auditor: string };
  * whose file has none). A handoff given earlier is kept only while a scores file still has none and the judged commit
  * is the same. A round folder that goes through a link below .pixelriver is refused.
  * A done audit's record also carries the checks it owed (`checks`, from its notes) and, while any stands, `overridden`:
- * each auditor's fail that a later line of the lead's passes, and `failed`: each auditor's fail that no later line
+ * each auditor's fail that a later line of the lead's passes, and `failed`: each fail that no later line
  * passes (lint done-audit-overridden errors at Finishing while one is listed under a "Result: pass"); a later record of
  * the same audit where none stands drops them.
  */
@@ -503,12 +530,12 @@ function handoffFlags(flags: Record<string, unknown>, audit: boolean) {
 
 /** The refusal for a done audit recorded while the stage is not finishing (or done). */
 export function auditStageRefusal(stage: string | null) {
-  return `pixelriver critic record --audit refused: the stage is ${stage ?? 'unset'}, and the done audit is Finishing 7: it starts once the stage is finishing (pixelriver project set stage=finishing; under a time budget that waits for the quality floor, and the minutes before it go to the lowest critic dimensions). An audit run before then judged a game still being built: run it again once the stage is finishing (pixelriver-build references/done-audit.md)`;
+  return `pixelriver critic record --audit refused: the stage is ${stage ?? 'unset'}, and the done audit is Finishing 7: it starts once the stage is finishing (pixelriver project set stage=finishing). An audit run before then judged a game still being built: run it again once the stage is finishing (pixelriver-build references/done-audit.md)`;
 }
 
 /**
  * The head of an audit notes file's check line, after markdown emphasis is dropped: "- 9 evidence", "| 14 | review",
- * "Check 9 (evidence)", "9. Evidence". The id is 1-15; what follows holds the state. An indented line (a sub-item of a
+ * "Check 9 (evidence)", "9. Evidence". The id is a check of the audit; what follows holds the state. An indented line (a sub-item of a
  * check, "  - 3 of 10 spot-checks: pass") and a count ("3 of 10", "12 min") are no check line.
  */
 const NOTE_HEAD_RE = /^\s?(?:[|>]\s*)*(?:[-*+]\s+)?(?:check\s*)?(\d{1,2})(?![\d:])(?!\s+(?:of|out of|min|minutes?|seconds?|s|ms|px)\b|\s*[%/])(?:[.)]\s*)?(.*)$/i;
@@ -517,19 +544,15 @@ const NOTE_HEAD_RE = /^\s?(?:[|>]\s*)*(?:[-*+]\s+)?(?:check\s*)?(\d{1,2})(?![\d:
  * with its own colon ("9 evidence (plan.md:14): not reached") or a dash ("10 asset pages — not reached") is read.
  */
 const NOTE_STATE_RE = /(?:[:|—–]|\s-|^-)\s*(pass(?:ed|es)?|fail(?:ed|s)?|n\/a|not applicable|not[ -]reached|not[ -]run|did not (?:reach|run|get to)|unreached|partial(?:ly)?|partly|skipped|incomplete)\b/i;
+/** Why a check with no closing line, or none of an auditor's, is still open (AuditNotes `open`), beside the states its line can say. */
+const NO_LINE = 'no line';
+const LEAD_ALONE = 'passed only by a line of the lead\'s (or one added after the auditor stopped)';
 /** The states that close a check: it ran (pass or fail) or does not apply to the game (n/a). */
 const CLOSED_STATE = new Set(['pass', 'fail', 'n/a']);
 /** The auditor's clock line: "Elapsed: 3 of 15 min" (agents/auditor.md, the time box). */
 const ELAPSED_RE = /\belapsed\b\W*(\d+(?:\.\d+)?)\s*(?:min(?:utes?)?\s*)?(?:of|\/)\s*(\d+(?:\.\d+)?)\s*min/i;
 /** A notes file's "Audited commit: <sha>" line. */
 const NOTES_COMMIT_RE = /\baudited commit\b\W*([0-9a-f]{4,40})\b/i;
-/** Every done audit check (references/done-audit.md: 1-8 behaviour and security, 9-15 records). */
-export const AUDIT_CHECKS: readonly number[] = Object.freeze(Array.from({ length: 15 }, (_, i) => i + 1));
-/** The behaviour and security checks: a fail is a blocker, which only a fresh auditor's re-audit clears. */
-const BEHAVIOUR_CHECKS = 8;
-/** The checks whose fail blocks done in one case: 14 with a finding open, 15 for a game that declares nothing to the editor. */
-const REVIEW_CHECK = 14;
-const EDITOR_CHECK = 15;
 /** The mark the lead puts on its own line in an audit's notes ("- 9 Evidence (lead): pass"; references/done-audit.md, Record). */
 const LEAD_MARK_RE = /\(\s*lead\s*\)/i;
 /** The auditor's start at the top of its notes (agents/auditor.md: the `date +%s` it writes first): epoch seconds. */
@@ -540,7 +563,7 @@ const CITED_FILE_RE = /[^\s`'"()<>[\]{},;|]+\.(?:png|jpe?g|webp|gif|json)(?![\w.
 const RUN_REPORT_RE = /(?:^|\/)(?:report|hitch)\.json$|(?:^|\/)\.pixelriver\/(?:playtest|perf|scenarios)\//i;
 /** The ledger's done time and a notes file's last change are taken a moment apart (whole seconds in the ledger). */
 const STOP_SLACK_MS = 2000;
-/** An auditor's 14 or 15 fail line that says the fail blocks ("blocker", "blocks done"), unless it says it does not ("not a blocker"). */
+/** An auditor's 14 fail line that says the fail blocks ("blocker", "blocks done"), unless it says it does not ("not a blocker"). */
 const BLOCKS_RE = /\bblock(?:s|er|ing)?\b/i;
 const NOT_BLOCKS_RE = /(?:\b(?:not|never|no|non)|n't)[\s-]+(?:a\s+)?block/i;
 
@@ -559,13 +582,17 @@ function stateOf(word: string) {
  * An auditor's fail on a check that a later line of the lead's turns to pass or n/a: where each line is (the lines, as
  * written, clipped), when that auditor stopped (`since`, ms: its copy's stop, else from its notes and the agent ledger;
  * null when they do not say), the captures or run reports the lead's line cites that were made after it stopped, and
- * whether the fail blocks done beyond the behaviour checks (`blocks`: the auditor's line says so; runRecord adds an open
- * finding under 14 and nothing declared to the editor under 15).
+ * whether the fail blocks done beyond the checks that always do (`blocks`: the auditor's line under 14 says so; runRecord
+ * adds a finding open under 14).
  */
 export type AuditOverride = { id: number; file: string; auditor: string; leadFile: string; lead: string; since: number | null; newer: string[]; blocks: boolean };
 
-/** An auditor's fail that is still its check's last word (no later line passes it): where, its line, whether it blocks beyond 1-8. */
-export type AuditFail = { id: number; file: string; auditor: string; blocks: boolean };
+/**
+ * A fail no auditor's later line passes: where, the line (`lead`: the lead's own, no auditor failed the check), whether
+ * it blocks beyond the checks that always do, and the lead's own later line on that check, if there is one (`answered`:
+ * only on a fail that blocks, which that line cannot clear).
+ */
+export type AuditFail = { id: number; file: string; auditor: string; lead: boolean; blocks: boolean; answered?: string };
 
 export type AuditNotes = { files: string[]; asked: number[]; open: Array<{ id: number; state: string }>; elapsed: { used: number; box: number } | null; overridden: AuditOverride[]; failed: AuditFail[] };
 
@@ -631,13 +658,13 @@ function notesStart(plain: string[]): string | null {
   return plain.filter((l) => l.trim()).slice(0, 4).map((l) => NOTES_START_RE.exec(l)?.[1]).find((s) => s !== undefined) ?? null;
 }
 
-/** A notes line's check id 1-15 and state, or null for a line that is no check's (NOTE_HEAD_RE, NOTE_STATE_RE). */
-function checkLine(plain: string): { id: number; state: string } | null {
+/** A notes line's check id (one `known` takes; audit-checks.mts), state and the text before that state (its name), or null for a line that is no check's (NOTE_HEAD_RE, NOTE_STATE_RE). */
+function checkLine(plain: string, known: (id: number) => boolean = isAuditCheck): { id: number; state: string; name: string } | null {
   const h = NOTE_HEAD_RE.exec(plain);
   const id = h ? Number(h[1]) : 0;
-  if (!h || id < 1 || id > AUDIT_CHECKS.length) return null;
+  if (!h || !known(id)) return null;
   const s = NOTE_STATE_RE.exec(h[2]);
-  return s ? { id, state: stateOf(s[1]) } : null;
+  return s ? { id, state: stateOf(s[1]), name: h[2].slice(0, s.index) } : null;
 }
 
 /**
@@ -700,19 +727,20 @@ const quoteLine = (s: string) => {
 };
 
 /**
- * What an audit's notes files say (notesFiles): per check id 1-15 its last line, read in that order, so a later line
+ * What an audit's notes files say (notesFiles): per check its last line, read in that order, so a later line
  * (the follow-up auditor's, or one the lead added after running a check) replaces an earlier one. `asked`: the checks
  * the audit owes, every check for a first audit, a re-audit's `checks` (else the ids its notes name). `open`: each asked
- * check whose last line is not pass, fail or n/a ("not reached", "partial"), or that has no line at all ("no line": an
- * auditor that stopped early often writes none). Nothing is asked when no notes file exists. `elapsed`: the last
- * "Elapsed: <m> of <box> min" line. `overridden`: each check an auditor failed whose last line, the lead's, passes it
- * (or calls it n/a). `failed`: each check an auditor failed whose last word is still that fail.
+ * check whose last line is not pass, fail or n/a ("not reached", "partial"), that has no line at all ("no line": an
+ * auditor that stopped early often writes none), or that always blocks done and only the lead's own line passes (the
+ * agent that built the game answers for no such check once an auditor ran). Nothing is asked when no notes file exists.
+ * `elapsed`: the last "Elapsed: <m> of <box> min" line. `overridden`: each check an auditor failed whose last line, the
+ * lead's, passes it (or calls it n/a). `failed`: each check whose last word is a fail, whoever wrote it, and each the
+ * lead failed on a check that blocks, whatever the lead wrote after it, until an auditor's later line passes it.
  * Whose line is whose: with the copy of the file its auditor left at its stop (auditorCopy), the auditor's lines are
  * the lines of that copy, and a line of the file that is not in it is the lead's, wherever it sits and marked or not (a
  * line rewritten in place included). With no copy, a file's lines up to its last "Elapsed:" line, the last its auditor
  * writes, are the auditor's, and the lines below it and any line marked "(lead)" are the lead's (references/
- * done-audit.md, Record). One auditor's lines for a check merge, and a fail among them wins: its other lines (the
- * changes-built item beside a fault under check 9) never pass the check over it.
+ * done-audit.md, Record). One auditor's lines for a check merge, and a fail among them wins.
  */
 export function auditNotes(root: string, round: number | null, { checks = null }: { checks?: number[] | null } = {}): AuditNotes {
   const dir = path.join(root, AUDIT_DIR);
@@ -721,8 +749,19 @@ export function auditNotes(root: string, round: number | null, { checks = null }
   // whether the lead wrote it
   const byAuditor = new Map<number, { state: string; file: string; line: string; since: number | null }>();
   const lastLine = new Map<number, { lead: boolean; file: string; line: string }>();
+  // 14 is the one check whose own line says whether its fail blocks (a finding open, or only files not reviewed yet)
+  const saysBlocks = (id: number, line: string) => id === REVIEW_CHECK && BLOCKS_RE.test(plainLine(line)) && !NOT_BLOCKS_RE.test(plainLine(line));
   const files: string[] = [];
   let elapsed: AuditNotes['elapsed'] = null;
+  // a fail of the lead's own on a check that blocks, until an auditor's later line closes that check without one
+  const leadFails = new Map<number, { file: string; line: string }>();
+  // a line of a check that left the audit, by its number and name and whoever wrote it (past the budget the lead wrote
+  // the record checks): an audit begun before the licenses had a check of their own
+  let older = false;
+  const retired = (plain: string) => {
+    const c = checkLine(plain, () => true);
+    return c !== null && isRetiredCheck(c.id, c.name);
+  };
   let stops: number[] | null = null;
   let copies: AuditStop[] | null = null;
   for (const name of notesFiles(dir, round)) {
@@ -734,6 +773,7 @@ export function auditNotes(root: string, round: number | null, { checks = null }
     const plain = lines.map(plainLine);
     copies ??= readAuditStops(root);
     const copy = auditorCopy(copies, rel, plain);
+    older ||= plain.some(retired);
     // the file's check lines in order, each with whether its auditor wrote it
     const entries: Array<{ id: number; state: string; line: string; auditor: boolean }> = [];
     // the auditor's own check lines: its copy's, else the file's lines that are the auditor's
@@ -760,8 +800,9 @@ export function auditNotes(root: string, round: number | null, { checks = null }
       // the auditor's last line: its last "Elapsed:" line that is no check's line (an interim one may come before)
       const end = plain.findLastIndex((l) => ELAPSED_RE.test(l) && !checkLine(l));
       for (let i = 0; i < plain.length; i++) {
+        const auditor = !((end >= 0 && i > end) || LEAD_MARK_RE.test(plain[i]));
         const c = checkLine(plain[i]);
-        if (c) entries.push({ ...c, line: lines[i], auditor: !((end >= 0 && i > end) || LEAD_MARK_RE.test(plain[i])) });
+        if (c) entries.push({ ...c, line: lines[i], auditor });
       }
       own = entries.filter((e) => e.auditor);
       // the ledger is read once, and only for a file with an auditor's line
@@ -779,38 +820,41 @@ export function auditNotes(root: string, round: number | null, { checks = null }
     for (const e of entries) {
       last.set(e.id, e.auditor && said.get(e.id)?.state === 'fail' ? 'fail' : e.state);
       lastLine.set(e.id, { lead: !e.auditor, file: rel, line: e.line });
+      if (!e.auditor && e.state === 'fail' && (auditFailBlocks(e.id) || saysBlocks(e.id, e.line))) leadFails.set(e.id, { file: rel, line: e.line });
+      else if (e.auditor && CLOSED_STATE.has(said.get(e.id)?.state ?? '')) leadFails.delete(e.id);
     }
   }
-  const asked = !files.length ? [] : round === null ? [...AUDIT_CHECKS] : checks?.length ? [...checks] : [...last.keys()];
-  const open = asked.filter((id) => !CLOSED_STATE.has(last.get(id) ?? '')).map((id) => ({ id, state: last.get(id) ?? 'no line' })).sort((x, y) => x.id - y.id);
+  // such an audit read the licenses under 8: it owes no line for them
+  const under8 = older && byAuditor.has(8) && !last.has(LICENSE_CHECK);
+  const asked = !files.length ? [] : round === null ? AUDIT_CHECK_IDS.filter((id) => !(under8 && id === LICENSE_CHECK)) : checks?.length ? [...checks] : [...last.keys()];
+  // a check that blocks, passed by the lead alone: an auditor ran, and none closed it
+  const leadAlone = (id: number) => auditFailBlocks(id) && byAuditor.size > 0 && lastLine.get(id)?.lead === true && last.get(id) !== 'fail' && !CLOSED_STATE.has(byAuditor.get(id)?.state ?? '');
+  const open = asked.flatMap((id) => {
+    const state = last.get(id) ?? NO_LINE;
+    return !CLOSED_STATE.has(state) ? [{ id, state }] : leadAlone(id) ? [{ id, state: LEAD_ALONE }] : [];
+  }).sort((x, y) => x.id - y.id);
   const overridden: AuditOverride[] = [];
   const failed: AuditFail[] = [];
+  for (const [id, l] of lastLine) {
+    // an auditor's own fail is read below
+    if (byAuditor.get(id)?.state === 'fail') continue;
+    const own = leadFails.get(id);
+    if (last.get(id) === 'fail') failed.push({ id, file: l.file, auditor: quoteLine(l.line), lead: true, blocks: saysBlocks(id, l.line) });
+    else if (own) failed.push({ id, file: own.file, auditor: quoteLine(own.line), lead: true, blocks: true, answered: quoteLine(l.line) });
+  }
   for (const [id, a] of byAuditor) {
     if (a.state !== 'fail') continue;
     const l = lastLine.get(id);
     const now = last.get(id);
-    // only 14 and 15 can block among the record checks (9-13 never do, whatever a line says)
-    const blocks = (id === REVIEW_CHECK || id === EDITOR_CHECK) && BLOCKS_RE.test(plainLine(a.line)) && !NOT_BLOCKS_RE.test(plainLine(a.line));
-    if (now === 'fail') failed.push({ id, file: a.file, auditor: quoteLine(a.line), blocks });
+    const blocks = saysBlocks(id, a.line);
+    if (now === 'fail') failed.push({ id, file: a.file, auditor: quoteLine(a.line), lead: false, blocks });
     else if (l?.lead && (now === 'pass' || now === 'n/a')) overridden.push({ id, file: a.file, auditor: quoteLine(a.line), leadFile: l.file, lead: quoteLine(l.line), since: a.since, newer: a.since === null ? [] : newerEvidence(root, l.line, a.since), blocks });
   }
   return { files, asked: asked.sort((x, y) => x - y), open, elapsed, overridden: overridden.sort((x, y) => x.id - y.id), failed: failed.sort((x, y) => x.id - y.id) };
 }
 
-/**
- * The overridden checks among `ids` whose fail blocks done now beyond what its line says (references/done-audit.md,
- * What blocks): 14 while pixelriver review status counts a kept or unverified finding open, 15 while a game with the
- * playtest kit declares nothing to the PixelRiver Editor and is not onboarded (as pixelriver audit ready finds it).
- */
-function blockingNow(root: string, project: Record<string, unknown>, ids: number[]): Set<number> {
-  const out = new Set<number>();
-  if (ids.includes(REVIEW_CHECK) && reviewStatus({ cwd: root, git: false }).open.length) out.add(REVIEW_CHECK);
-  if (ids.includes(EDITOR_CHECK) && project.mode !== 'existing' && projectHasCode(root)) {
-    const surface = editorSurface(root);
-    if (surface.kit && surface.files && surface.empty) out.add(EDITOR_CHECK);
-  }
-  return out;
-}
+/** Is a correctness-review finding open now, kept or unverified? A fail under check 14 blocks while one is. */
+const findingOpen = (root: string) => reviewStatus({ cwd: root, git: false }).open.length > 0;
 
 /** The text of the gap list in tech/verification.md ## Done audit: its last "Known gaps:" line, or the items below one that ends there; null with none. */
 function verificationGaps(root: string, project: Record<string, unknown>): string | null {
@@ -858,13 +902,13 @@ function gapsName(gaps: string, id: number): boolean {
 }
 
 /**
- * Whether an auditor's fail that the lead's line passes still stands for a "Result: pass": always for a blocker (a
- * behaviour or security check, 1-8, or a 14 or 15 fail that blocks: `blocks`), which only its fix and a fresh
- * auditor's re-audit clear, never a known gap; for a record check, until the gap list of tech/verification.md names it
- * or the lead's line cites a capture or run report made after the auditor stopped.
+ * Whether an auditor's fail that the lead's line passes still stands for a "Result: pass": always for a blocker (a check
+ * whose fail always blocks, audit-checks.mts, or a 14 with a finding open: `blocks`), which only its fix and a fresh
+ * auditor's re-audit clear, never a known gap; for the others, until the gap list of tech/verification.md names it or
+ * the lead's line cites a capture or run report made after the auditor stopped.
  */
 export function overrideStands(o: AuditOverride, gaps: string | null): boolean {
-  if (o.id <= BEHAVIOUR_CHECKS || o.blocks) return true;
+  if (auditFailBlocks(o.id) || o.blocks) return true;
   return !(gaps !== null && gapsName(gaps, o.id)) && !o.newer.length;
 }
 
@@ -875,8 +919,8 @@ const utcTime = (ms: number) => `${new Date(ms).toISOString().slice(11, 19)} UTC
 function overrideText(o: AuditOverride, gaps: string | null) {
   const what = `check ${o.id}: the auditor failed it in ${o.file} ("${o.auditor}"), and a later line of the lead's in ${o.leadFile} passes it ("${o.lead}")`;
   const reaudit = `its fix gets a fresh auditor (/pixelriver:done-audit with {"recheck": "<the fix>", "checks": [${o.id}], "round": <k>}, recorded with --round <k>), never the lead's pass`;
-  if (o.id <= BEHAVIOUR_CHECKS) return `${what}: a behaviour or security fail is a blocker, so ${reaudit}`;
-  if (o.blocks) return `${what}: that fail blocks done (${o.id === REVIEW_CHECK ? 'a kept or unverified finding open' : 'a game that declares nothing to the PixelRiver Editor'}, or the auditor's line says it blocks), never a known gap, so ${reaudit}`;
+  if (auditFailBlocks(o.id)) return `${what}: that fail blocks done, so ${reaudit}`;
+  if (o.blocks) return `${what}: that fail blocks done (a kept or unverified finding open, or the auditor's line says it blocks), never a known gap, so ${reaudit}`;
   if (gaps !== null && gapsName(gaps, o.id)) return `${what}; the Known gaps: line names it`;
   if (o.newer.length) return `${what}; it cites ${o.newer.join(', ')}, made after the auditor stopped${o.since === null ? '' : ` at ${utcTime(o.since)}`}`;
   return `${what}: it stands. Name it on the Known gaps: line of tech/verification.md ## Done audit ("Known gaps: check ${o.id}: <what the auditor found>"), or fix it and cite on your line a capture or run report made after the auditor stopped${o.since === null ? ' (when it stopped is not recorded: no copy of its notes from its stop in .pixelriver/audit/at-stop.jsonl, no start time at the top of its notes with an Elapsed line, and no auditor stop in .pixelriver/agents.jsonl, so only the Known gaps: line clears it)' : ` (${utcTime(o.since)})`}`;
@@ -888,39 +932,39 @@ function overrideRefusal(standing: AuditOverride[], gaps: string | null) {
 }
 
 /**
- * Whether an auditor's fail that no later line passes stands for a "Result: pass": always for a blocker (1-8, or a 14 or
- * 15 that blocks), which only its fix and a fresh auditor's re-audit clear; for a record check, until the gap list of
+ * Whether a fail that no later line clears stands for a "Result: pass": always for a blocker (as
+ * overrideStands), which only its fix and a fresh auditor's re-audit clear; for the others, until the gap list of
  * tech/verification.md names it.
  */
 export function failStands(f: AuditFail, gaps: string | null): boolean {
-  return f.id <= BEHAVIOUR_CHECKS || f.blocks || !(gaps !== null && gapsName(gaps, f.id));
+  return auditFailBlocks(f.id) || f.blocks || !(gaps !== null && gapsName(gaps, f.id));
 }
 
-/** One auditor's fail that no later line passes, as the record's output says it: its line and what clears it. */
+/** One fail that no later line passes, as the record's output says it: its line and what clears it. */
 function failText(f: AuditFail, gaps: string | null) {
-  const what = `check ${f.id}: the auditor failed it in ${f.file} ("${f.auditor}"), and no later line passes it`;
+  const what = `check ${f.id}: ${f.lead ? `the lead's own line in ${f.file} fails it` : `the auditor failed it in ${f.file}`} ("${f.auditor}"), and ${f.answered ? `only the lead's own later line answers it ("${f.answered}")` : 'no later line passes it'}`;
   const reaudit = `fix it and give the fix a fresh auditor (/pixelriver:done-audit with {"recheck": "<the fix>", "checks": [${f.id}], "round": <k>}, recorded with --round <k>)`;
-  if (f.id <= BEHAVIOUR_CHECKS) return `${what}: a behaviour or security fail is a blocker, so ${reaudit}`;
-  if (f.blocks) return `${what}: that fail blocks done (${f.id === REVIEW_CHECK ? 'a kept or unverified finding open' : 'a game that declares nothing to the PixelRiver Editor'}, or the auditor's line says it blocks), never a known gap, so ${reaudit}`;
+  if (auditFailBlocks(f.id)) return `${what}: that fail blocks done, so ${reaudit}`;
+  if (f.blocks) return `${what}: that fail blocks done (a kept or unverified finding open, or the auditor's line says it blocks), never a known gap, so ${reaudit}`;
   if (gaps !== null && gapsName(gaps, f.id)) return `${what}; the Known gaps: line names it`;
   return `${what}: it stands. Name it on the Known gaps: line of tech/verification.md ## Done audit ("Known gaps: check ${f.id}: <what the auditor found>"), or fix it and add your line below the auditor's Elapsed line ("- ${f.id} <name> (lead): pass — <a capture or run report made after the auditor stopped>")`;
 }
 
-/** The refusal for a "Result: pass" while an auditor's fail that no later line passes still stands. */
+/** The refusal for a "Result: pass" while a fail that no later line passes still stands. */
 function failRefusal(standing: AuditFail[], gaps: string | null) {
-  return `pixelriver critic record --audit refused: tech/verification.md ## Done audit ends "Result: pass", but an auditor's fail stands (pixelriver-build references/done-audit.md, Record): ${standing.map((f) => failText(f, gaps)).join('; ')}. Then record again`;
+  return `pixelriver critic record --audit refused: tech/verification.md ## Done audit ends "Result: pass", but a fail stands (pixelriver-build references/done-audit.md, Record): ${standing.map((f) => failText(f, gaps)).join('; ')}. Then record again`;
 }
 
-/** "checks 9, 10 not reached and 13 partial in .pixelriver/audit/notes.md (the auditor used 3 of its 15 min)". */
+/** "checks 9, 10 not reached and 14 partial in .pixelriver/audit/notes.md (the auditor used 3 of its 15 min)". */
 function notReachedText(n: AuditNotes) {
   const by = new Map<string, number[]>();
   for (const c of n.open) by.set(c.state, [...(by.get(c.state) ?? []), c.id]);
-  const parts = [...by].map(([state, ids]) => `${ids.join(', ')} ${state === 'no line' ? 'with no line (never reported)' : state}`);
+  const parts = [...by].map(([state, ids]) => `${ids.join(', ')} ${state === NO_LINE ? 'with no line (never reported)' : state}`);
   const time = n.elapsed ? ` (the auditor used ${n.elapsed.used} of its ${n.elapsed.box} min)` : '';
   return `${n.open.length === 1 ? 'check' : 'checks'} ${parts.join(' and ')} in ${n.files.join(' and ')}${time}`;
 }
 
-const RUN_THE_REST = 'A pass needs every check run, each with its own line in the notes: give those checks to one more auditor, for them only, with the same box (its notes file: the first one\'s name with -2, as notes-2.md), or run the mechanical ones yourself (past the budget: their short form, pixelriver-build references/budget-mode.md) and add a line each below the auditor\'s Elapsed line, marked as yours ("- <n> <name> (lead): pass|fail — <where> — <what>"); then record again';
+const RUN_THE_REST = 'A pass needs every check run, each with its own line in the notes: give those checks to one more fresh auditor, for them only, with the same box (its notes file: the first one\'s name with -2, as notes-2.md); then record again';
 
 /** The refusal for a done audit recorded as a pass while its notes have checks not reached. */
 function auditPassRefusal(n: AuditNotes) {
@@ -933,13 +977,13 @@ function verificationResult(root: string, project: Record<string, unknown>): str
   return page ? auditRecord(page.body).result : null;
 }
 
-/** --checks 2,5 (a re-audit: the checks it was asked for, 1-15), or null when not given. */
+/** --checks 2,5 (a re-audit: the checks it was asked for), or null when not given. */
 function checksFlag(flags: Record<string, unknown>): number[] | null {
   const raw = str(flags, 'checks');
   if (raw === undefined) return null;
   if (flags.audit !== true || flags.round === undefined) usage('--checks goes with --audit --round <k>: the checks a re-audit was asked for');
   const ids = raw.split(/[\s,]+/).filter(Boolean).map(Number);
-  if (!ids.length || ids.some((n) => !Number.isInteger(n) || n < 1 || n > AUDIT_CHECKS.length)) usage(`--checks takes check numbers 1-${AUDIT_CHECKS.length}, comma-separated (got "${raw}")`);
+  if (!ids.length || !ids.every(isAuditCheck)) usage(`--checks takes the audit's check numbers, comma-separated: ${AUDIT_CHECK_IDS.join(', ')} (got "${raw}")`);
   return [...new Set(ids)];
 }
 
@@ -1082,6 +1126,7 @@ function runRecord({ argv, flags, cwd }: Pick<CommandContext, 'argv' | 'flags' |
   let gaps: string | null = null;
   let standing: AuditOverride[] = [];
   let failing: AuditFail[] = [];
+  let uncleared: ReturnType<typeof notCleared> = [];
   if (audit) {
     const project = readProject(root);
     const stage = typeof project.stage === 'string' ? project.stage : null;
@@ -1089,25 +1134,31 @@ function runRecord({ argv, flags, cwd }: Pick<CommandContext, 'argv' | 'flags' |
     notes = auditNotes(root, round, { checks: checksFlag(flags) });
     open = notes.open;
     const claimed = verificationResult(root, project);
-    if (open.length && claimed?.startsWith('pass')) throw new CliError(auditPassRefusal(notes), 1, { error: { code: 'audit-incomplete', fix: 'run the checks not reached, then record again' } });
+    if (auditConflict(claimed, open.length)) throw new CliError(auditPassRefusal(notes), 1, { error: { code: 'audit-incomplete', fix: 'run the checks not reached, then record again' } });
     if (notes.overridden.length || notes.failed.length) {
       gaps = verificationGaps(root, project);
-      // a 14 or 15 fail blocks while a finding is open or nothing is declared to the editor, whatever its line says
-      const blocking = blockingNow(root, project, [...notes.overridden, ...notes.failed].map((o) => o.id));
-      notes.overridden = notes.overridden.map((o) => (blocking.has(o.id) ? { ...o, blocks: true } : o));
-      notes.failed = notes.failed.map((f) => (blocking.has(f.id) ? { ...f, blocks: true } : f));
+      // a 14 fail blocks while a finding is open, whatever its line says
+      if ([...notes.overridden, ...notes.failed].some((o) => o.id === REVIEW_CHECK) && findingOpen(root)) {
+        notes.overridden = notes.overridden.map((o) => (o.id === REVIEW_CHECK ? { ...o, blocks: true } : o));
+        notes.failed = notes.failed.map((f) => (f.id === REVIEW_CHECK ? { ...f, blocks: true } : f));
+      }
     }
     // an auditor's fail that a lead's line turned to pass: a "Result: pass" stands on it only once the gap is named or a
     // newer capture shows the fix (a blocker: once a fresh auditor's re-audit passes it)
     standing = notes.overridden.filter((o) => overrideStands(o, gaps));
-    if (standing.length && claimed?.startsWith('pass')) throw new CliError(overrideRefusal(standing, gaps), 1, { error: { code: 'audit-fail-overridden', fix: 'name each on the Known gaps: line, cite a capture made after the auditor stopped, or re-audit a blocker with a fresh auditor; then record again' } });
-    // an auditor's fail no line answered: the same, except that no line can cite a newer capture
+    if (auditConflict(claimed, standing.length)) throw new CliError(overrideRefusal(standing, gaps), 1, { error: { code: 'audit-fail-overridden', fix: 'name each on the Known gaps: line, cite a capture made after the auditor stopped, or re-audit a blocker with a fresh auditor; then record again' } });
+    // a fail no line answered, the lead's own included: the same, except that no line can cite a newer capture
     failing = notes.failed.filter((f) => failStands(f, gaps));
-    if (failing.length && claimed?.startsWith('pass')) throw new CliError(failRefusal(failing, gaps), 1, { error: { code: 'audit-fail-standing', fix: 'name each record check on the Known gaps: line, or fix it and re-audit (a blocker always gets a fresh auditor); then record again' } });
+    if (auditConflict(claimed, failing.length)) throw new CliError(failRefusal(failing, gaps), 1, { error: { code: 'audit-fail-standing', fix: 'fix each and give the fix a fresh auditor (a fail that does not block may be named on the Known gaps: line instead); then record again' } });
+    // whatever the lines say: a shipped file that is not cleared is no pass
+    uncleared = notCleared(root, project);
+    if (auditConflict(claimed, uncleared.length)) throw new CliError(`pixelriver critic record --audit refused: tech/verification.md ## Done audit ends "Result: pass", but the game has ${count(uncleared.length, 'license problem')}, which blocks done whatever the notes say (check ${LICENSE_CHECK}): ${unclearedText(uncleared)}`, 1, { error: { code: 'audit-licenses', fix: `make each again on a plan or a source that is cleared, or ${TAKE_OUT} (pixelriver services licenses lists them), then give check 16 a fresh auditor and record again` } });
   }
   // the record keeps the fails that stand, so lint holds a "Result: pass" written after it (done-audit-overridden)
   const kept = standing.map((o) => ({ id: o.id, file: o.file, auditor: o.auditor, leadFile: o.leadFile, lead: o.lead }));
-  const keptFails = failing.map((f) => ({ id: f.id, file: f.file, auditor: f.auditor }));
+  const keptFails: RecordedFail[] = failing.map((f) => ({ id: f.id, file: f.file, auditor: f.auditor, ...(f.lead ? { by: 'lead' as const } : {}) }));
+  const unlicensed = uncleared.length > 0 && ![...kept, ...keptFails].some((f) => f.id === LICENSE_CHECK);
+  if (unlicensed) keptFails.push({ id: LICENSE_CHECK, file: 'pixelriver services licenses', auditor: `${count(uncleared.length, 'license problem')}: ${unclearedText(uncleared)}`, by: 'licenses' });
   const { file, record } = writeRecord(root, { kind, round, orchestration: { mode, agents, fallbackReason: fallback?.trim() || null }, handoff, notReached: open.map((c) => c.id), checks: notes?.asked ?? [], overridden: kept, failed: keptFails });
   const rel = path.relative(root, file).split(path.sep).join('/');
   const lines = [`recorded ${orchestrationText({ kind, round, ...record.orchestration })} -> ${rel} (pixelriver status lists it)`];
@@ -1117,9 +1168,14 @@ function runRecord({ argv, flags, cwd }: Pick<CommandContext, 'argv' | 'flags' |
   // an auditor's fail under a later pass of the lead's is said, cleared or not: a record that does not end "Result: pass" is written anyway
   for (const o of notes?.overridden ?? []) lines.push(`  ${overrideText(o, gaps)}${standing.includes(o) ? `; recorded as standing in ${rel}: lint done-audit-overridden holds a "Result: pass" until a later record clears it` : ''}`);
   for (const f of failing) lines.push(`  ${failText(f, gaps)}; recorded as standing in ${rel}: lint done-audit-overridden holds a "Result: pass" until a later record clears it`);
+  if (unlicensed) lines.push(`  check ${LICENSE_CHECK}: the game has ${count(uncleared.length, 'license problem')}, which blocks done whatever the notes say: ${unclearedText(uncleared)}; recorded as standing in ${rel}: lint done-audit-overridden holds a "Result: pass" until a later record clears it`);
   // the scoped extra round: its durable mark in polish/juice.md ("Scoped round: …"), from the packet's window.extra.dims
   const scopedDims = audit || round === null ? null : scopedRoundDims(root, round);
   if (scopedDims && round !== null) lines.push(markScopedRound(root, readProject(root), round, scopedDims).text);
+  // a look check made while building: its durable mark, so it uses up none of the critic pass's rounds
+  const filmed = round !== null && existsSync(path.join(root, PACKET_DIR, `r${round}`, 'packet.json'));
+  const looked = audit || round === null ? null : markLookRound(root, readProject(root), round, { look: !filmed && newestIsLookCheck(root, readProject(root), round) });
+  if (looked) lines.push(looked);
   for (const c of record.critics ?? []) lines.push(c.missing ? `  ${c.file}: no handoff (Depth: …; ending: seen | not seen, Top fun issue: …, Top bug: …, Own run: …): ask that critic, or log the round without it and say so` : `  ${c.file ?? '--depth'}: ${handoffText(c)}`);
   // critics that scored the play dimensions without playing: said, never silent
   if (!audit && round !== null && record.critics) lines.push(...criticPlayWarnings(root, round, record.critics));

@@ -3,60 +3,34 @@
 // and at the game's scale (a preview scale, said so, when the game has no capture), placed in the game (the run's placed
 // picture, captioned by what it was placed on), the checks' outcome in plain words, the recipe and preset in words, what
 // it uses (never a figure) and who approves under the person's rule; Approve, or Set aside with a reason. A result whose
-// check failed says that only the person can approve it, and why it failed; a result that is no picture says it cannot
-// be shown here yet, with what was measured, and its Approve says it is given without a preview. The send writes one
-// choice file for the run (recipe-home.mts: `by: 'person'`, `via: 'home'`); the agent's `pixelriver recipe advance
-// <run>` folds it and ships an approved result, or, when nothing left in the run can spend or needs the agent, the worker
-// Home starts for it (recipe-home.mts finishInHome). Its pictures are the page's files from RESULT_FILE_BASE.
+// check failed says that only the person can approve it, and why it failed; a model opens in the 3D viewer and a sound
+// plays; a file no page can show says so, with what was measured, and Approve says it is unseen. The parts of one piece
+// of work that wait together are all on the page by name, and one Approve, which says how many, takes them. The send
+// writes one choice file for each result (recipe-home.mts: `by: 'person'`, `via: 'home'`), which names the file the page
+// said it replaces; the agent's `pixelriver recipe advance <run>` folds it and ships an approved result, or, when nothing
+// left in the run can spend or needs the agent, the worker Home starts for it (recipe-home.mts finishInHome). Its
+// pictures are the page's files from RESULT_FILE_BASE.
 // A result with frame data among its parts (a sheet and its clip) plays the clip beside the sheet: the page is given the
 // frame data and the player's functions (clipFrameAt, clipFrameRect in ./review-result.page.mjs, tested in Node).
 // Its look is the pick's (./review-take.mts registers it; imported here for it). What it says of the result and its run
 // (the checks, how it was made, why it comes to the person, each stage's steps, the clip, the model) is read from the
 // run's record in ./review-result-facts.mts.
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
-import path from 'node:path';
-import { dropScan, endedWords, factWords, fileSrc, finishInHome, groundData, homeGoesOn, parseReviewId, pictureSrc, RESULT_FILE_BASE, RESULT_FILE_END, ruleOf, runBlindAspect, scanRuns, sizeOf, stagesOf, subjectWords, takeKey, takeRefOf, waitOf } from './recipe-home.mts';
-import { runTag, thingOfRun, workshopThing } from './recipes/workshop-data.mts';
-import { foldCase } from './paths.mts';
-import { pathHolds, replacesMisfit } from './recipes/shipping.mts';
+import { dropScan, endedWords, factWords, fileSrc, finishInHome, groundData, homeGoesOn, parseReviewId, RESULT_FILE_BASE, RESULT_FILE_END, ruleOf, runBlindAspect, scanRuns, sizeOf, stagesOf, subjectWords, takeKey, takeRefOf, togetherWith, waitOf } from './recipe-home.mts';
+import { runTag } from './recipes/workshop-data.mts';
 import { notCheckedOf } from './recipes/run-state.mts';
 import type { ResultWait } from './recipe-home.mts';
 import { registerReviewKind } from './review-page.mts';
 import { clipEnded, clipFrameAt, clipFrameRect, clipPlayer, modelOffer, resultView } from './review-result.page.mjs';
-import { ART_VIEWER_CSS, artViewer } from './art-viewer.mts';
-import { CHECKER } from './ui-kit.mts';
-import { COLOUR_PICKER_CSS, colourKit } from './colour-picker.mts';
+import { artViewer } from './art-viewer.mts';
+import { colourKit } from './colour-picker.mts';
+import { RESULT_CSS } from './review-result-style.mts';
 import type { ResultPageData } from './review-result.page.mjs';
-import { checksOf, clipOf, madeOf, modelOf, stageFactsOf, whyYou } from './review-result-facts.mts';
+import { checksOf, clipOf, inGameNow, inTheWay, madeOf, modelOf, partName, shownAs, stageFactsOf, thingRead, whyYou } from './review-result-facts.mts';
 import { envOf, previewScale, SHELL, shortStages, starterOf, whyOf } from './review-take.mts';
 import { partRefs, verdictMisfit, writeChoice } from './recipes/choices.mts';
 
 type Answer = { json: { ok: true; review: unknown } | { ok: false; error: string; gone?: true } };
-type Env = Readonly<Record<string, string | undefined>>;
-
-/**
- * The run of this game whose file the result's path holds now, by its number in the thing, and that file's picture
- * (null when the path holds this run's own file, none, or a file no run of the thing shipped there).
- */
-function inGameNow(root: string, run: string, rel: string, env: Env): { n: number | null; run: string | null; hash: string; src: string | null } | null {
-  const holds = pathHolds(root, rel);
-  if (holds.at !== 'file') return null;
-  const id = thingOfRun(root, run, { env });
-  const th = id ? workshopThing(root, id, { env }) : null;
-  const key = (p: string) => foldCase(p.replace(/\\/g, '/').replace(/^(\.\/)+/, ''));
-  const l = th?.loads.find((x) => key(x.path) === key(rel) && x.file === 'there') ?? null;
-  if (l && l.run === run) return null;
-  const n = l && l.run ? (th?.lanes.find((x) => x.run === l.run)?.n ?? null) : null;
-  let bytes = -1;
-  try {
-    bytes = statSync(path.join(root, ...rel.split('/'))).size;
-  } catch {
-    bytes = -1;
-  }
-  return { n, run: l && l.run ? l.run : null, hash: holds.hash, src: bytes >= 0 ? pictureSrc(root, { kind: 'shipped', path: rel, hash: holds.hash, bytes }) : null };
-}
-
 /**
  * The stamp of the result on show (its take, and each take of its parts): a send names it, and one made for another take
  * of the result or of a part is refused.
@@ -67,13 +41,21 @@ const stampOf = (w: ResultWait) => {
 };
 
 /**
- * What "replaces Run N" names for the result on show: the run whose file is at its path now and that file's hash, while
- * that run's files there and beside it are as it shipped them (shipping.mts replacesMisfit); else null.
+ * The parts of one piece of work that wait beside this result (togetherWith), with the stamp one approval of them all
+ * names: each part's take, and what is in the way at its path. Null for a result that waits alone.
  */
-function replacing(root: string, w: ResultWait, rel: string | null, now: ReturnType<typeof inGameNow>): { run: string; hash: string } | null {
-  if (rel === null || !now || now.run === null || now.n === null) return null;
-  const named = { run: now.run, hash: now.hash };
-  return replacesMisfit(root, w.cur, w.result, rel, named) === null ? named : null;
+function togetherOf(root: string, w: ResultWait, env: ReturnType<typeof envOf>) {
+  const waits = togetherWith(w, scanRuns(root, env).waits);
+  if (waits.length < 2) return null;
+  const thing = thingRead(root, w.run, env);
+  const parts = waits.map((x) => {
+    const path = x.cur.view.results.find((r) => r.name === x.result)?.out ?? null;
+    return { w: x, way: inTheWay(root, x, path, path !== null ? inGameNow(root, x.run, path, env, thing) : null) };
+  });
+  const stamp = createHash('sha256').update(parts.map((p) => `${p.w.result}=${stampOf(p.w)}>${p.way ? (p.way.named?.hash ?? 'stays') : '-'}`).join('|')).digest('hex').slice(0, 16);
+  // where they go, in a word: the one folder they share
+  const folders = [...new Set(parts.map((p) => p.w.cur.view.results.find((r) => r.name === p.w.result)?.out?.replace(/[^/]*$/, '') ?? null))];
+  return { parts, stamp, to: folders.length === 1 ? folders[0] : null };
 }
 
 /**
@@ -88,7 +70,7 @@ function blindPick(root: string, id: string): { to: string; aspect: string } | n
 
 /** The fields of a page with nothing to look at (one whose run no longer waits on it). */
 function emptyPage(): Omit<ResultPageData, 'where' | 'state' | 'title' | 'lede'> {
-  return { locked: null, pick: null, review: '', eyebrow: 'No longer waiting', stages: [], details: [], measured: '', sprite: null, clip: null, placed: null, notPicture: null, model: null, checks: [], failed: null, notChecked: null, now: null, replaces: null, made: [], who: [], path: null, says: '', saysLong: '', approve: '', done: null, verdict: null, homeGoes: false, why: null, ignored: null, take: null, ground: { src: null, w: 0, h: 0, words: '' }, scale: { k: 1, known: false, words: '' } };
+  return { locked: null, pick: null, review: '', eyebrow: 'No longer waiting', stages: [], details: [], measured: '', sprite: null, clip: null, placed: null, notPicture: null, model: null, sound: null, part: null, checks: [], failed: null, notChecked: null, now: null, replaces: null, over: null, made: [], who: [], path: null, says: '', saysLong: '', together: null, approve: '', unseen: '', done: null, verdict: null, homeGoes: false, why: null, ignored: null, take: null, ground: { src: null, w: 0, h: 0, words: '' }, scale: { k: 1, known: false, words: '' } };
 }
 
 /**
@@ -121,19 +103,19 @@ export function data(root: string, id: string, ctx?: unknown): (ResultPageData &
   const size = w.take ? sizeOf(w.take.facts) : null;
   const placedSize = w.placed ? sizeOf(w.placed.facts) : null;
   const path = view?.out ?? null;
-  // a path that holds another file now: the result takes its place
-  // a path that holds another run's file now (or a file no run of it shipped): the result takes its place
-  const there = path !== null ? pathHolds(root, path) : null;
+  // another file at its path now: "replaces Run N" only while that run's files are as it shipped them, else "the file there"
   const now = path !== null && w.state === 'wait' ? inGameNow(root, w.run, path, env) : null;
-  // "replaces Run N" only while that run's files are as it shipped them (a part changed by hand is "the file there")
-  const shownRun = replacing(root, w, path, now);
-  const replacingAny = now !== null || (there !== null && there.at === 'file' && w.take !== null && there.hash !== w.take.hash);
+  const way = w.state === 'wait' ? inTheWay(root, w, path, now) : null;
   // the run by its number in its thing, as the Workshop names it
   const tag = runTag(root, w.run, { env });
-  const named = tag ? `${tag.thing}, Run ${tag.n}` : what.replace(/^the /, '');
-  const Named = `${named.charAt(0).toUpperCase()}${named.slice(1)}`;
+  const part = partName(w);
+  const beside = w.state === 'wait' ? togetherOf(root, w, env) : null;
   const c = w.choice?.choice ?? null;
   const verdict = w.state === 'sent' ? (c?.kind === 'approve' ? 'approved' : 'set-aside') : w.state === 'done' ? (view?.approved ? 'approved' : 'set-aside') : null;
+  // a part answered alone is named: the rest of the run is not what this answers (approved, it may have been with them)
+  const alone = part !== null && !beside && verdict !== 'approved' ? ` · ${part}` : '';
+  const named = tag ? `${tag.thing}${alone}, Run ${tag.n}` : `${what.replace(/^the /, '')}${alone}`;
+  const Named = `${named.charAt(0).toUpperCase()}${named.slice(1)}`;
   const said = w.state === 'sent' ? (c?.why ?? null) : (view?.approved ?? view?.setAside)?.why ?? null;
   const rule = ruleOf(root, env);
   const unread = w.approver?.who === 'person' && /^(pixelriver\/project\.json does not read|the art approval rule is no rule)/.test(w.approver.why);
@@ -147,6 +129,21 @@ export function data(root: string, id: string, ctx?: unknown): (ResultPageData &
   const placedSay = w.placedOn === 'capture' ? 'in game' : w.placedOn === 'plain' ? 'plain ground' : 'placed';
   // an approval Home went on from itself: it is going into the game, no agent needed
   const homeGoes = w.state === 'sent' && w.choice !== null && homeGoesOn(root, w.run, w.choice.name);
+  const shown = shownAs(root, w);
+  const kinds = beside ? beside.parts.map((p) => shownAs(root, p.w)) : [shown];
+  // what Approve says: how many it takes, and how many of those no page can show (`and`: as many more)
+  const approveWords = (and: number) => {
+    const unseen = kinds.filter((k) => k.as === 'file').length + and;
+    if (kinds.length === 1) return unseen ? 'Approve unseen' : failed ? 'Approve as is' : 'Approve';
+    return unseen === kinds.length ? `Approve ${unseen} unseen` : `Approve all ${kinds.length}${unseen ? `, ${unseen} unseen` : ''}`;
+  };
+  // what is in the way at the paths, counted over every result this answer is for
+  const ways = beside ? beside.parts.map((p) => p.way) : [way];
+  const replaced = ways.filter((x) => x?.named).length;
+  const taken = ways.filter((x) => x && !x.named).length;
+  const files = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  const over = beside ? [replaced ? `replaces ${files(replaced)}` : '', taken ? `${taken} path${taken === 1 ? '' : 's'} taken` : ''].filter(Boolean).join(' · ') || null
+    : way === null ? null : way.named === null ? 'path taken' : way.n !== null ? `replaces Run ${way.n}` : 'replaces the file there';
   const stages = shortStages(stagesOf(w.cur, null, '', { word: 'approve', says: w.state === 'wait' ? 'your approval' : w.state === 'sent' ? 'recorded' : 'answered' }));
   return {
     ...SHELL,
@@ -157,7 +154,7 @@ export function data(root: string, id: string, ctx?: unknown): (ResultPageData &
     state: w.state,
     review: stampOf(w),
     // the run is named by where it was opened from (its lane in the Workshop), never by its id
-    eyebrow: `${w.cur.model.recipe.title}${w.cur.model.recipe.results.length > 1 ? ` · ${w.result}` : ''}`,
+    eyebrow: `${w.cur.model.recipe.title}${part === null && w.cur.model.recipe.results.length > 1 ? ` · ${w.result}` : ''}`,
     title: w.state === 'wait' ? `Approve ${named}?` : verdict === 'approved' ? `${Named}: approved` : `${Named}: set aside`,
     // the long form: the page's title text, never a paragraph
     lede: `${What}, made by the ${w.cur.model.recipe.title} recipe: ${checksLine}. ${w.state === 'wait' ? 'Approving records your answer; then it goes into the game. Neither answer spends anything.' : ''}`.trim(),
@@ -169,20 +166,25 @@ export function data(root: string, id: string, ctx?: unknown): (ResultPageData &
     clip: w.take && w.slots.sprite ? clipOf(root, w, size, { k: scale, known: g.scale.known }) : null,
     placed: w.placed && placedSize && w.slots.placed ? { src: fileSrc(w.slots.placed), w: placedSize.w, h: placedSize.h, caption: placedSay, long: placedOn, plain: w.placedOn !== 'capture' } : null,
     now: now && now.src ? { src: now.src, caption: 'In game now', long: `In the game now at ${path ?? ''}${now.n !== null ? `: Run ${now.n}'s` : ''}` } : null,
-    // what "replaces Run N" names: an approval sent from this page carries it, and the agent replaces only that file
-    replaces: shownRun ? shownRun.hash : null,
-    notPicture: w.take && !size ? `${factWords(w.take.facts) || 'a file'} · no preview` : w.take && !w.slots.sprite ? 'not on this machine' : null,
+    // the file the page says it replaces: an approval sent from this page carries it, and only that file is replaced
+    replaces: way?.named?.hash ?? null,
+    over,
+    notPicture: w.take && !w.slots.sprite ? 'not on this machine' : w.take && shown.as !== 'picture' && shown.as !== 'sound' ? `${factWords(w.take.facts) || 'a file'} · no preview` : null,
     model,
+    sound: shown.as === 'sound' ? shown.src : null,
+    part,
     checks,
     failed: failed ? { say: failed.short ?? 'failed', long: failed.long } : null,
     notChecked: notChecked ? notChecked.say : null,
     made: madeOf(root, w, env),
     who,
     path,
-    says: path === null ? 'no path yet' : replacingAny ? (shownRun && now && now.n !== null ? `replaces Run ${now.n}` : 'replaces the file there') : `to ${path}`,
-    saysLong: `Approve: it goes into the game${path ? ` at ${path}` : ''}${replacingAny ? `, in place of ${shownRun && now && now.n !== null ? `Run ${now.n}'s file` : 'the file'} there now` : ''}. Set aside: nothing goes into the game, and your reason goes with it. Neither spends anything.`,
-    // a model is seen in the 3D viewer
-    approve: w.take && !size && !model ? 'Approve unseen' : failed ? 'Approve as is' : 'Approve',
+    says: over ?? (beside ? (beside.to !== null ? `to ${beside.to || 'the game'}` : 'to their own paths') : path === null ? 'no path yet' : `to ${path}`),
+    saysLong: beside
+      ? `All ${beside.parts.length} go ${beside.to ? `to ${beside.to}` : 'into the game'}${replaced ? `; ${replaced} replace${replaced === 1 ? 's' : ''} a file there` : ''}${taken ? `; ${taken} need${taken === 1 ? 's' : ''} another path, as the file there stays` : ''}`
+      : !path ? 'Your agent gives it a path' : way === null ? `Goes to ${path}` : way.named === null ? `The file at ${path} stays: your agent gives this another path` : `Replaces ${way.n !== null ? `Run ${way.n}’s file at ` : ''}${path}`,
+    approve: approveWords(0),
+    unseen: approveWords(shown.as === 'file' ? 0 : 1),
     done: w.state === 'sent'
       ? (verdict === 'approved' ? (homeGoes ? 'Approved · going into the game' : 'Approved · recorded') : 'Set aside · recorded')
       : w.state === 'done' ? (verdict === 'approved' ? 'Approved · your agent has it' : 'Set aside · your agent has it') : null,
@@ -191,6 +193,10 @@ export function data(root: string, id: string, ctx?: unknown): (ResultPageData &
     why: said,
     ignored: w.ignored ? `Not taken: ${w.ignored.why}` : null,
     take: w.take ? takeKey(w.take) : null,
+    together: beside ? { stamp: beside.stamp, parts: beside.parts.map((p, i) => ({
+      name: partName(p.w) ?? p.w.result, result: p.w.result, review: p.w.review, stamp: stampOf(p.w),
+      as: kinds[i].as, picture: kinds[i].as === 'picture' && kinds[i].src !== null && kinds[i].size ? { src: kinds[i].src, w: kinds[i].size.w, h: kinds[i].size.h } : null,
+    })) } : null,
   };
 }
 
@@ -231,11 +237,29 @@ export function onSubmit(form: URLSearchParams, root: string, ctx?: unknown): An
   const shownParts = view ? partRefs(view) : [];
   const parts = action === 'approve' && shownParts.length ? shownParts : null;
   if (verdictMisfit(w.cur, w.result, take, null, shownParts) !== null) return refuse('This result cannot be answered now. Go back to Home.');
-  // the page said "replaces Run N": the approval is the owner's yes to replace that run's files, as they were shown
+  // the page said it replaces the file at the path: the approval is the owner's yes to that, for the file it showed. The
+  // parts beside it on the same word: each approval is written as its own, for the takes and files the page showed
+  if (action === 'approve' && form.has('all')) {
+    const beside = togetherOf(root, w, env);
+    if (!beside || beside.stamp !== form.get('all')) return refuse('The results changed while you looked. The page shows them again.');
+    const answers = beside.parts.map(({ w: x, way }) => {
+      const r = x.cur.view.results.find((y) => y.name === x.result);
+      return { x, replaces: way?.named ?? null, take: x.take ? takeRefOf(x.take) : null, parts: r ? partRefs(r) : [] };
+    });
+    if (answers.some((a) => a.take === null || verdictMisfit(a.x.cur, a.x.result, a.take, null, a.parts) !== null)) return refuse('These results cannot be answered now. Go back to Home.');
+    try {
+      const names = answers.map((a) => writeChoice(root, w.run, { kind: 'approve', result: a.x.result, ...(a.take ? { take: a.take } : {}), ...(a.parts.length ? { parts: a.parts } : {}), by: 'person', via: 'home', ...(why ? { why } : {}), ...(a.replaces ? { replaces: a.replaces } : {}) }));
+      finishInHome(root, w.run, names, env, { start: starterOf(ctx) });
+    } catch {
+      return refuse('Home could not record your answer. Try again, or tell your agent.');
+    }
+    dropScan();
+    return { json: { ok: true, review: data(root, id, ctx) } };
+  }
   const path = view?.out ?? null;
   const now = action === 'approve' && path !== null ? inGameNow(root, w.run, path, env) : null;
   const shown = form.get('replaces');
-  const named = replacing(root, w, path, now);
+  const named = action === 'approve' ? (inTheWay(root, w, path, now)?.named ?? null) : null;
   if (action === 'approve' && (shown ?? '') !== (named ? named.hash : '')) return refuse('What is in the game there changed while you looked. The page shows it again.');
   try {
     const name = writeChoice(root, w.run, { kind: action === 'approve' ? 'approve' : 'set-aside', result: w.result, take, ...(parts ? { parts } : {}), by: 'person', via: 'home', ...(why ? { why } : {}), ...(named ? { replaces: named } : {}) });
@@ -247,74 +271,5 @@ export function onSubmit(form: URLSearchParams, root: string, ctx?: unknown): An
   dropScan();
   return { json: { ok: true, review: data(root, id, ctx) } };
 }
-
-/** The approval's own styles, after the pick's (RECIPE_CSS in ./review-take.mts). */
-export const RESULT_CSS = `<style>
-.rk-appr{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:28px;margin-top:22px;align-items:start}
-.rk-look{display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px 16px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface-1)}
-.rk-look h3{margin:0;font-size:13px}
-.rk-clip{display:inline-flex;align-items:center;gap:8px}
-.rk-clip-n{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.rk-meas{margin-left:8px;font:400 12px/1.3 var(--font-ui);color:var(--muted)}
-.rk-val{color:var(--muted)}
-.rk-dot{display:inline-block;flex:none;width:7px;height:7px;margin-top:6px;border-radius:50%;background:var(--rej)}
-.rk-fail{color:var(--rej)}
-.rk-verdict .rk-says{display:inline-flex;align-items:center;gap:6px}
-.rk-rec section{padding:0 0 16px}
-.rk-rec section+section{padding-top:16px;border-top:1px solid var(--line)}
-.rk-rec h3{margin:0 0 6px;font:700 13px/1.3 var(--font-brand);letter-spacing:-.02em;word-spacing:-.2em}
-.rk-rec p{margin:6px 0 0;font-size:13px;max-width:60ch}
-.rk-checks{list-style:none;margin:6px 0;padding:0;display:grid;gap:6px;font-size:13px}
-.rk-checks li{display:flex;gap:8px;align-items:flex-start}
-.rk-tk{display:inline-flex;align-items:center;justify-content:center;flex:none;width:17px;height:17px;border-radius:50%;border:1.5px solid var(--acc-line);color:var(--acc);margin-top:1px}
-.rk-checks li.no{color:var(--rej);font-weight:600}
-.rk-checks li.no .rk-tk{border-color:var(--rej-edge);background:var(--rej-edge);color:#fff}
-.rk-verdict{position:sticky;bottom:0;margin-top:26px;padding:14px 18px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--glass,var(--surface-1));-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:var(--shadow-md)}
-.rk-verdict .rk-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
-.rk-says{flex:1;min-width:260px;font-size:13px;color:var(--muted)}
-.rk-only{display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;font-size:13px}
-.rk-only .ic{flex:none;color:var(--rej);margin-top:2px}
-.rk-aside{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
-.rk-aside label{font-size:13px;color:var(--muted)}
-.rk-aside input{flex:1 1 280px;max-width:520px;height:var(--h-md);padding:0 10px;border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--surface-2);color:var(--text);font:inherit}
-.is-result .rk-sits li{padding:0}
-.rk-st{position:relative;display:flex;flex-direction:column;gap:2px;width:100%;height:100%;margin:0;padding:8px 14px 8px 16px;border:0;border-radius:inherit;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background var(--t-fast) var(--ease)}
-.rk-st:hover{background:var(--hover)}
-.rk-st[aria-expanded="true"]{background:var(--press);box-shadow:inset 0 -2px 0 var(--accent-line)}
-.rk-st b{display:inline-flex;align-items:center;gap:5px}
-.rk-who{display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;background:var(--edt-soft);color:var(--edt)}
-.rk-who.is-agent{background:transparent;border:1px dashed var(--info-line);color:var(--info)}
-.rk-sd{margin:10px 0 0;padding:12px 16px 14px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface-1);box-shadow:var(--shadow-sm);animation:rk-sd-in var(--t-base) var(--ease)}
-@keyframes rk-sd-in{from{opacity:0;transform:translateY(-4px)}}
-.rk-sd-top{display:flex;align-items:center;gap:10px;margin:0 0 8px}
-.rk-sd-top h3{margin:0;font:700 14px/1.3 var(--font-brand);letter-spacing:-.02em;word-spacing:-.2em}
-.rk-sd-tip{flex:1;min-width:0;color:var(--muted);font-size:12px}
-.rk-sd-step+.rk-sd-step{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
-.rk-sd-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:12.5px}
-.rk-sd-is{display:inline-flex;align-items:center;height:20px;padding:0 7px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--surface-2);color:var(--muted);font:600 11px/1 var(--font-ui);letter-spacing:.02em}
-.rk-sd-who{display:inline-flex;align-items:center;gap:5px;color:var(--muted)}
-.rk-sd-says{font-weight:600}
-.rk-sd-says.t-done{color:var(--acc)}.rk-sd-says.t-bad{color:var(--rej)}.rk-sd-says.t-you{color:var(--edt)}.rk-sd-says.t-later,.rk-sd-says.t-skipped{color:var(--faint)}
-.rk-sd-n{margin-left:auto;font:600 12px/1 var(--font-code);color:var(--muted);font-variant-numeric:tabular-nums}
-.rk-sd-body{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 28px;margin-top:10px}
-.rk-sd-facts{display:grid;gap:8px;min-width:180px}
-.rk-sd-facts:empty{display:none}
-.rk-sd-kv .rk-val,.rk-sd-checks .rk-val{color:var(--text);font-variant-numeric:tabular-nums}
-.rk-sd-checks{margin:0}
-.rk-checks li.is .rk-tk{border-style:dashed;border-color:var(--line-strong)}
-.rk-sd-err{display:flex;gap:6px;align-items:flex-start;margin:0;max-width:60ch;color:var(--rej);font-size:12.5px}
-.rk-sd-err .ic{flex:none;margin-top:2px}
-.rk-sd-pics{display:flex;flex-wrap:wrap;gap:8px}
-.rk-sd-pic{display:grid;place-items:center;width:64px;height:64px;padding:3px;border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;color:inherit;${CHECKER(8)};transition:transform var(--t-fast) var(--ease-pop),border-color var(--t-fast) var(--ease),box-shadow var(--t-base) var(--ease)}
-button.rk-sd-pic{cursor:zoom-in}
-button.rk-sd-pic:hover{transform:translateY(-2px);border-color:var(--accent-line);box-shadow:var(--glow-violet)}
-.rk-sd-pic.is-cur{border-color:var(--accent-line);box-shadow:0 0 0 1px var(--accent-line)}
-.rk-sd-pic img{display:block;max-width:100%;max-height:100%;object-fit:contain}
-.rk-sd-pic img.px{image-rendering:pixelated}
-@media (max-width:1100px){.rk-appr{grid-template-columns:1fr;gap:18px}}
-@media (max-width:560px){.is-result .rk-sits li{flex:1 1 104px}}
-${ART_VIEWER_CSS}
-${COLOUR_PICKER_CSS}
-</style>`;
 
 registerReviewKind('result', { data, files, render: resultView, uses: { clipPlayer, clipFrameAt, clipFrameRect, clipEnded, modelOffer, artViewer, colourKit }, onSubmit, css: RESULT_CSS });

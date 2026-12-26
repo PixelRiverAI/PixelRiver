@@ -8,10 +8,9 @@ export const workshopDock = function workshopDock(X) {
   /** What the owner changed on a run's rails and has not sent yet: `<run>/<step>` to option and value. */
   const staged = {};
   const str = (v) => (typeof v === 'string' ? v : '');
-  const kv = (dl, label, value, title) => {
+  const kv = (dl, label, value) => {
     if (value == null || value === '' || (Array.isArray(value) && !value.length)) return;
-    // a row with a long form behind it takes the focus, so the keyboard reaches its sentence too
-    dl.append(h('dt', { text: label }), h('dd', { title: title || null, tabindex: title ? '0' : null }, value));
+    dl.append(h('dt', { text: label }), h('dd', null, value));
   };
   const laneOf = (T, run) => (T ? T.thing.lanes.find((l) => l.run === run) || null : null);
 
@@ -98,7 +97,8 @@ export const workshopDock = function workshopDock(X) {
     const target = q.kind === 'run' || q.kind === 'approval' ? q.name || '' :
       o.stage || X.runPlace(source ? source.run : q.parentRun, source ? source.step : q.step).stage;
     const title = verb + (target ? ' · ' + target : '');
-    const back = q.takeBack ? X.askBtn('Take back', L.takeBackWords(q.state), () => takeBack(q, o.closed), { sm: true, fk: 'take-back-' + q.n }) : null;
+    const back = q.takeBack ? X.askBtn('Take back', L.takeBackWords(q.state), () => takeBack(q, o.closed, back), { sm: true, fk: 'take-back-' + q.n }) : null;
+    if (back) back.setAttribute('aria-label', 'Take back request ' + q.n + ' · ' + title);
     const changes = Object.keys(q.set || {}).map((k) => {
       const name = L.optionWords(null, k.split('.').slice(1).join('.'));
       return h('span', { class: 'ws-chip', title: L.cap(k.split('.')[0]) + ': ' + name + ' ' + q.set[k] }, h('b', { text: name }), ' ' + (q.set[k] === '' ? 'default' : L.valueWords(q.set[k])));
@@ -112,7 +112,7 @@ export const workshopDock = function workshopDock(X) {
         h('span', { class: 'num', text: String(q.n) }),
         h('span', { class: 'ncard-name', title, text: title }),
         h('span', { class: 'st s-' + pill.cls, title: pill.long, 'data-fk': 'request-pill' }, ic(pill.icon, 12), pill.words)),
-      h('div', { class: 'ncard-meta' }, h('span', { class: 'ws-tnum', title: q.sentAt.slice(0, 16).replace('T', ' ') }, L.when(q.sentAt, X.now())), priceChip(q, !o.facts), h('span', { class: 'grow' }), back),
+      h('div', { class: 'ncard-meta' }, h('span', { class: 'ws-tnum', title: q.sentAt.slice(0, 16).replace('T', ' ') }, L.when(q.sentAt, X.now())), o.facts && q.kind === 'run' ? null : priceChip(q, !o.facts), h('span', { class: 'grow' }), back),
       o.facts || null,
       scope ? h('a', { class: 'btn btn-sm', href: '#/workshop/objects/' + encodeURIComponent(scope.object) + '?' + query },
         ic('link', 14), scope.scope === 'all' ? 'All uses' : (scope.scope === 'instance' ? 'Placement · ' : 'Only in ') + scope.target,
@@ -132,7 +132,7 @@ export const workshopDock = function workshopDock(X) {
             h('div', { class: 'reply-head' }, h('b', { text: 'Agent' }), h('span', { class: 'st s-' + p.cls }, p.words), h('span', { class: 'grow' }), h('span', { class: 'reply-time', title: m.at.slice(0, 16).replace('T', ' ') }, L.when(m.at, X.now()))),
             m.say && !(m.choices && !m.answer && m === q.thread.at(-1) && q.state === 'asked') ? h('div', { class: 'ws-rsay' }, K.vis(m.say)) : null,
             m.answer ? h('p', { class: 'ws-answered' }, ic('check', 14), 'You chose ', K.vis(m.answer)) :
-              m === q.thread.at(-1) && m.status === 'asked' && q.state === 'asked' ? choices(q) || h('p', { class: 'ws-inchat' }, ic('chat', 12), 'Answer in chat') : null));
+              m === q.thread.at(-1) && m.status === 'asked' && q.state === 'asked' ? choices(q) || h('p', { class: 'ws-inchat' }, ic('chat', 12), 'Answer in Agent Chat') : null));
       })) : null);
   }
   /** One pending question. The store binds each answer to the actual question and request revision. */
@@ -160,9 +160,15 @@ export const workshopDock = function workshopDock(X) {
     group.append(error, submit);
     return group;
   }
-  async function takeBack(q, closed) {
+  const withdrawing = new Set();
+  async function takeBack(q, closed, owner) {
+    if (withdrawing.has(q.n)) return;
+    withdrawing.add(q.n);
+    const route = location.hash;
     const out = await X.send({ action: 'workshop-withdraw', n: String(q.n) });
-    X.say(out.ok ? 'Taken back' : out.error, true);
+    withdrawing.delete(q.n);
+    if (location.hash !== route || !owner?.isConnected) return;
+    X.say('Request ' + q.n + ' · ' + (out.ok ? 'Taken back' : out.error), true);
     if (out.ok && closed) closed();
   }
 
@@ -344,7 +350,7 @@ export const workshopDock = function workshopDock(X) {
     for (const o of offers) {
       if (o.ask === 'more') {
         const p = planOf(D, remakeAt(D, s.id));
-        box.append(askWith(X.askBtn(o.words, 'Ask your agent for new takes of ' + name + ' in ' + tag + ', the same options', () => X.sheet({ title: 'More takes · ' + name + ' · ' + tag, fields: { action: 'workshop-request', kind: 'reroll', run: d.run, step: s.id }, ...p }), { fk: 'ask-reroll' }), p.cost));
+        box.append(askWith(X.askBtn(o.words, 'Request new takes in Agent Chat for ' + name + ' in ' + tag + ', the same options', () => X.sheet({ title: 'More takes · ' + name + ' · ' + tag, fields: { action: 'workshop-request', kind: 'reroll', run: d.run, step: s.id }, ...p }), { fk: 'ask-reroll' }), p.cost));
       } else {
         const at = o.ask === 'redo' ? start : s;
         const atName = stepName(D, at);
@@ -352,7 +358,7 @@ export const workshopDock = function workshopDock(X) {
         const fields = { action: 'workshop-request', kind: 'fork', run: d.run, step: at.id };
         // the options it changes and the inputs it reads that it changes
         for (const c of changes) fields[c.indexOf('input.') === 0 ? c : 'set.' + s.id + '.' + c] = mine[c];
-        const long = o.ask === 'another' ? 'Ask your agent for a new run of ' + tag + ' that picks another take here; everything before it is kept' : 'Ask your agent for a new run from ' + atName + ' of ' + tag + (changes.length ? ', with what you changed' : '') + '; everything before it is kept';
+        const long = o.ask === 'another' ? 'Request a new run in Agent Chat of ' + tag + ' that picks another take here; everything before it is kept' : 'Request a new run in Agent Chat from ' + atName + ' of ' + tag + (changes.length ? ', with what you changed' : '') + '; everything before it is kept';
         const title = (o.ask === 'another' ? 'Pick another' : 'Redo from ' + atName) + ' · ' + tag;
         const brief = o.ask === 'redo' ? briefOf(D, at.id, d.subject || (T ? T.thing.name : null)) : null;
         box.append(askWith(X.askBtn(o.words, long, () => X.sheet({ title, fields, chips, ...p, brief, done: () => { delete staged[key]; } }), { fk: 'ask-fork' }), p.cost));
@@ -367,6 +373,43 @@ export const workshopDock = function workshopDock(X) {
   // -------------------------------------------------------------------------------------------- the request sheet
   let dialog = null;
   let sheetN = 0;
+  const submitting = new Set();
+  function openSheet(d, route) {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const openerFk = opener?.getAttribute('data-fk');
+    dialog = d;
+    d.addEventListener('close', () => {
+      d.remove();
+      if (dialog !== d) return;
+      dialog = null;
+      if (route !== location.hash || document.querySelector('dialog[open]')) return;
+      const back = opener && opener.isConnected ? opener : openerFk ? document.querySelector('[data-fk="' + CSS.escape(openerFk) + '"]') : null;
+      if (back instanceof HTMLElement && document.activeElement === document.body) back.focus();
+    }, { once: true });
+    document.body.append(d);
+    d.showModal();
+  }
+  // Dismissing a sheet doesn't cancel its request. Keep the snapshot immutable until the
+  // reply arrives, and never act on its behalf in a newer sheet or another asset's page.
+  async function sendSheet(d, route, send, fields) {
+    if (dialog !== d || !d.open || route !== location.hash) return null;
+    const key = JSON.stringify(fields);
+    if (submitting.has(key)) return { ok: false, error: 'Already sending. Check Requests before trying again.' };
+    submitting.add(key);
+    const cancel = d.querySelector('[data-fk="sheet-cancel"]');
+    const enabled = [...d.querySelectorAll('input:enabled,textarea:enabled,select:enabled,button:enabled')].filter((control) => control !== cancel);
+    for (const control of enabled) control.disabled = true;
+    send.classList.add('is-busy');
+    cancel.textContent = 'Hide';
+    const out = await X.send(fields);
+    submitting.delete(key);
+    if (dialog !== d || !d.open) return null;
+    if (route !== location.hash) { d.close(); return null; }
+    for (const control of enabled) control.disabled = false;
+    cancel.textContent = 'Cancel';
+    send.classList.remove('is-busy');
+    return out;
+  }
   /** Whether More is open on a new run's sheet, by recipe: it opens as the owner left it. */
   const moreOpen = {};
   /**
@@ -421,15 +464,17 @@ export const workshopDock = function workshopDock(X) {
   /** A group of the sheet: its one-word heading, then its rows. */
   const group = (id, label, rows, extra) => h('section', { class: 'ws-sgroup', 'data-group': id }, h('h3', { class: 'ws-sghead', text: label }), h('div', { class: 'ws-sgrows' }, rows, extra || null));
   async function sheet(a) {
+    const n = ++sheetN;
+    const route = location.hash;
     let recipe = a.recipe || null;
     if (!recipe && a.recipeId) {
       const shelf = await X.ask('workshop-shelf', {});
       recipe = shelf && shelf.shelf ? shelf.shelf.recipes.find((r) => r.id === a.recipeId) || null : null;
     }
+    if (n !== sheetN || route !== location.hash || document.querySelector('dialog[open]:not(.ws-sheet)')) return;
     if (dialog) dialog.remove();
     const err = h('p', { class: 'ws-sheet-err', role: 'alert', hidden: true });
     const kind = a.fields.kind;
-    const n = ++sheetN;
     const heard = X.heard();
     const listening = typeof a.listening === 'boolean' ? a.listening : heard.listening;
     // the presets as chips (default, free, those that can spend); the one asked for, else default, chosen
@@ -549,7 +594,7 @@ export const workshopDock = function workshopDock(X) {
       h('div', { class: 'ws-sbody' + (kind === 'run' ? ' is-groups' : '') },
         cand ? h('p', { class: 'ws-cand', 'data-fk': 'candidate', tabindex: '0', title: cand.long }, ic('sparkle', 12), cand.words) : null,
         // what it keeps and what it makes again, as the run's stages: kept ones dimmed with a tick, the rest ringed
-        a.plan && a.plan.length ? h('ol', { class: 'ws-plan', 'data-fk': 'plan', 'aria-label': 'Stages' }, a.plan.map((g) => h('li', { class: g.again ? 'is-again' : 'is-kept', 'data-again': String(g.again), title: g.name + (g.again ? ': made again' + (g.paid ? ', can spend' : '') : ': kept') }, g.again ? (g.paid ? X.paidMark() : null) : ic('check', 11), g.name))) : null,
+        a.plan && a.plan.length ? h('ol', { class: 'ws-plan', 'data-fk': 'plan', 'aria-label': 'Stages' }, a.plan.map((g) => h('li', { class: g.again ? 'is-again' : 'is-kept', 'data-again': String(g.again), title: g.name + (g.again ? ': made again' + (g.paid ? ', paid step' : '') : ': kept') }, g.again ? (g.paid ? X.paidMark() : null) : ic('check', 11), g.name))) : null,
         a.chips && a.chips.length ? h('div', { class: 'ws-chips' }, a.chips.map((c) => h('span', { class: 'ws-chip', title: c.long || null }, h('b', { text: c.label }), ' ' + c.value))) : null,
         presets.length ? null : crossBox,
         briefRow,
@@ -559,7 +604,7 @@ export const workshopDock = function workshopDock(X) {
         kind === 'run' ? extras : h('div', { class: 'ws-sgrid' }, extras),
         nameKept),
       h('div', { class: 'ws-sfoot' }, thisRun, err,
-        h('div', { class: 'ws-sheet-row' }, listen, h('span', { class: 'grow' }), h('button', { class: 'btn btn-quiet', type: 'button', 'data-fk': 'sheet-cancel', on: { click: () => dialog.close() } }, 'Cancel'), send)));
+        h('div', { class: 'ws-sheet-row' }, listen, h('span', { class: 'grow' }), h('button', { class: 'btn btn-quiet', type: 'button', 'data-fk': 'sheet-cancel', on: { click: () => d.close() } }, 'Cancel'), send)));
     /** A refusal said at its field (its fold opened, the field focused, what was typed kept), else under the fields. */
     function showErr(field, text) {
       const row = field ? form.querySelector('[data-field="' + CSS.escape(field) + '"]') : null;
@@ -619,29 +664,17 @@ export const workshopDock = function workshopDock(X) {
         for (const k of Object.keys(a.fields)) if (k.indexOf('set.') === 0) set[k] = a.fields[k];
         fields = { ...b.fields, ...set, ...(fields.note ? { note: fields.note } : {}) };
       }
-      send.disabled = true;
-      send.classList.add('is-busy');
-      const out = await X.send(fields);
-      send.disabled = false;
-      send.classList.remove('is-busy');
+      const t = L.askedToast(costNow());
+      const out = await sendSheet(d, route, send, fields);
+      if (!out) return;
       if (out.ok) {
-        dialog.close();
-        // in settled words: free, or the paid mark with the services it can use
-        const t = L.askedToast(costNow());
+        d.close();
         X.say(t.text, true, { icon: t.icon, long: t.long });
         if (a.done) a.done(out.request);
       } else showErr(out.field || null, out.error);
     });
-    // the focus goes back to what opened it, found again by its mark when a redraw replaced it
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const openerFk = opener ? opener.getAttribute('data-fk') : null;
-    dialog = h('dialog', { class: 'ws-sheet ws-rsheet', 'aria-label': a.title, 'data-sheet': kind }, form);
-    dialog.addEventListener('close', () => {
-      const back = opener && opener.isConnected ? opener : openerFk ? document.querySelector('[data-fk="' + CSS.escape(openerFk) + '"]') : null;
-      if (back instanceof HTMLElement) back.focus();
-    });
-    document.body.append(dialog);
-    dialog.showModal();
+    const d = h('dialog', { class: 'ws-sheet ws-rsheet', 'aria-label': a.title, 'data-sheet': kind }, form);
+    openSheet(d, route);
     const first = form.querySelector('textarea,input[type="text"],input:checked,input,select');
     if (first instanceof HTMLElement) first.focus();
   }
@@ -653,6 +686,8 @@ export const workshopDock = function workshopDock(X) {
    * request; a refusal is said in the sheet (and to `a.refused`).
    */
   function asideSheet(a) {
+    sheetN++;
+    const route = location.hash;
     if (dialog) dialog.remove();
     const err = h('p', { class: 'ws-sheet-err', role: 'alert', hidden: true });
     const why = h('input', { name: 'why', 'aria-label': 'Why', required: true, maxlength: 2000, 'data-fk': 'aside-why', title: 'Your agent reads it when it makes this again' });
@@ -661,17 +696,14 @@ export const workshopDock = function workshopDock(X) {
       h('h2', null, X.mark('aside'), h('span', { text: a.title })),
       h('label', { class: 'ws-field' }, h('span', { text: 'Why *' }), why),
       err,
-      h('div', { class: 'ws-sheet-row' }, h('button', { class: 'btn btn-quiet', type: 'button', 'data-fk': 'sheet-cancel', on: { click: () => dialog.close() } }, 'Cancel'), send));
+      h('div', { class: 'ws-sheet-row' }, h('button', { class: 'btn btn-quiet', type: 'button', 'data-fk': 'sheet-cancel', on: { click: () => d.close() } }, 'Cancel'), send));
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       if (send.disabled) return;
-      send.disabled = true;
-      send.classList.add('is-busy');
-      const out = await X.send({ ...(a.fields || { action: 'workshop-set-aside', run: a.run, result: a.result }), why: why.value.trim() });
-      send.disabled = false;
-      send.classList.remove('is-busy');
+      const out = await sendSheet(d, route, send, { ...(a.fields || { action: 'workshop-set-aside', run: a.run, result: a.result }), why: why.value.trim() });
+      if (!out) return;
       if (out.ok) {
-        dialog.close();
+        d.close();
         X.say('Set aside', true);
         if (a.done) a.done();
       } else {
@@ -680,23 +712,15 @@ export const workshopDock = function workshopDock(X) {
         if (a.refused) a.refused(out.error);
       }
     });
-    // the focus goes back to what opened it, found again by its mark when a redraw replaced it
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const openerFk = opener ? opener.getAttribute('data-fk') : null;
-    dialog = h('dialog', { class: 'ws-sheet', 'aria-label': a.title, 'data-sheet': 'aside' }, form);
-    dialog.addEventListener('close', () => {
-      const back = opener && opener.isConnected ? opener : openerFk ? document.querySelector('[data-fk="' + CSS.escape(openerFk) + '"]') : null;
-      if (back instanceof HTMLElement) back.focus();
-    });
-    document.body.append(dialog);
-    dialog.showModal();
+    const d = h('dialog', { class: 'ws-sheet', 'aria-label': a.title, 'data-sheet': 'aside' }, form);
+    openSheet(d, route);
     why.focus();
   }
 
   // -------------------------------------------------------------------------------------------- a request
   /** A request opened in the dock's place: its card in full, with what it asked of what as rows of label and value. */
   function openRequest(box, q, listening, close) {
-    const kindWord = L.KIND_WORDS[q.kind] || 'Request';
+    const kindWord = q.kind === 'run' ? 'Request ' + q.n : L.KIND_WORDS[q.kind] || 'Request';
     const facts = h('dl', { class: 'ws-kv' });
     // what was asked of what: the run, its step, the take ("Redo · Run 6 · Clean"); its changes are the card's chips
     const of = X.runPlace(q.kind === 'continue' && q.take ? q.take.run : q.parentRun, q.kind === 'continue' && q.take ? q.take.step : q.step);
@@ -706,22 +730,28 @@ export const workshopDock = function workshopDock(X) {
     // the recipe by its title; a preset only when it is not the default
     if (q.recipe) kv(facts, 'Recipe', (q.recipeTitle || X.recipeTitle(q.recipe)) + (q.preset && q.preset !== 'default' ? ' · ' + q.preset : ''));
     if (q.name && q.kind === 'run') kv(facts, 'Name', K.vis(q.name));
+    if (q.kind === 'run') {
+      const cost = L.receiptCost(q.price, X.now());
+      kv(facts, 'Cost', h('span', { 'data-fk': 'price', tabindex: cost.long ? '0' : null,
+        'data-tip': cost.long || null, 'aria-description': cost.long || null },
+        cost.paid ? X.paidMark() : null, h('b', { text: cost.text }), cost.paid ? ' · Spending needs approval in chat.' : null));
+    }
     const inputs = Object.keys(q.inputs || {});
     for (const k of inputs.slice(0, 4)) kv(facts, L.cap(k), K.vis(q.inputs[k]));
     // Put the open decision first. Earlier messages and the original brief are still available in context.
     const question = choices(q);
     if (question) {
       const previous = q.thread.filter((m) => m.answer);
-      const undo = q.takeBack ? X.askBtn('Take back', L.takeBackWords(q.state), () => takeBack(q, close), { sm: true, fk: 'take-back-' + q.n }) : null;
+      const undo = q.takeBack ? X.askBtn('Take back', L.takeBackWords(q.state), () => takeBack(q, close, undo), { sm: true, fk: 'take-back-' + q.n }) : null;
       const context = h('details', { class: 'ws-qcontext' },
         h('summary', null, 'Original request', ic('down', 14)), facts,
         previous.map((m) => h('p', null, K.vis(m.say), ' · ', h('b', null, K.vis(m.answer)))), undo);
       shell(box, 'request', [ic('agent', 16), ' Your agent asks', h('span', { class: 'ws-plain' }, ' · Request ' + q.n)],
-        [h('section', { class: 'ws-dreq', 'data-request': q.n, 'data-state': q.state }, question, context)], close, q.n + '-' + q.rev);
+        [h('section', { class: 'ws-dreq', 'data-request': q.n, 'data-state': q.state }, question, context)], close, 'question-' + q.n + '-' + q.rev);
       return;
     }
     shell(box, 'request', [h('span', { class: 'ws-brand', text: kindWord }), ofWhat ? h('span', { class: 'ws-plain ws-tnum', text: ' · ' + ofWhat }) : q.name ? h('span', { class: 'ws-plain' }, ' · ', K.vis(q.name)) : null],
-      [h('section', { class: 'ws-dreq', 'data-request': q.n, 'data-state': q.state }, requestCard(q, listening, { facts: facts.children.length ? facts : null, closed: close }))], close);
+      [h('section', { class: 'ws-dreq', 'data-request': q.n, 'data-state': q.state }, requestCard(q, listening, { facts: facts.children.length ? facts : null, closed: close }))], close, q.n + '-' + q.rev);
   }
 
   return {

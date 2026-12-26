@@ -34,9 +34,9 @@ type Found = { src: Src; at: number };
 export type SurfaceKnobSet = { name: string; file: string; line: number; knobs: number; ship: number; paths: string[]; dynamic: boolean };
 /**
  * An entity type as declared: its name, where, how many menu items (`hasItems`: it says `items`, `items: []` too), whether
- * it ships, and `create`: false only when its spec says `create: false` (one the owner moves but never adds, a player).
+ * it ships, and whether the declarations allow creating and moving it.
  */
-export type SurfaceType = { name: string; file: string; line: number; items: number; hasItems: boolean; ship: boolean; create: boolean };
+export type SurfaceType = { name: string; file: string; line: number; items: number; hasItems: boolean; ship: boolean; create: boolean; move?: boolean };
 /** Line spans [from, to] of the knob schemas in one file (lint's feel rows: a constant defined inside one is a knob). */
 export type KnobSpans = Map<string, Array<{ from: number; to: number }>>;
 
@@ -795,13 +795,16 @@ function knobsOf(files: Files, s: EditorSurface, src: Src, obj: Entry[], prefix:
   }
 }
 
+// The kit merges editor declarations. The entity provider can come after the types.
+type Placement = { shared: boolean; writable: boolean; inherits: SurfaceType[] };
+
 /** One entity type of a declaration's `types`, from its spec (inline, or the variable it names). */
-function readType(files: Files, ts: Src, ty: Entry, s: EditorSurface) {
+function readType(files: Files, ts: Src, ty: Entry, s: EditorSurface, placement: Placement) {
   const spec = entryObject(files, ts, ty);
   if (!spec) {
     // `pickup: makePickup()`: its items cannot be read, so none are asked for
     s.dynamic.push(`${ts.rel}:${ty.line} entity type "${ty.key}"`);
-    s.types.push({ name: ty.key, file: ts.rel, line: ty.line, items: 0, hasItems: true, ship: false, create: true });
+    s.types.push({ name: ty.key, file: ts.rel, line: ty.line, items: 0, hasItems: true, ship: false, create: false });
     return;
   }
   const ss = spec.found.src;
@@ -809,14 +812,25 @@ function readType(files: Files, ts: Src, ty: Entry, s: EditorSurface) {
   const list = itemsEntry ? literalOf(files, ss, itemsEntry.from, itemsEntry.to) : null;
   const arr = list && list.src.t[list.at].v === '[' ? arrayAt(list.src.t, list.at) : null;
   if (itemsEntry && (!arr || arr.spread)) s.dynamic.push(`${ss.rel}:${itemsEntry.line} items of "${ty.key}"`);
-  s.types.push({ name: ty.key, file: ts.rel, line: ty.line, items: arr ? arr.n : itemsEntry ? 1 : 0, hasItems: Boolean(itemsEntry), ship: boolOf(ss.t, entry(spec.obj, 'ship')) === true, create: boolOf(ss.t, entry(spec.obj, 'create')) !== false });
+  const create = entry(spec.obj, 'create');
+  const transform = entry(spec.obj, 'transform');
+  const axes = entryObject(files, ss, transform);
+  const move = axes && entry(axes.obj, 'move');
+  const type: SurfaceType = {
+    name: ty.key, file: ts.rel, line: ty.line, items: arr ? arr.n : itemsEntry ? 1 : 0,
+    hasItems: Boolean(itemsEntry), ship: boolOf(ss.t, entry(spec.obj, 'ship')) === true,
+    create: Boolean(create) && boolOf(ss.t, create) !== false,
+    move: boolOf(ss.t, transform) === true || Boolean(axes && move && boolOf(axes.found.src.t, move) !== false),
+  };
+  if (!create) placement.inherits.push(type);
+  s.types.push(type);
 }
 
 /** The parts a defineEditor declaration may declare (`view` and `name` declare nothing to tune, place, watch or press). */
 const EDITOR_PARTS = ['types', 'entities', 'readouts', 'actions', 'panels'];
 
 /** One defineEditor declaration (its object found): types, entities, view, readouts, actions, panels and what ships. */
-function readEditor(files: Files, decl: FoundObject, s: EditorSurface) {
+function readEditor(files: Files, decl: FoundObject, s: EditorSurface, placement: Placement) {
   const d = decl.obj;
   const ds = decl.found.src;
   if (foundShips(decl.found)) s.ships = true;
@@ -831,17 +845,23 @@ function readEditor(files: Files, decl: FoundObject, s: EditorSurface) {
     if (types.found.src !== ds && foundShips(types.found)) s.ships = true;
     for (const ty of types.obj) {
       if (!ty.dynamic) {
-        readType(files, types.found.src, ty, s);
+        readType(files, types.found.src, ty, s, placement);
         continue;
       }
       s.dynamic.push(`${types.found.src.rel}:${ty.line} entity types (a spread or computed key)`);
-      s.types.push({ name: '…', file: types.found.src.rel, line: ty.line, items: 0, hasItems: true, ship: false, create: true });
+      s.types.push({ name: '…', file: types.found.src.rel, line: ty.line, items: 0, hasItems: true, ship: false, create: false });
     }
   } else if (typesEntry) {
     s.dynamic.push(`${ds.rel}:${typesEntry.line} entity types`);
-    s.types.push({ name: '…', file: ds.rel, line: typesEntry.line, items: 0, hasItems: true, ship: false, create: true });
+    s.types.push({ name: '…', file: ds.rel, line: typesEntry.line, items: 0, hasItems: true, ship: false, create: false });
   }
-  if (entry(d, 'entities')) s.entities = true;
+  const entities = entry(d, 'entities');
+  if (entities) {
+    s.entities = true;
+    const provider = entryObject(files, ds, entities);
+    placement.shared = Boolean(provider && entry(provider.obj, 'create'));
+    placement.writable = Boolean(provider && entry(provider.obj, 'set'));
+  }
   if (entry(d, 'view')) s.view = true;
   const size = (key: string) => {
     const e = entry(d, key);
@@ -862,7 +882,7 @@ function readEditor(files: Files, decl: FoundObject, s: EditorSurface) {
 }
 
 /** What one file declares, merged into `s`. */
-function readDeclarations(files: Files, src: Src, s: EditorSurface) {
+function readDeclarations(files: Files, src: Src, s: EditorSurface, placement: Placement) {
   const t = src.t;
   const rel = src.rel;
   for (const at of callsOf(t, 'defineKnobs')) {
@@ -882,7 +902,7 @@ function readDeclarations(files: Files, src: Src, s: EditorSurface) {
   for (const at of callsOf(t, 'defineEditor')) {
     const [arg] = callArgs(t, at);
     const decl = arg ? objectOf(files, src, arg.from, arg.to) : null;
-    if (decl) readEditor(files, decl, s);
+    if (decl) readEditor(files, decl, s, placement);
     else {
       // `defineEditor(editorFor(level))`, a parameter, an object built elsewhere: declared, but only run time reads it
       s.dynamic.push(`${rel}:${t[at].line} defineEditor`);
@@ -915,6 +935,7 @@ export function editorSurface(root: string): EditorSurface {
   const { kit, kitDirs } = kitCopies(root);
   const s: EditorSurface = { kit, kitDirs, files: 0, knobSets: [], knobs: 0, shipKnobs: 0, types: [], items: 0, entities: false, view: false, readouts: 0, actions: 0, panels: 0, ships: false, dynamic: [], runtime: 0, opaque: [], empty: true, spans: new Map() };
   const files: Files = { root: path.resolve(root), byAbs: new Map() };
+  const placement: Placement = { shared: false, writable: false, inherits: [] };
   for (const abs of sourceFiles(files.root)) {
     let text;
     try {
@@ -929,8 +950,10 @@ export function editorSurface(root: string): EditorSurface {
       src = { rel: path.relative(files.root, abs).split(path.sep).join('/'), abs, t: tokens(text) };
       files.byAbs.set(abs, src);
     }
-    readDeclarations(files, src, s);
+    readDeclarations(files, src, s, placement);
   }
+  if (placement.shared) for (const type of placement.inherits) type.create = true;
+  if (!placement.writable) for (const type of s.types) type.move = false;
   s.knobs = s.knobSets.reduce((n, k) => n + k.knobs, 0);
   s.shipKnobs = s.knobSets.reduce((n, k) => n + k.ship, 0);
   s.items = s.types.reduce((n, ty) => n + ty.items, 0);

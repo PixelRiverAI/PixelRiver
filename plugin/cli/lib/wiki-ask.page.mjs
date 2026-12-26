@@ -43,6 +43,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
   const KEPT = 'Your words are kept here.';
   const WAITING = 'Waiting for Home to answer…';
   const QUICK = ['Yes, go ahead', 'No, leave it', 'Your call'];
+  const inserted = new WeakMap();
   const MAX_WORDS = 4000;
   const COUNT_FROM = 3500;
   const MAX_QUOTE = 600;
@@ -514,7 +515,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     // a marked draft opened here keeps its marks while its words are as they were
     const items = C.items && words === C.itemsWords ? { items: C.items } : {};
     // a change of a request's words keeps the request's own words beside it: put back as they were, it keeps nothing
-    const edits = C.edits ? { edits: C.edits, orig: C.orig } : {};
+    const edits = C.edits ? { edits: C.edits, orig: C.orig, identity: C.identity, anchor: C.at } : {};
     const d = { page: C.page, section: C.section, block: C.block, what: C.what, from: C.from, file: C.file ? C.file.label : '', kind: C.kind, words, quote: C.quote, long: C.long, attach: Boolean(C.picture), replaces: C.replaces || 0, ...edits, ...items, at: new Date(ctx.now()).toISOString() };
     S.drafts.set(C.key, d);
     ctx.store.set(C.key, d);
@@ -529,6 +530,13 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     } catch {
       // storage blocked: the null above stands for it
     }
+  }
+  // A reply can arrive after Escape, another draft for the same subject, or a
+  // write by another tab. Clear only the exact draft submitted by this visit.
+  function clearSubmitted(key, submitted) {
+    if (!submitted || S.drafts.get(key) !== submitted) return;
+    const stored = ctx.store.get(key);
+    if (!stored || JSON.stringify(stored) === JSON.stringify(submitted)) forgetDraft(key);
   }
 
   // ------------------------------------------------------------------------------------------- the composer
@@ -786,14 +794,16 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     const C = {
       key, page, section: sub.section || '', block: sub.block || '', what: sub.what || '', node: sub.node || null,
       from: sub.from || (sub.section ? 'section' : page ? 'page' : 'wiki'),
-      file, picture, at: picture && picture.at !== undefined ? picture.at : sub.at,
+      file, picture, at: draft?.anchor ?? sub.at ?? picture?.at,
       kind: (draft && draft.kind) || sub.kind || 'change',
       quote: quote.slice(0, MAX_QUOTE), long: draft ? Boolean(draft.long) : Boolean(sub.long || quote.length > MAX_QUOTE),
       draft, opener: from, loc: null, look: look || null, reqsBack, place: null, busy: false, sent: false, err: null, gone: false, hidden: false,
       modal: false, dialog: null, layer: null, saveTimer: 0, closing: false, request: null, how: '',
       // Change my words: the request whose words this changes (its draft's key ends with it), and those words as the
       // request says them (brought back from Mark it up, or kept with its draft)
-      edits, replaces: takable(sub.replaces || (draft && draft.replaces) || 0), replaced: 0,
+      // A draft stays tied to the original even if a poll shows it delivered or withdrawn.
+      // The server can recover the earlier send or refuse, never turn it into a fresh request.
+      edits, replaces: sub.replaces || draft?.replaces || 0, replaced: 0, identity: draft?.edits ? draft.identity : sub.identity,
       orig: sub.orig !== undefined ? String(sub.orig).trim() : sub.replaces ? given.trim() : draft && typeof draft.orig === 'string' ? draft.orig : '',
       // the words it opened with when they are not the owner's (a missing file's "Please point this to …"): no draft alone
       seed: draft || sub.replaces ? '' : words.trim(),
@@ -852,7 +862,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
       if (!C.busy && !C.sent) finishComposer('cancel');
     };
     C.cancel = h('button', { class: 'btn btn-quiet', type: 'button', 'data-fk': 'cancel', text: 'Cancel', on: { click: cancel } });
-    C.head = K.sheetHead({ id: 'wk-compose-title', title: 'Ask your agent', close: cancel, fk: 'compose-x' });
+    C.head = K.sheetHead({ id: 'wk-compose-title', title: 'Agent Chat', close: cancel, fk: 'compose-x' });
     C.x = C.head.querySelector('[data-fk="compose-x"]');
     C.body = h('div', { class: 'wk-slot-body wk-compose-body' }, C.draftLine, C.replaceLine, C.lostLine, C.chip, C.quoteBox, C.kinds, h('div', { class: 'wk-field' }, C.label, C.ta, C.count), C.attach, C.note, C.goneLine, h('p', { class: 'wk-hint', text: HINT }));
     C.foot = h('div', { class: 'sheet-foot wk-foot' }, C.cancel, h('span', { class: 'grow' }), C.send);
@@ -893,12 +903,13 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     fill(C.draftLine, C.draft ? [ic('history', 14), h('span', { text: 'Your draft from ' + (ctx.ago(C.draft.at) === 'just now' ? 'a moment ago' : ctx.ago(C.draft.at)) + '.' }), h('button', { class: 'linkbtn', type: 'button', 'data-fk': 'throw', text: 'Throw it away', on: { click: () => throwDraft(C) } })] : null);
     fill(C.replaceLine, C.replaces ? [ic('undo', 14), h('span', { text: 'Changing request ' + C.replaces + '. It is taken back when you send this; Cancel keeps it as it is.' })]
       : C.replaced ? [ic('undo', 14), h('span', { text: 'Request ' + C.replaced + ' is taken back. Send this in its place.' })] : null);
-    K.keepFocus(C.chip, () => fill(C.chip, ic(chipIcon(C), 14), h('span', { class: 'wk-chip-t', text: chipText(C) }), wider(C) ? K.iconBtn('x', 'Ask about the whole page instead', () => widen(C), 'widen', 'btn btn-ghost btn-icon btn-sm wk-chip-x') : null));
-    K.keepFocus(C.quoteBox, () => fill(C.quoteBox, C.quote ? [h('blockquote', { class: 'wk-quote' }, h('p', null, vis(C.quote)), K.iconBtn('x', 'Leave the quote out', () => dropQuote(C), 'unquote', 'btn btn-ghost btn-icon btn-sm wk-quote-x')), C.long ? h('p', { class: 'wk-trim', text: 'Only the first 600 letters go with your request.' }) : null] : null));
+    K.keepFocus(C.chip, () => fill(C.chip, ic(chipIcon(C), 14), h('span', { class: 'wk-chip-t', text: chipText(C) }), wider(C) ? h('button', { type: 'button', class: 'btn btn-sm wk-chip-x', 'data-fk': 'widen', 'aria-label': 'Ask about the whole page instead', on: { click: () => widen(C) } }, 'Whole page') : null));
+    K.keepFocus(C.quoteBox, () => fill(C.quoteBox, C.quote ? [h('blockquote', { class: 'wk-quote' }, h('p', null, vis(C.quote)), K.iconBtn('trash', 'Leave the quote out', () => dropQuote(C), 'unquote', 'btn btn-ghost btn-icon btn-sm wk-quote-x')), C.long ? h('p', { class: 'wk-trim', text: 'Only the first 600 letters go with your request.' }) : null] : null));
     C.label.textContent = LABEL[C.kind] || LABEL.change;
     C.ta.placeholder = HOLDER[C.kind] || HOLDER.change;
     K.keepFocus(C.attach, () => fill(C.attach, attachCard(C)));
     fill(C.note, contextNote(C));
+    C.body.querySelector('.wk-hint').textContent = ctx.off() ? 'Draft only. You can send when Home is back.' : HINT;
     C.goneLine.hidden = !C.gone;
     // said while the request is still to be taken back and no picture goes in its place
     C.lostLine.hidden = !(C.lost && C.replaces && !C.picture);
@@ -923,7 +934,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
       h('div', { class: 'wk-attach-t' }, h('b', null, C.picture && sound ? ic(KIND_IC.audio, 14, 'wk-attach-k') : null, (!C.picture ? 'About ' : sound ? '' : 'Picture of ') + name, place ? [' ', h('span', { class: 'wk-attach-at', text: place })] : null), pathEl(C.file.label)),
       C.picture ? h('div', { class: 'wk-attach-act' },
         h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'markup', on: { click: () => markUpFrom(C) } }, ic('box', 14), 'Mark it up'),
-        h('button', { class: 'btn btn-sm btn-quiet', type: 'button', 'data-fk': 'unpicture', on: { click: () => dropPicture(C) } }, ic('trash', 14), 'Remove picture')) : null);
+        h('button', { class: 'btn btn-sm btn-quiet', type: 'button', 'data-fk': 'unpicture', title: 'The file stays the subject of this request', on: { click: () => dropPicture(C) } }, ic('trash', 14), 'Remove picture only')) : null);
   }
   /**
    * A file's path in code that breaks only after a "/": each folder's name with its slash, and the file's name, is a
@@ -933,8 +944,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
   function drawErr(C) {
     const e = C.err;
     fill(C.errBox, e ? h('div', { class: 'callout c-rej', role: 'alert' }, ic('alert', 16), h('div', { class: 'wk-err-t' }, h('p', null, vis(e.text)),
-      e.retry || (e.drop && C.picture) ? h('div', { class: 'wk-err-act' },
-        e.retry ? h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'retry', on: { click: () => sendComposer(C) } }, ic('refresh', 14), 'Try again') : null,
+      e.drop && C.picture ? h('div', { class: 'wk-err-act' },
         e.drop && C.picture ? h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'drop-picture', on: { click: () => dropPicture(C) } }, ic('trash', 14), 'Remove picture') : null) : null)) : null);
   }
   /**
@@ -943,12 +953,15 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
    */
   function sendState(C) {
     const empty = !C.ta.value.trim() && !(C.picture && C.file);
+    C.ta.readOnly = C.busy || C.sent;
+    for (const group of [C.chip, C.quoteBox, C.kinds, C.draftLine, C.attach, C.lostLine]) group.inert = C.ta.readOnly;
+    C.send.dataset.fk = C.err?.retry ? 'retry' : 'send';
     C.send.disabled = empty && !C.busy && !C.sent;
     lockBtn(C.send, blocked());
     C.send.classList.toggle('is-busy', C.busy);
     C.send.classList.toggle('is-sent', C.sent);
     C.send.setAttribute('aria-busy', String(C.busy));
-    fill(C.send, C.sent ? [ic('check', 16, 'wk-draw'), 'Sent'] : C.busy ? 'Sending…' : [h('span', null, 'Send', h('span', { class: 'wk-send-to', text: ' to your agent' })), h('span', { class: 'kbd', 'aria-hidden': 'true', text: MOD + ' ↵' })]);
+    fill(C.send, C.sent ? [ic('check', 16, 'wk-draw'), 'Sent'] : C.busy ? 'Sending…' : [C.err?.retry ? 'Try again' : h('span', null, 'Send', h('span', { class: 'wk-send-to', text: ' to your agent' })), h('span', { class: 'kbd', 'aria-hidden': 'true', text: MOD + ' ↵' })]);
     // held, not disabled: a Cancel that had the focus keeps it
     for (const b of [C.cancel, C.x]) {
       if (!b) continue;
@@ -975,7 +988,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     sendState(C);
     clearTimeout(C.saveTimer);
     C.saveTimer = setTimeout(() => {
-      if (S.compose === C && !C.sent) keepDraft(C);
+      if (S.compose === C && !C.sent && !C.busy) keepDraft(C);
     }, 300);
   }
   function pickKind(C, id) {
@@ -1087,7 +1100,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     clearTimeout(C.saveTimer);
     C.fit.disconnect();
     // closed in the moment Send shows "Sent" (Esc, Back, a move, another ask): the words went, so no draft of them stays
-    const kept = how === 'sent' || how === 'throw' || C.sent ? (forgetDraft(C.key), false) : keepDraft(C);
+    const kept = how === 'sent' || C.sent ? false : how === 'throw' ? (forgetDraft(C.key), false) : C.busy ? Boolean(C.submitted) : keepDraft(C);
     C.how = how;
     C.closing = true;
     S.compose = null;
@@ -1186,42 +1199,21 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     C.err = null;
     drawErr(C);
     sendState(C);
-    // closed while sending (Esc, Back, a move, another ask): its words are kept as a draft, and what has not gone yet
-    // does not go (a 409's second try, the new words after a take back)
+    // Closed while sending (Esc, Back, a move, another ask): keep the draft and skip a 409's second try.
     const live = () => S.compose === C;
     const onBusy = () => {
       C.err = { text: BUSY_RETRY };
       drawErr(C);
       ctx.say(BUSY_RETRY);
     };
-    // Change my words: the old request is taken back first; once the agent has it, this goes as a new request
-    if (C.replaces) {
-      const old = C.replaces;
-      const w = await withdraw(old, onBusy, live);
-      C.busy = false;
-      if (!w.ok) {
-        if (!live()) return;
-        C.err = failure(w);
-        if (w.cause === 'refused') C.replaces = 0;
-        refreshComposer(C);
-        ctx.say(C.err.text);
-        return;
-      }
-      C.replaces = 0;
-      C.replaced = old;
-      if (!live()) {
-        // taken back, and its new words kept as a draft: the old one shows as Taken back
-        redrawAll();
-        return;
-      }
-      C.busy = true;
-      refreshComposer(C);
-    }
-    const r = await postOnce(fieldsOf(C), onBusy, live);
+    clearTimeout(C.saveTimer);
+    C.submitted = keepDraft(C) ? S.drafts.get(C.key) : null;
+    const r = await submitRequest(C, fieldsOf(C), onBusy, live);
     C.busy = false;
     if (!r.ok) {
       if (!live()) return;
       C.err = failure(r);
+      if (C.replaces && (r.cause === 'net' || r.cause === 'http')) C.err.text = 'Could not confirm the change to request ' + C.replaces + '. Check Requests or try the same change again. ' + KEPT;
       drawErr(C);
       sendState(C);
       ctx.say(C.err.text);
@@ -1229,7 +1221,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     }
     const req = r.json.request || null;
     C.sent = true;
-    forgetDraft(C.key);
+    clearSubmitted(C.key, C.submitted);
     if (!live()) {
       // it was on its way when the composer closed, and it went: it lands now, and the focus stays where the owner is
       landed(req, C.replaced, null, null, false, true);
@@ -1245,6 +1237,28 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
       if (S.compose === C) finishComposer('sent');
       landed(req, C.replaced, C.opener, C.loc, C.modal && !C.look, quiet);
     }, 900);
+  }
+  // Both the composer and the marked-picture kit replace in one operation. A retry
+  // carries the same original number until Home confirms the saved request.
+  async function submitRequest(sender, fields, onBusy, live) {
+    if (!sender.replaces) return postOnce(fields, onBusy, live);
+    const n = sender.replaces;
+    if (!Number.isSafeInteger(n) || n < 1 || typeof sender.identity !== 'string') {
+      return { ok: false, cause: 'refused', error: 'Reopen the original request to check this change. Your edits are kept here.' };
+    }
+    const res = await postOnce({ ...fields, replaces: String(n), identity: sender.identity }, onBusy, live);
+    if (res.ok) {
+      const prior = res.json.withdrawn;
+      const next = res.json.request;
+      if (prior?.n !== n || prior.identity !== sender.identity || prior.status !== 'withdrawn' ||
+          !Number.isSafeInteger(next?.n) || next.n <= n || next.page !== fields.page || next.status === 'withdrawn') return { ok: false, cause: 'net' };
+      S.over.set(n, prior);
+      S.status.set(n, prior.status);
+      S.doneNow.add(n);
+      sender.replaced = n;
+      sender.replaces = 0;
+    }
+    return res;
   }
   /** Take request `n` back with Home's form; what Home answered is kept until a poll catches up. */
   async function withdraw(n, onBusy, live) {
@@ -1462,7 +1476,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
   function useText() {
     const C = S.compose;
     const info = S.bubble ? bubbleInfo(S.bubble) : null;
-    if (!C || !info) return;
+    if (!C || C.busy || C.sent || !info) return;
     const sel = window.getSelection();
     if (sel) sel.removeAllRanges();
     hideBubble();
@@ -1720,12 +1734,14 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
       frameUrl: () => '',
       title: () => 'Ask about ' + (S.note ? ctx.pretty(S.note.file.name || baseName(S.note.file.label)) : 'this picture'),
       sub: () => (S.note ? (S.note.page ? fileWhere(S.note.page, S.note.file) : 'The whole wiki') : ''),
-      hint: () => 'Draw on the picture, then say what should change at each number.',
+      hint: () => 'Describe each mark.',
+      hintLong: () => 'Draw on the picture, then say what should change at each number.',
       nameExample: 'e.g. Make the outline thicker',
       saves: false,
       get crisp() {
         return Boolean(S.note && S.note.file.pixel);
       },
+      requestKind: 'change',
       firstTags: () => [(S.note && S.note.kind) || 'change'],
       onClose: (_snap, cancelled) => noteClosed(cancelled),
       onSaved: () => {},
@@ -1817,24 +1833,19 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     const frame = body.get('frame');
     const subject = body.get('subject');
     const fields = { action: 'wiki-edit', page: M.page, section: M.section || '', kind: KINDS.some((k) => k[0] === first) ? first : 'change', words: '', quote: M.quote || '', items: body.get('items') || '[]', name: body.get('name') || '', ...(frame ? { frame } : {}), ...(subject ? { subject } : {}) };
-    // Change my words on a marked request: the old one is taken back first (once the agent has it, this goes as new)
-    if (M.replaces) {
-      const w = await withdraw(M.replaces, () => ctx.say(BUSY_RETRY));
-      if (!w.ok) {
-        if (w.cause === 'refused') M.replaces = 0;
-        return { ok: false, error: failure(w).text };
-      }
-      M.replaced = M.replaces;
-      M.replaces = 0;
-    }
-    const r = await postOnce(fields, () => ctx.say(BUSY_RETRY));
+    M.submitted = keepNoteDraft(M) ? S.drafts.get(M.key) : null;
+    const r = await submitRequest(M, fields, () => ctx.say(BUSY_RETRY), () => S.note === M);
     if (r.ok) {
       M.request = r.json.request || null;
+      clearSubmitted(M.key, M.submitted);
+      if (M.request && S.note !== M) landed(M.request, M.replaced, null, null, false, true);
       return { ok: true, json: r.json };
     }
+    if (r.cause === 'net' || r.cause === 'http') return { ok: false, uncertain: true, error: 'Could not confirm delivery. Check Requests before trying again.' };
     return { ok: false, error: failure(r).text };
   }
   function markUpFrom(C) {
+    if (C.busy || C.sent) return;
     // a marked draft opened in the composer goes back to its marks while its words are as it left them
     const items = C.items && C.ta.value === C.itemsWords ? { items: C.items } : {};
     markUp({ page: C.page, section: C.section, quote: C.quote, kind: C.kind, words: C.ta.value, file: C.file, picture: C.picture, at: C.at, opener: C.opener, replaces: C.replaces, ...items }, C);
@@ -1856,7 +1867,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     if (C) {
       // the composer comes back on Cancel as it was (its words, and for Change my words the request's own words to tell
       // a change from), its Look closer place with it (asked from there: Send and Cancel reopen it)
-      back = { page: C.page, section: C.section, block: C.block, what: C.what, from: C.from, quote: C.quote, kind: C.kind, words: C.ta.value, key: C.key, file: C.file, picture: C.picture || null, at: C.at, replaces: C.replaces, edits: C.edits, orig: C.orig, look: C.look || null };
+      back = { page: C.page, section: C.section, block: C.block, what: C.what, from: C.from, quote: C.quote, kind: C.kind, words: C.ta.value, key: C.key, file: C.file, picture: C.picture || null, at: C.at, replaces: C.replaces, identity: C.identity, edits: C.edits, orig: C.orig, look: C.look || null };
       finishComposer('markup');
     } else if (S.compose && S.compose.modal) finishComposer('swap');
     if (S.reqs && S.reqs.modal) closeRequests('swap');
@@ -1887,7 +1898,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     const opener = sub.opener || activeIn();
     const quote = d ? d.quote || '' : sub.quote;
     const edits = C ? C.edits : sub.edits || sub.replaces || (d && d.edits) || 0;
-    const M = { page: sub.page || '', section: sub.section || '', quote: squash(quote).slice(0, MAX_QUOTE), file, from: sub.from || 'figure', kind, back, look: back ? back.look : null, key, inert: !look, request: null, opener, loc: locOf(opener), layer: null, quiet: false, ended: false, replaces: takable(sub.replaces || (d && d.replaces) || 0), replaced: 0, edits };
+    const M = { page: sub.page || '', section: sub.section || '', quote: squash(quote).slice(0, MAX_QUOTE), file, from: sub.from || 'figure', kind, back, look: back ? back.look : null, key, inert: !look, request: null, opener, loc: locOf(opener), layer: null, quiet: false, ended: false, replaces: sub.replaces || d?.replaces || 0, replaced: 0, edits };
     // closed by the stack (Back, a move, Look closer closing under it, the wiki closing; Esc is the kit's own key):
     // what it holds is kept as its file's draft, nothing opens again, and the focus goes back to where it was opened
     M.layer = { name: 'note', modal: true, close: () => closeNoteQuietly(M, true, true), keys: noteKeys };
@@ -1895,7 +1906,9 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     if (M.inert) ctx.setInert(N.el);
     ctx.layers.push(M.layer);
     const words = squash(d ? d.words : sub.words);
-    const at = pic.at !== undefined ? pic.at : sub.at;
+    const at = d?.anchor ?? sub.at ?? pic.at;
+    M.anchor = at;
+    M.identity = C?.identity || d?.identity || sub.identity;
     const items = sub.items && sub.items.length ? sub.items : d ? markedPoints(d.items) : null;
     N.open({ image: pic.url, iw: pic.w, ih: pic.h, subject: { file: file.label, kind: file.kind, ...(at !== undefined && at !== null ? { at } : {}) }, items: items || (words ? [{ tags: [kind], text: words }] : null) });
     // drawn as the wiki draws pictures, at each size of the stage (a crisp copy is the file enlarged `k` times)
@@ -1944,7 +1957,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     const d = {
       page: M.page, section: M.section, block: back ? back.block || '' : '', what: back ? back.what || '' : '', from: back ? back.from : M.from,
       file: M.file.label, kind: KINDS.some((k) => k[0] === first) ? first : M.kind, words, quote: M.quote, long: false, attach: true,
-      replaces: M.replaces || 0, ...(M.edits ? { edits: M.edits } : {}), ...(marked ? { items: points } : {}), at: new Date(ctx.now()).toISOString(),
+      replaces: M.replaces || 0, ...(M.edits ? { edits: M.edits, identity: M.identity, anchor: M.anchor } : {}), ...(marked ? { items: points } : {}), at: new Date(ctx.now()).toISOString(),
     };
     S.drafts.set(M.key, d);
     ctx.store.set(M.key, d);
@@ -1977,7 +1990,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
   function closeNoteQuietly(M, say, refocus) {
     if (M.ended) return;
     M.quiet = true;
-    const kept = keepNoteDraft(M);
+    const kept = S.N?.snap.sending ? Boolean(M.submitted) : keepNoteDraft(M);
     if (S.N && S.N.snap.open && S.note === M) S.N.close(true, true);
     endNote(M);
     if (kept && say && ctx.isOpen()) {
@@ -2029,15 +2042,12 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     const discarded = cancelled && !M.quiet && Boolean(S.N && S.N.dirty());
     endNote(M);
     if (M.request) {
-      forgetDraft(M.key);
       // asked from Look closer by way of the composer: Look closer opens again as it was, its Ask about this focused
       const lookAsk = M.look ? reopenLook(M.look) : null;
       // the toast says it (a status of its own): the announcer does not say it again
       landed(M.request, M.replaced, lookAsk || M.opener, lookAsk ? locOf(lookAsk) : M.loc);
       return;
     }
-    // the old request was taken back but the new one did not go: it shows as Taken back
-    if (M.replaced) redrawAll();
     if (M.quiet) return;
     // "Discard this note?" answered Discard: a draft it opened on goes too (a composer it came from keeps its words)
     if (discarded && !M.back && S.drafts.has(M.key)) {
@@ -2380,6 +2390,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
       const el = h('textarea', { class: 'ta', 'data-fk': 'ans-' + n, maxlength: MAX_ANSWER, rows: 2, placeholder: 'Write your answer' });
       // its count and its Send are drawn anew with its card: the input goes to the ones drawn last
       el.addEventListener('input', () => {
+        if (!el.value.startsWith(inserted.get(el) || '')) inserted.delete(el);
         const f = S.syncs.get(el);
         if (f) f();
       });
@@ -2388,7 +2399,10 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     }
     // the words typed for this question are the field's (one left from an earlier question, answered since, starts empty)
     const want = S.answers.get(n) || '';
-    if (ta.value !== want) ta.value = want;
+    if (ta.value !== want) {
+      inserted.delete(ta);
+      ta.value = want;
+    }
     const own = 'wk-ans-' + n;
     ta.id = primary ? own : ta.id && ta.id !== own ? ta.id : own + '-' + Math.random().toString(36).slice(2, 7);
     const field = ta;
@@ -2407,10 +2421,11 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     const slot = field.isConnected ? h('span', { class: 'wk-ta-slot' }) : field;
     if (slot !== field) S.slots.set(slot, field);
     const q = questionOf(r);
+    const binary = /^(?:should|could|would|do|does|did|can|will|is|are|may|has|have)\b/i.test(q.trim()) && !/\bor\b|\//i.test(q);
     return h('div', { class: 'ask wk-answer' },
       h('p', { class: 'eyebrow', text: 'Your agent asks' }),
       q ? h('blockquote', { class: 'wk-askq' }, vis(q, true)) : null,
-      h('div', { class: 'wk-quick', role: 'group', 'aria-label': 'Quick answers' }, QUICK.map((w, i) => h('button', { class: 'chip', type: 'button', 'data-fk': 'quick-' + n + '-' + i, text: w, on: { click: () => quickAnswer(field, w, sync) } }))),
+      h('div', { class: 'wk-quick', role: 'group', 'aria-label': 'Quick answers' }, QUICK.map((w, i) => (binary || i === 2) && h('button', { class: 'chip', type: 'button', 'data-fk': 'quick-' + n + '-' + i, text: w, on: { click: () => quickAnswer(field, w, sync) } }))),
       h('label', { class: 'field-label', for: field.id, text: 'Your answer' }), slot,
       h('div', { class: 'wk-answer-foot' }, count, h('span', { class: 'grow' }), send));
   }
@@ -2477,9 +2492,17 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
    * before any words already there, the caret at the end: what the owner types next reads on cleanly.
    */
   function quickAnswer(ta, w, sync) {
-    let rest = ta.value;
-    for (const q of QUICK) if (rest.startsWith(q)) rest = rest.slice(q.length).replace(/^[.!,]?\s*/, '');
-    ta.value = w + '. ' + rest;
+    // Only undo text inserted by this control, never a similar phrase the owner typed.
+    const prior = inserted.get(ta);
+    const rest = prior && ta.value.startsWith(prior) ? ta.value.slice(prior.length) : ta.value;
+    const prefix = w + '. ';
+    if (prefix.length + rest.length > MAX_ANSWER) {
+      ctx.say('Shorten your answer to add this phrase.');
+      ta.focus();
+      return;
+    }
+    ta.value = prefix + rest;
+    inserted.set(ta, prefix);
     sync();
     ta.focus();
     ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -2566,7 +2589,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
       ctx.toast.show({ text: "Couldn't load " + pageTitle(r.page) + ' from Home', sub: 'Request ' + r.n + ' is as it was. Try again in a moment.', icon: 'alert', timeout: 10000, actions: [{ label: 'Try again', run: () => changeWords(r, opener) }] });
       return;
     }
-    const base = { ...sub, kind: KINDS.some((k) => k[0] === r.kind) ? r.kind : 'change', replaces: r.n, opener };
+    const base = { ...sub, kind: KINDS.some((k) => k[0] === r.kind) ? r.kind : 'change', replaces: r.n, identity: r.identity, at: r.subject?.at, opener };
     if (marked && sub.file && sub.file.id >= 0 && sub.file.kind === 'image') {
       markUp({ ...base, file: sub.file, items: pointsOf(r) }, null);
       return;
@@ -2608,7 +2631,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
       const mark = box && typeof m.shape === 'string' && typeof m.kind === 'string'
         ? { kind: m.kind, shape: m.shape, box, ...(Array.isArray(m.points) ? { points: m.points } : {}), ...(m.shape === 'pin' ? { at: [box[0], box[1]] } : {}) }
         : null;
-      return { tags: [r.kind], text: it.text, mark };
+      return { tags: Array.isArray(it.tags) ? it.tags : [r.kind], text: it.text, mark };
     });
   }
   /** Send the answer typed for request `n`'s question; its card, drawn anew in `box` (where it was sent from), keeps the focus. */
@@ -2818,7 +2841,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     /** The last group put after each block: the next one goes after it, so the groups keep their order in the page. */
     const last = new Map();
     for (const g of groups.values()) {
-      const fit = g.a.frame ? fitOf(g.a.frame) : { cap: 3, row: false };
+      const fit = g.a.frame ? fitOf(g.a.frame) : { cap: 3, row: false, width: 0 };
       g.row = fit.row;
       let cap = fit.cap;
       let box = pinGroup(g, M, cap);
@@ -2867,12 +2890,12 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
   function fitOf(frame) {
     const r = frame.getBoundingClientRect();
     const down = Math.floor((r.height + 10) / PIN_STEP);
-    const along = Math.floor((r.width + 10) / PIN_STEP);
+    const along = 1 + Math.floor((r.width - 16 - PIN) / PIN_STEP);
     const row = down < 2 && along > down;
-    return { cap: Math.max(1, Math.min(3, row ? along : down)), row };
+    return { cap: Math.max(1, Math.min(3, row ? along : down)), row, width: r.width };
   }
-  /** A fit as one value: the pins are drawn again when their frame's changes (a tile grew or shrank). */
-  const fitKey = (f) => f.cap + (f.row ? '-along' : '-down');
+  /** A wider "+N" can start or stop fitting while the same number of discs still fits. */
+  const fitKey = (f) => f.row ? 'along-' + f.width : 'down-' + f.cap;
   function pinGroup(g, M, cap) {
     const reqs = g.reqs;
     const shown = reqs.length > cap ? reqs.slice(0, cap - 1) : reqs;
@@ -2956,7 +2979,7 @@ export const wikiAsk = function wikiAsk(K, P, ctx) {
     const file = d.file ? mediaByLabel(d.file) : null;
     const items = file ? markedPoints(d.items) : null;
     if (file && items) {
-      markUp({ page: d.page, section: d.section, quote: d.quote, kind: d.kind, file, items, replaces: d.replaces, edits: d.edits, from: d.from, opener, key }, null);
+      markUp({ page: d.page, section: d.section, quote: d.quote, kind: d.kind, file, items, replaces: d.replaces, edits: d.edits, identity: d.identity, at: d.anchor, from: d.from, opener, key }, null);
       return;
     }
     open({ page: d.page, section: d.section, block: d.block, what: d.what, from: d.from, quote: d.quote, long: d.long, kind: d.kind, file, picture: file && d.attach ? undefined : null, opener, key });

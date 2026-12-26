@@ -6,7 +6,7 @@
 //   audio-bakeoff-missing (warning): the user chose bake-offs (sourcing.default bakeoff), but no audio aspect has a
 //     bake-off and no reason is recorded ("No audio bake-off: <why>" on tech/services.md or audio/direction.md; any
 //     case, a table cell, and a reason after a dash or in parentheses count too).
-//     Bake-off mode always covers audio (budget-mode: "Audio always"), so a silent skip narrows the user's choice.
+//     Bake-off mode covers audio (pixelriver-services references/bakeoffs.md), so a silent skip narrows the user's choice.
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { AUDIO_KINDS, audioKindOf } from './aspect-names.mts';

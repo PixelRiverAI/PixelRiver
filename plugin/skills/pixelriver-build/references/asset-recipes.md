@@ -1,21 +1,72 @@
 # Asset recipes: runs that make an asset step by step
 
-An asset recipe (`pixelriver recipe`) is a checked list of steps that makes one kind of asset, run by PixelRiver with a
-receipt of every value; it is neither a style's recipe (`pixelriver guide recipes/<style>`) nor the polish recipes
-(`pixelriver guide recipes`). The shipped `sprite` recipe paints three takes (or your agent draws one in code), waits
-for a pick, cleans the pick to its size in game pixels, checks it, shows it at game scale on a capture, and waits for
-approval before it ships; with `sizes` it also makes exact enlargements of it (the size set, below). The shipped
-`animated-sprite` recipe makes one clip of a sprite: a sheet and its frame data (below). The shipped `object-3d` and
-`character-3d` recipes make a 3D model as a GLB through Meshy, Tripo or your agent in Blender, and `animal-3d` a
-four-legged animal; the character and the animal ship with their animation states file beside them (below). The shipped `custom` recipe makes any asset no other recipe makes:
-one agent step, any tool (below).
+For a first asset "In short" is enough; each other section when its case comes up (`pixelriver guide asset-recipes
+--section "<heading>"`).
 
-**Every asset file the game ships (a picture, a sprite, a model, a clip, a sound) is made by a recipe run**, and
-nothing lands in the game with no record. Before you make any file the game will load: `pixelriver recipe list`; a
-recipe that fits is run; none fits: `pixelriver recipe run custom …` (No recipe fits, below); made already, outside a
-run: `pixelriver made` (Work done outside a run, below). Not covered: target images and drafts
-(`.pixelriver/drafts/`) and bake-off candidates before the pick (`pixelriver-services` references/bakeoffs.md says how
-they leave the game).
+An asset recipe (`pixelriver recipe`) is a checked list of steps that makes one kind of asset, run by PixelRiver with a
+receipt of every value. (A style's recipe is `pixelriver guide recipes/<style>`, the polish values `pixelriver guide
+recipes`.) The commands keep the records; your time goes into the asset.
+
+## In short
+
+**Every asset file the game ships (a picture, a sprite, a model, a clip, a sound) comes from a run.** A run is what the
+owner follows, picks from, compares and asks for another of in the Workshop; a file with a record alone gives them none
+of that. Not covered: target images and drafts (`.pixelriver/drafts/`) and bake-off candidates before the pick.
+
+| To make | Run |
+|---|---|
+| A pixel-art sprite, painted and cleaned or drawn in code | `sprite` (`--preset drawn`: in code, free) |
+| One pixel-art clip: a sheet and its frame data | `animated-sprite` |
+| Marks and the parts of the game's own interface | `ui-art` |
+| A static 3D model | `object-3d` (`--preset views`: from front, side and back pictures) |
+| A biped, rigged and animated; a four-legged animal | `character-3d`; `animal-3d` |
+| Anything else: painted or vector art, textures, sound, music | `custom`: any tool, one file or many parts |
+
+**Work you make your own way is handed in, two commands for any number of files** (painted with `pixelriver image` and cut
+by a script, drawn in code, sounds from one script, an MCP tool). Have the script write to a folder of drafts, each file
+named for its part, never straight into `public/`:
+
+```
+pixelriver recipe run custom --name "Cargo" --file file=.pixelriver/drafts/cargo --out "part=public/art/cargo/{item}.png" --aspect cargo --input brief="ten kinds of cargo" --input kind="painted paper parts" --input tool=codex-native-image.cli --how "pixelriver image: painted them on one green sheet" --how "scripts/cut.mjs: cut them out"
+pixelriver recipe approve <run> --all --by agent --why "<what you checked>"   # where the owner's rule lets you; else they approve all in one press
+```
+
+- One file: `--file file=<path> --out asset=<path>`.
+- Made with a tool that can spend (`pixelriver image` with an OpenAI key: `openai.image-gen`): add `--trial` or
+  `--production`, and where a recipe calls that tool, `--input why="<the recipe you read and what it lacks>"`.
+- Cut or drawn again: the same command is its next run; `approve --all --replace` puts the new files in place of the old.
+- One part again: `pixelriver recipe fork <run> --at part-<name> --file file=<path> --how "<what changed>"`.
+
+Any other recipe runs its steps:
+
+```
+pixelriver recipe list --makes <kind>                      # find one; then: pixelriver recipe show <id>
+pixelriver recipe run <id> --input <name>=<value>… --aspect <aspect> --trial|--production --out <result>=<path>
+pixelriver recipe status <run>                             # what it waits on, and the command that answers it
+pixelriver recipe submit <run> <step> --file <output>=<path>    # hand in agent work, then: recipe advance <run>
+pixelriver recipe pick|approve <run> … --by agent --why "<what you checked>"   # only where the owner's rule lets you
+```
+
+Every report ends with a `next:` line: do what it says. Look at every take at full size beside the target before you
+pick or approve one, and re-roll or fork a weak one rather than ship it.
+
+## Game interface artwork
+
+`ui-art` draws what the interface is made of in this world, once `pixelriver guide interface-design` has settled what
+that is. `default` is a family of marks in one row. `parts` is a sheet of the things the brief names, a row for each and
+a cell for each state it is seen in. `title` is what carries the game's name. A thing that belongs to the world's other
+art (a prop, a creature, a place) is made by that art's own recipe instead.
+
+```bash
+pixelriver recipe check ui-art --dry-run --preset parts --input "brief=<each thing and its states, in order>" --input size=<w>x<h>
+pixelriver recipe run ui-art --preset parts --input "brief=<…>" --input size=<w>x<h> --input "look=<palette roles, light, hand>" --aspect <aspect> --trial
+```
+
+Size is the whole sheet's. Supply a crop of the target frame as `--input reference=<image>` and a gameplay PNG as
+`--input capture=<png>` where you have them. The presets draw locally; `--variant design=painted` asks for two paid
+image takes, which need the approval and budget first. The run checks the size and previews the sheet on the capture.
+Keep the script's rectangles for the renderer, words and values live in code, and look at every state over the real
+game.
 
 ## Find one, and read it before it spends
 
@@ -33,12 +84,13 @@ they leave the game).
   3. One nearly fits: `pixelriver recipe copy <id> [--as <new id>]`, change the copy, raise its `revision` (The
      game's own recipe, below).
   4. None fits: run `custom` (No recipe fits, below), and say so in the Decision ("custom: no recipe makes
-     <what>"); its run drafts the game's own recipe (`pixelriver recipe capture <asset>`), so the next one has one.
+     <what>"); once it shipped, `pixelriver recipe capture <asset>` drafts the game's own from it.
   Before a `custom` run takes the place of a recipe that makes the kind (you read one in step 1 and it lacks
   something: a body it cannot rig, a step it cannot take), tell the owner in chat before anything is spent: the recipe
   you read, what it lacks for this asset, and what the custom run will do instead (its tool, its steps, the checks it
-  skips). Write the same in the Decision. Never make the recipe's runs after the files exist to fill the Workshop:
-  a run records how its file was made.
+  skips). Write the same in the Decision. Never make another recipe's runs after the files exist: their steps would say
+  what did not happen. A `custom` run's one step is your own account of the work, so it is the one that takes files
+  already made.
   A 3D aspect: `object-3d` (one object), `character-3d` (a biped, rigged and animated) or `animal-3d` (four legs,
   rigged and animated) when it makes the model; their Meshy, Tripo and Blender ways are candidates, not yet proven by a
   live run (`recipe show` marks them). A body neither rigs (a bird, a snake, many legs) has no recipe yet: `custom`.
@@ -65,7 +117,7 @@ they leave the game).
 - **What a service step costs.** A service step (Meshy, Tripo) is priced from its card's cost table for the request
   the run will send, in the provider's credits (an operation of several requests summed: Tripo's rig is its free
   check plus the rig), with dollars beside them only where the card states a credit's price (Tripo's does). A step
-  the table does not price says how many calls it makes. `pixelriver services show <provider>` holds the table; never
+  the table does not price says how many calls it makes. `pixelriver services show <provider> --json` holds the table; never
   quote a price from memory. The `--json` spend has a `quote` per service step.
 
 ## Run it
@@ -81,9 +133,11 @@ they leave the game).
 - **Which variant runs:** the one asked for (`--variant <step>=<id>`, which wins over the preset), else the preset's,
   else the first listed that is ready here, a proven one before a candidate. Ready, per step, for every step the run
   reaches with that choice:
-  - a painting (`image`): the provider its option or the project names, else an OpenAI key, else Codex (with both
-    usable and none named, the run is refused, `image-provider-unset`, until the user chooses); an edit (a
-    reference image is sent) needs an OpenAI key;
+  - a painting (`image`): the provider its option or the project names, else the user's choice for every game (Studio >
+    Settings > OpenAI), else an OpenAI key, else Codex (with both usable and none named, the run is refused,
+    `image-provider-unset`, until the user chooses). In an ordered, hands-off, unattended or free-only game the key pays
+    only on the owner's words on record: without them Codex paints, or the run is refused (`paid-picture-unapproved`).
+    An edit (a reference image is sent) needs an OpenAI key;
   - `model.optimize`: glTF-Transform in the game; `model.shot` and `rig.check`: Playwright and its Chromium for the
     game;
   - a service step: its card shipped or approved, its capability usable (a key: `pixelriver keys add <provider>`),
@@ -150,7 +204,7 @@ yet, and what shipped stays shipped. It is refused while an approved result has 
 ## Approval: the owner's rule
 
 `art.approval` in `pixelriver/project.json` says who approves a result: `all` (the owner, every result), `early` (the
-owner approves the first result of each recipe, preset, options and aspect; you the later ones), `none` (you, and you pick among takes too), or
+owner approves the first result per recipe, preset, variant, options and aspect, then you review matching results), `none` (you, and you pick among takes too), or
 `words` (their own words, in force once `art.approval.confirmed=true`). It is asked once, with the sourcing default
 (`pixelriver guide setup`), and set with `pixelriver project set art.approval.mode=all|early|none|words` (per aspect:
 `art.approval.aspects.<aspect>=all|early|none`); in an attended build `recipe run` refuses until it is set
@@ -162,8 +216,9 @@ request, below).
   names a step still to run and gives the advance), else
   `recipe advance <run>` (with `--out <result>=<path>` where it has none) folds it. Relay what they tell you with
   `pixelriver recipe approve <run> --by person --why "<their words>"`. With several results waiting, name the one with
-  `--result <name>` (on `set-aside` too): without it the command is refused. A result that still waits after an
-  approval or set-aside: `recipe status <run>` names the last one it ignored and why (a take no longer current).
+  `--result <name>` (on `set-aside` too), or approve all whose checks passed with `--all`, which names what it approved
+  and what it left (a result whose check failed or never ran is approved by its name alone). A result that still waits
+  after an approval or set-aside: `recipe status <run>` names the last one it ignored and why (a take no longer current).
 - `--by agent --why "<what you checked>"` is taken only where the rule lets you, and names under what (an early
   approval names the owner's run it follows). Under their words: `--by agent --rule "<the part of their words>"`,
   quoting them: whole words in their order, at least three in a row (all of them when fewer). Anything else is refused, naming who approves.
@@ -192,12 +247,7 @@ prompt and a why.
 **Rules.**
 - Neither Home nor you approve what the owner's rule keeps for them, and no one but the owner approves a result whose
   check failed.
-- An unclear paid call is never sent again by itself. In an attended build, tell the owner the call may have been
-  billed and resend (`pixelriver recipe advance <run> --resend <step> --trial|--production`) only on their yes; in a
-  hands-off or unattended build you may resend as their stand-in, and say so in your report. A service step's provider
-  job, once logged, is collected by the next `recipe advance`, never made again; for its create whose answer was lost,
-  `pixelriver recipe status <run>` lists the provider's recent jobs where it can, and `pixelriver recipe advance <run>
-  --attach <step>=<job id>` collects the one that is it (a resend can pay again).
+- Never change the approval rule to shorten the queue: only the owner changes it.
 - Never run a command again only to get a receipt: the asset stands, and the Library says it has none.
 - A recipe never falls back to a resample silently. A subject smaller than the size is placed pixel for pixel on a
   transparent canvas of that size (the clean's `anchor`: `bottom`, the Sprite recipe's, or `centre`; `pixelriver
@@ -214,37 +264,37 @@ prompt and a why.
 
 ## No recipe fits: `custom`
 
-- `pixelriver recipe run custom --input brief="<what it is and shows>" --input kind="<the kind of thing>" --input
-  tool=<the tool> --name "<what>" --out asset=<path in the game>`. `tool` is the capability on a provider or host card
-  that makes it where one does (`blender.mcp`, `codex-native-image.host`, `meshy.3d-gen-mcp`, `fl-studio.cli`,
-  `agent.code-2d`: `pixelriver services show <provider>` lists them), and the record carries that card's licence;
-  words alone ("a pixel editor") leave the licence not known.
-- **A tool that can spend** (a paid API, Meshy or Tripo credits) holds the run to a paid recipe's rules: `--trial` or
-  `--production`, the core-loop gate, and a 3D tool's art trial. When a recipe on the shelf makes its thing with that
-  tool (`character-3d` and `object-3d` call Meshy and Tripo, and any paid 3D maker counts; `sprite` and
-  `animated-sprite` paint through `pixelriver image`, whose only paid painter is `openai.image-gen`, so another
-  provider's image generator, as a bake-off may pick, is not held to them), the run is refused (`recipe-fits`) until
-  you tell the owner why that recipe does not fit and say it in the run: `--input why="<the recipe you read and what
-  it lacks>"`. A re-roll of its `make` step takes `--trial` or `--production` too.
-- Its one step, `make`, is agent work: make the file with whatever does it best (your host's own image tool, Blender
-  through its MCP, a desktop app, your own code, `pixelriver image` or `http --out` into `.pixelriver/`), then
-  `pixelriver recipe submit <run> make --file file=<path> --how "<one step: the tool and what you did>"` (one `--how`
-  per step, in order) and `pixelriver recipe advance <run>`. Approval follows the game's rule, as for any run.
-- Once it shipped and worked: `pixelriver recipe capture <shipped path>` drafts the game's own recipe from the run's
-  steps; `recipe check`, a trial run, and the next asset of that kind runs it.
-- **Sound and music:** no shipped recipe makes them yet, so each sound or song file is a `custom` run: its step
-  renders a song (`pixelriver fl render`, `--input tool=fl-studio.cli`: `pixelriver guide fl-studio`), calls the audio
-  service (`pixelriver http … --out .pixelriver/drafts/…`, `--input tool=elevenlabs.sfx-gen`) or writes it in code
-  (`agent.procedural-sfx`), then hands the file in. A sound the game synthesizes at play time (Web Audio, ZzFX) is
-  code, not a file: no run.
+`pixelriver recipe run custom --name "<what>" --input brief="<what it is and shows>" --input kind="<the kind of thing>"
+--input tool=<the tool> --out asset=<path in the game>`, with `--file` and `--how` when the work is made already (In
+short, above).
 
-**Work done outside a run** (made before a run, by an MCP tool or an app PixelRiver cannot see): record it before
-you go on, `pixelriver made <file>… --tool <name> --what "<words>" [--from <file>]… [--by agent|person]` (`--tool` as
-the custom run's `tool`: a capability id where one fits, else words, the licence then not known; `--from`: each file
-it was made from). **Files the game had before** (an onboarded game, one made by an older PixelRiver) whose maker or
-tool no one can tell you: `pixelriver made <file or folder>… --brought [--what "<words>"]` records them as brought
-in, origin and licence not known. Never invent who made a file or how; the licence is the owner's question. `pixelriver
-audit receipts` lists asset files with no record.
+- **`tool`** is the capability on a provider or host card that makes it, where one does (`blender.mcp`,
+  `codex-native-image.cli`, `meshy.3d-gen-mcp`, `fl-studio.cli`, `agent.code-2d`: `pixelriver services show <provider>`
+  lists them), and the record carries that card's licence; words alone ("a pixel editor") leave it not known.
+- **Parts of one piece of work** are one run: `--file file=<folder>` (or `"file=<folder>/*.mp3"`) makes each file a result
+  of its own, `part-<name>`, to approve, set aside or make again alone (at most 40; names in lower-case words joined by
+  hyphens, as they are in the game's paths: `{item}`). One run for each family. Only some of a folder's files:
+  `--input "parts=crate,anchor"` beside `--file` leaves the rest. Started before they are made:
+  `--input parts=crate,anchor`, then `pixelriver recipe submit <run> part --file file=<folder> --how "…"`.
+- **`--how`**, once for each step you took: the tool and what you did, so another agent could follow it. `pixelriver
+  recipe capture <shipped path>` drafts the game's own recipe from those words.
+- **A tool that can spend** (a paid API, Meshy or Tripo credits) holds the run, and a re-roll of its step, to a paid
+  recipe's rules: `--trial` or `--production`, the core-loop gate, a 3D tool's art trial. Where a recipe on the shelf
+  calls that kind of tool (any paid 3D maker; `openai.image-gen`, which `sprite` and `animated-sprite` paint with), the
+  run is refused (`recipe-fits`) until you told the owner why that recipe does not fit and say it: `--input why="<the
+  recipe you read and what it lacks>"`.
+- **Sound and music** have no recipe of their own yet, so each is handed in: a song (`pixelriver fl render`, tool
+  `fl-studio.cli`), an audio service's file (`pixelriver http … --out .pixelriver/drafts/…`, `elevenlabs.sfx-gen`), a
+  folder of sounds your code wrote (`agent.procedural-sfx`). Sound synthesized at play time is code: no run.
+
+**What no run can hold** gets a record alone: `pixelriver made <file>… --tool <name> --what "<words>" [--from <file>]…
+[--by agent|person]` (`--tool` as the run's `tool`), or, for everything one script wrote, `pixelriver made <folder>
+--script <the script> --tool … --what …`. Files the game had before, whose maker no one can tell you: `--brought` (origin
+and licence not known; the licence is the owner's question). Never invent who made a file or how. **Made again
+since the same way** (the script changed and wrote them all anew): `pixelriver made <file or folder>… --again` records
+every changed file there as it is now. The gate names such files, once, in the commit that takes them, with the command
+for exactly those; `pixelriver audit receipts` lists them, and the files with no record, each folder with the command
+that hands its files in. A file handed in already is listed with its open run: do not hand it in twice.
 
 **Under Codex.** A recipe's steps run from the shell (the gateway has no recipe tool), and the Codex shell has no
 network: a step that calls a provider (an OpenAI or Codex painting, a Meshy or Tripo job) needs `recipe run` and
@@ -254,8 +304,7 @@ it the steps that spend nothing still run. Paint with your own image tool, keep 
 codex-native-image.host --how "<the prompt>"`: `pixelriver-services` references/images.md); the draft itself never
 goes into the game. A sprite: start the Sprite recipe after its painting, `pixelriver recipe run sprite --from clean
 --bring image=<draft> --input size=<WxH> --out sprite=<path>` (the shipped sprite's record carries the draft's).
-Anything else: a `custom` run with `--input tool=codex-native-image.host`, its step handing in the draft or a file
-made from it.
+Anything else is handed in to a `custom` run with `--input tool=codex-native-image.host`.
 
 ## In a bake-off
 
@@ -386,7 +435,7 @@ adds, for each size, `sized-<size>` (`sprite.scale`, an exact whole-number enlar
 before it is made (a size that is not one is a new run of the Sprite recipe with the sprite as its `reference`).
 
 - Paths: `--out sized=art/<name>-{item}.png` names every size (`{item}` is the size), or `--out sized-64x64=<path>` one.
-- Approvals: one per result, in turn: `pixelriver recipe approve <run> --result sized-64x64 --by …` (Home lists each).
+- Approvals: each result (`pixelriver recipe approve <run> --result sized-64x64 --by …`), or `--all` that passed their checks.
 - No `sizes`: the run is the Sprite recipe as before. A size added later is a new run entered at that size's step,
   which spends nothing: `pixelriver recipe run sprite --from sized-96x96 --bring sprite=<the shipped sprite> --input
   size=32x32 --input sizes=96x96 --name "<the sprite> 96x96" --out sized-96x96=<path>`.
@@ -468,6 +517,17 @@ six poses across its length, each picture captioned with the turn made) to appro
 and shows its height, faces and clips. The result is a GLB; a Blender file stays in the run. Production runs wait for
 the aspect's art trial (Run it, above).
 
+**Characters start from front, side and back pictures.** From one front picture a provider guesses the back and sides.
+`character-3d` paints only a front view, so make the model with `object-3d`'s views and hand it to `character-3d` for the
+rig and clips (the pictures need an OpenAI key; the chain is not proven by a live run yet):
+
+```
+pixelriver recipe run object-3d --preset views --input brief="<the character>, standing in an A-pose, arms away from the body" --input height=1.8 --input faces=12000 --aspect <family> --trial --stop-at model
+pixelriver recipe run character-3d --preset meshy --from fit --bring model=<that run>:model --input brief="<the character>" --input height=1.8 --input faces=12000 --input "clips=idle,walk,run,attack,hit,die" --aspect <family> --trial --out character=public/models/hero.glb
+```
+
+One front picture (`character-3d` alone) is enough when the player never sees the back or sides.
+
 **`object-3d`**: inputs `brief`, `height` (0.01 to 100 m), `faces`, `look`, `reference`, `holds` (`grip`, or
 `grip-muzzle` for a gun or a wand: a `marks` step writes the markers the kit's `three-hold.js` hangs it by; no marks
 when not given). Result `object`. Its `model` step, every variant a candidate (not yet proven by a live run; what
@@ -491,7 +551,9 @@ start a new run); a fork at
 --bring image=<picture.png>`; the subject check still reads it. Your own three views: `--from model --bring
 front=<front.png> --bring left=<side.png> --bring back=<back.png>` (Tripo's views; Meshy's takes its three in one
 input, and one brought file for it is refused: `recipe-bring-list`). `--from model` with no picture brought makes the model from the brief
-alone (`meshy-text`, else `tripo-text`).
+alone (`meshy-text`, else `tripo-text`). These text variants already start at the model step. Naming it with
+`--from model` still allows an earlier matching approval to count when the full recipe would run the same steps.
+A partial run or one with `--bring` still needs the owner's review under the early art rule.
 
 **`character-3d`**: inputs `brief`, `height` (0.1 to 20 m), `faces`, `clips` (a list of roles, quoted:
 `--input "clips=idle,walk,run,attack,die"`), `look`, `reference`, `style` (a head count such as `2-3`, or a named

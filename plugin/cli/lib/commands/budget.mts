@@ -2,9 +2,10 @@
 // `pixelriver budget pause <minutes> [--reason R]`
 import { findProjectRoot, readProject, setProject } from '../project.mts';
 import { budgetFactsAt, status } from '../wiki.mts';
-import { CAP_SPECS, GENRE_PLAYTIME, OPEN_CAPS, SHAPE_BUDGETS, budgetLines, budgetReport, clockLine, earlyFinishRule, fmtClock, fmtHours, hostLimitLines, lastRoundWindow, suggestBudget } from '../budget.mts';
+import { CAP_SPECS, GENRE_PLAYTIME, SHAPE_PLAYTIME, budgetLines, budgetReport, clockLine, fmtClock, fmtHours, hostLimitLines, suggestBudget } from '../budget.mts';
 import { auditorOverrun } from '../lint-budget.mts';
 import { count, fail, usage } from '../output.mts';
+import { holdSince } from '../owner-hold.mts';
 import { isIsoDateTime, isoDateTime } from '../dates.mts';
 import type { CommandContext, CommandResult } from './index.mts';
 
@@ -76,80 +77,88 @@ async function show({ cwd, argv }: Pick<CommandContext, 'cwd' | 'argv'>) {
   if (!r.set) {
     const lines = [
       'no time budget set: the open-ended rules apply (no clock, no schedule):',
-      ...Object.keys(CAP_SPECS).map((name) => `  ${name} = ${OPEN_CAPS[name] ?? '-'}: ${CAP_SPECS[name].what}`),
-      'set one (the interview asks; hands-off, take it from the brief or "pixelriver budget suggest"):',
-      '  pixelriver project set budget.hours=<h> budget.playtimeMinutes=<min> budget.by=user|brief|agent',
+      ...capRows,
+      'set one only for a time the owner named (budget.by=user, or brief when their request states it); without one, build with these rules:',
+      '  pixelriver project set budget.hours=<h> budget.playtimeMinutes=<min> budget.by=user|brief',
       ...auditLines(root, proj),
       ...cost,
       ...hostLines,
     ];
     return { data: { root, budget: r }, text: lines.join('\n') };
   }
-  // the schedule, with the last critic round's window (none due while the critic pass is waived) and the quality floor
-  const rows = r.schedule.map((p) => ({ at: p.by, line: `  ${p.id.padEnd(9)} by ${fmtClock(p.by)}  ${p.target}` }));
-  const win = lastRoundWindow(r.caps, r.clock);
-  if (r.caps.criticMaxRounds >= 2 && win && !r.floor.exception.waived) {
-    rows.push({ at: win.from, line: `  ${`round ${r.caps.criticMaxRounds}`.padEnd(9)} from ${fmtClock(win.from)}  the last critic round, started by ${fmtClock(win.by)} (budget.caps.lastRoundAt; a round needs ${r.caps.criticRoundMinLeft} min left: criticRoundMinLeft), so it rates the shipped game; earlier rounds as soon as they fit` });
-  }
-  const floorSet = r.floor.overridden ? `, set: the default is ${fmtClock(r.floor.defaultAt)}` : '';
-  rows.push({ at: r.floor.at, line: `  ${'floor'.padEnd(9)} at ${fmtClock(r.floor.at)}  the quality floor (budget.floorAt${floorSet}): Finishing from here, earlier only when ${earlyFinishRule(r.floor.exception.bar)} (pixelriver project set stage=finishing refuses it before)` });
+  const [budget, time, ...rest] = budgetLines(r);
   const lines = [
-    ...budgetLines(r),
+    time, budget, ...rest,
     ...auditLines(root, proj),
     ...cost,
     ...hostLines,
     'schedule (budget minutes from the start, paused time left out):',
-    ...rows.sort((a, b) => a.at - b.at).map((row) => row.line),
+    ...r.schedule.map((p) => `  ${p.id.padEnd(9)} by ${fmtClock(p.by)}  ${p.target}`),
     `phase caps for ${fmtHours(r.hours)} (minutes): ${r.phaseCaps.map((p) => `${p.phase} ${p.minutes}`).join(' · ')}`,
-    'caps (PixelRiver derives them from the budget; the agent may override one with a logged reason: pixelriver project set budget.caps.<name>=<value>; moving the quality window earlier, budget.floorAt below its default (70%), budget.caps.lastRoundAt below 60% of the budget or budget.caps.criticRoundMinLeft raised past its default, takes --user-approved "<the user\'s words>"):',
+    'caps (PixelRiver derives them from the budget; the agent may override one with a logged reason: pixelriver project set budget.caps.<name>=<value>):',
     ...capRows,
   ];
   return { data: { root, budget: r }, text: lines.join('\n') };
 }
 
 /**
- * The style atlas's genre words (pixelriver styles show: its genres and every word of its "also" line) as the budget
- * genre closest in first-playthrough length, so a genre taken from a style needs no second vocabulary. A word with no
- * close budget genre is generic. The atlas words that are budget genres already (platformer, racing, roguelite,
- * tower-defense) need no entry.
+ * The style atlas's genre words (pixelriver styles show: its genres and every word of its "also" line) and the other
+ * names pixelriver-new-game references/genre-content.md gives its rows, as the budget genre closest in
+ * first-playthrough length, so a genre taken from either needs no second vocabulary. A word with no close budget genre
+ * is generic. The words that are budget genres already (platformer, racing, sandbox) need no entry.
  */
 export const STYLE_GENRE_BUDGET: Readonly<Record<string, string>> = Object.freeze({
-  action: 'arena', adventure: 'top-down', arcade: 'arena', card: 'card', exploration: 'top-down', fighting: 'arena',
-  horror: 'generic', metroidvania: 'platformer', mystery: 'generic', party: 'generic', 'point-and-click': 'generic',
-  puzzle: 'logic-puzzle', rhythm: 'generic', roguelike: 'roguelite', rpg: 'top-down', sandbox: 'generic', shooter: 'arena',
-  simulation: 'generic', strategy: 'generic', survival: 'generic', 'visual-novel': 'generic',
+  action: 'arena', adventure: 'top-down', arcade: 'arena', card: 'card', fighting: 'arena',
+  horror: 'generic', metroidvania: 'platformer', mystery: 'story', party: 'generic', 'point-and-click': 'puzzle-adventure',
+  puzzle: 'logic-puzzle', rhythm: 'generic', roguelike: 'roguelite', rpg: 'top-down', shooter: 'arena',
+  simulation: 'cozy', strategy: 'generic', survival: 'generic', 'visual-novel': 'story',
   shmup: 'arena', 'run-and-gun': 'arena', 'beat-em-up': 'arena', 'twin-stick': 'arena', 'endless-runner': 'runner',
-  'match-3': 'match3', deckbuilder: 'card',
+  'match-3': 'match3', deckbuilder: 'card', 'deck-builder': 'card', snake: 'arena', arenas: 'arena', 'shoot-em-up': 'arena',
   // the finer "also" words
   fps: 'arena', moba: 'arena', sports: 'arena', arpg: 'top-down', jrpg: 'top-down', crpg: 'top-down', stealth: 'top-down',
-  'hidden-object': 'logic-puzzle', tactics: 'generic', rts: 'generic', narrative: 'generic', sim: 'generic',
-  'life-sim': 'generic', management: 'generic', 'city-builder': 'generic', farming: 'generic', idle: 'generic',
+  'hidden-object': 'logic-puzzle', tactics: 'generic', rts: 'generic', narrative: 'story', sim: 'cozy',
+  'life-sim': 'cozy', management: 'cozy', 'city-builder': 'cozy', farming: 'cozy', idle: 'generic',
   mmo: 'generic',
 });
 
-/** The budget genre a --genre word names: itself, or a style genre's closest (`from`: the word as given). */
-export function budgetGenre(word: string): { genre: string; from?: string } | null {
-  if (Object.hasOwn(GENRE_PLAYTIME, word)) return { genre: word };
-  const key = word.trim().toLowerCase().replace(/\s+/g, '-');
+/**
+ * The budget genre a --genre word names: itself, a style genre's closest, or generic for a word PixelRiver has no figures
+ * for (`from`: the word as given; `known: false`: an unknown one). The words of a compound ("action-adventure",
+ * "puzzle platformer") are tried too, the last first: it names what the game is.
+ */
+export function budgetGenre(word: string): { genre: string; from?: string; known?: false } {
+  const of = (key: string) => (Object.hasOwn(GENRE_PLAYTIME, key) ? key : Object.hasOwn(STYLE_GENRE_BUDGET, key) ? STYLE_GENRE_BUDGET[key] : null);
+  const key = word.trim().toLowerCase().replace(/['’]/g, '').replace(/[\s_/]+/g, '-');
   if (Object.hasOwn(GENRE_PLAYTIME, key)) return { genre: key };
-  return Object.hasOwn(STYLE_GENRE_BUDGET, key) ? { genre: STYLE_GENRE_BUDGET[key], from: word } : null;
+  const hit = of(key) ?? key.split('-').reverse().map(of).find((g) => g !== null) ?? null;
+  return hit ? { genre: hit, from: word } : { genre: 'generic', from: word, known: false };
 }
 
-/** A budget for the interview when the user or brief leaves it open: from the genre and shape, or the numbers given. */
+/** The shape a --shape word names: "full", "full game" and "Full-Game" are full-game; null for one PixelRiver has no figures for. */
+function budgetShape(word: string): string | null {
+  const key = word.trim().toLowerCase().replace(/[\s_]+/g, '-');
+  const shape = key === 'full' ? 'full-game' : key;
+  return Object.hasOwn(SHAPE_PLAYTIME, shape) ? shape : null;
+}
+
+/**
+ * What to build for the interview, from the genre and shape, and the budget when the owner named a time (--hours). With
+ * no time named it proposes none.
+ */
 function suggest({ argv, flags }: Pick<CommandContext, 'argv' | 'flags'>) {
   if (argv.length) usage('pixelriver budget suggest takes flags only: [--genre G] [--shape S] [--hours H] [--playtime M] [--polish]');
-  if (flags.polish !== undefined && typeof flags.polish !== 'boolean') usage('--polish takes no value: the user asked for a polished result and named no hours');
-  const pick = (name: string, allowed: readonly string[]) => {
+  if (flags.polish !== undefined && typeof flags.polish !== 'boolean') usage('--polish takes no value: the user asked for a polished result');
+  const word = (name: string) => {
     const v = flags[name];
     if (v === undefined) return undefined;
-    if (typeof v !== 'string' || !allowed.includes(v)) usage(`--${name} must be one of ${allowed.join(', ')}`);
+    if (typeof v !== 'string' || !v.trim()) usage(`--${name} needs a word`);
     return v;
   };
-  let styleGenre: { genre: string; from?: string } | null = null;
-  if (flags.genre !== undefined) {
-    styleGenre = typeof flags.genre === 'string' ? budgetGenre(flags.genre) : null;
-    if (!styleGenre) usage(`--genre must be one of ${Object.keys(GENRE_PLAYTIME).join(', ')}, or a style's genre as pixelriver styles show gives it (such as Shooter, Arcade, Puzzle: read as the closest of those)`);
-  }
+  const genreWord = word('genre');
+  const genre = genreWord === undefined ? null : budgetGenre(genreWord);
+  const shapeWord = word('shape');
+  const shape = shapeWord === undefined ? undefined : budgetShape(shapeWord);
+  if (shape === null) usage(`--shape must be one of ${Object.keys(SHAPE_PLAYTIME).join(', ')}`);
   const number = (name: string) => {
     const v = flags[name];
     if (v === undefined) return undefined;
@@ -157,14 +166,15 @@ function suggest({ argv, flags }: Pick<CommandContext, 'argv' | 'flags'>) {
     if (typeof v !== 'string' || !Number.isFinite(n) || n <= 0) usage(`--${name} must be a number above 0`);
     return n;
   };
-  const suggested = suggestBudget({ genre: styleGenre?.genre, shape: pick('shape', Object.keys(SHAPE_BUDGETS)), hours: number('hours'), playtime: number('playtime'), polish: flags.polish === true });
-  const s = styleGenre?.from ? { ...suggested, genreFrom: styleGenre.from } : suggested;
+  const suggested = suggestBudget({ genre: genre?.genre, shape, hours: number('hours'), playtime: number('playtime') });
+  const s = genre?.from ? { ...suggested, genreFrom: genre.from } : suggested;
+  const play = s.playtimeMinutes === null ? '' : `${s.playtimeMinutes}-min first playthrough, `;
   const lines = [
-    `suggested: ${fmtHours(s.hours)} build, ${s.playtimeMinutes}-min first playthrough (content: ${s.contentTier}; ${s.shape}, ${s.genre})`,
-    ...(styleGenre?.from ? [`genre: ${styleGenre.from} (a style's genre) is read as the ${styleGenre.genre} budget genre`] : []),
+    s.hours === null ? `suggested: no time budget (${play}content: ${s.contentTier}; ${s.shape}, ${s.genre})` : `suggested: ${fmtHours(s.hours)} build, ${play}content: ${s.contentTier} (${s.shape}, ${s.genre})`,
+    ...(genre?.known === false ? [`note: PixelRiver has no figures for the genre "${genre.from}": handled as generic; take its content from the game's own references`] : genre?.from ? [`genre: ${genre.from} is read as the ${genre.genre} budget genre`] : []),
+    ...(flags.polish === true ? ['polish: it sets no hours; it means more passes of play, look and fix before done'] : []),
     ...s.why.map((w) => `why: ${w}`),
-    `set it: ${s.command}`,
-    'record it on design/scope.md ## Target playtime (and as an assumption when you chose it)',
+    ...(s.command ? ['This estimate changes nothing. Keep any limit the owner already set.', `set it: ${s.command} (budget.by=brief when their request states the time)`, 'record it on design/scope.md ## Target playtime'] : []),
   ];
   return { data: s, text: lines.join('\n') };
 }
@@ -185,9 +195,10 @@ export function pauseReason(text: unknown) {
  * setProject. Throws the command's own refusals (fail, usage): no budget set, a value that is no number or time, an
  * `--until` before the budget's own deadline, more paused minutes than have passed since the start.
  * @param p the project
- * @param opts `minutes` as typed
+ * @param opts `minutes` as typed; `held`: the owner's pause stands (owner-hold.mts), so the minutes get an entry with or
+ *   without a reason: only an entry says which of that pause's time is out of the clock already (budget.mts holdMinutes)
  */
-export function pausePlan(p: Record<string, any>, { minutes, until = null, reason = null, now = new Date() }: { minutes?: string; until?: string | null; reason?: string | null; now?: Date }): { before: number; total: number; delta: number; sets: string[] } {
+export function pausePlan(p: Record<string, any>, { minutes, until = null, reason: given = null, held = false, now = new Date() }: { minutes?: string; until?: string | null; reason?: string | null; held?: boolean; now?: Date }): { before: number; total: number; delta: number; sets: string[] } {
   const report = budgetReport(p);
   if (!report.set) fail('no time budget is set (pixelriver project set budget.hours=<h>): nothing to pause', 1);
   const before = Number(p.budget.pausedMinutes) || 0;
@@ -212,6 +223,7 @@ export function pausePlan(p: Record<string, any>, { minutes, until = null, reaso
   const delta = Math.round((total - before) * 100) / 100;
   const sets = [`budget.pausedMinutes=${total}`];
   // the reason goes with the minutes this pause added (a pause --until that lowers them records none)
+  const reason = given ?? (held ? 'with no reason recorded' : null);
   if (reason && delta > 0) {
     const had = Array.isArray(p.budget.pauses) ? p.budget.pauses : [];
     sets.push(`budget.pauses=${JSON.stringify([...had, { minutes: delta, reason, at: isoDateTime(now) }])}`);
@@ -240,7 +252,7 @@ function pause({ cwd, argv, flags = {} }: Pick<CommandContext, 'cwd' | 'argv'> &
     // --until: a deadline the user or host gave, which may take paused minutes back (project set alone needs their words)
     result = setProject(root, (p) => {
       try {
-        plan = pausePlan(p, { minutes: argv[0], until, reason });
+        plan = pausePlan(p, { minutes: argv[0], until, reason, held: holdSince(root) !== null });
       } catch (err) {
         refused = err;
         throw err;

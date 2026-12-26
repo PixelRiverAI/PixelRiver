@@ -196,14 +196,17 @@ export function requestBlocks(text: string): Array<{ heading: string; line: numb
   return out;
 }
 
-/** pixelriver/sources/brief.md's text, or null when it does not exist. */
-export function readBrief(root: string) {
+/** A page's text, or null when it does not exist. */
+function readPage(file: string): string | null {
   try {
-    return readFileSync(path.join(root, ...BRIEF_FILE.split('/')), 'utf8');
+    return readFileSync(file, 'utf8');
   } catch {
     return null;
   }
 }
+
+/** pixelriver/sources/brief.md's text, or null when it does not exist. */
+export const readBrief = (root: string): string | null => readPage(path.join(root, ...BRIEF_FILE.split('/')));
 
 /** A fence longer than any backtick run in the text (at least 4). */
 function fenceFor(text: string) {
@@ -443,6 +446,29 @@ export function addAskedFor(wikiRoot: string, { text, time }: { text: string; ti
   return { line: lines.findIndex((l) => l === `- ${entry}`) + 1, text: entry, added: true };
 }
 
+type Head = ReturnType<typeof sections>[number];
+/** The milestone headings of a plan, each with its number, in the order they are written. */
+const milestoneHeads = (heads: readonly Head[]) => heads.flatMap((h) => {
+  const m = /^m(\d{1,2})\b/i.exec(h.text);
+  return m ? [{ ...h, n: Number(m[1]) }] : [];
+});
+
+/**
+ * Write a new milestone with its tasks into `lines`, after the last milestone: before the first later heading at the
+ * milestones' level or above that is no milestone (## Finishing, ## Open questions stay last, also when milestones are ##
+ * headings themselves).
+ */
+function newMilestone(lines: string[], heads: readonly Head[], title: string, tasks: readonly string[]) {
+  const mHeads = milestoneHeads(heads);
+  const level = mHeads[0]?.level ?? 3;
+  const last = mHeads.at(-1);
+  const tail = heads.find((h) => h.level <= 2 && /^(?:finishing|open questions)\b/i.test(h.text));
+  const at = last ? (heads.find((h) => h.line > last.line && h.level <= level && !/^m\d{1,2}\b/i.test(h.text))?.line ?? lines.length) : (tail?.line ?? lines.length);
+  let pos = at;
+  while (pos > 0 && !lines[pos - 1].trim()) pos -= 1;
+  lines.splice(pos, at - pos, '', `${'#'.repeat(level)} ${title}`, '', ...tasks, '');
+}
+
 /**
  * Add a task under a plan milestone: `milestone` (M<n>; made after the last milestone when the plan has no such
  * heading), else the current milestone (the first with open tasks), else a new one after the last. A task with the
@@ -460,11 +486,7 @@ export function addPlanTask(wikiRoot: string, { task, time, milestone = null, ti
   if (existing) return { milestone: existing.milestone === null ? '-' : `M${existing.milestone}`, line: existing.line, text: existing.text, added: false, created: false };
   const lines = page.text.split('\n');
   const heads = sections(fenceBlanked(page.text));
-  // the milestone headings, each with its number
-  const mHeads = heads.flatMap((h) => {
-    const m = /^m(\d{1,2})\b/i.exec(h.text);
-    return m ? [{ ...h, n: Number(m[1]) }] : [];
-  });
+  const mHeads = milestoneHeads(heads);
   const want = milestone ? Number(String(milestone).replace(/^m/i, '')) : !done && outline.current && outline.current.id !== 'Finishing' ? Number(outline.current.id.slice(1)) : null;
   const target = want !== null ? mHeads.find((h) => h.n === want) : null;
   if (target) {
@@ -475,18 +497,61 @@ export function addPlanTask(wikiRoot: string, { task, time, milestone = null, ti
     return { milestone: `M${want}`, line: lines.indexOf(lineText) + 1, text: lineText, added: true, created: false };
   }
   const n = want ?? (mHeads.length ? Math.max(...mHeads.map((h) => h.n)) + 1 : 1);
-  const level = mHeads[0]?.level ?? 3;
-  const last = mHeads.at(-1);
-  // after the last milestone: before the first later heading at the milestones' level or above that is no milestone
-  // (## Finishing, ## Open questions stay last, also when milestones are ## headings themselves)
-  const tail = heads.find((h) => h.level <= 2 && /^(?:finishing|open questions)\b/i.test(h.text));
-  const at = last ? (heads.find((h) => h.line > last.line && h.level <= level && !/^m\d{1,2}\b/i.test(h.text))?.line ?? lines.length) : (tail?.line ?? lines.length);
-  const block = [`${'#'.repeat(level)} M${n}: ${title ?? 'Later request'}${time ? ` (later request ${time})` : ''}`, '', lineText, ''];
-  let pos = at;
-  while (pos > 0 && !lines[pos - 1].trim()) pos -= 1;
-  lines.splice(pos, at - pos, '', ...block);
+  newMilestone(lines, heads, `M${n}: ${title ?? 'Later request'}${time ? ` (later request ${time})` : ''}`, [lineText]);
   writeKeep(file, page, `${lines.join('\n').replace(/\n*$/, '')}\n`);
   return { milestone: `M${n}`, line: lines.indexOf(lineText) + 1, text: lineText, added: true, created: true };
+}
+
+/** The "(later request <time>)" stamp of a plan line or a milestone's title, or null. */
+const laterStamp = (text: string) => /\(later request\b[^)]*\)/i.exec(text)?.[0].toLowerCase() ?? null;
+
+type PlanMilestone = ReturnType<typeof planOutline>['milestones'][number];
+/**
+ * The open tasks of a milestone that the owner asked for later (their stamp) and that are not what it was opened for (its
+ * heading carries the same stamp): they wait for the next milestone and never hold this one's close. None while the
+ * milestone has no closed task: a close that only moves work on finished nothing.
+ */
+export function movableRequests(m: PlanMilestone): PlanMilestone['items'] {
+  const own = laterStamp(m.title);
+  return m.done === 0 ? [] : m.items.filter((it) => !it.closed && laterStamp(it.text) !== null && laterStamp(it.text) !== own);
+}
+
+/**
+ * Move M<n>'s open later requests (movableRequests) to the end of the next milestone that is not finished, made after the
+ * last one when there is none. Each line keeps its text, its stamp and the lines indented under it.
+ * @returns the milestone they are in now and their claims, or null with none to move
+ */
+export function moveRequests(root: string, wikiRoot: string, n: number): { milestone: string; created: boolean; tasks: string[] } | null {
+  // under the lock `pixelriver wiki tick` holds, as planRequest
+  return withLock(path.join(root, LOCK_DIR, 'wiki-tick.lock'), () => {
+    const file = path.join(wikiRoot, 'plan.md');
+    const page = readKeep(file);
+    const milestones = page ? planOutline({ text: page.text }).milestones : [];
+    const from = milestones.find((m) => m.n === n);
+    const moving = from ? movableRequests(from) : [];
+    if (!page || !moving.length) return null;
+    const lines = page.text.split('\n');
+    const indent = (l: string) => /^\s*/.exec(l)![0].length;
+    const blocks: Array<{ at: number; lines: string[] }> = [];
+    for (const it of moving) {
+      const at = it.line - 1;
+      const last = blocks.at(-1);
+      if (last && at < last.at + last.lines.length) continue; // a request under another one goes with it
+      let end = it.line;
+      while (end < lines.length && lines[end].trim() && indent(lines[end]) > indent(lines[at])) end += 1;
+      blocks.push({ at, lines: lines.slice(at, end) });
+    }
+    for (const b of [...blocks].reverse()) lines.splice(b.at, b.lines.length);
+    const add = blocks.flatMap((b) => b.lines);
+    const heads = sections(fenceBlanked(lines.join('\n')));
+    const mHeads = milestoneHeads(heads);
+    const target = mHeads.filter((h) => h.n > n && milestones.find((m) => m.n === h.n)?.open !== 0).sort((a, b) => a.n - b.n)[0];
+    const to = target?.n ?? Math.max(...mHeads.map((h) => h.n)) + 1;
+    if (target) insertAtEnd(lines, target.line + 1, heads.find((h) => h.line > target.line)?.line ?? lines.length, add);
+    else newMilestone(lines, heads, `M${to}: Later requests`, add);
+    writeKeep(file, page, `${lines.join('\n').replace(/\n*$/, '')}\n`);
+    return { milestone: `M${to}`, created: !target, tasks: moving.map((it) => it.claim) };
+  }, { what: 'the plan page' });
 }
 
 /**
@@ -541,10 +606,36 @@ export function addBlockLine(root: string, block: { heading: string; line: numbe
 /** The brief.md block a time names: its exact stamp, or the one block on that date / with that text in its heading. */
 export const blockAt = blocksAt;
 
+/** How far a block may be from the time given and still be the one meant, in minutes: agents give the minute they answer, or misremember one. */
+const NEAR_MINUTES = 10;
+
+/** Milliseconds of a "2026-10-24 14:05[:09]" stamp, for a difference between two; null for anything else. */
+function stampMs(time: string | null): number | null {
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})(:\d{2})?$/.exec(String(time ?? '').trim());
+  const ms = m ? Date.parse(`${m[1]}T${m[2].padStart(5, '0')}${m[3] ?? ':00'}Z`) : NaN;
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * The blocks of brief.md nearest to the time `at`, each with how many minutes away it is, nearest first (ties in the
+ * order they are written); empty when `at` is no time.
+ */
+function byNearness<B extends { time: string | null }>(blocks: readonly B[], at: string): { block: B; minutes: number }[] {
+  const want = stampMs(at);
+  if (want === null) return [];
+  return blocks
+    .map((block) => ({ block, ms: stampMs(block.time) }))
+    .filter((x): x is { block: B; ms: number } => x.ms !== null)
+    .map(({ block, ms }) => ({ block, minutes: Math.ceil(Math.abs(ms - want) / 60000) }))
+    .sort((a, b) => a.minutes - b.minutes);
+}
+
 /**
  * `pixelriver wiki request`: find (or record) the request's block in brief.md, then write its "(later request <time>)"
  * Asked-for line and its plan task (or, with `na`, an "n/a: <why>" line under the block; with `tune`, a "tune: <what
- * changed>" line), and log it.
+ * changed>" line), and log it. A time no block has names the nearest request, at most NEAR_MINUTES away
+ * (`nearest` says which and its words). When that one is planned or marked already, or two are as near, it is refused
+ * instead: a wrong minute never moves on to another of the owner's requests.
  * @param root project root
  */
 export function planRequest(root: string, wikiRoot: string, { verbatim = null, at = null, task = null, milestone = null, asked = null, na = null, tune = null, stage = null, now = new Date() }: {
@@ -553,8 +644,10 @@ export function planRequest(root: string, wikiRoot: string, { verbatim = null, a
   }) {
   let recorded = false;
   let redacted = 0;
-  let blocks: Array<{ heading: string; line: number; time: string | null; na: string | null; tune?: string | null }> = requestBlocks(readBrief(root) ?? '');
+  const requests = requestBlocks(readBrief(root) ?? '');
+  let blocks: Array<{ heading: string; line: number; time: string | null; na: string | null; tune?: string | null }> = requests;
   let block: (typeof blocks)[number] | undefined;
+  let nearest: { at: string; minutes: number; words: string } | null = null;
   if (at) {
     let hits: typeof blocks = blockAt(blocks, at);
     // an Answer or Relayed block that asks for a change is planned the same way (and then counts as filed)
@@ -563,7 +656,23 @@ export function planRequest(root: string, wikiRoot: string, { verbatim = null, a
       hits = blockAt(owner, at);
       if (hits.length) blocks = owner;
     }
-    if (!hits.length) throw new CliError(`no request block at "${at}" in ${BRIEF_FILE} (blocks: ${blocks.map((b) => `"${b.heading}"`).join(', ') || 'none'}); give the request's words instead and it is recorded`, 1);
+    if (!hits.length) {
+      const scope = readPage(path.join(wikiRoot, 'design', 'scope.md'));
+      const asked = scope === null ? [] : askedItems(scope);
+      const open = (b: (typeof requests)[number]) => !b.na && !b.tune && b.parts.some((part) => !askedFor(asked, b, part));
+      const [near, next] = byNearness(requests, at).filter((x) => x.minutes <= NEAR_MINUTES);
+      if (near) {
+        if (next?.minutes === near.minutes) throw new CliError(`"${at}" is as near to "${near.block.heading}" as to "${next.block.heading}": give the full time of the one you mean`, 1);
+        if (!open(near.block)) throw new CliError(`no request block at "${at}" in ${BRIEF_FILE}, and the nearest, "${near.block.heading}", is planned or marked already: give the time of the one you mean, or its words`, 1);
+        hits = [near.block];
+        nearest = { at, minutes: near.minutes, words: clip(near.block.parts.join(' ').replace(/\s+/g, ' '), 120) };
+      }
+    }
+    if (!hits.length) {
+      const close = byNearness(requests, at).map((x) => x.block);
+      const listed = (close.length ? close : [...requests].reverse()).slice(0, 5).map((b) => `"${b.heading}"`).join(', ');
+      throw new CliError(`no request block at "${at}" in ${BRIEF_FILE}, and none within ${NEAR_MINUTES} minutes (${requests.length > 5 ? `the nearest of ${requests.length}` : 'blocks'}: ${listed || 'none'}); give the request's words instead and it is recorded`, 1);
+    }
     if (hits.length > 1) throw new CliError(`"${at}" matches ${hits.length} request blocks (${hits.map((b) => `"${b.heading}"`).join(', ')}): give the full time`, 1);
     [block] = hits;
   } else {
@@ -574,7 +683,7 @@ export function planRequest(root: string, wikiRoot: string, { verbatim = null, a
     block = blocks.find((b) => b.heading === rec.heading);
   }
   if (!block) throw new Error(`the request just recorded is not in ${BRIEF_FILE}`);
-  const base = { heading: block.heading, time: block.time, recorded, redacted };
+  const base = { heading: block.heading, time: block.time, recorded, redacted, ...(nearest ? { nearest } : {}) };
   if (na) return { ...base, na: { written: markRequestNa(root, block, na) } };
   if (tune) return { ...base, tune: markRequestTune(root, block, tune) };
   if (task === null) throw new CliError('--task "<task> — accept: <in-game observable>" is what the request becomes in plan.md (or --na "<why>" for a message that asks for no change, --tune "<what> <old> → <new>" for a value tweak)', 1);

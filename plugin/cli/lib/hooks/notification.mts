@@ -14,9 +14,10 @@
 //   answers at once never shows; elicitation_dialog and elicitation_url_dialog for an MCP form; agent_needs_input),
 //   `message` ("Claude needs your permission to use Bash") and `title`. No tool input: the command comes from the
 //   activity record's pending calls.
-// - PermissionRequest (Claude Code and Codex) is not registered: it fires before the prompt shows, for prompts answered
-//   at once too, and no event follows an approval, so an approved long command would read as "approve" until it ended.
-// - Codex ignores the Notification key of hooks.json (its HookEventsToml has named fields and no deny_unknown_fields).
+// - PermissionRequest (Codex) records no wait (permission-request.mts serves it, for another job): it
+//   fires before the prompt shows, for prompts answered at once too, and no event follows an approval, so an approved
+//   long command would read as "approve" until it ended.
+// - Codex has no such event: codex-hooks.json does not register it.
 // - Copilot's notification permission_prompt fires for tools that were approved without a prompt too, so
 //   copilot-hooks.json does not register it.
 import { QUESTION_TOOL_RE } from '../owner-words.mts';

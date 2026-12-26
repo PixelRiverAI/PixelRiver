@@ -4,7 +4,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WEB_ENGINES, detect, impliedMode, primaryEngine } from './detect.mts';
+import { WEB_ENGINES, detect, impliedMode, primaryEngine, webPlaytest } from './detect.mts';
 import { CliError, count as countOf } from './output.mts';
 import { getVersion, generatedBy, isInsideRel } from './paths.mts';
 import { homePaths, pixelriverHome } from './services/home.mts';
@@ -15,13 +15,15 @@ import { codexBlockReach, codexReachWarning, hasOwnText, upsertBlockFile } from 
 import { BRIEF_FILE, BRIEF_STUB_MARK, ONBOARDED_MARKER, TEMPLATE_VARS, appendLog, buildIndexes, listDirs, prettify, wikiRootFor } from './wiki.mts';
 import { DEFAULT_GITIGNORE, untouchedStarter, withLines } from './scaffold.mts';
 import { MODES, PROJECT_FILE, readProject, updateProject, writeProject } from './project.mts';
+import { isDesktopEngine } from './project-root.mts';
+import { gitUntrustedRoots } from './git-exec.mts';
+import { inCodex } from './services/sandbox.mts';
 import { licenseNoteLines, licenseNoticeRecorded, licenseRecord } from './credit.mts';
 import type { DetectSignals } from './detect.mts';
 
 export const WIKI_DIR = 'pixelriver/wiki';
 export const LOCAL_DIR = '.pixelriver';
 const LOCAL_SUBDIRS = ['playtest', 'drafts/images', 'cache'];
-const DESKTOP_ENGINES = new Set(['godot', 'unity', 'unreal', 'love2d', 'pygame', 'bevy', 'gamemaker', 'renpy', 'defold']);
 const WEB_LANGUAGES = new Set(['javascript', 'typescript']);
 
 /**
@@ -41,7 +43,7 @@ function servicesDefaults() {
  */
 function platformFor(engine: string | null, existingSignals: DetectSignals | undefined) {
   const e = engine ? String(engine).toLowerCase() : null;
-  if (e && DESKTOP_ENGINES.has(e)) return 'desktop';
+  if (isDesktopEngine(e)) return 'desktop';
   if (e && (WEB_ENGINES.has(e) || e === 'web')) return 'web';
   if (existingSignals) {
     const web = existingSignals.engines.includes('web') || existingSignals.languages.some((l) => WEB_LANGUAGES.has(l));
@@ -60,6 +62,8 @@ function platformFor(engine: string | null, existingSignals: DetectSignals | und
  *   (one that is a symbolic link or junction, or sits in a linked folder, is never written through: a note says so)
  */
 export function init(dir: string, { mode, title, engine, force = false, now = new Date(), templatesRoot, env = process.env }: { mode?: 'new' | 'existing'; title?: string; engine?: string; force?: boolean; now?: Date; templatesRoot?: string; env?: Record<string, string | undefined> } = {}): {
+  root: string; detection: Pick<ReturnType<typeof detect>, 'kind' | 'reason'>;
+  scanned: { files: number; truncated: boolean }; playtest: ReturnType<typeof webPlaytest>;
   created: string[]; skipped: string[]; agentDocs: string[]; projectJson: Record<string, unknown>; notes: string[]; templateSource: string;
   updated: string[]; ownRules: string[]; wikiDir: string; license: string[] | null;
 } {
@@ -125,6 +129,11 @@ export function init(dir: string, { mode, title, engine, force = false, now = ne
       ...servicesDefaults(),
       license: licenseRecord(isoDateTime(now)),
     };
+  }
+  // a new game below another project's repository: its commits would land there
+  const around = existing || projectJson.mode !== 'new' || existsSync(path.join(root, '.git')) ? undefined : gitUntrustedRoots(root).find((d) => d !== root);
+  if (around) {
+    notes.push(`This folder is inside another git repository (${around}), so the game would share its history: a folder of its own, outside it, is better.${inCodex(env) ? ' Codex can also refuse to write in a game made below the folder it started in: start Codex in the game\'s own folder.' : ''}`);
   }
   // the licence note: shown once per project (again for a new licence version) and recorded in project.json
   const license = existing && licenseNoticeRecorded(existing) ? null : licenseNoteLines();
@@ -260,28 +269,58 @@ export function init(dir: string, { mode, title, engine, force = false, now = ne
     wrote('log.md', logExisted);
   } else if (logExisted) skipped.push(`${wikiDir}/log.md`);
 
-  return { created, skipped, agentDocs, projectJson, notes, templateSource: templates.source, updated, ownRules, wikiDir, license };
+  const scanned = { files: det.signals.fileCount, truncated: det.signals.truncated };
+  const playtest = projectJson.mode === 'existing' && projectJson.platform === 'web' ? webPlaytest(det.signals) : null;
+  return { root, detection: { kind: det.kind, reason: det.reason }, scanned, playtest, created, skipped, agentDocs, projectJson, notes, templateSource: templates.source, updated, ownRules, wikiDir, license };
 }
 
 /**
  * A game folder is never the user's home folder, a drive or file-system root, the PixelRiver home or a folder holding
  * it: project scratch (`.pixelriver/`) would share the key-store folder, and every folder below would count as inside
- * the project.
+ * the project. A new game is never made in PixelRiver's own source either (sourceAround): an agent started there would
+ * mix it with PixelRiver's files and rules. A game already there (the tracked examples) re-runs init as anywhere.
  * @param root resolved folder
  */
 function refuseUserFolder(root: string, env: Record<string, string | undefined>) {
   const at = realFolder(root);
   const prHome = pixelriverHome(env);
   const home = realFolder(prHome);
+  const source = existsSync(path.join(root, PROJECT_FILE)) ? null : sourceAround(root);
   let why = null;
+  let instead = "Make or open the game's own folder and run pixelriver init there.";
+  let fix = "run pixelriver init in the game's own folder";
   if (at === realFolder(path.parse(root).root)) why = 'it is the root of the file system';
   else if (at === realFolder(os.homedir())) why = 'it is your home folder';
   else if (at === home || isInsideRel(path.relative(at, home))) why = `it holds the PixelRiver home (${prHome})`;
   else if (isInsideRel(path.relative(home, at))) why = `it is inside the PixelRiver home (${prHome})`;
+  else if (source) {
+    why = `it is in PixelRiver's own source code (${source})`;
+    instead = 'Ask the user for a folder outside it, start the agent in that folder and run pixelriver init there.';
+    fix = `ask the user for a folder outside ${source}, start the agent there and run pixelriver init`;
+  }
   if (!why) return;
-  throw new CliError(`pixelriver init does not make a project in ${root}: ${why}. Make or open the game's own folder and run pixelriver init there.`, 2, {
-    error: { code: 'not-a-game-folder', root, fix: "run pixelriver init in the game's own folder" },
-  });
+  throw new CliError(`pixelriver init does not make a project in ${root}: ${why}. ${instead}`, 2, { error: { code: 'not-a-game-folder', root, fix } });
+}
+
+/** The checkout (or unpacked copy) of PixelRiver that `root` is or sits in, by its plugin manifest; null when none. */
+export function sourceAround(root: string): string | null {
+  let dir = root;
+  try {
+    dir = realpathSync.native(root);
+  } catch {
+    // a folder whose real path cannot be read is looked up as given
+  }
+  for (;;) {
+    try {
+      const manifest: unknown = JSON.parse(readFileSync(path.join(dir, 'plugin', '.claude-plugin', 'plugin.json'), 'utf8'));
+      if (typeof manifest === 'object' && manifest !== null && 'name' in manifest && manifest.name === 'pixelriver') return dir;
+    } catch {
+      // no readable manifest here: look one folder up
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
 }
 
 /**
@@ -375,7 +414,7 @@ function briefStub() {
     'it. Never edit or summarize them here: the wiki holds the synthesis (design/scope.md `## Asked for`). The done audit',
     'reads the request from this file, so it survives a compaction.',
     '',
-    'Later blocks are written by the hooks or the CLI, never by hand: `### Request during the build <date time>`',
+    'What they ask once the build runs is written by the hooks or the CLI, never by hand: `### Request during the build <date time>`',
     '(`pixelriver wiki request "<their words>" --task ...`) and `### Answer <date time>` (`pixelriver wiki decision ...',
     '--source "<their words>"` records the answer and files it). `pixelriver wiki decision --at "<date time>"` cites any',
     'of them, and the First request by the time on its line.',

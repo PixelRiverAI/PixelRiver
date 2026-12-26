@@ -14,6 +14,7 @@ import { parseFrontmatter, stringifyFrontmatter } from '../frontmatter.mts';
 import { field, isRecord } from '../guards.mts';
 import { foldCase } from '../paths.mts';
 import type * as Receipts from '../recipes/receipts.mts';
+import { workWords } from '../recipes/outside-work.mts';
 import type * as Shipped from '../recipes/shipped.mts';
 import type { ShippedMatch, ShippedRow } from '../recipes/shipped.mts';
 import { ASSET_DIR, managedSpansOf, newPage, prettify } from '../wiki.mts';
@@ -232,7 +233,7 @@ export function writeAssetPage({ root, wikiRoot, b, label, decidedBy, explainTex
     const body = [
       `# ${title}`,
       '',
-      `Part of the [game wiki](/game.md). The shipped asset family for **${md(aspect, 64)}**, chosen by a bake-off.`,
+      `Part of the [game wiki](/game.md). The asset family chosen for **${md(aspect, 64)}** in a bake-off.`,
       '',
       block,
       '',
@@ -420,7 +421,7 @@ export function shippedLookup(root: string, env: Readonly<Record<string, string 
 /** Who approved, as the listing's `approval.by` says it. */
 const APPROVER: Readonly<Record<string, string>> = { person: 'the person', 'stand-in': 'a stand-in, not judged by the owner', agent: 'the agent' };
 /** A match against a recipe run, in plain words after its own name. */
-const MATCH_WORDS: Readonly<Record<Exclude<ShippedMatch, 'by hand' | 'no receipt' | 'not on this machine'>, (row: ShippedRow) => string>> = {
+const MATCH_WORDS: Readonly<Record<Exclude<ShippedMatch, 'outside a run' | 'no receipt' | 'not on this machine'>, (row: ShippedRow) => string>> = {
   result: () => 'the file is what the run shipped',
   derived: (row) => `made from the run's result by ${row.chain.length === 1 ? 'a recorded step' : `${row.chain.length} recorded steps`}`,
   changed: (row) => (row.shipped ? 'edited since the run shipped it, with no recorded step between' : 'not the file its record pins, and the run is neither here nor committed'),
@@ -432,13 +433,13 @@ const MATCH_WORDS: Readonly<Record<Exclude<ShippedMatch, 'by hand' | 'no receipt
 /**
  * The line under a file in the files block: its row of `pixelriver audit receipts`, so the page and the listing say the
  * same (the recipe and its revision and preset, the run, who approved, and the row's match, by name and in plain words).
- * Hand work and a file with no receipt say so; a file the listing could not read says the listing names why.
+ * Work outside a run and a file with no receipt say so; a file the listing could not read says the listing names why.
  */
 export function receiptLine(row: ShippedRow | undefined) {
   if (!row) return '  - Not listed by `pixelriver audit receipts`: its problems say why';
   const recipe = row.recipe ? `Recipe ${code(row.recipe.id)} revision ${row.recipe.revision}${row.recipe.preset ? `, preset ${code(row.recipe.preset)}` : ''}` : null;
   const run = row.run !== null ? code(row.run) : 'not named';
-  if (row.match === 'by hand') return `  - By hand: no recipe run made it${row.run !== null ? ` (its receipt: run ${run}${row.editedSinceReceipt ? '; edited since that receipt' : ''})` : ''}`;
+  if (row.match === 'outside a run') return `  - Made outside a run${row.work ? `, ${md(workWords(row.work), 200)}` : ''}${row.run !== null ? ` (its receipt: ${run}${row.editedSinceReceipt ? '; changed since that receipt' : ''})` : ''}`;
   if (row.match === 'no receipt') return '  - No receipt: made before receipts';
   if (row.match === 'not on this machine') return `  - ${recipe ? `${recipe}, run` : 'Run'} ${run}: not on this machine (the run is neither here nor committed)`;
   const a = row.approval;

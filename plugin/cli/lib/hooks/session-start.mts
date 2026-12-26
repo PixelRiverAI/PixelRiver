@@ -1,5 +1,6 @@
-// SessionStart handler: what a session in a PixelRiver project hears first, each fact on one line. After a
-// compaction the reload line for the stage (compactLine) comes first. Then the head of the orientation: the progress
+// SessionStart handler: what a session in a PixelRiver project hears first, each fact on one line. The owner's pause, while
+// one stands (../owner-hold.mts), comes before everything. After a
+// compaction the line for the stage (compactLine) comes next. Then the head of the orientation: the progress
 // line (the game, its stage, the current milestone, the next task), the owner's turn (absent when nothing waits on the owner), the owner's wiki edit
 // requests no hand-over covered (a take-back the agent is not told of counted apart; absent when none waits), the ones
 // that no longer read (absent when none) and the lanes. Then what `pixelriver services status --brief
@@ -7,7 +8,7 @@
 // warning when a bare `pixelriver` runs another PixelRiver copy than this session's plugin. In a blank folder outside
 // any project, blankFolderStart says those last two alone. Then the rest of the orientation, most important first: the
 // progress facts (the plan count, the clock, the critic round, open review ids, how the newest checks ran), the
-// recorded consent, after a compaction the pages to reread, the effort and workflows line (with the payload's model
+// recorded consent or when workflows are allowed (workflowsLine), after a compaction the pages that changed, the effort and workflows line (with the payload's model
 // and, on Copilot, a once-per-project effort recommendation), the wiki health, every open review id past four, the
 // newest learnings, stable and superseded decisions, the task list to mirror and, at startup, how many learnings from
 // other games apply (never their titles). A yes a cloned or copied project.json names that the user has not given on
@@ -20,24 +21,29 @@ import { budgetFactsAt, gitCall, wikiRootFor } from '../wiki.mts';
 import { CLI_ROOT, linkBelowScratch, toPosix } from '../paths.mts';
 import { readProject } from '../project.mts';
 import { payloadSession, sessionStartLeaseLine } from '../build-lease.mts';
-import { clip, computeProgress, lanesHookLine, progressParts, sessionLine, unverifiedText, wikiHealthText } from '../progress.mts';
+import { startRound } from '../interview.mts';
+import { WORKFLOW_COST, clip, computeProgress, resumeStart, lanesHookLine, progressParts, sessionLine, unverifiedText, wikiHealthText } from '../progress.mts';
 import { count } from '../output.mts';
+import { holdSessionLine, readHold } from '../owner-hold.mts';
 import { ownerTurns, turnsLine, unansweredNotesLine, unansweredPlayNotes } from '../turns.mts';
 import { ownerIndex } from '../wiki-owners.mts';
 import { newestDecisionsFirst } from '../wiki-brief.mts';
 import { gameKey, listLearnings, stackOf } from '../learnings-store.mts';
-import { unconfirmedLine } from '../machine-record.mts';
+import { unconfirmedLine, underTest } from '../machine-record.mts';
+import { HOME_OPENED_CONTEXT, HOME_OPENED_LINE, HOME_OPEN_BUDGET_MS, homeFailedLine, openHomeForOwner, sessionOpensHome } from '../home-open.mts';
+import type { OpenResult } from '../home-open.mts';
+import { readOpenHomeAtStart } from '../interview-services.mts';
 import { LEARNINGS_PAGE, parseOpenProblems } from '../wiki-learn.mts';
 import { resumeSummary } from '../resume.mts';
 import { capFor } from './index.mts';
 import { hookStage } from './stop.mts';
-import { isRecord } from '../guards.mts';
 import { damagedEdits, editsCounts, editsDamagedLine, editsSessionLine, waitingEdits } from './edit-requests.mts';
 import type { DamagedEdit } from './edit-requests.mts';
 import { runRequestsCounts, runRequestsSessionLine, unansweredLine, unansweredRunRequests, waitingRunRequests } from './run-requests.mts';
 import { loadCards } from '../services/cards.mts';
 import { BRIEF_MAX, SESSION_START_MAX, renderBrief, servicesStatus, untrustedRoots } from '../services/detect.mts';
 import { homePaths, pixelriverHome } from '../services/home.mts';
+import { codexHomeOpenLine, codexOpensHome } from '../services/hostconfig.mts';
 import { compareSemver, copyKind, otherBareCli, otherCopies, pluginVersion, readLauncher } from '../services/launcher.mts';
 import type { OtherCopy } from '../services/launcher.mts';
 import { ensureScratch, isObj, writeJsonAtomic } from '../services/ledger.mts';
@@ -93,7 +99,7 @@ const SKILL_TOOL = "with your host's skill tool (Claude Code: Skill; Codex: open
 const SKILL_PARTS = 'A host may keep only a skill\'s start: load the references it names with pixelriver guide <name> --section "<heading>".';
 const OWNER_RULES = "re-read AGENTS.md (the owner's rules; your summary of it may be stale), run pixelriver status";
 const PLAN = 'read pixelriver/wiki/plan.md (Current milestone; rebuild your task list from it)';
-const NO_PRECEDENT = 'An earlier --force is not a precedent; the quality floor still holds.';
+const NO_PRECEDENT = 'An earlier --force is not a precedent.';
 /** The stages pixelriver-build runs (hookStage). */
 const BUILD_STAGES = new Set(['building', 'finishing', 'done']);
 
@@ -107,18 +113,30 @@ export const COMPACT_LINE = `PixelRiver after compaction: before continuing, rel
 
 /**
  * The line after a compaction for the stage the hooks go by (stop.mts hookStage): the interview reloads
- * pixelriver-new-game; a build, Finishing or a done game pixelriver-build, and says pixelriver-new-game is over when
- * `interviewHere` (it ran in this session, so the host re-attaches it too), plus the reference its next step needs
+ * pixelriver-new-game; a build, Finishing or a done game pixelriver-build, plus the reference its next step needs
  * (Finishing: the checklist; else verify while checking; the interview: its design round). Any other stage gets
- * COMPACT_LINE.
+ * COMPACT_LINE. Claude Code (`host`) gives the skills a session loaded back by itself, and the game's AGENTS.md once a
+ * tool touches the game's folder, so there the line asks only for what is missing (claudeCompactLine). While the owner's
+ * pause stands (`paused`) it sends nobody back to where they were.
  */
-export function compactLine(stage: string, { interviewHere = false }: { interviewHere?: boolean } = {}): string {
+export function compactLine(stage: string, { host = null, paused = false }: { host?: string | null; paused?: boolean } = {}): string {
+  if (host === 'claude') return claudeCompactLine(stage, paused);
   const lead = 'PixelRiver after compaction: before continuing, reload';
   if (stage === 'interviewing') return `${lead} pixelriver-new-game (the interview) ${SKILL_TOOL}. ${SKILL_PARTS} Before the design round: pixelriver guide design-round. Then ${OWNER_RULES} and reread wiki pages other agents wrote. ${NO_PRECEDENT}`;
   if (!BUILD_STAGES.has(stage)) return COMPACT_LINE;
-  const over = interviewHere ? '; pixelriver-new-game is over, so do not follow it' : '';
   const next = stage === 'finishing' ? 'At Finishing: pixelriver guide finishing.' : 'While checking: pixelriver guide verify.';
-  return `${lead} pixelriver-build ${SKILL_TOOL}${over}. ${SKILL_PARTS} ${next} Then ${OWNER_RULES}, ${PLAN}, and reread wiki pages other agents wrote. ${NO_PRECEDENT}`;
+  return `${lead} pixelriver-build ${SKILL_TOOL}. ${SKILL_PARTS} ${next} Then ${OWNER_RULES}, ${PLAN}, and reread wiki pages other agents wrote. ${NO_PRECEDENT}`;
+}
+
+/** compactLine on Claude Code: one command to run, and what to open only when it is not in the context already. */
+function claudeCompactLine(stage: string, paused: boolean): string {
+  const interview = stage === 'interviewing';
+  const known = interview || BUILD_STAGES.has(stage);
+  const skill = interview ? 'pixelriver-new-game' : known ? 'pixelriver-build' : 'the PixelRiver skill you were following';
+  const next = interview ? 'before the design round: pixelriver guide design-round' : stage === 'finishing' ? 'at Finishing: pixelriver guide finishing' : 'while checking: pixelriver guide verify';
+  // the host gives the interview's skill back too when it ran in this session
+  const over = known && !interview ? ' pixelriver-new-game, if it came back too, is over.' : '';
+  return `PixelRiver after compaction: run pixelriver status once${paused ? '' : ', then go on where you were'}. The skills you loaded came back by themselves, maybe only their start: load the references they name with pixelriver guide <name> --section "<heading>" (${next}), and ${skill} with the Skill tool only if it is missing.${over} Open AGENTS.md (the owner's rules) or plan.md only if it is not in your context.`;
 }
 
 /**
@@ -133,39 +151,6 @@ export function stageAt(root: string, project?: Record<string, unknown> | null):
   } catch {
     return 'unknown'; // project.json does not read: compactLine says the line for any stage
   }
-}
-
-/** pixelriver-new-game as the Skill tool names it, and as a slash command the user typed. */
-const NEW_GAME_SKILL = /^(?:pixelriver:)?pixelriver-new-game$/;
-const NEW_GAME_COMMAND = /<command-name>\/(?:pixelriver:)?pixelriver-new-game<\/command-name>/;
-
-/**
- * Did this session load pixelriver-new-game (the main agent's Skill call, or the user's slash command), as the Claude
- * Code transcript at the payload's transcript_path records it? False without a transcript or when it does not read.
- */
-export async function newGameRanHere(payload: Record<string, unknown> | null | undefined): Promise<boolean> {
-  const file = typeof payload?.transcript_path === 'string' ? payload.transcript_path : null;
-  if (!file) return false;
-  let found = false;
-  try {
-    const { eachLine } = await import('../wiki-capture.mts');
-    eachLine(file, (line) => {
-      if (found || line === null || !line.includes('pixelriver-new-game')) return;
-      let rec: unknown;
-      try {
-        rec = JSON.parse(line);
-      } catch {
-        return;
-      }
-      if (!isRecord(rec) || rec.isSidechain === true) return;
-      if (rec.type === 'user') found = NEW_GAME_COMMAND.test(line);
-      const content = isRecord(rec.message) && Array.isArray(rec.message.content) ? rec.message.content : [];
-      if (rec.type === 'assistant') found = content.some((c: unknown) => isRecord(c) && c.type === 'tool_use' && c.name === 'Skill' && isRecord(c.input) && typeof c.input.skill === 'string' && NEW_GAME_SKILL.test(c.input.skill));
-    });
-  } catch {
-    return false; // no transcript to read: nothing says the interview ran here
-  }
-  return found;
 }
 
 /**
@@ -253,9 +238,8 @@ export function otherCopyLine({ env = process.env, platform = process.platform, 
   const other = otherBareCli(own, { env, platform, home, ...(lookup ? { lookup } : {}) });
   if (!other) return null;
   const pluginOf = (cli: string) => path.resolve(cli, '..', '..');
-  const mine = pluginOf(cliFile);
   const runs = other.cliPath ? `another PixelRiver copy (${pluginOf(other.cliPath)})` : `${other.file} (first on PATH)`;
-  const lead = `PixelRiver CLI warning: a bare pixelriver here runs ${runs}, not this session's plugin (${mine})`;
+  const lead = `PixelRiver CLI warning: a bare pixelriver here runs ${runs}, not this session's plugin`;
   // what the launcher runs: a pixelriver found in the launcher's folder is read as the launcher (bareCli), compared
   // with the session's own CLI the same way the bare one is; null when that is this session's plugin
   const { launcher } = homePaths(home);
@@ -547,6 +531,23 @@ export function unsavedText(work: { files: number; lastCommit: number } | null, 
 }
 
 /**
+ * What a session on Claude Code hears about workflows while nobody's words about them are recorded: when they are
+ * allowed, as conditions the agent can check in its own context (the hook cannot see the Ultracode toggle, and the
+ * Workflow tool enforces the opt-in itself), and what to use otherwise. The conclusion stands first, since a summary
+ * keeps a line's start and drops the exceptions behind it. Any other case says the consent's own line.
+ */
+export function workflowsLine(p: Pick<ReturnType<typeof computeProgress>, 'consent' | 'host'>): string {
+  const c = p.consent;
+  const chosen = String(c.by ?? '').toLowerCase() === 'user' && (c.mode === 'single' || c.mode === 'subagents');
+  if (p.host?.family !== 'claude' || !c.needed || c.words || chosen) return c.line;
+  const cost = c.costNoticeAt ? '' : ` Tell the user once that a workflow uses more of their plan (${WORKFLOW_COST}), then pixelriver project set orchestration.costNoticeAt=now.`;
+  return `workflows: allowed when the "Ultracode is on" reminder is in your context, the user asked for one, or they typed a /pixelriver command. Then use them for judging, asset families and separate places; otherwise use subagents, which need no opt-in.${cost}`;
+}
+
+/** The host line's facts without what workflowsLine says better: the unread Ultracode toggle and when workflows and helpers may run. */
+const hostFacts = (line: string) => line.split('; ').filter((part) => !/^(?:ultracode unknown|workflows: allowed when the user's words|ordinary helpers \(subagents\))/.test(part)).join('; ');
+
+/**
  * The orientation lines, most important first (the room may not hold them all): the head first (`orientation`).
  */
 export function orientationLines(root: string, o: Parameters<typeof orientation>[1] = {}): string[] {
@@ -561,10 +562,10 @@ export function orientationLines(root: string, o: Parameters<typeof orientation>
  * session hears before anything else. `rest`: the lines after the services brief. `model`: the model the hook payload
  * names (shown on the host line); `tip`: a once-per-project line after it.
  */
-export function orientation(root: string, { host = 'claude', source = null, now = new Date(), env = process.env, deps = {}, model = null, tip = null, session = null, turns = [], edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0, unansweredNotes = 0 }: {
+export function orientation(root: string, { host = 'claude', source = null, now = new Date(), env = process.env, deps = {}, model = null, tip = null, session = null, turns = [], edits = 0, takenBack = 0, damaged = [], requests = 0, requestsBack = 0, unanswered = 0, unansweredNotes = 0, notesLatest = null }: {
   host?: string; source?: string | null; now?: Date; env?: Record<string, string | undefined>;
   deps?: Record<string, any>; model?: string | null; tip?: string | null; session?: string | null;
-  turns?: readonly Row[]; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number; unansweredNotes?: number;
+  turns?: readonly Row[]; edits?: number; takenBack?: number; damaged?: readonly DamagedEdit[]; requests?: number; requestsBack?: number; unanswered?: number; unansweredNotes?: number; notesLatest?: string | null;
 } = {}): { head: string[]; rest: string[] } {
   const compact = source === 'compact';
   const safe = <T,>(f: () => T): T | null => {
@@ -575,7 +576,9 @@ export function orientation(root: string, { host = 'claude', source = null, now 
     }
   };
   const hostOpts = { hint: host, ...(deps.userHome ? { userHome: deps.userHome } : {}), ...(deps.managedSettings ? { managedSettings: deps.managedSettings } : {}), ...(deps.hostCards ? { cards: deps.hostCards } : {}) };
-  const p = safe(() => computeProgress(root, { now, env, wiki: 'cached', host: hostOpts }));
+  // a compaction goes on in the same session, dozens of times in a long build: the ticks' evidence (a walk of .pixelriver/)
+  // and the wiki's drift (every source file) were read when it started, and pixelriver status reads them again
+  const p = safe(() => computeProgress(root, { now, env, verify: compact ? 'skip' : true, resume: resumeStart(root, env, startRound), wiki: compact ? false : 'cached', host: hostOpts }));
   const project = safe(() => readProject(root));
   const notes = safe(() => wikiNotes(root));
   const head = [];
@@ -589,7 +592,7 @@ export function orientation(root: string, { host = 'claude', source = null, now 
   if (damaged.length) head.push(editsDamagedLine(damaged));
   if (requests > 0 || requestsBack > 0) head.push(runRequestsSessionLine(requests, requestsBack));
   if (unanswered > 0) head.push(unansweredLine(unanswered));
-  if (unansweredNotes > 0) head.push(unansweredNotesLine(unansweredNotes));
+  if (unansweredNotes > 0) head.push(unansweredNotesLine(unansweredNotes, notesLatest));
   if (p?.lanes) head.push(lanesHookLine(p.lanes));
   // work git does not hold yet, hours after the last commit: lost to one bad edit or a second session
   const unsaved = safe(() => unsavedText(typeof deps.unsavedWork === 'function' ? deps.unsavedWork(root) : unsavedWork(root, now), now));
@@ -603,18 +606,20 @@ export function orientation(root: string, { host = 'claude', source = null, now 
   // and the agent asks (machine-record.mts)
   const notHere = open && p.notConfirmed.length ? unconfirmedLine(p.notConfirmed) : null;
   if (notHere) lines.push(notHere);
-  if (p?.consent && (open || p.consent.words)) lines.push(p.consent.line);
+  if (p?.consent && (open || p.consent.words)) lines.push(workflowsLine(p));
   // another session drives the build: who, and how this one takes over when that session has ended (a usage limit)
   const lease = open !== false ? safe(() => sessionStartLeaseLine(root, { session, now })) : null;
   if (lease) lines.push(lease);
   if (compact) {
     const pages = safe(() => recentPages(wikiRootFor(root, project), { now })) ?? [];
-    lines.push(`After the compaction: reread the wiki pages other agents wrote${pages.length ? ` (changed in the last ${RECENT_PAGES_MIN / 60} h: ${list(pages, 8, ', ')})` : ''}; your summary of them may be stale.`);
+    // Claude Code's lead carries on from its summary: a page is opened when its next step uses it, not all at once
+    if (host !== 'claude') lines.push(`After the compaction: reread the wiki pages other agents wrote${pages.length ? ` (changed in the last ${RECENT_PAGES_MIN / 60} h: ${list(pages, 8, ', ')})` : ''}; your summary of them may be stale.`);
+    else if (pages.length) lines.push(`wiki pages changed in the last ${RECENT_PAGES_MIN / 60} h: ${list(pages, 8, ', ')} (open one your next step uses: your summary of it may be stale)`);
   }
   // a resumed session: what was saved, what the source is now, which evidence is historical
   const resume = project && open !== false ? safe(() => resumeSummary(root, project).line) : null;
   if (resume) lines.push(resume);
-  if (p?.host) lines.push(`PixelRiver host: ${p.host.host}; ${model ? `model ${model}; ` : ''}${p.host.line}`);
+  if (p?.host) lines.push(`PixelRiver host: ${p.host.host}; ${model ? `model ${model}; ` : ''}${hostFacts(p.host.line)}`);
   else if (model) lines.push(`PixelRiver host: model ${model}`);
   if (tip) lines.push(tip);
   if (p?.wiki) lines.push(wikiHealthText(p.wiki));
@@ -631,7 +636,7 @@ export function orientation(root: string, { host = 'claude', source = null, now 
   if (open && p.unverified.length) lines.push(unverifiedText(p.unverified));
   if (open && p.tasklist.length) {
     const box: Record<string, string> = { completed: '[x]', in_progress: '[>]', pending: '[ ]' };
-    lines.push(`task list (mirror it into your host's task list; plan.md stays the record): ${p.tasklist.map((t: { status: string; content: string }) => `${box[t.status] ?? '[ ]'} ${t.content}`).join(' · ')}`);
+    lines.push(`task list (mirror it into your host's task list; plan.md stays the record): ${p.tasklist.map((t: { status: string; content: string }) => `${box[t.status] ?? '[ ]'} ${t.content}`).join(' · ')}. Keep the owner's latest explicit task ahead of plan suggestions.`);
   }
   if (!compact && source !== 'resume' && project) {
     // how many, never their titles: the entries are other projects' notes, read with pixelriver learnings list as data
@@ -664,18 +669,49 @@ export function fitLines(lines: string[], max: number) {
   return out.join('\n');
 }
 
+/** Kept back from the hook's deadline after the wait for Home: joining the answer and returning it. */
+const DEADLINE_MARGIN_MS = 250;
+
+/**
+ * The game's Home page opened for the owner at this start (home-open.mts), as far as it got within `budgetMs`: null when
+ * the start opens none or the open is still on its way (the session starts without its line; the hook process ends once
+ * it answers, and a Home server that started is detached and keeps running).
+ */
+async function homeAtStart(opening: Promise<OpenResult> | null, budgetMs: number): Promise<OpenResult | null> {
+  if (!opening) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), budgetMs); });
+  try {
+    return await Promise.race([opening.catch((): OpenResult | null => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function handle(ctx: {
     host: string; payload: Record<string, any>; root: string; now: Date; env?: Record<string, string | undefined>;
     cwd?: string; project?: Record<string, any> | null; deps?: Record<string, any>;
-  }): Promise<{ context: string } | null> {
+    /** When the dispatcher drops this handler's answer (epoch ms, commands/hook.mts); absent in a direct call. */
+    deadline?: number;
+  }): Promise<{ context: string; systemMessage?: string } | null> {
   const env = ctx.env ?? process.env;
   const deps = ctx.deps ?? {};
   const source = typeof ctx.payload?.source === 'string' ? ctx.payload.source : null;
+  // a person who starts a session in the game gets its Home page opened, once (home-open.mts); started first, so it runs
+  // beside the brief below, and awaited last, within HOME_OPEN_BUDGET_MS
+  const opens = sessionOpensHome({
+    host: ctx.host, source, payload: ctx.payload ?? {}, env,
+    setting: typeof deps.openHomeSetting === 'boolean' ? deps.openHomeSetting : readOpenHomeAtStart(pixelriverHome(env)),
+    underTest: typeof deps.underTest === 'boolean' ? deps.underTest : underTest(env),
+  });
+  const opener: typeof openHomeForOwner = typeof deps.openHome === 'function' ? deps.openHome : openHomeForOwner;
+  const opening = opens.open ? Promise.resolve().then(() => opener(ctx.root, { asked: false, env, home: pixelriverHome(env) })) : null;
   const compact = source === 'compact';
-  // after a compaction: the reload line for the stage, and whether this session ran the interview (the host re-attaches
-  // pixelriver-new-game then too)
-  const stage = compact ? stageAt(ctx.root, ctx.project) : '';
-  const reload = compact ? compactLine(stage, { interviewHere: BUILD_STAGES.has(stage) && (await newGameRanHere(ctx.payload)) }) : '';
+  // the owner asked to pause: before anything that names a next task
+  const paused = readHold(ctx.root);
+  // after a compaction: the line for the stage and the host
+  const reload = compact ? compactLine(stageAt(ctx.root, ctx.project), { host: ctx.host, paused: paused !== null }) : '';
+  const holdLine = paused ? holdSessionLine(paused, ctx.now instanceof Date ? ctx.now : new Date()) : '';
   let text = null;
   try {
     const home = pixelriverHome(env);
@@ -699,10 +735,15 @@ export async function handle(ctx: {
   // a launcher or bare pixelriver on another version than this session's plugin: the versions and the owner's remedy
   const versions = versionLine({ host: ctx.host, env, ...(deps.platform ? { platform: deps.platform } : {}), ...(typeof deps.which === 'function' ? { lookup: deps.which } : {}) });
   if (versions) base = base ? `${base}\n${versions}` : versions;
-  const fixed = [lead, base].filter(Boolean).join('\n');
+  // Codex: a writable_roots entry that opens PixelRiver's own folder to sandboxed commands, said until it is gone
+  const opened = ctx.host === 'codex' ? codexOpensHome(pixelriverHome(env), { env, ...(deps.userHome ? { userHome: deps.userHome } : {}) }) : null;
+  if (opened) base = [base, codexHomeOpenLine(opened)].filter(Boolean).join('\n');
+  const fixed = [holdLine, lead, base].filter(Boolean).join('\n');
   // the orientation's own room: ORIENTATION_MAX, within SESSION_CONTEXT_MAX and the dispatcher's SessionStart cap
   const cap = Math.min(SESSION_CONTEXT_MAX, deps.sessionCap ?? capFor('SessionStart'));
-  const room = Math.min(ORIENTATION_MAX, cap - fixed.length - (fixed ? 1 : 0));
+  // room kept for the line that Home opened, when this start opens it
+  const homeRoom = opening ? HOME_OPENED_CONTEXT.length + 1 : 0;
+  const room = Math.min(ORIENTATION_MAX, cap - fixed.length - (fixed ? 1 : 0) - homeRoom);
   let head = '';
   let rest = '';
   if (room >= MIN_CUT) {
@@ -725,8 +766,10 @@ export async function handle(ctx: {
       const runs = runRequestsCounts(await waitingRunRequests(ctx.root));
       const unanswered = await unansweredRunRequests(ctx.root);
       // and the open Play window's notes a wait handed over that were never answered
-      const unansweredNotes = (await unansweredPlayNotes(ctx.root, { env, now }))?.notes.length ?? 0;
-      const o = orientation(ctx.root, { host: ctx.host, source, now, env, deps, model: modelOf(ctx.payload), tip, session: payloadSession(ctx.payload), turns, edits: asked, takenBack: back, damaged, requests: runs.asked, requestsBack: runs.back, unanswered, unansweredNotes });
+      const owedNotes = await unansweredPlayNotes(ctx.root, { env, now });
+      const unansweredNotes = owedNotes?.notes.length ?? 0;
+      const notesLatest = owedNotes?.latest ?? null;
+      const o = orientation(ctx.root, { host: ctx.host, source, now, env, deps, model: modelOf(ctx.payload), tip, session: payloadSession(ctx.payload), turns, edits: asked, takenBack: back, damaged, requests: runs.asked, requestsBack: runs.back, unanswered, unansweredNotes, notesLatest });
       head = fitLines(o.head, room);
       rest = fitLines(o.rest, room - head.length - (head ? 1 : 0));
       if (tip && rest.includes(tip)) markSaidOnce(ctx.root, 'copilotEffort', now);
@@ -735,6 +778,13 @@ export async function handle(ctx: {
       rest = '';
     }
   }
-  const context = [lead, head, base, rest].filter(Boolean).join('\n');
-  return context ? { context } : null;
+  // the open waits at most its budget, and never into the hook's deadline: an answer past it is dropped whole, the
+  // orientation with it
+  const budget = typeof deps.homeOpenBudgetMs === 'number' ? deps.homeOpenBudgetMs : HOME_OPEN_BUDGET_MS;
+  const left = typeof ctx.deadline === 'number' ? ctx.deadline - Date.now() - DEADLINE_MARGIN_MS : budget;
+  const home = await homeAtStart(opening, Math.max(0, Math.min(budget, left)));
+  const context = [holdLine, lead, head, base, rest, home?.result === 'opened' ? HOME_OPENED_CONTEXT : ''].filter(Boolean).join('\n');
+  const systemMessage = home?.result === 'opened' ? HOME_OPENED_LINE : home?.result === 'failed' ? homeFailedLine(home.why) : null;
+  if (!context && !systemMessage) return null;
+  return systemMessage ? { context, systemMessage } : { context };
 }

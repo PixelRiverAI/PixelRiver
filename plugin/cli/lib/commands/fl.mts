@@ -20,7 +20,9 @@ import { buildProject } from '../fl-writer.mts';
 import type { FlSources } from '../fl-writer.mts';
 import { FlpError } from '../flp.mts';
 import { CliError, count, usage } from '../output.mts';
-import { outsideRunNext, toPosix } from '../paths.mts';
+import { toPosix } from '../paths.mts';
+import { outsideRunNext } from '../recipes/hand-in-words.mts';
+import { handInNeeds } from '../recipes/spend.mts';
 import { findCapability, loadCards } from '../services/cards.mts';
 import { detectApp, pathLookup, untrustedRoots } from '../services/detect.mts';
 import { projectRootOf } from '../services/extend.mts';
@@ -378,7 +380,7 @@ async function render(ctx: Ctx) {
       ...(receipt.note ? [`note: ${receipt.note}`] : []),
     ];
     const gameRoot = projectRootOf(ctx.cwd);
-    const next = gameRoot && receipt.run ? outsideRunNext(gameRoot, r.files.map((f) => f.file)) : null;
+    const next = gameRoot && receipt.run ? outsideRunNext(gameRoot, r.files.map((f) => f.file), { tool: CAPABILITY, needs: handInNeeds(gameRoot, CAPABILITY, ctx.env ?? process.env) }) : null;
     if (next) lines.push(next);
     return {
       data: { project, files: r.files, seconds: levels?.seconds ?? null, levels, problems: checked.problems, provenance: prov.records, receipt: receipt.run, notes: receipt.note ? [receipt.note] : [], durationMs: r.durationMs },

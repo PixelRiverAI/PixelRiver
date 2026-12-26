@@ -4,6 +4,7 @@ export interface GizmoPoint { x: number; y: number }
 
 /** Converts between game px, overlay px and the gameplay plane. */
 export interface GizmoView {
+  readonly plane?: 'xy' | 'xz';
   toScreen(world: GizmoPoint): GizmoPoint | null;
   toWorld(screen: GizmoPoint): GizmoPoint | null;
   toOv(gamePx: GizmoPoint): GizmoPoint;
@@ -60,6 +61,7 @@ export interface GizmoDrag {
 }
 
 export interface DragOptions {
+  plane?: GizmoView['plane'];
   snapMove?: boolean;
   snapRot?: boolean;
   snapScale?: boolean;
@@ -73,7 +75,8 @@ export interface DragOptions {
 }
 
 export declare const G: { len: number; head: number; plane0: number; plane1: number; ring: number; box: number };
-export declare const AXIS: { x: string; y: string; ring: string; hover: string; center: string };
+export declare const AXIS: { x: string; y: string; z: string; ring: string; hover: string; center: string };
+export declare function secondAxis(plane?: GizmoView['plane']): 'Y' | 'Z';
 export declare const GIZMO_EXPORTS: string[];
 export declare function fmtN(v: number): string;
 export declare function gizmoParts(tool: string, tf: GizmoTransform | undefined, locked?: boolean): GizmoPart[];

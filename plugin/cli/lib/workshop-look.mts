@@ -31,6 +31,7 @@ export const WORKSHOP_LOOK_CSS = `<style>
 .ws-look-text{display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:0}
 .ws-look-file{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
 .ws-look-name{min-width:0;font:600 var(--fs-ui)/1.3 var(--font-code);overflow-wrap:anywhere}
+.ws-look-path{min-width:0;flex:1 1 100%;padding:6px;font:500 var(--fs-ui)/1.4 var(--font-code)}
 .ws-look-cut{margin:0;font-size:var(--fs-small)}
 .ws-look-pre{flex:0 1 auto;min-height:0;margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--well);color:var(--code);font:400 var(--fs-small)/1.55 var(--font-code);white-space:pre;tab-size:2;overflow:auto;overscroll-behavior:contain}
 .ws-look-pre:focus-visible{outline:none;border-color:var(--focus);box-shadow:var(--glow-cyan)}

@@ -6,8 +6,8 @@
 //          left out: sameRecipeHash), the same variants, the same options in force (as values) and the same aspect,
 //          approved it and it shipped; then the agent approves, under that run. The agent's own approvals are passed
 //          over; a set-aside the person gave, after an approval and the seal too, makes the result theirs again. A
-//          run with no aspect, and a run started at a step or with a file brought (which never counts as an earlier
-//          run either), always waits
+//          run with no aspect, one started part way, or one with a file brought always waits. A text-to-model
+//          run can name its first active step without starting part way (partialForApproval).
 //   none   the agent approves
 //   words  the person's own words, which count only once `confirmed` (the agent said the rule back and the person
 //          agreed); where `aspects` covers the run's aspect that answer applies, elsewhere the result waits for the
@@ -35,7 +35,7 @@ import type { RecipeRunHeader } from './run-header.mts';
 import type { RunView } from './run-state.mts';
 import { LATE_WORDS_FILE, lateSetAsides } from './choices.mts';
 import { COMMITTED_DIR } from './committed.mts';
-import { checkName } from './takes.mts';
+import { checkName, runModel } from './takes.mts';
 import type { RunModel } from './takes.mts';
 
 export type AspectMode = 'all' | 'early' | 'none';
@@ -50,7 +50,7 @@ export type EarlierApproval = { run: string; result: string; by: string; counts:
 export type ApprovalCase = {
   /** The game's rule (null: unset, or words not confirmed). */
   rule: ApprovalRule | null;
-  /** The run and the result it decides for; `entered`: the run started at a step or was brought a file. */
+  /** The run and the result it decides for; `entered`: the run started part way or was brought a file. */
   run: { id: string; result: string; entered: boolean; recipeHash: string; variants: unknown; options: unknown; aspect: string | null };
   /** The earlier verdicts, or a function that reads them (called at most once, only where the rule needs them). */
   earlier: readonly EarlierApproval[] | (() => readonly EarlierApproval[]);
@@ -109,6 +109,27 @@ function canonical(v: unknown): string {
   return JSON.stringify(v) ?? 'null';
 }
 
+/**
+ * The shipped text variants start at model even without --from. Keep the entry on the receipt (Workshop
+ * checks it), but do not make the owner review every matching model for naming the first step twice.
+ * Check the actual pinned plan without the entry. An earlier live step, even a check, keeps the guard.
+ */
+function partialForApproval(h: RecipeRunHeader): boolean {
+  if (Object.keys(h.brought).length) return true;
+  if (h.entry === null) return false;
+  if (h.entry !== 'model' || h.recipe.source !== 'shipped' || h.skip?.length || h.stopAt !== null || h.parent !== null) return true;
+  if (h.variants.model !== 'meshy-text' && h.variants.model !== 'tripo-text') return true;
+  const full = runModel({ ...h, entry: null }, []);
+  if (!full || full.problems.length || full.order.find((id) => full.steps.get(id)?.state !== 'skipped') !== 'model') return true;
+  const model = full.steps.get('model');
+  return model?.state !== 'ready' || model.body?.kind !== 'service' || !model.body.type?.endsWith(':text-to-model');
+}
+
+/** The same approval decision inputs for the command, the worker and Studio. */
+export function approvalRun(h: RecipeRunHeader, result: string): ApprovalCase['run'] {
+  return { id: h.id, result, entered: partialForApproval(h), recipeHash: sameRecipeHash(h.recipe), variants: h.variants, options: h.options, aspect: h.aspect };
+}
+
 /** Who approves a result, and why, by the rule (see the module's comment). */
 export function whoApproves(c: ApprovalCase): Approver {
   const aspect = c.run.aspect;
@@ -128,7 +149,7 @@ export function whoApproves(c: ApprovalCase): Approver {
     case 'none': return { who: 'agent', why: `the rule${where} is none of it: the agent approves`, rule: `none of it${where}`, basis: 'none', byAspect: byAspect !== null };
     case 'early': {
       if (aspect === null) return person('the rule is the early art, and a run with no aspect always waits for the person', 'early-no-aspect');
-      if (c.run.entered) return person(`the rule${where} is the early art, and a run started at a step or with a file brought always waits for the person`, 'early-none');
+      if (c.run.entered) return person(`the rule${where} is the early art, and a run started part way or with a file brought always waits for the person`, 'early-none');
       // the person's newest word on this result in the earlier runs of the same recipe, preset, options and aspect decides:
       // the agent's own approvals under the rule are passed over
       const newest = valueNow(c.earlier).filter((e) => e.by === 'person' && e.run !== c.run.id && e.result === c.run.result && e.recipeHash === c.run.recipeHash && e.aspect === aspect && canonical(e.variants) === canonical(c.run.variants) && canonical(e.options) === canonical(c.run.options))
@@ -175,13 +196,13 @@ export function ruleMisfit(projectRoot: string, env: Readonly<Record<string, str
 
 /**
  * The verdicts of each sealed, sound recipe run on its results (soundRuns), on this machine and in the committed
- * receipts: each approval or set-aside, by whom, and whether it is an approval that counts. A run started at a step or
- * brought a file is never an earlier run for the early art.
+ * receipts: each approval or set-aside, by whom, and whether it is an approval that counts. A run started part way or
+ * with a file brought is never an earlier run for the early art.
  */
 export function earlierApprovals(projectRoot: string): EarlierApproval[] {
   const sealed = soundRuns(projectRoot, ['approved', 'set-aside']);
   const seen = new Set(sealed.map((x) => x.id));
-  const words = sealed.filter(({ header: h }) => h.entry === null && !Object.keys(h.brought).length).flatMap(({ id, header: h, results }) => results.flatMap((res) => {
+  const words = sealed.filter(({ header: h }) => !partialForApproval(h)).flatMap(({ id, header: h, results }) => results.flatMap((res) => {
     // the person's set-aside after the approval is their newest word on the result
     const late = lateWords(projectRoot, id).get(res.name);
     if (late !== undefined) return [{ run: id, result: res.name, by: 'person', counts: false, at: late, recipeHash: sameRecipeHash(h.recipe), variants: h.variants, options: h.options, aspect: h.aspect }];
@@ -201,7 +222,7 @@ export function earlierApprovals(projectRoot: string): EarlierApproval[] {
   for (const id of open) {
     const r = readRun(projectRoot, id);
     const h = r?.header;
-    if (!r || h?.kind !== 'recipe' || h.entry !== null || Object.keys(h.brought).length) continue;
+    if (!r || h?.kind !== 'recipe' || partialForApproval(h)) continue;
     const said = new Map(lateWords(projectRoot, id));
     for (const res of r.computed?.results ?? []) if (res.setAside?.by === 'person' && !said.has(res.name)) said.set(res.name, res.setAside.at);
     for (const [result, at] of said) words.push({ run: id, result, by: 'person', counts: false, at, recipeHash: sameRecipeHash(h.recipe), variants: h.variants, options: h.options, aspect: h.aspect });
@@ -441,7 +462,7 @@ export function approvalWords(projectRoot: string, env: Readonly<Record<string, 
   if ('unreadable' in s) return `not known: pixelriver/project.json does not read (${s.unreadable})`;
   if (s.problem !== null) return `not known: ${s.problem}`;
   const r = s.rule;
-  const mode = (m: string) => (m === 'all' ? 'the person approves all of it' : m === 'none' ? 'the agent approves all of it' : 'the person approves the early art (the first result of each recipe, preset and aspect), the agent the rest');
+  const mode = (m: string) => (m === 'all' ? 'the person approves all of it' : m === 'none' ? 'the agent approves all of it' : 'the person approves the early art (the first result per recipe, preset, variant, options and aspect), the agent the rest');
   const base = r === null ? 'not set yet (or the person\'s own words not yet confirmed): every result waits for the person' : r.mode === 'words' ? `the person's own words: "${r.words ?? ''}"` : mode(r.mode);
   const aspects = r === null ? [] : Object.entries(r.aspects).map(([k, m]) => `for aspect ${k}, ${mode(m)}`);
   return `${base} (art.approval)${aspects.length ? `; ${aspects.join('; ')}` : ''}${s.handsOff !== null ? `; in this build a stand-in answers for the person (${s.handsOff})` : ''}`;
@@ -456,7 +477,7 @@ export function approverOf(projectRoot: string, run: { header: RecipeRunHeader; 
   const h = run.header;
   return whoApproves({
     rule: setting.rule,
-    run: { id: h.id, result, entered: h.entry !== null || Object.keys(h.brought).length > 0, recipeHash: sameRecipeHash(h.recipe), variants: h.variants, options: h.options, aspect: h.aspect },
+    run: approvalRun(h, result),
     // read only where the rule reads them (whoApproves)
     earlier: () => earlierApprovals(projectRoot),
     checkFailed: r?.failedChecks[0] ?? null,

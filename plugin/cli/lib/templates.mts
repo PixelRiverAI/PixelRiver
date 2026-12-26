@@ -219,10 +219,10 @@ function pageText({ type, title, description, tags, sections, intro = '' }: { ty
 export const FINISHING_INTRO = 'The fixed last milestone of every plan, after the last M<n>: tick each task with its evidence (pixelriver wiki tick plan.md "<task>" --evidence <ref…>), or mark one that does not apply to this game n/a (pixelriver wiki tick plan.md "<task>" --na "<why>").';
 /** The tasks of plan.md's fixed `## Finishing` milestone, in order (templates/wiki/plan.md lists the same). */
 export const FINISHING_TASKS = Object.freeze([
-  'Critic rounds, as many as pixelriver budget allows — accept: polish/juice.md ## Critic pass has every dimension at the bar, or a "Could not raise" row',
+  'Asset pass and target match at every screen size (pixelriver playtest --sizes auto) — accept: no placeholder art, every size readable in the captures, and pixelriver targets check complete (a game without Game Targets: art/direction.md ## Target match filled)',
+  'Critic rounds, as many as the time allows (pixelriver budget) — accept: polish/juice.md ## Critic pass has every dimension at the bar, or fresh critics judged the fixes and the rest are known gaps',
   "Fun pass: its top change built — accept: the change is in the game and the next critic round rates it (n/a when pixelriver budget says the fun pass is off)",
   'Correctness review — accept: pixelriver review status shows 0 open findings',
-  'Asset pass, target match and pixelriver playtest --sizes auto — accept: no placeholder art, every size readable in the captures, and pixelriver targets check complete (a game without Game Targets: art/direction.md ## Target match filled)',
   'Ship checks — accept: pixelriver ship-check passes',
   'Done audit — accept: tech/verification.md ## Done audit ends "Result: pass"',
   'Final note written and the game started for the owner — accept: game.md ## Final note (pixelriver wiki note final) and the URL given',
@@ -235,7 +235,7 @@ const STANDARD_DEFS: StandardDef[] = [
   ['design/concept.md', 'Concept', 'Concept', 'Hook, player fantasy, references, audience, tone and pillar rationale.', ['design', 'concept'], [
     ['Hook', 'the one-sentence hook that makes someone want to play.'],
     ['Player fantasy', 'what the player gets to be or do.'],
-    ['References and inspirations', 'named games/films/art and what to take from each. Keep: for a named reference game, what stays from it (camera, layout, rules); each departure the user chose gets a `[^interview]` footnote.'],
+    ['References and inspirations', 'per named game or film. Take: what this game wants from it. Keep: for a named reference game, what stays from it (camera, layout, rules); each departure the user chose gets a `[^interview]` footnote. Do not take: what would make this a copy.'],
     ['Audience', 'who it is for and where they play (device, session length).'],
     ['Tone', 'mood words plus one concrete example scene.'],
     ['Pillars rationale', 'why each pillar on the game page matters.'],
@@ -250,7 +250,7 @@ const STANDARD_DEFS: StandardDef[] = [
   ]],
   ['design/scope.md', 'Scope', 'Scope', 'Shape of work, target playtime, in/out, review points and Definition of Done.', ['design', 'scope', 'planning'], [
     ['Shape of work', 'demo / vertical slice / full game / staged / exploration.'],
-    ['Target playtime', 'minutes of play for a first full playthrough, and the time budget (build hours, who set it, the content tier, as in pixelriver/project.json budget) or "No time budget".'],
+    ['Target playtime', 'minutes of play for a first full playthrough, and the time budget as in pixelriver/project.json budget, only when the user named a time, else "No time budget".'],
     ['Asked for', 'every concrete thing the user asked for, with [^interview] footnotes.'],
     ['Capped by the brief', 'the critic dimensions (contentVariety, progressionGoals, completeness) the user\'s own quoted words cap, or None.'],
     ['Signature hook', 'the one thing that makes this more than the reference game it resembles, and the main mode (behind the big Play button) it lives in.'],
@@ -266,9 +266,9 @@ const STANDARD_DEFS: StandardDef[] = [
     ['Feel parameters', 'speeds, acceleration, jump buffer, coyote time (numbers).'],
   ]],
   ['design/progression.md', 'Progression', 'Progression', 'Content roster with counts, authored sequence, goals, difficulty curve, economy, minutes per segment, gameplay checklist.', ['design', 'progression', 'content', 'difficulty', 'goals'], [
-    ['Content roster', 'a table "| Kind | Count | Members and how each changes play |" with at least 3 kinds (threats, power-ups, stages, bosses, missions; never cosmetic skins); counts are the user\'s own numbers where given, else the genre set; a genre-standard kind cut only with "design reason:" in design/scope.md Out, or a line "minimal-by-request: <the user\'s words>".'],
+    ['Content roster', 'a table "| Kind | Count | Members and how each changes play |" with at least 3 kinds (threats, tools, pickups, places, puzzles, characters, bosses; never cosmetic skins); counts are the user\'s own numbers where given, else at least the genre\'s floor; a kind the players would miss left out only with "design reason:" in design/scope.md Out, or a line "minimal-by-request: <the user\'s words>".'],
     ['Content list', 'the authored levels / waves / stages in order, what makes each different, which roster members each introduces.'],
-    ['Goals', 'a new goal or reward every 1-2 minutes; missions or medals for endless games; what persists.'],
+    ['Goals', 'what the player works toward minute by minute (a stage, a medal, an unlock, a find, a scene); what persists.'],
     ['Difficulty curve', 'how challenge ramps and where it breathes, and a table "| Band | Target clumsy-bot outcome | Measured | Knobs |" with measured bot sweeps (several seeds) per band.'],
     ['Economy and upgrades', 'currencies, costs, upgrades (numbers).'],
     ['Estimated minutes per segment', 'estimated minutes per level/segment.'],
@@ -296,11 +296,12 @@ const STANDARD_DEFS: StandardDef[] = [
     ['Mix rules', 'loudness targets (music at -16 LUFS ± 2, no file above -1 dBTP true peak, variants of one sound within 4 LU: measured with pixelriver audio levels), relative volumes, ducking, limits on simultaneous sounds.'],
     ['Implementation', 'Web Audio / Howler / procedural, file formats; per audio aspect: the method used and why it reaches the sound (one line each).'],
   ]],
-  ['ui/flow.md', 'UI Flow', 'UI flow', 'Screen list and transitions: title, menu, settings, pause, HUD, game over, victory.', ['ui', 'menus', 'hud', 'flow'], [
-    ['Screens', 'boot/title, main menu, settings, pause, game over, victory/credits and what each shows.'],
-    ['HUD', 'what the in-game HUD shows and where.'],
+  ['ui/flow.md', 'UI Flow', 'UI flow', 'The interface: the one idea its screens and HUD come from, what the player does on each, how they connect.', ['ui', 'menus', 'hud', 'flow'], [
+    ['Interface direction', 'the one idea the menus come from and the ideas it beat, the Menus & HUD mode, the protected play region.'],
+    ['Screens', 'each moment (the way in, time stopped, changing sound and controls, the endings, credits): what it is in this world and what the player does there.'],
+    ['HUD', 'player decisions, state, priorities, anchors, visibility, extremes, feedback and phone layout.'],
     ['Transitions', 'how each screen leads to the next (inputs, animations).'],
-    ['Navigation and input', 'how menus are navigated with each supported input.'],
+    ['Navigation and input', 'how each screen is driven with each supported input.'],
   ]],
   ['tech/stack.md', 'Tech Stack', 'Tech stack', 'Engine/framework and why, commands, architecture map, conventions.', ['tech', 'stack', 'architecture', 'commands'], [
     ['Engine and framework', 'the choice and why.'],
@@ -311,7 +312,7 @@ const STANDARD_DEFS: StandardDef[] = [
   ['tech/verification.md', 'Verification', 'Verification', 'How to run and check the game: playtest commands, playtest state, declared objectives, scenarios.', ['tech', 'verification', 'playtest', 'testing', 'scenarios'], [
     ['Playtest commands', 'exact commands (pixelriver scenario run --quick --commit between milestone closes, --all at milestone close and Finishing, --changed to pay what is owed; pixelriver playtest script, pixelriver playtest <dir>).'],
     ['Playtest state', 'definePlaytest state() fields and entity ids, and what they mean.'],
-    ['Editor', 'what the game declares to the PixelRiver Editor, as pixelriver editor prints it: knob sets (every feel row names a knob), entity types with their items, readouts, labelled test actions, and the scenario whose editor steps act on play.'],
+    ['Editor', 'what the game declares to the PixelRiver Editor, as pixelriver editor prints it: knob sets (every feel row names a knob) and, where the user edits in the play window, entity types with their items, readouts and labelled test actions.'],
     ['Declared objectives', 'one row per objective id: describe, and the Asked-for item it proves.'],
     ['Scenarios', 'one row per pixelriver/scenarios/*.json: what it proves, its inject setup, last result.'],
     ['Setup scenarios', 'declared inject names (stages, bosses, endings) and dev-only deep links.'],
@@ -331,7 +332,7 @@ const STANDARD_DEFS: StandardDef[] = [
     ['Menus, screens and transitions', 'menu and transition polish items as - [ ] boxes.'],
     ['HUD and onboarding', 'HUD clarity and first-time guidance items as - [ ] boxes.'],
     ['Accessibility and performance', 'readability, remapping, frame-rate items as - [ ] boxes.'],
-    ['Critic pass', 'Not run yet (keep this line until then): one "### Round <n>" per round: "Mandatory first:" line and a | Dimension | Score | Biggest flaw | Evidence | Last round\'s flaw | table (13 dimensions); "### Could not raise" for a dimension still below the bar after the last round, or below 7 in its last two rounds; "n/a: <reason>" if not needed.'],
+    ['Critic pass', 'Not run yet (keep this line until then): one "### Round <n>" per round with a | Dimension | Score | Biggest flaw | Evidence | table (13 dimensions), the critics\' handoff table and a "Next round:" line; "n/a: <reason>" if not needed.'],
   ]],
   ['plan.md', 'Plan', 'Plan', 'Milestones and tasks with acceptance criteria; current milestone; DoD.', ['plan', 'milestones', 'tasks'], [
     ['Goal', 'what done means for this build; link the scope page Definition of Done.'],
@@ -432,11 +433,12 @@ export const BUILTIN_AGENTS_BLOCK = `## PixelRiver
 
 This is a PixelRiver game project. Its knowledge base is the OKF wiki in \`pixelriver/wiki/\`: start at \`pixelriver/wiki/game.md\`.
 
-- Read the wiki where it pays (the \`pixelriver-wiki\` skill): \`game.md\` and \`plan.md\` at session start; reread a page when another agent or session wrote it, after a compaction, or before changing a fact it owns; at milestone start or after a failure, \`pixelriver wiki brief <area>\` gives the area's learnings and the open questions (never read \`learnings.md\` whole). \`pixelriver wiki owners <file>\` names the owning page; \`pixelriver wiki search "<topic>"\` is optional. Helpers that edit code or make assets get \`pixelriver wiki brief <area|file> --out .pixelriver/briefs/<name>.md\` in their prompt, and every helper its time box (\`agentMinutes\` from \`pixelriver budget\`); with no PixelRiver hook output, run \`pixelriver wiki owners --changed\` after edits.
+- Read the wiki where it pays (the \`pixelriver-wiki\` skill): \`game.md\` and \`plan.md\` at session start; reread a page when another agent or session wrote it, after a compaction, or before changing a fact it owns; at milestone start or after a failure, \`pixelriver wiki brief <area>\` gives the area's learnings and the open questions (never read \`learnings.md\` whole). \`pixelriver wiki owners <file>\` names the owning page; \`pixelriver wiki search "<topic>"\` is optional. Helpers that edit code or make assets get \`pixelriver wiki brief <area|file> --out .pixelriver/briefs/<name>.md\` in their prompt, and every helper its time box; with no PixelRiver hook output, run \`pixelriver wiki owners --changed\` after edits.
 - After meaningful changes, update the one canonical wiki page for each fact (tool workarounds: \`pixelriver wiki learn\`), then, once at the end of the change and in one call (the Bash tool on Windows: PowerShell 5.1 has no \`&&\`), \`pixelriver wiki index && pixelriver wiki log "<what changed>" && pixelriver wiki lint\` and fix every lint error (during a build \`pixelriver milestone close\` does all three).
 - Before claiming anything works, run \`pixelriver playtest <dir>\` and look at the screenshots (\`pixelriver-build\` references/verify.md).
-- Assets: every file that goes into the game (a picture, a sprite, a model, a clip, a sound) is made by a recipe run (\`pixelriver recipe list\`); none fits: \`pixelriver recipe run custom\` with any tool (your own image tool, Blender through its MCP), then \`pixelriver recipe capture <asset>\`. Work done outside a run: \`pixelriver made <file>… --tool <name> --what "<words>"\` before you go on. Drafts and target images stay in \`.pixelriver/drafts/\`.
-- Services: this game's services are in \`pixelriver/project.json\` (\`services\`) and \`pixelriver/wiki/tech/services.md\`. Run \`pixelriver services status\` at session start (under Codex, the gateway tool \`services_status\`) and use only what it shows as ready, free or unverified; to set up services with the user, \`pixelriver services setup\` (under Codex, \`services_status\` with \`setup: true\`). Never ask for a key in chat: run \`pixelriver keys add <name>\` yourself; the user pastes the key on the page it opens (under Codex, call the gateway's \`keys_add\`: on Windows, for an approved card, it opens the page itself, else relay exactly the absolute command it gives). Never print, echo or log a key or its env var (\`echo $OPENAI_API_KEY\`, \`env\`, \`printenv\`). Use keys only through \`pixelriver http\` (full \`https://\` URL) / \`pixelriver run\`, never in game code or a build (\`pixelriver-services\` skill).
+- Look and feel: go past the plain version, with depth, light and shadow, things that react, and a title screen and menus only this game could have. The owner asks to pause or stop: \`pixelriver hold "<their words>"\`; to go on: \`pixelriver hold --end\`.
+- Assets: every file that goes into the game (a picture, a sprite, a model, a clip, a sound) comes from a recipe run (\`pixelriver recipe list\`). None fits: make it your own way (your image tool, a script, Blender) in \`.pixelriver/drafts/<name>/\` and hand the file, or the folder of parts, in with one \`pixelriver recipe run custom --file file=<path> …\` (\`pixelriver guide asset-recipes --section "In short"\`). What no run can hold: \`pixelriver made <file>… --tool <name> --what "<words>"\`. Target images never ship.
+- Services: this game's services are in \`pixelriver/project.json\` (\`services\`) and \`pixelriver/wiki/tech/services.md\`. The session-start brief lists what is usable here (\`pixelriver services status\`; under Codex, the gateway tool \`services_status\`): use only what is ready, free or unverified, and ask the user before anything that costs money; to set up services with the user, \`pixelriver services setup\` (under Codex, \`services_status\` with \`setup: true\`). Never ask for a key in chat: run \`pixelriver keys add <name>\` yourself; the user pastes the key on the page it opens (under Codex, call the gateway's \`keys_add\`: on Windows, for an approved card, it opens the page itself, else relay exactly the absolute command it gives). Never print, echo or log a key or its env var (\`echo $OPENAI_API_KEY\`, \`env\`, \`printenv\`). Use keys only through \`pixelriver http\` (full \`https://\` URL) / \`pixelriver run\`, never in game code or a build (\`pixelriver-services\` skill).
 - CLI: \`pixelriver <command>\` (on Windows in the Bash tool; PowerShell may lack it on PATH), else the stable launcher \`node "\${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>\` (the session-start hook's \`PixelRiver CLI:\` line prints its path); only if that is missing, yourself, \`node "<pixelriver plugin dir>/cli/pixelriver.mjs"\` (two levels above the folder that holds any pixelriver skill's SKILL.md). Helper prompts and committed scripts use bare \`pixelriver\` or the launcher, never a versioned plugin path. \`pixelriver status\` gives a one-screen orientation. Load the PixelRiver skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>; Copilot or VS Code: its skill tool or /pixelriver:...); after a compaction reload the one in use and rebuild your task list from \`pixelriver status --tasklist --json\`.
 - Windows: run pixelriver in the Bash tool (PowerShell may lack it on PATH, so its "not recognized" is no proof pixelriver is missing); write multi-line files with the file-edit tool or a script file, never quoted heredocs or \`node -e\`; use \`pixelriver zoom\`, \`pixelriver sheet\`, \`pixelriver sprite check\`, \`pixelriver compare\` or ffmpeg rather than a Python imaging library; strip CR characters from generated path lists; start dev servers only through pixelriver commands or your host's preview tool, or stop them by their own handle.
 `;

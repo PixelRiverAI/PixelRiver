@@ -1,0 +1,22 @@
+{
+  "name": "warm-no-relink",
+  "example": true,
+  "proves": "Template example (keep it green; play it as far as the game's first explosion): the first frame, drawn behind the loading text, links every shader, so a run links none: game.gl.late counts those linked after the title. An effect a run shows only later (a light, a filter, a Graphics shape) is drawn once in create() while flow.screen is 'boot'. A shader linked in play stops the game for a frame or shows its thing late",
+  "seed": 1,
+  "steps": [
+    { "act": "start" },
+    { "keys": { "press": ["Space"] } },
+    { "tick": 30 },
+    { "act": "win" },
+    { "watch": { "event": "victory", "maxFrames": 600 } },
+    { "tick": 30 },
+    { "screenshot": "after-a-run" }
+  ],
+  "expect": {
+    "events": [{ "name": "pressed" }, { "name": "victory" }],
+    "state": [
+      { "path": "game.gl.shaders", "op": ">", "value": 0 },
+      { "path": "game.gl.late", "op": "==", "value": 0 }
+    ]
+  }
+}

@@ -18,7 +18,7 @@
 // transcript) tell the gate which staged paths belong to which track (tracks.mts).
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import path from 'node:path';
-import { budgetOf, deriveCaps } from './budget.mts';
+import { capsOf } from './budget.mts';
 import { isoDateTime } from './dates.mts';
 import { linkBelowScratch, stripHeredocs, toPosix } from './paths.mts';
 import { ensureScratch } from './services/ledger.mts';
@@ -120,7 +120,7 @@ export function notesFromPrompt(prompt: unknown, root: string, cwd: string = roo
 }
 
 /** The time box the budget gives a helper with none named. */
-const defaultBox = (project: Record<string, unknown> | null) => deriveCaps(budgetOf(project)).agentMinutes;
+const defaultBox = (project: Record<string, unknown> | null) => capsOf(project).agentMinutes;
 
 /**
  * SubagentStart: start the helper's run by agent id, or join the run of that name the lead started. Returns the run (or

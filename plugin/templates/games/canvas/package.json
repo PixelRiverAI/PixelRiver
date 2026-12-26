@@ -10,9 +10,11 @@
     "dev": "vite",
     "dev:lan": "vite --host",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "tsc -p tests && node --test \"tests/*.test.ts\""
   },
   "devDependencies": {
+    "@types/node": "26.6.6",
     "playwright": "1.65.1",
     "vite": "8.3.8"
   }

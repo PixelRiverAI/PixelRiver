@@ -55,7 +55,7 @@ export const studio = function studio(K, parts, host) {
       return { ok: false, error: 'Could not save this reference. Reopen the view to check it.' };
     }
   }
-  async function ask(brief, scope, art) {
+  async function ask(brief, scope, art, saved) {
     if (host.off()) return host.off();
     try {
       const body = new URLSearchParams({ token: host.token, action: 'workshop-request', kind: 'brief', 'input.brief': brief });
@@ -63,18 +63,21 @@ export const studio = function studio(K, parts, host) {
       if (art?.length) body.set('artRefs', JSON.stringify(art));
       const res = await fetch(location.pathname, { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' }, body });
       const data = await res.json();
-      if (data?.ok && Number.isSafeInteger(data.request?.n)) {
+      if (res.ok && data?.ok === true && Number.isSafeInteger(data.request?.n) && data.request.n > 0) {
         const n = data.request.n;
-        status('Request ' + n + ' saved for your agent.');
+        if (saved) { saved(n); return null; }
+        status('Request ' + n + ' queued. Check Workshop for a reply.');
         message.append(h('a', { href: '#/workshop/request/' + n, text: 'View request', on: { click: () => { message.hidden = true; } } }));
         return null;
       }
-      return data?.error || 'The request could not be saved.';
+      if (scope && data?.field === 'objectScope') return { review: true, error: data.error };
+      if (data?.ok === false && typeof data.error === 'string' && data.error) return data.error;
     } catch {
-      return 'Could not reach Studio. Your draft is still here.';
+      // A lost response does not mean the request was never written.
     }
+    return { uncertain: true, error: 'Delivery unconfirmed. Check “With agent” in Workshop.' };
   }
-  const objects = parts.objects(K, { ...host.media, root: host.root, ask, pin, impact: parts.impact, editor: (object) => launch(object.id), returning });
+  const objects = parts.objects(K, { ...host.media, root: host.root, ask, pin, latest: () => read('objects'), impact: parts.impact, editor: (object) => launch(object.id), returning, waiting: () => library?.owner.length || 0 });
   const pathOf = (item) => '/workshop/' + (item.byHand ? 'thing/' : 'bench/') + encodeURIComponent(item.id);
   const objectPath = (item) => '/workshop/objects/' + encodeURIComponent(item.id);
   const picture = (item) => item.pictures.waiting || item.pictures.latest || item.pictures.shipped;
@@ -123,6 +126,7 @@ export const studio = function studio(K, parts, host) {
       return h('label', { class: 'st-setting' }, label, box);
     };
     sheet('Workspace settings',
+      button('Connections and interview', 'key', () => { dialog.close(); host.go('/settings'); }),
       setting('Compact previews', 'pixelriver:compact', (on) => host.recent.classList.toggle('st-small', on)),
       setting('Reduce motion', 'pixelriver:still', (on) => document.body.classList.toggle('pr-still', on)),
       h('p', { text: 'Search this game with Ctrl K or ⌘ K. Use the star beside a result to keep it in Favorites.' }),
@@ -164,11 +168,12 @@ export const studio = function studio(K, parts, host) {
     add('studio', 'Studio', 'Go to', 'home', () => go('studio'));
     add('editor', fromEditor ? 'Return to Editor' : 'Open Editor', 'Go to', 'gamepad', () => launch());
     add('workshop', 'Workshop', 'Go to', 'grid', openWorkshop);
-    add('settings', 'Settings', 'Actions', 'more', () => host.go('/settings'), 'Interview mode and connections', 'keys services preferences');
+    add('settings', 'Project settings', 'Actions', 'key', () => host.go('/settings'), 'Interview mode and connections', 'keys services preferences');
+    add('workspace-settings', 'Workspace settings', 'Actions', 'more', settings, 'Compact previews and reduced motion', 'appearance');
     add('new-game', 'New game', 'Actions', 'plus', host.planGame, 'Plan a game with your agent', 'project brief quality length');
     add('objects', 'Game objects', 'Go to', 'cube', path('/workshop/objects'));
     add('wiki', 'Design wiki', 'Go to', 'book', path('/wiki/'));
-    add('agent', 'Ask agent', 'Actions', 'sparkle', path('/workshop/bench/new'), 'Create an asset');
+    add('agent', 'Agent Chat', 'Actions', 'sparkle', path('/workshop/bench/new'), 'Create an asset');
     add('activity', 'Your turn', 'Actions', 'queue', activity);
     for (const obj of data?.objects || []) {
       add('object:' + obj.id, obj.name, 'Game objects', 'cube', path(objectPath(obj)), obj.type, obj.id);
@@ -183,11 +188,11 @@ export const studio = function studio(K, parts, host) {
       path('/wiki/' + page.path.split('/').map(encodeURIComponent).join('/')), page.path);
     return items;
   }
-  const bar = parts.bar(K, { title: host.title, mark: host.mark, mode: 'studio', go, projects, settings, activity, entries });
+  const bar = parts.bar(K, { title: host.title, mark: host.mark, mode: 'studio', drafts: objects.draftsButton, go, projects, settings, activity, entries });
   document.body.prepend(bar.root);
   host.recent.classList.toggle('st-small', store.get('pixelriver:compact') === true);
   document.body.classList.toggle('pr-still', store.get('pixelriver:still') === true);
-  const brief = h('input', { type: 'text', maxlength: 600, placeholder: 'What should your agent create or change?', 'aria-label': 'Request for your agent' });
+  const brief = h('input', { type: 'text', maxlength: 600, placeholder: 'What game asset should your agent make?', 'aria-label': 'Asset request for your agent' });
   const send = h('button', { class: 'btn', type: 'submit', disabled: true }, ic('send', 16), 'Send');
   const excluded = new Set();
   let guide = null;
@@ -212,10 +217,11 @@ export const studio = function studio(K, parts, host) {
   const form = h('form', { class: 'st-brief', on: { submit: async (ev) => {
     ev.preventDefault();
     if (!brief.value.trim() || send.disabled) return brief.focus();
+    if (document.activeElement === send) brief.focus({ preventScroll: true });
     send.disabled = true;
     brief.readOnly = true;
     const error = await ask(brief.value.trim(), undefined, guide?.selected());
-    if (error) status(error);
+    if (error) status(typeof error === 'string' ? error : error.error);
     else {
       brief.value = '';
       excluded.clear();
@@ -223,7 +229,7 @@ export const studio = function studio(K, parts, host) {
     }
     brief.readOnly = false;
     ready();
-  } } }, ic('sparkle', 19), brief, h('a', { href: '#/workshop/bench/new', title: 'Create with references', 'aria-label': 'Create with references' }, ic('link', 17)), send);
+  } } }, ic('sparkle', 19), brief, h('a', { href: '#/workshop/bench/new', title: 'New asset with references · opens a separate brief', 'aria-label': 'New asset with references · opens a separate brief' }, ic('link', 17)), send);
   host.studio.append(form);
   const update = (n) => {
     waiting = n;
@@ -237,7 +243,7 @@ export const studio = function studio(K, parts, host) {
       if (palette instanceof HTMLDialogElement) palette.close();
     }
     for (const button of document.querySelectorAll('.pr-bar button,.pr-palette button,.pr-options button')) {
-      if (button instanceof HTMLButtonElement) button.disabled = stopped;
+      if (button instanceof HTMLButtonElement && button !== objects.draftsButton) button.disabled = stopped;
     }
   };
   async function refresh(path) {
@@ -278,5 +284,5 @@ export const studio = function studio(K, parts, host) {
     }
   }
   return { cover: objects.cover, artGuide: async (excluded, remember) => objects.artGuide(await read('objects'), undefined, undefined, excluded, remember),
-    show, update, status, library: (data) => { library = data.library; recent(); } };
+    show, update, status, reconnect: objects.reconnect, library: (data) => { library = data.library; recent(); } };
 };

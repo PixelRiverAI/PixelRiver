@@ -148,6 +148,7 @@ export function serviceExecutor(deps: ServiceDeps = {}): Executor {
     const cards = deps.cards ?? loadCards({ home, projectRoot: ctx.root });
     const header = runNow(ctx.root, plan.run)?.header;
     const purpose = header?.purpose ?? undefined;
+    const aspect = header?.aspect ?? null;
     // a run of the format that logs jobs (an older run's log cannot hold the lines)
     const logs = header?.schema === RUN_SCHEMA;
     const jobs: OperationJob[] = [];
@@ -162,7 +163,7 @@ export function serviceExecutor(deps: ServiceDeps = {}): Executor {
       onCreate: (stage) => createSent(ctx, plan, stage, logs),
       ...(plan.resume ? { resume: plan.resume } : {}),
       ...(plan.resend === true || plan.cause === 'resend' ? { resend: true } : {}),
-      ...(purpose ? { purpose } : {}),
+      ...(purpose ? { purpose } : {}), aspect,
       cards, home, env, signal: ctx.signal,
       // the key backends every paid step reads keys through (the OS key store, the environment, a command), unless a test gives its own
       backends: deps.backends ?? { os: osBackend({ env, home }), env: envBackend({ env }), command: commandBackend({ env, cwd: ctx.root }) },

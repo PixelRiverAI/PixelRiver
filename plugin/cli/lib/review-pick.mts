@@ -207,7 +207,7 @@ function agentData(agent: ReviewRecord['agent'], criteria: string[], labels: str
     ranking,
     scores: Object.fromEntries(ranking.map((l) => [l, { mean: num01(agent.means?.[l]), crit: criteria.map((c) => num01(critMean(agent, l, c))) }])),
     reasons: Object.fromEntries(ranking.map((l) => [l, typeof agent.reasons?.[l] === 'string' ? agent.reasons[l] : ''])),
-    tieChoice: 'Let your agent decide',
+    tieChoice: 'Request a closer comparison',
     tieSub: 'Nothing is recorded, and who made which stays hidden. Your agent makes two closer candidates and asks again.',
     failed: failed ? `${count(failed, 'judge')} could not review. Your agent has the detail.` : null,
   };

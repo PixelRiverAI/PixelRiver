@@ -11,14 +11,14 @@
 // until its browser closes.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
-import { budgetOf, deriveCaps } from '../budget.mts';
+import { capsOf } from '../budget.mts';
 import { inBrowserTurn } from '../browser-run.mts';
 import type { BrowserWaitSeams } from '../browser-run.mts';
 import { GATE_RUN_ENV } from '../gate-run.mts';
 import { ensureLocalDir } from '../build-cache.mts';
 import { field, isFiniteNumber, isInt } from '../guards.mts';
 import { BABYLON_LITE_NA, isBabylonLiteGame, KIT_NA_BABYLON } from '../kit.mts';
-import { checkKitTarget, launchBrowser, resolveKitTarget, runScript } from '../kit-driver.mts';
+import { checkKitTarget, launchBrowser, resolveKitTarget, runScript, startLimit } from '../kit-driver.mts';
 import { CliError, count as countOf, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
 import { makeRunDir } from '../playtest.mts';
@@ -248,7 +248,7 @@ export async function runSweep(opts: {
   const script = spec('script', () => parseScript(parseJsonText(readFileSync(abs, 'utf8'), shown), shown));
   const win = opts.win ? spec('--win', () => parsePredicateText(opts.win, '--win')) : null;
   const project = projectOrNull(root);
-  const caps = deriveCaps(budgetOf(project));
+  const caps = capsOf(project);
   const seeds = opts.seeds ?? Array.from({ length: caps.sweepSeeds ?? DEFAULT_SEEDS }, (_, i) => i + 1);
   // four seeds at once by default, one at a time on a machine with fewer than 4 logical CPUs (pagesAtOnce)
   const parallel = Math.max(1, Math.min(MAX_PARALLEL, opts.parallel ?? Math.min(4, pagesAtOnce(), seeds.length)));
@@ -306,10 +306,11 @@ export async function runSweep(opts: {
     const runs: Array<Awaited<ReturnType<typeof runScript>> | undefined> = new Array(seeds.length);
     try {
       browser = await launchBrowser(pw, gameDir);
+      const readyMs = startLimit(root);
       await pool(
         seeds.map((seed, i) => async () => {
           // set on the line before the pool starts (launchBrowser returns a browser or throws) and never reassigned
-          const run = await runScript(browser!, target.url, script, { outDir: runDir, seed, shotSuffix: `-s${seed}`, audio: false });
+          const run = await runScript(browser!, target.url, script, { outDir: runDir, seed, shotSuffix: `-s${seed}`, audio: false, readyMs });
           runs[i] = run;
           record.seeds.push(seedLine(seed, run, { win, paths }));
           record.seeds.sort((a, b) => a.seed - b.seed);

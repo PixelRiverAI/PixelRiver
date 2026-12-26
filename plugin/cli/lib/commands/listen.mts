@@ -181,6 +181,8 @@ function judgeMisfit(judge: ModelJudge, clips: LoadedClip[] | Clip[]): { code: s
   return null;
 }
 
+/** The broker's refusal of a call the owner's words do not let be paid. */
+const UNPAID = 'paid-call-unapproved';
 /** A broker failure's code and HTTP status. */
 const codeOf = (err: unknown) => field(field(field(err, 'details'), 'error'), 'code') ?? field(err, 'code') ?? 'error';
 const statusOf = (err: unknown) => field(field(field(err, 'details'), 'error'), 'status');
@@ -188,6 +190,8 @@ const retryable = (err: unknown) => RETRYABLE.has(codeOf(err)) || (codeOf(err) =
 /** A failed attempt as `failures` records it. */
 const failureOf = (err: unknown, judge: ModelJudge, model: string | null, run: number): Failure => ({
   judge: judge.id, ...(model ? { model } : {}), run, code: codeOf(err), ...(statusOf(err) ? { status: statusOf(err) } : {}), error: clean(field(err, 'message'), 300),
+  // a paid listener nobody's words let be paid (services/paid-words.mts): its way on, which the listen ends with
+  ...(codeOf(err) === UNPAID ? { fix: clean(field(field(field(err, 'details'), 'error'), 'fix'), 600) } : {}),
 });
 
 /**
@@ -508,7 +512,10 @@ export async function run(ctx: CommandContext & { env?: Record<string, string | 
     }
   }
   if (!result.runs.length) {
-    const last = result.failures.at(-1) ?? misfits.at(-1);
+    // a judge their words let run leads, whatever kept it from answering; a missing yes only where that is all there is
+    const last = result.failures.findLast((f) => f.code !== UNPAID) ?? misfits.at(-1);
+    const unpaid = result.failures.every((f) => f.code === UNPAID) ? result.failures[0] : undefined;
+    if (unpaid) throw new CliError(`no audio judge answered: ${failures.map((f) => `${f.judge}: ${f.code}`).join('; ')}. ${unpaid.error}`, 1, { error: { code: UNPAID, fix: unpaid.fix }, failures });
     throw new CliError(`no audio judge answered: ${failures.map((f) => `${f.judge}: ${f.code}`).join('; ')}`, 1, { error: { code: 'listen-failed', fix: last?.code === 'no-credits' || last?.code === 'invalid-key' ? 'pixelriver services status shows the key state; pixelriver services balance <provider>' : 'run it again later, or name another judge: --capability <id> (pixelriver services status --need audio-understanding)' }, failures });
   }
   return { data: out, text: listenText(out) };

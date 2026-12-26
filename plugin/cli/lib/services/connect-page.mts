@@ -103,6 +103,7 @@ form:has(.check input:required:not(:checked)) .btn-submit{background:var(--surfa
 const CLOSING_CSS = `${SHARED_CSS}
 .closing{overflow-wrap:anywhere}
 .closing .table{margin:var(--sp-3) 0}
+.closing textarea{width:100%;resize:vertical;padding:var(--sp-3);font:inherit;font-family:monospace;background:var(--surface-2);color:var(--text);border:1px solid var(--line-field);border-radius:var(--r-md);user-select:all}
 .closing-hint{margin:var(--sp-3) 0 0;color:var(--muted);font-size:var(--fs-ui)}`;
 
 /**
@@ -145,10 +146,10 @@ function hasCredentials(value: unknown) {
  * A link that opens in a new tab with no referrer, followed by its host in plain sight (after `joiner`), so a link
  * text can never hide where it goes. An unsafe URL is shown as text only.
  */
-function linkWithHost(url: unknown, label: unknown, joiner = ' ') {
+function linkWithHost(url: unknown, label: unknown, joiner = ' ', accessible = '') {
   const u = safeUrl(url);
   if (!u) return `${text(label)} <span class="muted">(link not shown: ${hasCredentials(url) ? 'it holds a user name or password' : 'not https'})</span>`;
-  return `<a href="${attr(u.href)}" target="_blank" rel="noopener noreferrer">${text(label)}</a>${joiner}<span class="host">${text(u.host)}</span>`;
+  return `<a href="${attr(u.href)}" target="_blank" rel="noopener noreferrer"${accessible ? ` aria-label="${textNoMarkup(accessible)}"` : ''}>${text(label)}</a>${joiner}<span class="host">${text(u.host)}</span>`;
 }
 
 const displayName = (provider: LoadedCard) => (typeof provider?.name === 'string' && provider.name.trim() ? provider.name : String(provider?.id ?? 'provider'));
@@ -499,7 +500,7 @@ function replacementNotice(provider: LoadedCard, replaces: ReturnType<typeof rep
 /** The notice of a service whose card no longer matches the vendor's pages (`pixelriver services check`). */
 function staleNotice(stale: { reason: string; at?: string | null } | null | undefined) {
   if (!stale || typeof stale.reason !== 'string' || !stale.reason) return '';
-  return `<div class="notice err" role="alert"><strong>This service's card is out of date.</strong> Ask your agent to refresh it first.<p class="notice-detail">${text(stale.reason)}${typeof stale.at === 'string' && stale.at ? ` (found ${text(stale.at)})` : ''}</p></div>`;
+  return `<div class="notice err" role="alert"><strong>This service's card is out of date.</strong> Request a refresh in Agent Chat first.<p class="notice-detail">${text(stale.reason)}${typeof stale.at === 'string' && stale.at ? ` (found ${text(stale.at)})` : ''}</p></div>`;
 }
 
 /**
@@ -515,6 +516,15 @@ function errorNotice(error: string | { summary: string; detail?: string | null }
 }
 
 const MAX_CAPABILITY_ROWS = 50;
+export const STALE_TICK_ERROR = 'Tick the box to approve an out-of-date card.';
+
+/** The consequential part of a long approval, repeated with the final decision and the receipt. */
+function decisionScope(provider: LoadedCard, keyed: boolean) {
+  const mcp = isRecord(provider?.mcp) ? provider.mcp : null;
+  const helper = mcp?.command != null ? `Helper <code>${text(commandLine(mcp.command, mcp.args))}</code>.` : '';
+  const hosts = keyed ? `Key destination · ${keyDestination(provider)}.` : 'No key is stored or sent.';
+  return [hosts, helper].filter(Boolean).join(' ');
+}
 
 /** "What it provides": a disclosure (no script) with one row per capability; '' for a card that lists none. */
 function capabilitySection(provider: LoadedCard) {
@@ -522,7 +532,7 @@ function capabilitySection(provider: LoadedCard) {
   if (caps.length === 0) return '';
   const rows = caps
     .slice(0, MAX_CAPABILITY_ROWS)
-    .map((c) => `<tr><td><code>${text(c.id)}</code></td><td data-label="Kind">${text(c.kind)}</td><td data-label="Surface">${text(c.surface ?? '')}</td><td data-label="Docs">${typeof c.docs === 'string' ? linkWithHost(c.docs, 'Docs', ' at ') : ''}</td></tr>`)
+    .map((c) => `<tr><td><code>${text(c.id)}</code></td><td data-label="Kind">${text(c.kind)}</td><td data-label="Surface">${text(c.surface ?? '')}</td><td data-label="Docs">${typeof c.docs === 'string' ? linkWithHost(c.docs, 'Docs', ' at ', 'Docs for ' + c.id) : ''}</td></tr>`)
     .join('');
   const more = caps.length > MAX_CAPABILITY_ROWS ? `<p class="muted">… and ${caps.length - MAX_CAPABILITY_ROWS} more.</p>` : '';
   return `<details class="more"><summary><span>What it provides</span><span>${caps.length} ${caps.length === 1 ? 'capability' : 'capabilities'}</span></summary><div class="card"><table class="table stack"><thead><tr><th>Capability</th><th>Kind</th><th>Surface</th><th>Docs</th></tr></thead><tbody>${rows}</tbody></table>${more}</div></details>`;
@@ -561,7 +571,7 @@ export function renderConnectPage({ provider, credentialName, needsKey = false, 
   const both = needsKey && needsApproval;
   const fields: Record<string, unknown>[] = needsKey && Array.isArray(provider?.auth?.fields) ? provider.auth.fields.filter(isRecord) : [];
   const plans: Record<string, unknown>[] = needsKey ? (Array.isArray(provider?.plans) ? provider.plans : []).filter((p: unknown) => isRecord(p) && typeof p.id === 'string') : [];
-  const stored = `Saved in your system key store as <code>${text(credentialName)}</code>. PixelRiver never shows the key to your agent.`;
+  const stored = `Store as <code>${text(credentialName)}</code> in ${testStore ? 'the test key store' : 'your system key store'}. PixelRiver never shows the key to your agent.`;
   const outOfDate = needsApproval ? staleNotice(stale) : '';
 
   // what it is
@@ -594,7 +604,8 @@ export function renderConnectPage({ provider, credentialName, needsKey = false, 
     const again = 'Paste the key again: PixelRiver never keeps it in the page.';
     const retry = !error ? '' : tone === 'err' ? `<p class="field-error">${iconSvg('alert-circle', 16)}<span>${again}</span></p>` : `<p class="field-hint">${again}</p>`;
     const hint = typeof f.keyUrl === 'string' ? `<p class="field-hint">${linkWithHost(f.keyUrl, 'Get a key', ' at ')}</p>` : '';
-    form.push(`<div class="field"><label for="f${i}">${text(label)}</label><input type="password" class="input" id="f${i}" name="f.${attr(f.name)}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste it here"${error && tone === 'err' ? ' aria-invalid="true"' : ''}${error ? ' aria-describedby="err"' : ''}${error && i === 0 ? ' autofocus' : ''} required>${retry}${hint}</div>`);
+    const fieldError = error && error !== STALE_TICK_ERROR;
+    form.push(`<div class="field"><label for="f${i}">${text(label)}</label><input type="password" class="input" id="f${i}" name="f.${attr(f.name)}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste it here"${fieldError && tone === 'err' ? ' aria-invalid="true"' : ''}${fieldError && i === 0 ? ' aria-describedby="err" autofocus' : ''} required>${retry}${hint}</div>`);
   });
   if (plans.length) {
     const options = [`<option value="unsure"${plan ? '' : ' selected'}>Not sure</option>`]
@@ -605,7 +616,11 @@ export function renderConnectPage({ provider, credentialName, needsKey = false, 
   if (needsKey && unverified) {
     form.push('<label class="check"><input type="checkbox" name="storeUnverified" value="1"> <span>Store as unverified: PixelRiver could not confirm this key works. Tick this to save it anyway.</span></label>');
   }
-  if (outOfDate) form.push('<label class="check"><input type="checkbox" name="acceptStale" value="1" required> <span>I understand this card is out of date and may be wrong.</span></label>');
+  if (needsApproval) form.push(`<p class="key-note"><strong>${replaces ? 'Replacement for ' : ''}${text(provider.id)}</strong> · ${decisionScope(provider, needsKey || provider?.auth?.kind === 'api-key')} Approval alone does not authorize spending.</p>`);
+  if (outOfDate) {
+    form.push(`<p class="field-hint">Choose Not now to stop. In Agent Chat, request a refreshed card for <code>${text(provider.id)}</code> and a new approval page.</p>`);
+    form.push(`<label class="check"><input type="checkbox" name="acceptStale" value="1" required${error === STALE_TICK_ERROR ? ' aria-describedby="err" autofocus' : ''}> <span>I understand this card is out of date and may be wrong.</span></label>`);
+  }
   const submit = (label: string) => `<button class="btn btn-primary btn-touch btn-submit" type="submit">${label}</button>`;
   const decline = '<button class="btn btn-touch" type="submit" name="decline" value="1" formnovalidate>Not now</button>';
   if (needsApproval) {
@@ -663,7 +678,7 @@ export function renderApprovedPage({ provider }: { provider: LoadedCard }) {
     icon: 'shield',
     draw: true,
     heading: `Approved: ${text(displayName(provider))}`,
-    lead: 'Keys go only to the hosts you saw, and only what was listed may run. If the service later changes where it sends your key or what it runs, PixelRiver asks you again.',
+    lead: `${decisionScope(provider, provider.auth?.kind === 'api-key')} Only the listed actions are approved. Changes to this scope require approval again.`,
     body: `<dl class="kv"><div><dt>Provider id</dt><dd><code>${text(provider?.id)}</code></dd></div></dl><details class="same"><summary>What ends this approval</summary><p class="muted">The approval ends if the hosts of the service, request headers, check or balance requests, MCP command or settings, or detection programs change; you will be asked again.</p></details>`,
   });
 }
@@ -711,17 +726,19 @@ export function renderConnectedPage({ provider, credentialName, result }: { prov
     const planCell = (r: LicenseRow) => (plan ? '' : `<td data-label="Plan">${r.plan === '*' ? 'Any plan' : text(planLabel(provider, r.plan))}</td>`);
     body.push(`<table class="table stack"><thead><tr><th>Capability</th>${plan ? '' : '<th>Plan</th>'}<th>Commercial use</th><th>Terms</th></tr></thead><tbody>${rows.map((r) => `<tr><td><code>${text(r.capability)}</code></td>${planCell(r)}<td data-label="Commercial use">${commercialPill(r.commercial, valid)}</td><td data-label="Terms">${text(r.summary)}</td></tr>`).join('')}</tbody></table>`);
   }
-  if (valid && !extract.some(([k]) => /credit|balance/i.test(k))) body.push(`<p class="footnote">"Valid" means ${name} accepted the key; it does not mean the account has credit.</p>`);
+  if (valid && !extract.some(([k, v]) => /credit|balance/i.test(k) && typeof v === 'number' && Number.isFinite(v))) body.push(`<p class="footnote">"Valid" means ${name} accepted the key; it does not mean the account has credit.</p>`);
+  if (!valid) body.push(`<p class="footnote">Check later with <code>pixelriver keys test ${text(credentialName)}</code>. Available credit is unknown.</p>`);
+  body.push('<p class="footnote">Saving a key does not authorize spending.</p>');
   return closingPage({
-    title: `PixelRiver: ${namedWithId(provider)} connected`,
+    title: `PixelRiver: ${namedWithId(provider)} ${valid ? 'connected' : 'saved, check pending'}`,
     variant: valid ? '' : 'k-warn',
     icon: valid ? 'lock' : 'alert',
     draw: valid,
-    eyebrow: valid ? 'Key saved' : 'Connected without a check',
+    eyebrow: valid ? 'Key saved' : 'Check pending',
     heading: valid ? `Connected: ${name}` : `Saved, not checked: ${name}`,
     lead: valid
       ? `${name} accepted the key. It is in your system key store. Your agent can use it and never sees it.`
-      : `PixelRiver could not confirm that the key works. It is stored; your agent will see an error if ${name} refuses it.`,
+      : `PixelRiver stored the key but could not confirm whether ${name} accepts it.`,
     body: body.join('\n'),
   });
 }
@@ -738,8 +755,8 @@ export function renderConnectStoppedPage({ title, lead, tone = 'warn', code = nu
   const body = [
     code ? `<p class="muted">Code: ${text(code)}</p>` : '',
     commands.length && intro ? `<p>${text(intro)}</p>` : '',
-    ...commands.map((c) => `<p class="eyebrow">${text(c.label)}</p><pre>${text(c.text)}</pre>`),
-    commands.length ? `<p class="closing-hint">Click ${commands.length > 1 ? 'the command for your shell' : 'the command'} to select all of it, copy it, and run it in a terminal of your own, not in your agent's chat.</p>` : '',
+    ...commands.map((c, i) => `<label class="eyebrow" for="cmd-${i}">${text(c.label)}</label><textarea id="cmd-${i}" rows="3" readonly spellcheck="false">${textNoMarkup(c.text)}</textarea>`),
+    commands.length ? '<p class="closing-hint">Select the command for your shell with Ctrl+A or ⌘A. Copy it into your own terminal. Keep it out of chat.</p>' : '',
     note ? `<div class="notice warn">${text(note)}</div>` : '',
   ].join('');
   return closingPage({ title: `PixelRiver: ${title}`, variant: tone === 'error' ? 'k-err' : 'k-warn', icon: 'alert', heading: text(title), lead: text(lead), body });

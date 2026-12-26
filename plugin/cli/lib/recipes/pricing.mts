@@ -256,10 +256,12 @@ const LACK_LABEL: Readonly<Record<PriceLack, string>> = Object.freeze({ 'needs-k
 /** A paid step's price as a run request keeps it for the page: numbers and a label of a few words, or what it lacks. */
 export type PagePriceStep = { step: string; provider: string | null; calls: number; known: boolean; units?: 'credits' | 'usd'; amount?: number; best?: number; usd?: number; label: string; lack?: PriceLack };
 /**
- * A run request's price: each paid step's, and the balance, never read on a page. `at`: when the readiness facts it was
- * priced by were looked up (null: none were kept, so no step is priced); absent in a request saved before it was kept.
+ * A request keeps the readiness lookup time in `at`. A null time supplies no price. Only
+ * `noCharge` records a plan proven to need no money independently of those facts. Views of
+ * that plan and requests from before the lookup time was kept omit the time.
  */
-export type PagePrice = { steps: PagePriceStep[]; balance: 'not read'; at?: string | null };
+export type PagePrice = { steps: PagePriceStep[]; balance: 'not read'; at?: string | null; freeTool?: true; noCharge?: true };
+const CODEX_PLAN = 'Codex plan';
 
 /** The page's label of a figure: "15 credits", "15–30 credits", "$0.40", "40 credits · $0.40". */
 const pageLabel = (units: 'credits' | 'usd', amount: number, best?: number, usd?: number) =>
@@ -282,7 +284,7 @@ export function pagePrice(paid: readonly PaidStep[], facts?: { at: string | null
       const usd = q.money?.usd;
       return { ...base, known: true, units: q.units, amount: q.amount, ...(q.best !== undefined ? { best: q.best } : {}), ...(usd !== undefined ? { usd } : {}), label: pageLabel(q.units, q.amount, q.best, usd) };
     }
-    if (p.unit === 'codex run') return { ...base, known: false, label: 'Codex plan' };
+    if (p.unit === 'codex run') return { ...base, known: false, label: CODEX_PLAN };
     const credits = p.total?.credits;
     const usd = p.total?.usd;
     if (credits !== undefined) return { ...base, known: true, units: 'credits', amount: credits, ...(usd !== undefined ? { usd } : {}), label: pageLabel('credits', credits, undefined, usd) };
@@ -317,7 +319,15 @@ export function pagePriceOf(v: unknown): PagePrice | null | undefined {
     if (!(units === undefined || units === 'credits' || units === 'usd') || ![amount, best, usd].every(amountOk) || (known && (units === undefined || amount === undefined))) return undefined;
     steps.push({ step, provider, calls, known, ...(units !== undefined ? { units } : {}), ...(typeof amount === 'number' ? { amount } : {}), ...(typeof best === 'number' ? { best } : {}), ...(typeof usd === 'number' ? { usd } : {}), label, ...(typeof lack === 'string' && isPriceLack(lack) ? { lack } : {}) });
   }
-  return { steps, balance: 'not read', ...at };
+  // A dated empty estimate used to omit agent tools. Only a checked free tool earns this distinction.
+  if (v.freeTool !== undefined && (v.freeTool !== true || steps.length || typeof v.at !== 'string')) return undefined;
+  if (v.noCharge !== undefined) {
+    if (v.noCharge !== true || v.at !== null || steps.some(s => s.provider !== 'codex' || s.label !== CODEX_PLAN ||
+      s.calls < 1 || s.known || s.lack !== undefined || s.units !== undefined || s.amount !== undefined ||
+      s.best !== undefined || s.usd !== undefined)) return undefined;
+    return { steps, balance: 'not read', at: null, noCharge: true };
+  }
+  return { steps, balance: 'not read', ...at, ...(v.freeTool ? { freeTool: true } : {}) };
 }
 
 const isPriceLack = (v: string): v is PriceLack => PRICE_LACKS.includes(v);

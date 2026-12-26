@@ -121,11 +121,13 @@ export interface EditorApi {
   readonly attach: () => void;
   readonly detach: () => void;
   readonly onKey: (ev: KeyboardEvent) => boolean;
+  readonly gameKey: (code: string) => boolean;
   readonly onPause: (paused: boolean) => void;
   readonly setEdit: (on: boolean) => void;
   readonly active: () => boolean;
   readonly setCameraKnob: (id: string, value: number, commit: boolean) => boolean;
   readonly pending: () => number;
+  readonly exitPlan: () => { count: number; stamp: string; detail: string; review: string; uncertain: boolean; busy: boolean; error?: string };
   readonly applyAll: () => Promise<boolean>;
   readonly refresh: () => void;
   readonly render: () => void;

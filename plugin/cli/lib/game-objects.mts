@@ -7,6 +7,7 @@ import { parseGlb } from './glb.mts';
 import { errorCode, isFiniteNumber, isInt, isRecord } from './guards.mts';
 import { linkOnTheWay } from './paths.mts';
 import { fileHashNow, meshSrc, pictureSrc } from './recipe-home.mts';
+import { hashFile } from './recipes/hash.mts';
 import { RUN_ID_RE } from './recipes/run-events.mts';
 import { workshopFileId } from './recipes/workshop-data.mts';
 import type { GameCatalog, GameObject, GameProperty, GameStage, GameUse, GameView } from './game-object-data.d.mts';
@@ -247,18 +248,41 @@ function embeddedModel(file: string, hash: string, size: number): boolean {
   return embedded;
 }
 
+const IMAGE_EXT = /\.(?:png|jpe?g|webp|gif)$/i;
+
+/** Both the viewer and the fresh check of a reviewed picture use the catalog's own public file rules. */
+function publicMedia(root: string, src: string, model: boolean, budget: number) {
+  if (!src.split('/').every((part) => /^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(part) && !/[. ]$/.test(part))) return null;
+  const relative = 'public/' + src;
+  if (linkOnTheWay(root, relative)) return null;
+  const file = path.resolve(root, relative);
+  const st = lstatSync(file);
+  if (!st.isFile() || st.nlink !== 1 || !st.size || st.size > budget || st.size > (model ? 128 : 32) * MIB) return null;
+  return { relative, file, st };
+}
+
+/** Read only the selected picture. No file address is issued and no cached stat can stand in for these bytes. */
+function reviewedDigest(root: string, view: GameView): string | null {
+  if ((view.kind !== 'sprite' && view.kind !== 'image') || !view.src || !IMAGE_EXT.test(view.src)) return null;
+  try {
+    const media = publicMedia(root, view.src, false, 32 * MIB);
+    if (!media) return null;
+    const { hash, bytes } = hashFile(media.file);
+    return bytes === media.st.size ? hash.slice('sha256:'.length) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Index strictly public media through the existing hash-bound Workshop registry. Its file route checks again on read. */
 function mediaResolver(root: string) {
   type Media = { src: string; at: string; fileId: string; digest: string };
   const seen = new Map<string, Media | null>();
   let budget = 256 * MIB;
   function resolve(src: string, model: boolean): Media | null {
-    if (!src.split('/').every((part) => /^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(part) && !/[. ]$/.test(part))) return null;
-    const relative = 'public/' + src;
-    if (linkOnTheWay(root, relative)) return null;
-    const file = path.resolve(root, relative);
-    const st = lstatSync(file);
-    if (!st.isFile() || st.nlink !== 1 || !st.size || st.size > budget || st.size > (model ? 128 : 32) * MIB) return null;
+    const media = publicMedia(root, src, model, budget);
+    if (!media) return null;
+    const { relative, file, st } = media;
     budget -= st.size;
     const hash = fileHashNow(file);
     if (!hash || (model && !embeddedModel(file, hash, st.size))) return null;
@@ -269,7 +293,7 @@ function mediaResolver(root: string) {
   return (view: GameView): Media | null => {
     const { src } = view;
     const model = view.kind === 'model';
-    if (!src || !(model ? /\.glb$/i : /\.(?:png|jpe?g|webp|gif)$/i).test(src)) return null;
+    if (!src || !(model ? /\.glb$/i : IMAGE_EXT).test(src)) return null;
     if (!seen.has(src) && seen.size < 1024) {
       try {
         seen.set(src, resolve(src, model));
@@ -281,8 +305,10 @@ function mediaResolver(root: string) {
   };
 }
 
-/** The editor only needs identities and relationships. Pass media:false there to avoid opening or indexing assets. */
-export function gameCatalog(root: string | null, { media = true }: { media?: boolean } = {}): GameCatalog {
+/** Workshop indexes public media. The editor skips it. A request can check one view without indexing the rest. */
+export function gameCatalog(root: string | null, { media = true }: {
+  media?: boolean | { object: string; view: string };
+} = {}): GameCatalog {
   const objects: GameObject[] = [];
   const issues: string[] = [];
   const result: GameCatalog = { objects, issues };
@@ -331,14 +357,18 @@ export function gameCatalog(root: string | null, { media = true }: { media?: boo
       return false;
     });
     for (const view of obj.views) {
-      const found = media ? resolve(view) : null;
+      if (typeof media === 'object' && obj.id === media.object && view.id === media.view) {
+        const digest = reviewedDigest(root, view);
+        if (digest) view.digest = digest;
+      }
+      const found = media === true ? resolve(view) : null;
       view.src = found?.src ?? null;
       if (found) {
         view.at = found.at;
         view.fileId = found.fileId;
         view.digest = found.digest;
       }
-      if (media && !view.src) warn(obj.id + ' · Check the public media for ' + view.id + '.');
+      if (media === true && !view.src) warn(obj.id + ' · Check the public media for ' + view.id + '.');
     }
   }
   return result;

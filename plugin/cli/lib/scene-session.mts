@@ -109,8 +109,8 @@ const RELOADED = 'the page loaded again during the fit (a reload, or a server th
  * playtest kit (`no-kit`), or the run ended before its shot otherwise (`load`: the page did not load, a reload, a shot
  * that failed).
  */
-export async function openSession({ browser, url, recipe, seed, outDir, staticBuild, limit }: {
-  browser: Parameters<typeof runScript>[0]; url: string; recipe: ReturnType<typeof readRecipe>; seed: number; outDir: string; staticBuild: boolean; limit: SessionLimit;
+export async function openSession({ browser, url, recipe, seed, outDir, staticBuild, readyMs, limit }: {
+  browser: Parameters<typeof runScript>[0]; url: string; recipe: ReturnType<typeof readRecipe>; seed: number; outDir: string; staticBuild: boolean; readyMs: number; limit: SessionLimit;
 }): Promise<{ ok: true; session: CaptureSession } | { ok: false; failed: string; reason: OpenFailure }> {
   let release: () => void = () => {};
   const held = new Promise<void>((r) => {
@@ -124,6 +124,7 @@ export async function openSession({ browser, url, recipe, seed, outDir, staticBu
     outDir,
     seed,
     staticBuild,
+    readyMs,
     audio: false,
     at: {
       shot: recipe.shot,

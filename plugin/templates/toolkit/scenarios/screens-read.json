@@ -1,0 +1,26 @@
+{
+  "name": "screens-read",
+  "example": true,
+  "proves": "Template example (keep it; add each screen the game opens: { \"act\": { \"id\": \"do\", \"params\": { \"what\": \"<its name>\" } } }): at desktop and phone size nothing on the title, the pause and the end of a won run is in the player's way, for a new player and with the most on the screen that the game can show (the setup scenario full in src/main.ts: everything open, the longest names, the largest numbers): no words over other words or over another thing, none cut off by a notch or the window's edge, no thing that lies under another or that no direction reaches. game.menu.faults (src/ui/sight.ts) names what is wrong",
+  "seed": 1,
+  "sizes": "desktop,phone-landscape,phone-portrait",
+  "steps": [
+    { "tick": 60 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.faults", "op": "==", "value": "none" }] } },
+    { "inject": "full" },
+    { "tick": 60 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "title" }, { "path": "game.menu.faults", "op": "==", "value": "none" }] } },
+    { "act": "start" },
+    { "tick": 2 },
+    { "act": { "id": "do", "params": { "what": "pause" } } },
+    { "tick": 60 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "pause" }, { "path": "game.menu.faults", "op": "==", "value": "none" }] } },
+    { "act": { "id": "do", "params": { "what": "resume" } } },
+    { "act": "win" },
+    { "watch": { "event": "victory", "maxFrames": 600 } },
+    { "tick": 60 }
+  ],
+  "expect": {
+    "state": [{ "path": "game.scene", "op": "==", "value": "victory" }, { "path": "game.menu.faults", "op": "==", "value": "none" }]
+  }
+}

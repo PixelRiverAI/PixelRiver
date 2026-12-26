@@ -20,7 +20,7 @@ UI screen or an effect. The commands carry it; this page is the why and the orde
 
 Open a pass when the build first needs a part the game-wide pass did not cover in depth: the user asks for a new
 level, area, boss, screen, effect or feature (`pixelriver wiki request` and the prompt hook point at it), a place lead
-is locked that no scene covers (`pixelriver status` names it under "look pass owed"), or a milestone builds a section
+is locked that no scene covers (`pixelriver status --full` names it under "look pass owed"), or a milestone builds a section
 whose lead has only a few game-wide targets. One part, one scene: its record is the scene in
 `pixelriver/targets/scenes.json` (the same store scene reviews use), never a second list.
 
@@ -82,10 +82,11 @@ scored at one real place in the level; record which one in the interview's shot 
 
 Review rounds and gap waves run as in [scene-review.md](scene-review.md), with the lens set the kind needs (every lens
 for a level or area; fewer for a character, family, screen, effect or feature). A feature, effect, boss or screen
-also gets a scoped critic round on its dimensions (`/pixelriver:critic-round` with `"scope"`). The pass is met when every
-scene target of the aim's importance is scored at the aim, when its stop rule is met (the user's rule, recorded with
-`pixelriver scene set <slug> --stop-gain <n> --why "<their words>"`), or on a recorded call. Then `pixelriver scene close` and
-tick its plan task. Met by its stop rule alone, tell the user and ask whether to move on (hands-off: decide and say
+also gets a scoped critic round on its dimensions (`/pixelriver:critic-round` with `"scope"`). The pass is met when all its
+targets are scored and together meet the aim (game-targets.md §1, the default too; one with only `decision` targets is
+judged on those), when its stop rule is met (the
+user's, recorded with `pixelriver scene set <slug> --stop-gain <n> --why "<their words>"`), or on a recorded call. Then
+`pixelriver scene close` and tick its plan task. Met by its stop rule alone, tell the user and ask whether to move on (hands-off: decide and say
 why), then close it on the answer: `pixelriver scene close <slug> --why "<their answer>" --by user`. A pass reopened
 with `pixelriver scene open` starts over: the call that closed it no longer counts, and its stop rule counts only the rounds
 recorded after the reopen (so does a first open of a scene that already had rounds).

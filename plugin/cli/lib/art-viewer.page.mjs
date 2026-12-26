@@ -683,7 +683,8 @@ export const artViewer = function artViewer() {
       const rh = Math.max(1, room.h - (side === 'bottom' ? 2 * RULER_ROOM.bottom : side === 'left' ? 20 : 0));
       // seen tiled, the nine copies fit
       const n = span(v);
-      const k = opts.part && v.grounds && n === 1 ? partScale(s.w, s.h, rw, rh, opts.part) : fitScale(s.w * n, s.h * n, rw, rh);
+      // A sprite sheet uses the full width. The centred pose still uses the art margin.
+      const k = opts.part && v.grounds && n === 1 && v.id !== 'sheet' ? partScale(s.w, s.h, rw, rh, opts.part) : fitScale(s.w * n, s.h * n, rw, rh);
       return clampPan({ k, x: 0, y: 0 }, s.w, s.h, room.w, room.h, n);
     };
     /** Each view's scale and place (`fit`: it follows the fit as the stage's size changes) and its picture once loaded. */
@@ -945,6 +946,11 @@ export const artViewer = function artViewer() {
       const w = Math.max(1, Math.floor(stage.clientWidth));
       const hh = Math.max(1, Math.floor(stage.clientHeight));
       if (w === room.w && hh === room.h && drawn) return;
+      // Preserve the image coordinate under the centre at a manual zoom. Fit still follows the new stage.
+      for (const st of Object.values(state)) if (st && !st.fit) {
+        st.x += (w - room.w) / 2;
+        st.y += (hh - room.h) / 2;
+      }
       room = { w, h: hh };
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(w * dpr);
@@ -1070,7 +1076,9 @@ export const artViewer = function artViewer() {
       el.classList.add('is-peek');
       if (room.w) place(peeked, true);
       paintGround();
-      stage.focus({ preventScroll: true });
+      opts.onView?.('peek');
+      stage.focus();
+      back.scrollIntoView({ block: 'nearest' });
     }
     function unpeek(quiet) {
       if (!peeked) return;
@@ -1080,6 +1088,7 @@ export const artViewer = function artViewer() {
       el.classList.remove('is-peek');
       if (!quiet) {
         paintGround();
+        opts.onView?.(cur);
         stage.focus({ preventScroll: true });
       }
     }

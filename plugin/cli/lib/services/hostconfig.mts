@@ -9,6 +9,7 @@ import { readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { errorCode, isRecord } from '../guards.mts';
+import { foldCase } from '../paths.mts';
 import { envGet } from './pathutil.mts';
 
 export type ClaudeServer = { name: string, scope?: 'user'|'local'|'project', url?: string, command?: string, args?: string[] };
@@ -384,81 +385,128 @@ function stringArray(text: string) {
   return null;
 }
 
+/** One step of tomlEntries: a table header (`key` null), or a key of `table` with its string or array of strings. */
+type TomlEntry = { table: string[]; key: string[] | null; value?: string | string[] };
+
+/**
+ * The table headers of a TOML text and its keys whose value is a one-line string or an array of strings (which may span
+ * lines), in order. Every other value is skipped whole, and so are the keys under an [[array of tables]] or a header
+ * that does not read.
+ */
+function* tomlEntries(text: string): Generator<TomlEntry> {
+  let table: string[] | null = [];
+  let multiline: string | null = null; // closing delimiter of an open multi-line string
+  let pending: { key: string[] | null; text: string; depth: number } | null = null; // an open multi-line array / inline table
+  for (const raw of String(text).split(/\r?\n|\r/)) {
+    if (multiline) {
+      if (raw.includes(multiline)) multiline = null;
+      continue;
+    }
+    if (pending) {
+      pending.text += `\n${raw}`;
+      pending.depth = scanDepth(raw, pending.depth);
+      if (pending.depth > 0) continue;
+      const arr: string[] | null = pending.depth === 0 && pending.key && table ? stringArray(pending.text) : null; // below 0: malformed, dropped
+      if (arr && table) yield { table, key: pending.key, value: arr };
+      pending = null;
+      continue;
+    }
+    const line = raw.replace(/^[ \t]+/, '');
+    if (line === '' || line[0] === '#') continue;
+
+    if (line[0] === '[') {
+      table = null;
+      if (line[1] === '[') continue; // [[array of tables]]
+      const header = dottedKey(line, 1, ']');
+      if (!header || !restIsEmpty(line, header.end + 1)) continue;
+      table = header.segments;
+      yield { table, key: null };
+      continue;
+    }
+
+    const key = dottedKey(line, 0, '=');
+    if (!key) continue;
+    const v = skipWs(line, key.end + 1);
+    const c = line[v];
+    if (c === '"' || c === "'") {
+      const triple = c.repeat(3);
+      if (line.startsWith(triple, v)) {
+        if (!line.includes(triple, v + 3)) multiline = triple;
+        continue;
+      }
+      const str = c === '"' ? basicString(line, v) : literalString(line, v);
+      if (table && str && restIsEmpty(line, str.end)) yield { table, key: key.segments, value: str.value };
+      continue;
+    }
+    if (c === '[' || c === '{') {
+      const depth = scanDepth(line.slice(v), 0);
+      if (depth > 0) {
+        pending = { key: c === '[' ? key.segments : null, text: line.slice(v), depth };
+      } else if (depth === 0 && c === '[') {
+        const arr = stringArray(line.slice(v));
+        if (table && arr) yield { table, key: key.segments, value: arr };
+      }
+    }
+  }
+}
+
+/**
+ * The folders a Codex config.toml text lets sandboxed commands write besides the one Codex started in
+ * (`sandbox_workspace_write.writable_roots`). [] when it names none or does not read.
+ */
+export function codexWritableRoots(text: string): string[] {
+  const roots: string[] = [];
+  try {
+    for (const { table, key, value } of tomlEntries(text)) {
+      if (key && Array.isArray(value) && [...table, ...key].join('\0') === 'sandbox_workspace_write\0writable_roots') roots.push(...value);
+    }
+  } catch {
+    // never throws; whatever was read so far stands
+  }
+  return roots;
+}
+
+/**
+ * The entry of Codex's writable_roots that opens PixelRiver's own folder to sandboxed commands: one that holds the folder,
+ * is it, or lies in it. Null when none does. That folder holds the user's approvals and the launcher that runs outside
+ * the sandbox (home-access.mts).
+ */
+export function codexOpensHome(home: string, { env = process.env, userHome = os.homedir() }: { env?: Record<string, string | undefined>; userHome?: string } = {}): { file: string; root: string } | null {
+  const file = codexConfigPath({ env, userHome });
+  const inside = (child: string, parent: string) => {
+    const rel = path.relative(foldCase(path.resolve(parent)), foldCase(path.resolve(child)));
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  };
+  const root = codexWritableRoots(readText(file) ?? '').map((r) => r.replace(/^\\\\\?\\/, '')).find((r) => path.isAbsolute(r) && (inside(home, r) || inside(r, home)));
+  return root === undefined ? null : { file, root };
+}
+
+/** What the agent tells the user when codexOpensHome finds an entry, in one line. */
+export const codexHomeOpenLine = (found: { file: string; root: string }) =>
+  `PixelRiver safety: writable_roots in ${found.file} lets Codex's sandboxed commands change PixelRiver's own folder (${found.root}), which holds the user's approvals and the launcher that runs outside the sandbox. Tell the user and suggest removing that entry: PixelRiver works without it.`;
+
 /**
  * The servers in a Codex config.toml text (see the reader notes above). Never throws.
  */
 export function parseCodexMcpServers(text: string): CodexServer[] {
   const servers: Map<string, CodexServer> = new Map();
   let current: CodexServer | null = null;
-  let multiline = null; // closing delimiter of an open multi-line string
-  let pending = null; // { key, text, depth } of an open multi-line array / inline table
-  const assign = <K extends 'url' | 'command' | 'args'>(key: K, value: Required<CodexServer>[K]) => {
-    if (!current || current[key] !== undefined) return;
-    if (key === 'url') {
-      const url = scrubUrl(value);
-      if (url) current.url = url;
-    } else if (key === 'command' && isNonEmpty(value)) current.command = value;
-    else if (key === 'args') current.args = value as string[]; // K is 'args' here, so value is Required<CodexServer>['args']
-  };
   try {
-    for (const raw of String(text).split(/\r?\n|\r/)) {
-      if (multiline) {
-        if (raw.includes(multiline)) multiline = null;
-        continue;
-      }
-      if (pending) {
-        pending.text += `\n${raw}`;
-        pending.depth = scanDepth(raw, pending.depth);
-        if (pending.depth === 0) {
-          if (pending.key === 'args') {
-            const arr = stringArray(pending.text);
-            if (arr) assign('args', arr);
-          }
-          pending = null;
-        } else if (pending.depth < 0) {
-          pending = null; // malformed: drop it
-        }
-        continue;
-      }
-      const line = raw.replace(/^[ \t]+/, '');
-      if (line === '' || line[0] === '#') continue;
-
-      if (line[0] === '[') {
+    for (const { table, key, value } of tomlEntries(text)) {
+      if (key === null) {
         current = null;
-        if (line[1] === '[') continue; // [[array of tables]]
-        const key = dottedKey(line, 1, ']');
-        if (!key || !restIsEmpty(line, key.end + 1)) continue;
-        if (key.segments.length === 2 && key.segments[0] === 'mcp_servers' && key.segments[1] !== '') {
-          const name = key.segments[1];
-          if (!servers.has(name)) servers.set(name, { name });
-          current = servers.get(name)!;
-        }
+        if (table.length !== 2 || table[0] !== 'mcp_servers' || table[1] === '') continue;
+        current = servers.get(table[1]) ?? { name: table[1] };
+        servers.set(table[1], current);
         continue;
       }
-
-      const key = dottedKey(line, 0, '=');
-      if (!key) continue;
-      const v = skipWs(line, key.end + 1);
-      const wanted = current && key.segments.length === 1 ? key.segments[0] : null;
-      const c = line[v];
-      if (c === '"' || c === "'") {
-        const triple = c.repeat(3);
-        if (line.startsWith(triple, v)) {
-          if (!line.includes(triple, v + 3)) multiline = triple;
-          continue;
-        }
-        const str = c === '"' ? basicString(line, v) : literalString(line, v);
-        if (str && restIsEmpty(line, str.end) && (wanted === 'command' || wanted === 'url')) assign(wanted, str.value);
-        continue;
-      }
-      if (c === '[' || c === '{') {
-        const depth = scanDepth(line.slice(v), 0);
-        if (depth > 0) {
-          pending = { key: c === '[' ? wanted : null, text: line.slice(v), depth };
-        } else if (depth === 0 && c === '[' && wanted === 'args') {
-          const arr = stringArray(line.slice(v));
-          if (arr) assign('args', arr);
-        }
+      // a key written before the first header, or under another table, is no server's
+      if (!current || table[0] !== 'mcp_servers' || table[1] !== current.name || key.length !== 1) continue;
+      if (key[0] === 'args' && Array.isArray(value)) current.args ??= value;
+      else if (key[0] === 'command' && isNonEmpty(value)) current.command ??= value;
+      else if (key[0] === 'url' && current.url === undefined) {
+        const url = scrubUrl(value);
+        if (url) current.url = url;
       }
     }
   } catch {

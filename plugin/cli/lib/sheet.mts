@@ -79,7 +79,7 @@ const FONT: Record<string, number[]> = {
   ':': [0, 0x0c, 0x0c, 0, 0x0c, 0x0c, 0], '/': [0, 0x01, 0x02, 0x04, 0x08, 0x10, 0], '(': [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
   ')': [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08], '@': [0x0e, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0e], '#': [0x0a, 0x0a, 0x1f, 0x0a, 0x1f, 0x0a, 0x0a],
   '+': [0, 0x04, 0x04, 0x1f, 0x04, 0x04, 0], '=': [0, 0, 0x1f, 0, 0x1f, 0, 0], ',': [0, 0, 0, 0, 0x0c, 0x04, 0x08],
-  '?': [0x0e, 0x11, 0x01, 0x02, 0x04, 0, 0x04],
+  '?': [0x0e, 0x11, 0x01, 0x02, 0x04, 0, 0x04], '%': [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03],
 };
 
 function fill(sheet: Surface, x0: number, y0: number, w: number, h: number, rgb: number[]) {
@@ -224,6 +224,19 @@ export function composeGrid(rows: Tile[][], { height = DEFAULT_TILE_HEIGHT, gap 
   return sheet;
 }
 
+/**
+ * `img` with a label bar as wide as the picture added below it, `text` in it: what is true of the whole sheet (the
+ * renderer it was drawn on), said where a judge reads the pictures.
+ */
+export function withNote(img: Surface, text: string): Surface {
+  const scale = sheetScale(img.width);
+  const bar = labelBarHeight(scale);
+  const out = { width: img.width, height: img.height + bar, data: new Uint8Array(img.width * (img.height + bar) * 4) };
+  out.data.set(img.data.subarray(0, img.width * img.height * 4));
+  drawLabelBar(out, 0, img.height, img.width, text, scale, scale);
+  return out;
+}
+
 /** The widest sheet composeWrapped writes: a phone or a review pane shows it without a sideways scroll. */
 export const WRAP_MAX_WIDTH = 1600;
 
@@ -341,14 +354,29 @@ export function expandImages(paths: string[]) {
 /** The label for a capture file: its name without the extension (the bar draws it in capitals). */
 export const labelOf = (file: string) => path.basename(file).replace(/\.png$/i, '');
 
+/** A rectangle in a picture's own pixels: x, y, width, height. */
+export type Rect = readonly [x: number, y: number, w: number, h: number];
+
+/** The picture with each rectangle painted one flat grey. */
+function covered(img: Surface, rects: readonly Rect[]): Surface {
+  for (const [x, y, w, h] of rects) {
+    for (let j = Math.max(0, y); j < Math.min(img.height, y + h); j++) {
+      for (let i = Math.max(0, x); i < Math.min(img.width, x + w); i++) img.data.set([112, 112, 112, 255], (j * img.width + i) * 4);
+    }
+  }
+  return img;
+}
+
 /**
  * Write a sheet of PNG files. `grid` (rows of files, null for a missing one) wins over `files` + `cols`. A tile's
  * label is its file name without the extension unless `labels` names it: one row of labels per grid row, or with
  * `files` one label per file in order (a numbered sheet passes `['1', '2', …]`). Labels are drawn in capitals.
  * `mark`: the `pixelriver sheet` command's own sheet (isSheet), which a later run of that command may write over; the
  * sheets a critic packet, a playtest or a scenario run writes are evidence their reports cite, and stay unmarked.
+ * `note`: one line below the whole sheet (withNote), such as the renderer its pictures were drawn on.
+ * `covers`: per file of `files`, the rectangles painted over in it, in its own pixels (a name a reader must not see).
  */
-export function writeSheet({ out, files = [], grid, labels, cols, height, showLabels = true, mark = false }: { out: string; files?: string[]; grid?: Array<Array<string | null>>; labels?: Array<string | number | Array<string | number>>; cols?: number; height?: number; showLabels?: boolean; mark?: boolean }): { out: string; width: number; height: number; tiles: number; tileHeight: number } {
+export function writeSheet({ out, files = [], grid, labels, cols, height, showLabels = true, mark = false, note, covers }: { out: string; files?: string[]; grid?: Array<Array<string | null>>; labels?: Array<string | number | undefined | Array<string | number>>; cols?: number; height?: number; showLabels?: boolean; mark?: boolean; note?: string | null; covers?: ReadonlyMap<string, readonly Rect[]> }): { out: string; width: number; height: number; tiles: number; tileHeight: number } {
   const named = (label: string | number | null | undefined) => (label === undefined || label === null || label === '' ? null : String(label));
   let rows: Tile[][];
   if (grid) {
@@ -357,17 +385,18 @@ export function writeSheet({ out, files = [], grid, labels, cols, height, showLa
     rows = grid.map((r, ri) => r.map((f, ci) => ({ img: f ? readPng(f) : null, label: named(cellLabel(labels?.[ri], ci)) ?? (f ? labelOf(f) : 'missing') })));
   } else {
     const flat = Array.isArray(labels) ? labels.flat() : [];
-    const tiles = files.map((f, i) => ({ img: readPng(f), label: named(flat[i]) ?? labelOf(f) }));
+    const tiles = files.map((f, i) => ({ img: covered(readPng(f), covers?.get(f) ?? []), label: named(flat[i]) ?? labelOf(f) }));
     const perRow = Math.max(1, Math.min(tiles.length || 1, cols ?? (tiles.length <= 4 ? tiles.length : Math.ceil(Math.sqrt(tiles.length)))));
     rows = [];
     for (let i = 0; i < tiles.length; i += perRow) rows.push(tiles.slice(i, i + perRow));
   }
   const tiles = rows.reduce((s, r) => s + r.length, 0);
   if (!tiles) throw new Error('a sheet needs at least one image');
-  const sheet = composeGrid(rows, { height, labels: showLabels });
+  const grown = composeGrid(rows, { height, labels: showLabels });
+  const sheet = note ? withNote(grown, note) : grown;
   mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
   writeFileSync(out, encodePng(sheet, mark ? { text: SHEET_MARK } : {}));
-  return { out, width: sheet.width, height: sheet.height, tiles, tileHeight: sheet.tileHeight };
+  return { out, width: sheet.width, height: sheet.height, tiles, tileHeight: grown.tileHeight };
 }
 
 /** The tEXt entry of a sheet the `pixelriver sheet` command wrote, so a later run can tell it from evidence before writing over it. */
@@ -396,7 +425,7 @@ export function isSheet(file: string): boolean {
  * order). Files that match no size go in a last row of their own.
  */
 export function gridBySize(files: string[], sizeIds: string[]): { grid: Array<Array<string | null>>; labels: string[][] } {
-  const rowsByShot = new Map<string, Map<string, string>>();
+  const rowsByShot = new Map<string, Map<string, string>[]>();
   const loose: string[] = [];
   for (const f of files) {
     const base = labelOf(f);
@@ -406,18 +435,23 @@ export function gridBySize(files: string[], sizeIds: string[]): { grid: Array<Ar
       continue;
     }
     const shot = base.slice(0, -(size.length + 1));
-    let bySize = rowsByShot.get(shot);
+    // Captures from separate folders may have the same name. Keep a row for every occurrence.
+    const rows = rowsByShot.get(shot) ?? [];
+    let bySize = rows.find(row => !row.has(size));
     if (!bySize) {
       bySize = new Map();
-      rowsByShot.set(shot, bySize);
+      rows.push(bySize);
+      rowsByShot.set(shot, rows);
     }
     bySize.set(size, f);
   }
   const grid: Array<Array<string | null>> = [];
   const labels: string[][] = [];
-  for (const [shot, bySize] of rowsByShot) {
-    grid.push(sizeIds.map((id) => bySize.get(id) ?? null));
-    labels.push(sizeIds.map((id) => `${shot} ${id}`));
+  for (const [shot, rows] of rowsByShot) {
+    for (const bySize of rows) {
+      grid.push(sizeIds.map((id) => bySize.get(id) ?? null));
+      labels.push(sizeIds.map((id) => `${shot} ${id}`));
+    }
   }
   if (loose.length) {
     grid.push(loose);

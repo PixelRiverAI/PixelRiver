@@ -12,7 +12,7 @@ import { isRecord } from '../guards.mts';
 
 /** How a template failure is reported: the bake-off judges pass their own (`bakeoff-judge-failed`). */
 export type TemplateFail = (message: string) => Error;
-const defaultFail: TemplateFail = (message) => new CliError(message, 1, { error: { code: 'template-invalid', fix: "fix the card's request template (pixelriver services show <provider>)" } });
+const defaultFail: TemplateFail = (message) => new CliError(message, 1, { error: { code: 'template-invalid', fix: "fix the card's request template (pixelriver services show <provider> --json)" } });
 
 /** A placeholder: `{{name}}`, `{{ name }}` or a dotted name `{{size.width}}`. */
 const NAME = '[A-Za-z]\\w*(?:\\.[A-Za-z]\\w*)*';

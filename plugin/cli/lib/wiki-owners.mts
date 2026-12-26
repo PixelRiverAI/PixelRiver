@@ -9,7 +9,7 @@ import { expandBraces, lineOfKey, loadBundle, managedSpansOf, pageTitle, resolve
 import { normalizeText } from './frontmatter.mts';
 import { LATER_RE } from './templates.mts';
 import { readProject } from './project.mts';
-import { toPosix, inGitWorkTree, linkBelowScratch } from './paths.mts';
+import { WATCHED, toPosix, inGitWorkTree, linkBelowScratch, projectRel } from './paths.mts';
 import { findGit, gitSync, repositoryFiltersOf } from './git-exec.mts';
 import { CODE_PATH_RE, inboxItems, LEARNINGS_PAGE, parseLearnings, plainText } from './wiki-learn.mts';
 import { unfiledCount, unfiledSummary } from './wiki-unfiled.mts';
@@ -22,8 +22,7 @@ export const OWNERS_CACHE = 'wiki-owners.json';
 export const HEALTH_CACHE = 'wiki-health-git.json';
 /** Owner ranks, best first. */
 export const RANK = Object.freeze({ feel: 1, glob: 2, map: 3, cite: 4 });
-/** Folders and files whose changes `--changed` and the owner hook look at. */
-export const WATCHED = Object.freeze(['src', 'public', 'index.html']);
+export { WATCHED, projectRel };
 /** Pages that describe one entity of the game: stale when last committed before the first code commit. */
 export const ENTITY_PAGE_RE = /^(?:world\/|design\/mechanics\/)/;
 
@@ -418,14 +417,6 @@ export function ownerIndex(projectRoot: string, { cache = true }: { cache?: bool
 }
 
 // ------------------------------------------------------------------------------------------------- owners of a file
-
-/** A project-relative posix path for `file` (absolute, or relative to `base`); null when it is outside the project. */
-export function projectRel(projectRoot: string, file: string, base: string = projectRoot) {
-  const abs = path.resolve(base, String(file));
-  const rel = path.relative(projectRoot, abs);
-  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-  return toPosix(rel);
-}
 
 /**
  * The object-key names the index's feel rows may give (camelCase, dotted, lower-case words, bare or backticked:

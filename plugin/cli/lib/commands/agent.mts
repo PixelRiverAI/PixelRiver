@@ -5,7 +5,7 @@
 // host could not. Closing an auditor keeps its done-audit notes as it left them, as the SubagentStop hook does.
 import { count, fail, usage } from '../output.mts';
 import { findProjectRoot, readProject } from '../project.mts';
-import { budgetOf, deriveCaps } from '../budget.mts';
+import { capsOf } from '../budget.mts';
 import { AGENT_NAME_RE, LEAD_TRACK, MAX_BOX_MINUTES, TRACKS, TRACK_RE, agentState, amendAgent, finishAgent, inferTrack, ledgerNotesPath, notesInProject, readAgents, startAgent, trackOf } from '../agent-ledger.mts';
 import { closeEndedRuns, harvestLate, harvestNotes } from '../agent-auto.mts';
 import { AUDIT_STOPS_FILE, keepAuditorNotes } from '../hooks/subagent-stop.mts';
@@ -46,7 +46,7 @@ function runStart({ argv, flags, cwd }: CommandContext) {
   if (names.length > 1 && notesFlag && !notesFlag.includes('{name}')) usage(`--notes for ${names.length} helpers needs {name} in it (e.g. --notes .pixelriver/notes/{name}.md), so each writes its own file`);
   const { root, project } = projectRoot(cwd);
   const boxRaw = str(flags, 'box');
-  const box = boxRaw === undefined ? deriveCaps(budgetOf(project)).agentMinutes : Number(boxRaw);
+  const box = boxRaw === undefined ? capsOf(project).agentMinutes : Number(boxRaw);
   if (!Number.isInteger(box) || box < 1 || box > MAX_BOX_MINUTES) usage(`--box takes whole minutes from 1 to ${MAX_BOX_MINUTES} (default: the budget's agentMinutes)`);
   const role = str(flags, 'role') ?? 'helper';
   const track = trackFlag(flags);

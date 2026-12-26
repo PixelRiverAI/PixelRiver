@@ -15,19 +15,23 @@
 // the Home page uses too. The window is laid out on the review kit's shell (./review-kit.mts): the night top bar with
 // the mark, the game's name and the pills (Live, the build, Paused), the tools row, the stage (toasts sit on it) and
 // the side panel.
+import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
-  autoNameText, buildFiles, currentBuildDir, deleteNote, editorNoteInput, parseEditorPayload, readPanelFiles, servedBuildDirs, listNotes, MAX_NOTE_ITEMS, MAX_NOTE_NAME, MAX_NOTE_TEXT, NOTE_TAGS, noteAnswers, notePoints, parseDeviceForm, parseEditForm, parseNoteForm, parseVerdictForm,
-  projectObjectMenu, readNote, readPlayPrefs, readSession, SESSION_ID_RE, sessionDir, startRebuild, updateNote, updateSession, windowVerdicts, writeAnswer, writeDeviceCheck, writeEditorFiles, writeJsonAtomic, writeNote, writePlayPref, writeWindowVerdict,
+  autoNameText, buildFiles, currentBuildDir, deleteNote, editorNoteInput, keptInVersionNote, parseEditorPayload, readPanelFiles, servedBuildDirs, listNotes, MAX_NOTE_ITEMS, MAX_NOTE_NAME, MAX_NOTE_TEXT, NOTE_TAGS, noteAnswers, notePoints, parseDeviceForm, parseEditForm, parseNoteForm, parseVerdictForm,
+  projectObjectMenu, readNote, readPlayPrefs, sameEdit, readSession, SESSION_ID_RE, sessionDir, startRebuild, updateNote, updateSession, checkpointAnswers, writeAnswer, writeDeviceCheck, writeEditorFiles, writeJsonAtomic, writeNote, writePlayPref, writeWindowVerdict,
 } from './play.mts';
+import { latestBuild, newestPlayable, versionLabel } from './play-versions.mts';
 import { owedSince, playableBuilds, rememberBuildFrame, steeringMode } from './play.mts';
+import { steeringOf } from './steering.mts';
 import { homeAlive } from './home-link.mts';
 import { gameCatalog } from './game-objects.mts';
 import { MODE_BAR_CSS, modeBar } from './mode-bar.mts';
 import { CAMERA_CSS, cameraTools } from './play-camera.mts';
 import { parseRecordingField } from './play-recording.mts';
-import { listensFor } from './listening.mts';
+import { listensFor, watchAlive } from './listening.mts';
+import { reachOf, readActivity } from './activity.mts';
 import { NIGHT, NOTE_CSS, noteKit, noteSummary } from './note-kit.mts';
 import { NOTES_PANEL_CSS, notesPanel } from './notes-panel.mts';
 import { isReviewSession, MARK_INK } from './play-review.mts';
@@ -35,7 +39,7 @@ import { modelKit } from './review-media.mts';
 import { EDITOR_CSS, GIZMO_SCRIPT, MENU_GEO_SCRIPT, editorApp } from './play-editor.mts';
 import { isoDateTime } from './dates.mts';
 import { SOUND_KEY } from './game-sound.mts';
-import { field } from './guards.mts';
+import { field, isRecord } from './guards.mts';
 import { CLI_ROOT } from './paths.mts';
 import { findProjectRoot, readProject } from './project.mts';
 import { jsonForScript, KIT_CSS, KIT_SCRIPT } from './review-kit.mts';
@@ -121,7 +125,8 @@ function startBeat({ home, name, root, id, ms = BEAT_MS }: { home: string; name:
 }
 
 /** What the play page keeps for its life (ctx.state): the stop of the beat that prepare started. */
-type PlayState = { stopBeat?: () => void; preview?: number };
+type EditReceipt = { ok: true; files: ReturnType<typeof writeEditorFiles>; note: ReturnType<typeof windowNote> | null };
+type PlayState = { stopBeat?: () => void; preview?: number; edits?: Map<string, EditReceipt> };
 /** The ctx a play page's functions get: prepare's (no token yet), or the one render, onSubmit, files, api and game get. */
 type PlayCtx = PagePrepareCtx<PlayState> | PageKindCtx<PlayState>;
 /** A page's session as pageView reads it: the game's folder and the session. */
@@ -141,9 +146,17 @@ function pageView(ctx: PlayCtx) {
   }
 }
 
-/** What the window shows of the session: its build, a rebuild in progress or its error, and whether it ended. */
-function sessionSummary(session: PlaySession) {
+/**
+ * What the window shows of the session: its build, a rebuild in progress or its error, and whether it ended. A Play
+ * latest session names the version it plays (`version`), and a newer playable one (`newer`), which its reload loads.
+ */
+function sessionSummary(session: PlaySession, root: string | null = null) {
+  const version = field(session.build, 'version');
+  const newest = session.latest === true && root ? newestPlayable(root) : null;
   return {
+    latest: session.latest === true,
+    version: isRecord(version) && typeof version.label === 'string' ? { id: String(version.id), label: version.label, at: typeof version.at === 'string' ? version.at : null } : null,
+    newer: newest && (!isRecord(version) || newest.id !== version.id) ? { id: newest.id, label: versionLabel(newest), between: newest.kind === 'between' } : null,
     id: session.id,
     title: session.title ?? null,
     seed: Number.isSafeInteger(session.seed) ? session.seed : null,
@@ -231,17 +244,22 @@ function editorObjects(root: string) {
   }));
 }
 
-const live = (view: PlayView, ctx: PageKindCtx<PlayState> | null) => ({
-  session: { ...sessionSummary(view.session), preview: ctx?.state.preview ?? null,
+const live = (view: PlayView, ctx: PageKindCtx<PlayState> | null, listening = listensFor(view.root, 'play')) => ({
+  session: { ...sessionSummary(view.session, view.root), preview: ctx?.state.preview ?? null,
     versions: playableBuilds(view.root, view.session).map(({ n, builtAt, restored, request, changes }) =>
       ({ n, builtAt, restored, request, changes: Array.isArray(changes) ? changes.slice(0, 30) : undefined })) },
   prefs: windowPrefs(view.root),
   notes: listNotes(view.root, view.session.id).map(windowNote),
-  verdicts: view.session.checkpoint ? windowVerdicts(view.root, view.session.id).map(windowVerdict) : [],
+  verdicts: checkpointAnswers(view.root, view.session).map(windowVerdict),
   home: ctx?.home ? homeAddress(ctx, view.root) : null,
   objects: editorObjects(view.root),
   // a pixelriver play wait or turn wait runs (listening.mts): a note reaches the agent as it is sent
-  listening: listensFor(view.root, 'play'),
+  listening,
+  // else how it does (activity.mts reachOf): when the step the agent is on ends, by waking it, after the owner answers
+  // its prompt, or once the owner tells it in its chat
+  reach: reachOf({ listening, watch: watchAlive(view.root), activity: readActivity(view.root) }),
+  // where the build stands for the owner, asked for here, in the other window or in Home (steering.mts)
+  steer: steeringOf(view.root).state,
 });
 
 /** The owner's answer to the checkpoint as the window shows it, with the agent's words on it. */
@@ -255,6 +273,8 @@ function pageData(view: PlayView, ctx: PageKindCtx<PlayState> | null) {
     // A launch from Workshop requests a selection. Only the catalog can map it to a game entity.
     inspect: data.objects.find((object) => object.id === requested)?.id ?? null,
     game: view.session.title ?? null,
+    // which game's window this is: two games may share an address, and a note kept in the browser is one game's
+    page: ctx?.name ?? null,
     sizes: [{ id: 'fit', label: 'Fit', short: 'Fit' }, ...VIEWPORTS.filter((v) => v.id !== 'small').map((v) => ({ id: v.id, label: v.label, short: v.id === 'desktop' ? 'Desktop' : v.orientation === 'portrait' ? 'Portrait' : 'Landscape', w: v.width, h: v.height }))],
     tags: NOTE_TAGS,
     limits: { text: MAX_NOTE_TEXT, name: MAX_NOTE_NAME, items: MAX_NOTE_ITEMS, penPoints: MAX_PEN_POINTS },
@@ -417,6 +437,11 @@ const PAGE_CSS = `<style>
 .errbar-say{color:var(--text);font-weight:600}
 .errbar-raw{color:var(--muted);font:var(--fs-small)/1.4 var(--font-code);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .errbar .btn{flex:none}
+.play-report{min-width:0;color:var(--text);font-size:var(--fs-small)}
+.play-report summary{width:fit-content;color:var(--accent-text);cursor:pointer;padding:4px 0;font-weight:600}
+.play-report pre{max-height:18vh;margin:4px 0 0;padding:8px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);font:var(--fs-small)/1.45 var(--font-code);user-select:text}
+.blocked-file{margin:8px 14px}
+.blocked-file p{margin:4px 0}
 /* full screen: the stage alone, a floating bar that hides when the mouse rests */
 .app.play.fs{height:100dvh;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"stage"}
 .app.play.fs .top,.app.play.fs .insp,.app.play.fs .stage-wrap>.tools,.app.play.fs .errbar,.app.play.fs .padpop{display:none}
@@ -576,6 +601,8 @@ body.doc .closing-actions button{cursor:pointer}
 /* a short question (delete, end, reload, the keys) stays a sheet of its own size: it does not fill the window */
 .app.play .sheet-sm{width:min(520px,calc(100vw - 24px));height:fit-content;max-height:calc(100dvh - 24px);margin:auto;border:1px solid var(--line-strong);border-radius:var(--r-lg)}
 }
+.app.play .end-options{flex-wrap:wrap}
+@media(max-width:410px){.app.play .end-options{display:grid;grid-template-columns:1fr 1fr}.app.play .end-options .grow{display:none}.app.play .end-options .btn-ghost{grid-column:1/-1;justify-self:start}}
 @media (max-width:680px){.top .lbl-wide{display:none}.top .lbl-narrow{display:inline}.top .btn-ghost{padding:0 8px}.top .reload{padding:0 10px}.app.play .top-actions{gap:2px}.app.play .insp{height:min(42dvh,calc(100dvh - var(--top-h) - var(--pr-bottom,0px) - var(--tools-h) - 124px))}.app.play .top-mid{gap:4px}.app.play .top .pill{padding:0 7px}}
 @media(max-width:680px){.session-trail{max-width:none}.top-mid:has(+ .session-trail:not([hidden])):not(:has([data-building])),.top-mid:has([data-building])+.session-trail{display:none}}
 /* A short landscape viewport has room for an inspector beside the scene. Folding brings the full width back. */
@@ -627,12 +654,14 @@ export function renderPlayPage({ view, token, nonce, ctx = null }: { view: PlayV
   return htmlPage({ title: `PixelRiver: playtest${view.session.title ? ` · ${view.session.title}` : ''} · Editor`, layout: 'app', body: body.filter(Boolean).join('\n') });
 }
 
-const closedPage = () => renderMessagePage({ title: 'This playtest window is closed', message: 'This playtest session ended, or a newer window replaced it. Ask your agent to open the playtest window again.' });
+const closedPage = () => renderMessagePage({ title: 'This playtest window is closed', message: 'This playtest session ended, or a newer window replaced it. Request another playtest in Agent Chat.' });
 
 /** The `play` page kind. */
 export const playPageKind = Object.freeze({
   scripts: true,
   reopenable: true,
+  // a new server for the same session (a second `pixelriver play`, a server that was killed) goes on with the open tabs
+  resumes: true,
   // a port of its own, so the same origin window after window: the side panel's layout, size and tools live in browser
   // storage, which is per origin
   stablePort: true,
@@ -658,11 +687,8 @@ export const playPageKind = Object.freeze({
   game(ctx: PageKindCtx<PlayState>) {
     const v = pageView(ctx);
     if (!v) return null;
-    if (ctx.state.preview) {
-      const preview = playableBuilds(v.root, v.session).find((b) => b.n === ctx.state.preview);
-      return preview ? [path.join(sessionDir(v.root, v.session.id), 'builds', String(preview.n))] : null;
-    }
-    return servedBuildDirs(v.root, v.session);
+    if (ctx.state.preview && !playableBuilds(v.root, v.session).some((b) => b.n === ctx.state.preview)) return null;
+    return servedBuildDirs(v.root, v.session, ctx.state.preview);
   },
   files(ctx: PageKindCtx<PlayState>) {
     const v = pageView(ctx);
@@ -713,7 +739,7 @@ export const playPageKind = Object.freeze({
     if (v) pageFilesCache.delete(v.session.id);
     if (!v || v.session.ended) return { json: { ok: false, error: 'This playtest session has ended.' } };
     const action = form.get('action');
-    if (action === 'build-frame') return { json: { ok: rememberBuildFrame(v.root, v.session, Number(form.get('build')), form.get('frame')) } };
+    if (action === 'build-frame') return { json: { ok: rememberBuildFrame(v.root, v.session, Number(form.get('build')), form.get('frame'), form.get('moment') === 'play') } };
     if (action === 'preview' || action === 'restore') {
       const n = Number(form.get('build'));
       const version = playableBuilds(v.root, v.session).find((b) => b.n === n);
@@ -733,7 +759,14 @@ export const playPageKind = Object.freeze({
       // limit is its own, apart from the context's and the form's
       const build = field(parsed.input.context, 'build');
       const recording = { field: parseRecordingField(form.get('recording')), build: typeof build === 'number' && Number.isSafeInteger(build) ? build : null };
-      const note = writeNote(v.root, v.session.id, { ...parsed.input, recording });
+      // a note sent while playing a kept version (Play latest) says which: the agent reproduces it there if its code moved on
+      const kept = v.session.latest === true ? field(v.session.build, 'version') : null;
+      const context = isRecord(kept) ? { ...parsed.input.context, version: { id: kept.id, label: kept.label, commit: kept.commit ?? null } } : parsed.input.context;
+      // the window sends a note again when its answer was lost (the server started again in between): it is saved once
+      const asked = form.get('noteRequest');
+      const request = typeof asked === 'string' && /^[a-f0-9-]{36}$/.test(asked) ? asked : null;
+      const saved = request ? listNotes(v.root, v.session.id, { deleted: true }).find((n) => n.request === request) : null;
+      const note = saved ?? writeNote(v.root, v.session.id, { ...parsed.input, context, recording, request });
       return { json: { ok: true, note: windowNote(note) } };
     }
     if (action === 'answer') {
@@ -749,10 +782,14 @@ export const playPageKind = Object.freeze({
     if (action === 'update' || action === 'delete') {
       const n = Number(form.get('n'));
       const note = Number.isSafeInteger(n) && n > 0 ? readNote(v.root, v.session.id, n) : null;
+      // a deletion sent again (its answer was lost) finds it done
+      if (note?.deleted && action === 'delete') return { json: { ok: true, deleted: n } };
       if (!note || note.deleted) return { json: { ok: false, error: 'That note is gone.' } };
       if (action === 'delete') return { json: { ok: true, deleted: deleteNote(v.root, v.session.id, n).n } };
       const parsed = parseEditForm(form);
       if (parsed.error) return { json: { ok: false, error: parsed.error } };
+      // the same edit again (its answer was lost) makes no second version
+      if (sameEdit(note, parsed.input)) return { json: { ok: true, note: windowNote(note) } };
       if (!parsed.input.items.some((it) => it.text || it.mark) && !note.subject) return { json: { ok: false, error: 'Write what you noticed (or mark the snapshot) first.' } };
       return { json: { ok: true, note: windowNote(updateNote(v.root, v.session.id, n, parsed.input)) } };
     }
@@ -770,12 +807,32 @@ export const playPageKind = Object.freeze({
       return { json: { ok: true, device: { pass: ptr.pass, what: ptr.what } } };
     }
     if (action === 'editor') {
-      const parsed = parseEditorPayload(form.get('payload'));
+      const payload = form.get('payload');
+      const parsed = parseEditorPayload(payload);
       if (parsed.error) return { json: { ok: false, error: parsed.error } };
-      const written = writeEditorFiles(v.root, parsed.input.files);
-      const tell = parsed.input.agent || written.some((f) => f.ok);
-      const note = tell ? writeNote(v.root, v.session.id, editorNoteInput(parsed.input, written)) : null;
-      return { json: { ok: true, files: written, note: note ? windowNote(note) : null } };
+      // A reply can disappear after the file and note landed. Only the same tab's exact retry gets the receipt.
+      const request = form.get('request');
+      const key = typeof request === 'string' && /^[a-f0-9-]{36}$/.test(request)
+        ? request + createHash('sha256').update(String(payload)).digest('hex') : null;
+      const prior = key && ctx.state.edits?.get(key);
+      if (prior) return { json: prior };
+      // Play latest plays an older version than the agent's code: Keep writes nothing and tells the agent the values
+      const latest = v.session.latest === true;
+      const written = latest ? [] : writeEditorFiles(v.root, parsed.input.files);
+      const kept = field(v.session.build, 'version');
+      const report = latest ? keptInVersionNote(parsed.input, isRecord(kept) && typeof kept.label === 'string' ? { id: String(kept.id), label: kept.label, commit: typeof kept.commit === 'string' ? kept.commit : null, at: String(kept.at ?? '') } : null) : editorNoteInput(parsed.input, written);
+      const tell = report.files.length || report.changes.length || (parsed.input.agent && !written.length && !parsed.input.changes.length);
+      const note = tell ? writeNote(v.root, v.session.id, report) : null;
+      const json: EditReceipt = { ok: true, files: written, note: note ? windowNote(note) : null };
+      if (key) {
+        const recent = ctx.state.edits ??= new Map<string, EditReceipt>();
+        recent.set(key, json);
+        for (const first of recent.keys()) {
+          if (recent.size <= 8) break;
+          recent.delete(first);
+        }
+      }
+      return { json };
     }
     // where an object's menu shows: the owner's choice for this project on this computer (an empty value clears it)
     if (action === 'pref') {
@@ -786,7 +843,8 @@ export const playPageKind = Object.freeze({
       // deps.build is the tests' seam (a build that needs no Vite): the page server's runPage call passes none
       // (commands/page-server.mts), a test a stand-in for buildForPlay; nothing checks it
       const build = ctx.deps?.build as typeof buildForPlay | undefined;
-      const r = startRebuild(v.root, v.session.id, { env: ctx.env, ...(typeof build === 'function' ? { build } : {}) });
+      // a Play latest session reloads onto the newest playable version, never the working tree
+      const r = startRebuild(v.root, v.session.id, { env: ctx.env, ...(typeof build === 'function' ? { build } : v.session.latest === true ? { build: latestBuild } : {}) });
       return { json: r.ok ? { ok: true, already: Boolean(r.already), since: r.since } : { ok: false, error: r.error } };
     }
     if (action === 'end') {

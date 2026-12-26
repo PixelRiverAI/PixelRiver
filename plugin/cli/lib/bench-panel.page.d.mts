@@ -4,7 +4,7 @@ import type { NoteKit } from './note-kit.page.mjs';
 import type { NotesPanelFn } from './notes-panel.page.mjs';
 import type { WsDecision } from './workshop-logic.page.mjs';
 import type { WsContext, WsDockAnswer, WsDockApi, WsLane, WsThing, WsTake } from './workshop.page.mjs';
-import type { BenchChip, BenchLogic, BenchNote, BenchRequest, BenchTarget } from './bench.page.mjs';
+import type { BenchChip, BenchLogic, BenchNote, BenchRequest, BenchResult, BenchTarget } from './bench.page.mjs';
 
 /** The panel's tabs. */
 export type BenchTab = 'notes' | 'details' | 'runs';
@@ -42,6 +42,10 @@ export interface BenchPanelCtx {
  */
 export interface BenchPanelData {
   readonly take: WsTake | null;
+  /** What the run's Result shows: the take, and the part it is where it is one of several of one piece of work. */
+  readonly on: BenchResult;
+  /** The answer the owner is asked for on it, by its review; null where it waits on none. */
+  readonly asks: { readonly review: string } | null;
   /** Pending owner pick, numbered from 1. Zero until the owner selects a take. */
   readonly selection: number;
   readonly T: WsThing; readonly lane: WsLane | null; readonly D: WsDockAnswer | null; readonly asked: readonly BenchRequest[];

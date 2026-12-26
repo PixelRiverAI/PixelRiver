@@ -3,10 +3,14 @@
 // it uses, its notes), why it comes to the person, each stage of the strip with its steps' facts (from the Workshop's
 // digest), the result's clip (its frame data) and its model (a .glb as the 3D viewer opens it). The page's own code
 // (./review-result.page.mjs) shows them; the approval's data puts them together.
-import { readFileSync } from 'node:fs';
-import { costWords, fileSrc, noteWords, pictureSrc, providerName, ruleWords, takeThere } from './recipe-home.mts';
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { foldCase } from './paths.mts';
+import { pathHolds, replacesMisfit } from './recipes/shipping.mts';
+import { costWords, fileSrc, noteWords, pictureSrc, providerName, ruleWords, sizeOf, takeThere } from './recipe-home.mts';
+import { groupResultOf } from './recipes/run-header.mts';
 import type { ResultWait, StageWord } from './recipe-home.mts';
-import { clipCheckRead, clipFromFrames, readDigest, runTag } from './recipes/workshop-data.mts';
+import { clipCheckRead, clipFromFrames, readDigest, runTag, thingOfRun, workshopThing } from './recipes/workshop-data.mts';
 import type { StepDigest } from './recipes/workshop-data.mts';
 import { workshopLogic } from './workshop-logic.page.mjs';
 import { isRecord } from './guards.mts';
@@ -14,6 +18,7 @@ import { readRun } from './recipes/receipts.mts';
 import type { CheckWords, ClipData, ModelData, StageFacts, StepFacts, StepWho } from './review-result.page.mjs';
 import { currentTake } from './recipes/takes.mts';
 import { readFrameData } from './sprite-frames.mts';
+import { readAssetMeta } from './services/provenance.mts';
 import { previewScale } from './review-take.mts';
 import type { ApprovalRule } from './recipes/approval.mts';
 import type { RunEvent } from './recipes/run-events.mts';
@@ -23,6 +28,59 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 /** The Workshop's words (one table for the measures and the options, shared with its pages). */
 const W = workshopLogic();
+
+/** A run's thing as the Workshop has it, read once however often it is asked (the parts of one piece of work ask alike). */
+export function thingRead(root: string, run: string, env: Env): () => ReturnType<typeof workshopThing> {
+  let read: { th: ReturnType<typeof workshopThing> } | null = null;
+  return () => {
+    if (!read) {
+      const id = thingOfRun(root, run, { env });
+      read = { th: id ? workshopThing(root, id, { env }) : null };
+    }
+    return read.th;
+  };
+}
+/**
+ * The run of this game whose file the result's path holds now, by its number in the thing, and that file's picture
+ * (null when the path holds this run's own file, none, or a file no run of the thing shipped there).
+ */
+export function inGameNow(root: string, run: string, rel: string, env: Env, thing: () => ReturnType<typeof workshopThing> = thingRead(root, run, env)): { n: number | null; run: string | null; hash: string; src: string | null } | null {
+  const holds = pathHolds(root, rel);
+  if (holds.at !== 'file') return null;
+  const th = thing();
+  const key = (p: string) => foldCase(p.replace(/\\/g, '/').replace(/^(\.\/)+/, ''));
+  const l = th?.loads.find((x) => key(x.path) === key(rel) && x.file === 'there') ?? null;
+  if (l && l.run === run) return null;
+  const n = l && l.run ? (th?.lanes.find((x) => x.run === l.run)?.n ?? null) : null;
+  let bytes = -1;
+  try {
+    bytes = statSync(path.join(root, ...rel.split('/'))).size;
+  } catch {
+    bytes = -1;
+  }
+  return { n, run: l && l.run ? l.run : null, hash: holds.hash, src: bytes >= 0 ? pictureSrc(root, { kind: 'shipped', path: rel, hash: holds.hash, bytes }) : null };
+}
+
+/**
+ * What is in the way at a result's path now: the file of another run of the thing, or any other file (null: none, or
+ * the result's own bytes). `named`: what an approval given on a page that says it replaces that file names, so the ship
+ * retires it while it is the one shown: its hash, and the run whose files are there as it shipped them (null: a file
+ * recorded by hand, or one of another thing); `n`: that run's number. `named` null: the file stays (PixelRiver has no
+ * record of it, or a file beside it is another's), so an approval needs another path.
+ */
+export function inTheWay(root: string, w: ResultWait, rel: string | null, now: ReturnType<typeof inGameNow>): { n: number | null; named: { run: string | null; hash: string } | null } | null {
+  const there = rel !== null ? pathHolds(root, rel) : null;
+  if (rel === null || !there || there.at === 'none') return null;
+  if (there.at !== 'file') return { n: null, named: null };
+  const { hash } = there;
+  const same = hash === w.take?.hash;
+  const recorded = readAssetMeta(root, rel) !== null;
+  // whether it and the files beside it are the named run's (none named: nothing beside it is in the way)
+  const fits = (run: string | null) => replacesMisfit(root, w.cur, w.result, rel, { run, hash }) === null;
+  if (now && now.run !== null && now.n !== null && (same || recorded) && fits(now.run)) return { n: now.n, named: { run: now.run, hash } };
+  if (!fits(null)) return { n: null, named: null };
+  return same ? null : { n: null, named: recorded ? { run: null, hash } : null };
+}
 
 /**
  * The measures a failed check names (its finish's `details.failed`: each measure and the value asked), or none; a clip
@@ -179,6 +237,32 @@ export function modelOf(w: ResultWait): ModelData | null {
   return { src, faces: typeof f.faces === 'number' ? f.faces : null, height, clips: Array.isArray(f.clips) ? f.clips.filter((c: unknown): c is string => typeof c === 'string') : [] };
 }
 
+/** A sound result's address, as the pages play one, or null (no sound, or its file is not on this machine). */
+function soundSrc(root: string, w: ResultWait): string | null {
+  const t = w.take;
+  if (!t || !isRecord(t.facts) || t.facts.kind !== 'audio') return null;
+  return pictureSrc(root, { kind: 'take', run: t.run ?? w.run, take: t.take, hash: t.hash, bytes: t.bytes }, 'sound');
+}
+
+/**
+ * How the pages show a result: a picture (its size), a model in the 3D viewer, a sound to play; else `file`, which they
+ * cannot show (any other kind of file, or one that is not on this machine).
+ */
+export function shownAs(root: string, w: ResultWait): { as: 'picture' | 'model' | 'sound' | 'file'; src: string | null; size: { w: number; h: number } | null } {
+  const src = w.slots.sprite ? fileSrc(w.slots.sprite) : null;
+  const size = w.take ? sizeOf(w.take.facts) : null;
+  const sound = w.take ? soundSrc(root, w) : null;
+  if (src !== null && size) return { as: 'picture', src, size };
+  if (modelOf(w)) return { as: 'model', src, size: null };
+  return sound !== null ? { as: 'sound', src: sound, size: null } : { as: 'file', src: null, size };
+}
+
+/** The part a result is of one piece of work, by its name, or null. */
+export function partName(w: ResultWait): string | null {
+  const of = groupResultOf(w.cur.header, w.result);
+  return of !== null ? w.result.slice(of.length + 1) : null;
+}
+
 /** Who did a step, in words: "you", "your agent", "PixelRiver". */
 const WHO_WORDS: Readonly<Record<StepWho, string>> = Object.freeze({ person: 'you', agent: 'your agent', pixelriver: 'PixelRiver' });
 
@@ -227,12 +311,20 @@ function stepFacts(root: string, w: ResultWait, d: StepDigest, all: readonly Ste
   const failed = new Set(fails.map((x) => x.measure));
   // a failed check that named no measure: no measure is marked, and what it said is its error
   const unsaid = d.check?.outcome === 'fail' && !fails.length;
-  const checks: StepFacts['checks'] = d.check ? Object.entries(d.check.measured).map(([k, v]) => ({ name: W.measureWords(k), value: String(v), pass: unsaid ? null : !failed.has(k) })) : [];
-  const measuredKeys = new Set(d.check ? Object.keys(d.check.measured) : []);
-  for (const x of fails) {
-    if (measuredKeys.has(x.measure)) continue;
-    measuredKeys.add(x.measure);
-    checks.push({ name: W.failMeasureWords(x.measure), value: W.limitWords(x.measure, x.limit), pass: false });
+  const checks: StepFacts['checks'] = [];
+  if (d.check && d.stepType === 'model.check') {
+    // Share the Workshop's units and comparisons. A fact like joint count may have no requested limit.
+    for (const r of W.checkRows(d.check, { measures: fails })) {
+      checks.push({ name: r.label, value: [r.value, r.limit].filter(Boolean).join(' · '), pass: unsaid || r.state === 'info' ? null : r.state === 'ok' });
+    }
+  } else if (d.check) {
+    for (const [k, v] of Object.entries(d.check.measured)) checks.push({ name: W.measureWords(k), value: String(v), pass: unsaid ? null : !failed.has(k) });
+    const measuredKeys = new Set(Object.keys(d.check.measured));
+    for (const x of fails) {
+      if (measuredKeys.has(x.measure)) continue;
+      measuredKeys.add(x.measure);
+      checks.push({ name: W.failMeasureWords(x.measure), value: W.limitWords(x.measure, x.limit), pass: false });
+    }
   }
   // a pick's picture: the take it picked, among the takes of the step it reads
   const picked = is === 'pick' && d.pick?.take ? all.filter((x) => d.reads.includes(x.id)).flatMap((x) => x.takes).filter((t) => t.key === d.pick?.take) : [];

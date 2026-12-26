@@ -1,0 +1,10 @@
+{
+  "name": "title",
+  "title": "Title piece",
+  "summary": "The thing in this world that carries the game's name. The name's place stays clear. Check the longest line at phone width and the whole on desktop.",
+  "variants": {
+    "design": "drawn",
+    "finish": "title"
+  },
+  "set": {}
+}

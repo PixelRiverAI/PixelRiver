@@ -8,8 +8,7 @@ import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { REGION_NAMES, closeness, fitMap, mapRect, measureRegion, regionStats, resampleRect } from './compare.mts';
-import { cropFrame } from './sprite.mts';
+import { REGION_NAMES, measureMoved, measureRegion } from './compare.mts';
 import { STOP_GAIN, targetArtDir } from './game-targets.mts';
 import { heroProblems, parseTechniques } from './hero-rules.mts';
 import { CliError } from './output.mts';
@@ -17,7 +16,7 @@ import { errorCode, errorMessage, field, isRecord } from './guards.mts';
 import { isInsideRel, toPosix } from './paths.mts';
 import { decodePng, encodePng } from './png.mts';
 import { writeJsonAtomic } from './services/ledger.mts';
-import { composeWrapped } from './sheet.mts';
+import { composeWrapped, withNote } from './sheet.mts';
 import { LOCK_DIR, withLock } from './wiki-learn.mts';
 
 export const SCENES_FILE = 'pixelriver/targets/scenes.json';
@@ -371,7 +370,7 @@ function applySet(root: string, data: ScenesData, id: string, { fromState = null
     if (script !== null) {
       const rel = toPosix(path.relative(root, path.resolve(root, script)));
       if (!rel || !isInsideRel(rel, path.posix)) throw fail(`${script} is outside the project`, 'scene-script', 'name a playtest script inside the game (e.g. scripts/<scene>.json)');
-      if (!existsSync(path.join(root, rel))) throw fail(`${rel} does not exist`, 'scene-script', 'write the target-framing script first (pixelriver playtest --help: script steps)');
+      if (!existsSync(path.join(root, rel))) throw fail(`${rel} does not exist`, 'scene-script', 'write the target-framing script first (pixelriver playtest script --help: script steps)');
       capture.script = rel;
       if (shot === null && !capture.shot) {
         const first = firstShot(root, rel);
@@ -394,7 +393,7 @@ function applySet(root: string, data: ScenesData, id: string, { fromState = null
     for (const f of list) {
       const rel = toPosix(path.relative(root, path.resolve(root, f)));
       if (!rel || !isInsideRel(rel, path.posix)) throw fail(`${f} is outside the project`, 'scene-script', 'name playtest scripts inside the game (e.g. scripts/char-guard.json)');
-      if (!existsSync(path.join(root, rel))) throw fail(`${rel} does not exist`, 'scene-script', 'write the script first (pixelriver playtest --help: script steps)');
+      if (!existsSync(path.join(root, rel))) throw fail(`${rel} does not exist`, 'scene-script', 'write the script first (pixelriver playtest script --help: script steps)');
       if (!rels.includes(rel)) rels.push(rel);
     }
     if (rels.length > MAX_CAPTURE_SET) throw fail(`--captures names ${rels.length} scripts: at most ${MAX_CAPTURE_SET}`, 'scene-script');
@@ -744,25 +743,6 @@ export function ageOf(file: string, now: number = Date.now()) {
   }
 }
 
-/**
- * measureRegion for a region the game shows elsewhere (its gameRect, fractions of the capture): the capture's crop at
- * the game rect, the lead's at its own rect resampled to the capture's scale (the fit), so detail compares like for
- * like even when the two crops differ in size.
- */
-function measureMoved(lead: ReturnType<typeof decodePng>, capture: ReturnType<typeof decodePng>, rect: readonly number[], gameRect: number[]) {
-  const fit = fitMap(lead, capture);
-  const cr = mapRect(gameRect, capture);
-  const tr = mapRect(rect, lead);
-  if (!cr.width || !cr.height || !tr.width || !tr.height) return null;
-  const w = Math.max(1, Math.round(tr.width * fit.scale));
-  const h = Math.max(1, Math.round(tr.height * fit.scale));
-  const tCrop = resampleRect(lead, tr, w, h);
-  const cCrop = cropFrame(capture, cr);
-  const t = regionStats(tCrop);
-  const c = regionStats(cCrop);
-  return { targetRect: tr, captureRect: cr, fit, target: t, capture: c, ...closeness(t, c), crops: { target: tCrop, capture: cCrop } };
-}
-
 /** One region's numbers as measureRegion or measureMoved give them. */
 type Measured = NonNullable<ReturnType<typeof measureRegion> | ReturnType<typeof measureMoved>>;
 /** A row of measureScene: a region outside the capture (empty), or its numbers and crops (the crops are not returned). */
@@ -773,10 +753,10 @@ type RegionRow =
 /**
  * Measure a scene's regions on a capture against its lead: each region's numbers and closeness, plus a whole-frame
  * row. With `out`, writes t-<region>.png and c-<region>.png (the same size), sheet.png (one row per region: target |
- * capture) and regions.json there.
+ * capture) and regions.json there; `drawnOn`: the renderer the capture was drawn on, named below the sheet.
  * @param captureFile absolute
  */
-export function measureScene(root: string, id: string, scene: Scene, captureFile: string, { only = null, out = null }: { only?: readonly unknown[] | null; out?: string | null } = {}) {
+export function measureScene(root: string, id: string, scene: Scene, captureFile: string, { only = null, out = null, drawnOn = null }: { only?: readonly unknown[] | null; out?: string | null; drawnOn?: string | null } = {}) {
   const target = sceneTarget(root, scene);
   if (!target) throw noLead(root, scene.fromState);
   let capture: ReturnType<typeof decodePng>;
@@ -821,7 +801,7 @@ export function measureScene(root: string, id: string, scene: Scene, captureFile
       // one cell per region, wrapped into rows of at most 1600 px: a full-width strip stacks its pair
       const grid = composeWrapped(live.map((row) => [{ img: row.crops!.target, label: `${row.name} target` }, { img: row.crops!.capture, label: `${row.name} game ${row.closeness}` }]), { height: 240 });
       sheet = path.join(out, 'sheet.png');
-      writeFileSync(sheet, encodePng(grid));
+      writeFileSync(sheet, encodePng(drawnOn ? withNote(grid, `capture drawn on ${drawnOn}`) : grid));
     }
   }
   const strip = (row: RegionRow) => {

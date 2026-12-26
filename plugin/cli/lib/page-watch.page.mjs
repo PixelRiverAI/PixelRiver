@@ -486,7 +486,8 @@ export function targetProbe() {
  * transforms, zoom and the page scale of a phone page without a viewport meta tag) and the smallest visible tap target
  * (buttons, links, roles, form fields, [onclick], [tabindex], and elements with a click, pointer or touch listener),
  * in CSS px on screen. Visually hidden (sr-only, clipped, inside a collapsed panel) elements and links inside running
- * text are skipped. Text drawn on a canvas cannot be read: `canvas` says one covers part of the screen.
+ * text are skipped. Text drawn on a canvas has no size here: `canvas` says one covers part of the screen. `layout`: what
+ * lies over what, from the page's own marked elements and from what a game on the starters' toolkit says of its screen.
  */
 export const legibilityProbe = function legibilityProbe({ minText, minTarget }) {
   const vv = window.visualViewport;
@@ -643,20 +644,70 @@ export const legibilityProbe = function legibilityProbe({ minText, minTarget }) 
       break;
     }
   }
-  return { width: Math.round(W * pageScale), height: Math.round(H * pageScale), pageScale: round(pageScale, 3), text, targets, canvas };
+  // Compare the outside of each instrument. Labels and fills nested inside it intentionally intersect.
+  // A play-safe rectangle is an explicit declaration by the game, so board and cockpit layouts can differ.
+  const layout = [];
+  // A game on the starters' toolkit measures its screen itself, the words and plates on its canvas too (src/ui/sight.ts):
+  // what it found, once the screen has stood long enough for its things to have flown in.
+  try {
+    const own = /** @type {{ menu?: { settled?: unknown, faults?: unknown } } | null} */ (window.__playtest?.state().game ?? null)?.menu;
+    if (own?.settled === true && typeof own.faults === 'string' && own.faults !== 'none') layout.push(...own.faults.split('; ').slice(0, 10));
+  } catch (e) {}
+  const zones = [];
+  const zone = '[data-ui-zone],[data-hud],[data-play-safe],[data-action]';
+  const menu = [...document.querySelectorAll('[data-screen],dialog[open]')].some((e) =>
+    !/^(play|playing|game|hud)$/i.test(e.getAttribute('data-screen') || '') && onScreen(e.getBoundingClientRect()) && shown(e));
+  for (const el of document.querySelectorAll(zone)) {
+    if (zones.length >= 80 || layout.length >= 10) break;
+    if (el.closest('[data-playfield]') && !el.hasAttribute('data-play-safe')) continue;
+    if (menu && !el.closest('[data-screen],dialog[open]')) continue;
+    if (el.parentElement?.closest(zone)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1 || !shown(el)) continue;
+    // A scrollable list intentionally parks rows outside its visible pane. Judge a row once it is in view.
+    let scrolledOut = false;
+    for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      const x = /auto|scroll/.test(style.overflowX) && parent.scrollWidth > parent.clientWidth;
+      const y = /auto|scroll/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight;
+      if (!x && !y) continue;
+      const pane = parent.getBoundingClientRect();
+      if ((x && (r.left < pane.left - 1 || r.right > pane.right + 1) && r.width <= pane.width + 1) ||
+          (y && (r.top < pane.top - 1 || r.bottom > pane.bottom + 1) && r.height <= pane.height + 1)) {
+        scrolledOut = true;
+        break;
+      }
+    }
+    if (scrolledOut) continue;
+    const safe = el.hasAttribute('data-play-safe');
+    const tag = (el.getAttribute('data-ui-zone') || el.getAttribute('data-hud') || el.getAttribute('data-play-safe') ||
+      el.getAttribute('data-action') || desc(el)).replace(/\s+/g, ' ').slice(0, 48);
+    if (!safe) {
+      if (r.left < -1 || r.top < -1 || r.right > W + 1 || r.bottom > H + 1) layout.push(`${tag} outside viewport`);
+      const cs = getComputedStyle(el);
+      if ((/hidden|clip/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) ||
+          (/hidden|clip/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1)) layout.push(`${tag} clips its contents`);
+      if (el.hasAttribute('data-action') && !el.matches(':disabled,[aria-disabled=true]') && onScreen(r)) {
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (hit && !el.contains(hit)) layout.push(`${tag} centre blocked by ${desc(hit).slice(0, 48)}`);
+      }
+    }
+    if (!onScreen(r)) continue;
+    for (const prev of zones) {
+      if (layout.length >= 10 || (safe && prev.safe)) continue;
+      const dx = Math.min(r.right, prev.r.right) - Math.max(r.left, prev.r.left);
+      const dy = Math.min(r.bottom, prev.r.bottom) - Math.max(r.top, prev.r.top);
+      if (dx > 2 && dy > 2) layout.push(`${tag} overlaps ${prev.tag} by ${round(dx)}x${round(dy)} px`);
+    }
+    zones.push({ r, tag, safe });
+  }
+  return { width: Math.round(W * pageScale), height: Math.round(H * pageScale), pageScale: round(pageScale, 3), text, targets, canvas, ...(layout.length ? { layout } : {}) };
 };
 
 /**
  * In-page UI-system reading of the screen as it is now. Self-contained (stringified into the page).
  * - `sizes`, `families`: the computed font-size (CSS px, to 0.1) and first font family of text a player sees. Text
  *   with no letter or digit (an arrow, a heart) is an icon, and SVG text is sized in its own units: neither counts.
- * - `buttons`: the (radius, border, fill) of each visible `button`, `[data-action]` and `[role="button"]`, with `cls`
- *   (its classes without the state ones, sorted) and `state`: true when it is hovered, focused, pressed, disabled,
- *   selected (an aria attribute, a data attribute or a class such as is-selected) or running an animation of its
- *   fill, border or radius. mergeUiSystem decides which of those count. A button in the middle of a transition
- *   is between two looks and is not read.
- * - `panels`: the radius of the nearest box with a fill or a border around each visible heading or button. A box
- *   that covers the screen is a screen or a backdrop, not a panel.
  * - `motion`: each transition (property, time) and animation (name, time, whether it loops, the properties its
  *   keyframes set) on a rendered element or its ::before / ::after.
  * Nothing under an element marked `data-playfield` is read: a board, a hand of cards or a keyboard of letter keys
@@ -666,7 +717,7 @@ export const legibilityProbe = function legibilityProbe({ minText, minTarget }) 
 export const uiSystemProbe = function uiSystemProbe({ maxElements }) {
   const W = innerWidth;
   const H = innerHeight;
-  const out = { sizes: [], families: [], buttons: [], panels: [], motion: [], truncated: false };
+  const out = { sizes: [], families: [], motion: [], truncated: false };
   const root = document.body || document.documentElement;
   if (!root) return out;
   const FIELD = '[data-playfield]';
@@ -674,7 +725,6 @@ export const uiSystemProbe = function uiSystemProbe({ maxElements }) {
   const round = (n) => Math.round(n * 10) / 10;
   const desc = (e) => `${e.tagName.toLowerCase()}${e.id ? `#${e.id}` : ''}${typeof e.className === 'string' && e.className.trim() ? `.${e.className.trim().split(/\s+/).slice(0, 2).join('.')}` : ''}`;
   const onScreen = (r) => r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < W && r.top < H;
-  const fullScreen = (r) => r.width >= W * 0.9 && r.height >= H * 0.9;
   const styles = new Map();
   const styleOf = (el) => {
     let cs = styles.get(el);
@@ -753,9 +803,8 @@ export const uiSystemProbe = function uiSystemProbe({ maxElements }) {
     if (family) bump(families, family.toLowerCase(), () => ({ v: family, el: desc(el), text: label(n.nodeValue) }));
   }
 
-  // the properties each @keyframes rule sets, and the rules that set a fill, a border or a radius
+  // the properties each @keyframes rule sets
   let frames = null;
-  const lookFrames = new Set();
   const framesOf = (name) => {
     if (!frames) {
       frames = new Map();
@@ -765,7 +814,6 @@ export const uiSystemProbe = function uiSystemProbe({ maxElements }) {
             const props = new Set();
             for (const kf of /** @type {Iterable<CSSKeyframeRule>} */ (rule.cssRules)) for (let i = 0; i < kf.style.length; i++) props.add(kf.style[i]);
             frames.set(rule.name, [...props].slice(0, 60));
-            if ([...props].some((p) => /^(background|border)/.test(p))) lookFrames.add(rule.name);
           } else if (rule.styleSheet) {
             try {
               visit(rule.styleSheet.cssRules);
@@ -784,81 +832,6 @@ export const uiSystemProbe = function uiSystemProbe({ maxElements }) {
     }
     return frames.get(name) || [];
   };
-
-  // --- boxes: the look of a button, the radius of a panel
-  // the four corners as the page declares them (one value when they agree): the same recipe on a tall and a short
-  // box is one radius
-  const radiusOf = (cs) => {
-    const c = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map((v) => {
-      const s = String(v).trim();
-      if (!/^[\d.]+px$/.test(s)) return s;
-      const px = parseFloat(s);
-      return px === 0 ? '0' : `${round(px)}px`;
-    });
-    return c.every((v) => v === c[0]) ? c[0] : c.join(' ');
-  };
-  const borderOf = (cs) => {
-    const sides = ['Top', 'Right', 'Bottom', 'Left'].map((s) => {
-      const w = parseFloat(cs[`border${s}Width`]) || 0;
-      const style = cs[`border${s}Style`];
-      const color = cs[`border${s}Color`];
-      return w > 0 && style !== 'none' && style !== 'hidden' && alphaOf(color) > 0 ? `${round(w)}px ${style} ${color}` : 'none';
-    });
-    return sides.every((v) => v === sides[0]) ? sides[0] : sides.join(' / ');
-  };
-  const fillOf = (cs) => (cs.backgroundImage && cs.backgroundImage !== 'none' ? cs.backgroundImage.replace(/\s+/g, ' ').slice(0, 80) : alphaOf(cs.backgroundColor) > 0 ? cs.backgroundColor : 'none');
-  const BUTTON = 'button, [data-action], [role="button"]';
-  const STATE = ':disabled, [aria-disabled="true"], [aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], [aria-current]:not([aria-current="false"]), [data-selected]:not([data-selected="false"]), [data-active]:not([data-active="false"]), [data-state], :hover, :active, :focus';
-  // a class that names a state (is-selected, active, locked), not a recipe
-  const STATE_CLASS = /^(is-[\w-]+|selected|active|current|locked|disabled|checked|pressed)$/;
-  // 'transition': a transition is running, so what is read now lies between two looks and is neither.
-  // 'animation': a running animation's keyframes set a fill, a border or a radius, so each reading differs.
-  const motionOf = (el) => {
-    try {
-      if (typeof el.getAnimations !== 'function') return null;
-      const running = el.getAnimations().filter((a) => a.playState === 'running');
-      if (typeof CSSTransition !== 'undefined' && running.some((a) => a instanceof CSSTransition)) return 'transition';
-      if (typeof CSSAnimation === 'undefined') return null;
-      return running.some((a) => a instanceof CSSAnimation && (framesOf(a.animationName), lookFrames.has(a.animationName))) ? 'animation' : null;
-    } catch (e) {
-      return null;
-    }
-  };
-  const buttons = new Map();
-  const holders = [];
-  for (const el of root.querySelectorAll(BUTTON)) {
-    // inside a button, the look is that button's; a play field's buttons are the game
-    if ((el.parentElement && el.parentElement.closest(BUTTON)) || el.closest(FIELD)) continue;
-    const r = el.getBoundingClientRect();
-    if (!onScreen(r) || fullScreen(r) || !seen(el)) continue;
-    holders.push(el);
-    const motion = motionOf(el);
-    if (motion === 'transition') continue;
-    const classes = [...el.classList];
-    const state = el.matches(STATE) || classes.some((c) => STATE_CLASS.test(c)) || motion === 'animation';
-    const cls = classes.filter((c) => !STATE_CLASS.test(c)).sort().join(' ');
-    const cs = styleOf(el);
-    const look = `radius ${radiusOf(cs)}, border ${borderOf(cs)}, fill ${fillOf(cs)}`;
-    bump(buttons, `${look}|${cls}|${state}`, () => ({ v: look, cls, state, el: desc(el), text: label(el.getAttribute('aria-label') || /** @type {HTMLElement} */ (el).innerText) }));
-  }
-  for (const h of root.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')) {
-    if (onScreen(h.getBoundingClientRect()) && seen(h) && !h.closest(FIELD)) holders.push(h);
-  }
-  const panels = new Map();
-  const counted = new Set();
-  for (const h of holders) {
-    for (let a = h.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
-      const cs = styleOf(a);
-      if (/^(inline|contents)$/.test(cs.display) || a.matches(BUTTON) || (fillOf(cs) === 'none' && borderOf(cs) === 'none')) continue;
-      const r = a.getBoundingClientRect();
-      if (!fullScreen(r) && !counted.has(a) && seen(a)) {
-        counted.add(a);
-        const radius = radiusOf(cs);
-        bump(panels, radius, () => ({ v: radius, el: desc(a) }));
-      }
-      break;
-    }
-  }
 
   // --- motion: transitions and animations on rendered elements
   const list = (v) => String(v || '').split(',').map((s) => s.trim());
@@ -901,8 +874,6 @@ export const uiSystemProbe = function uiSystemProbe({ maxElements }) {
   }
   out.sizes = [...sizes.values()];
   out.families = [...families.values()];
-  out.buttons = [...buttons.values()];
-  out.panels = [...panels.values()];
   out.motion = [...motion.values()];
   return out;
 };

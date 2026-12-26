@@ -59,7 +59,7 @@
 // that hash, or another command wrote the path meanwhile and the receipt is refused (`receipt-output-changed`), so a
 // receipt never pairs one command's inputs and options with another command's output.
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { errorCode, isInt, isRecord } from '../guards.mts';
@@ -564,6 +564,25 @@ export function listRuns(projectRoot: string): string[] {
     throw cliErr(`${toPosix(RUNS_DIR)} could not be read (${why}), so no receipt can be listed`, 'runs-unreadable', `make ${blocked ?? toPosix(RUNS_DIR)} an ordinary folder (move away whatever is in its place), then run the command again`);
   }
   return entries.filter((e) => e.isDirectory() && RUN_ID_RE.test(e.name)).map((e) => e.name).sort();
+}
+
+/** Whether a run's log ends with its seal, read from its last line alone (a damaged tail reads as open). */
+export function tailSealed(file: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, 'r');
+    const size = statSync(file).size;
+    const n = Math.min(size, 4096);
+    const buf = Buffer.alloc(n);
+    readSync(fd, buf, 0, n, size - n);
+    const last = buf.toString('utf8').split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
+    const ev: unknown = last ? JSON.parse(last) : null;
+    return isRecord(ev) && ev.type === 'sealed';
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 
 /**

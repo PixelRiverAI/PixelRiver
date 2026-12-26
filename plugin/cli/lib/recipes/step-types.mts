@@ -476,7 +476,7 @@ const STEP_TYPE_LIST: readonly StepType[] = [
     id: 'hand',
     kind: 'tool',
     command: 'pixelriver made',
-    summary: 'record files made by hand or with a tool PixelRiver could not see: the tool, what was done, the files it was made from',
+    summary: 'record files made outside a run, with a tool or a script PixelRiver did not run: the tool, what was done, the files it was made from',
     inputs: [{ name: 'from', kind: 'any', list: true, optional: true }],
     options: [],
     outputs: [{ name: 'file', kind: 'any', list: true }],

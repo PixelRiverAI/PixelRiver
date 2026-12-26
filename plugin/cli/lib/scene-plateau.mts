@@ -17,7 +17,7 @@
 // and `pixelriver scene open` prints the last scene's reading so the next pass starts from it.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { readTargets } from './game-targets.mts';
+import { DEFAULT_AIM, readTargets } from './game-targets.mts';
 import { readProject } from './project.mts';
 import { HIGH_PRIORITY, LENSES, gainOf, isFull, normalizeReview, stopVerdict } from './scene-record.mts';
 import type { RecordedRound } from './scene-record.mts';
@@ -36,7 +36,7 @@ export const REGION_FLAT = 2;
 export const REGION_MOVE = 3;
 /** A region below this closeness is far from its lead. */
 export const FAR_CLOSENESS = 80;
-/** A lens this far under the aim (or under 8 with no aim) is far from it. */
+/** A lens this far under the aim is far from it. */
 export const FAR_LENS = 2;
 const STOP_TOKENS = new Set(['the', 'and', 'with', 'for', 'from', 'into', 'over', 'part', 'parts', 'capture', 'crop', 'target', 'game', 'frame', 'region', 'behind', 'left', 'right', 'third', 'side', 'its', 'his', 'her', 'their', 'this', 'that', 'not']);
 
@@ -168,9 +168,9 @@ export function plateauOf(root: string | null, id: string, scene: Record<string,
   const why = flatRun ? `the last three rounds each gained under +${PLATEAU_GAIN} (${lastThree.map((g) => signed(g!, 2)).join(', ')})` : `its stop rule fired (${steps.slice(-2).map((g) => (g === null ? 'n/a' : signed(g, 2))).join(', ')})`;
   const a = aim !== undefined ? aim : (() => {
     const t = root ? readTargets(root) : null;
-    return t?.ok && typeof t.data?.aim?.min === 'number' ? t.data.aim.min : null;
+    return (t?.ok ? t.data?.aim?.min : null) ?? DEFAULT_AIM.min;
   })();
-  const lensFar = (a ?? 8) - FAR_LENS;
+  const lensFar = (a ?? DEFAULT_AIM.min) - FAR_LENS;
   // the filter keeps the lenses seriesTrend gave a trend (it gives one whenever it gives anything)
   const lenses = LENSES.map((l) => ({ id: l.id, title: l.title, ...seriesTrend(rounds.map((r) => r.lenses?.[l.id]), { flat: LENS_STEP, move: 2 * LENS_STEP }) })).filter((x) => x.trend) as Array<{ id: string; title: string } & NonNullable<ReturnType<typeof seriesTrend>>>;
   const withRegions = rounds.filter((r) => r.regions && Object.keys(r.regions).length);

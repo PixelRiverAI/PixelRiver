@@ -10,7 +10,7 @@ for word: what the asset is, where it appears, its on-screen size, the palette h
 the style rules and the avoid-list from `art/direction.md` (`audio/direction.md` for sound), and
 the count (6 tier sprites, 12 SFX). For art, the brief and `--criteria` also name the deciding
 features from the aspect's `art/direction.md` `## Look breakdown`. The bake-off's target is chosen by
-aspect (title, logo and UI aspects: the title frame; others: the core-gameplay frame);
+aspect (match the screen first, use gameplay for HUD and UI icons, title for logos and menus; others: the core-gameplay frame);
 `--target <image>` overrides it, and the command prints which one it used.
 
 ## 2. Candidates (the credible methods, usually 2-3)
@@ -19,8 +19,8 @@ aspect (title, logo and UI aspects: the title frame; others: the core-gameplay f
   art, enter the methods the aspect's Look breakdown found credible (`pixelriver-target-art`
   references/matching-the-look.md); for audio, the ones that can reach the sound in
   `audio/direction.md`. Never one added to fill a slot or because a service is connected, and
-  never once the aspect's sourcing is settled (matching-the-look.md section 4: at the latest when
-  the art trial closes). One method that clearly fits needs no bake-off.
+  none once the aspect's sourcing is settled (at the latest when the art trial closes), unless two
+  checks reopened it (matching-the-look.md section 4). One method that clearly fits needs no bake-off.
 - **Recipes first.** Usually the candidates are asset recipes: several that make the aspect
   (`pixelriver recipe list --makes <kind>`), or one recipe under different presets or provider variants
   (`pixelriver recipe show <id>` lists them). Each is a recipe run (section 4); a method no recipe makes enters by

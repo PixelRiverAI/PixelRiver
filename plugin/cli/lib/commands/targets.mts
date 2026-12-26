@@ -11,7 +11,7 @@ import { errorMessage, field } from '../guards.mts';
 import { ownerLink } from '../home-link.mts';
 import { toPosix } from '../paths.mts';
 import { readSession, sessionDir } from '../play.mts';
-import { handOverText, newestReview, openReview, parseSheetSpec, postSummary, readLooks, readSends, readSummaries, reviewHandOver, reviewImages } from '../play-review.mts';
+import { handOverText, legacyPending, newestReview, openReview, parseSheetSpec, postSummary, readLooks, readSends, readSummaries, reviewHandOver, reviewImages, withReviewWriter } from '../play-review.mts';
 import { ROUND_REVIEW_ID } from '../review-round.mts';
 import { unattendedReason } from '../services/bakeoff.mts';
 import { projectRootOf } from '../services/extend.mts';
@@ -21,7 +21,7 @@ import { writeSheet } from '../sheet.mts';
 import { findFrames, stateOf } from '../targets.mts';
 import { ownerTurns } from '../turns.mts';
 import { GAME_TARGET_COMMANDS, GAME_TARGET_FLAGS, plain, repeated } from './game-targets.mts';
-import type { CommandContext } from './index.mts';
+import type { CommandContext, CommandResult } from './index.mts';
 
 type TargetsContext = CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> };
 
@@ -114,6 +114,7 @@ function roundItems(ctx: CommandContext, root: string) {
   }
   for (const v of repeated(ctx, 'frames')) {
     const m = /^(.+?)(?:@(\d{1,3}(?:\.\d{1,2})?))?$/.exec(v);
+    if (!m) usage('--frames needs a frame folder, optionally followed by @<fps>.');
     const fps = m[2] ? Number(m[2]) : null;
     if (fps !== null && (fps <= 0 || fps > 120)) usage(`--frames: frames per second are 1-120 (got ${fps})`);
     const { state, file } = stateAndPath(ctx.cwd, m[1].replace(/[\\/]+$/, ''));
@@ -144,7 +145,7 @@ function roundSheet(root: string, session: NonNullable<ReturnType<typeof readSes
   const out = path.join(dir, `round-${round}-sheet.png`);
   try {
     // the filter above kept only items whose file ends in .png
-    writeSheet({ out, files: pngs.map((im) => path.join(dir, im.file!)), labels: pngs.map((im) => String(im.n)) });
+    writeSheet({ out, files: pngs.map((im) => path.join(dir, im.file!)), labels: pngs.map((im) => `${im.n}  R${round}`) });
   } catch (err) {
     return { error: plain(errorMessage(err) ?? String(err), 200) };
   }
@@ -189,10 +190,13 @@ async function review(ctx: TargetsContext) {
     added.length ? `round ${round} added: ${itemCount(added.length)} · review ${ROUND_REVIEW_ID}` : `round ${round}: ${itemCount(inRound.length)} · review ${ROUND_REVIEW_ID}`,
     ...warnings.map((w) => `warn ${w}`),
     ...(ctx.flags.timeout !== undefined ? ['warn --timeout no longer applies to review: the round stays in Home until it is sent or the look is locked'] : []),
-    ...(sheet?.file ? [`sheet: ${sheet.file} (numbered: attach it where your host shows images)`] : sheet?.error ? [`warn the numbered sheet was not made: ${sheet.error}`] : []),
+    ...(sheet?.file ? [`sheet: ${sheet.file} (numbered: attach it where your host shows images)`,
+      `Round ${round} · ${added.filter(im => sheet.items.includes(im.n)).map(im => `${im.n}. ${plain(im.title || im.state || path.basename(im.source))}`).join(' · ')}`,
+      `For a chat reply, keep the round and item number together, e.g. “Round ${round}, item ${sheet.items[0]}”.`,
+    ] : sheet?.error ? [`warn the numbered sheet was not made: ${sheet.error}`] : []),
+    'next: pixelriver turn wait (in the background)',
     'link line (the last line of your message, alone, bold):',
     linkLine,
-    'next: pixelriver turn wait (in the background)',
   ].join('\n');
   const data = {
     session: session.id, round, scope: session.review.scope, review: ROUND_REVIEW_ID, url: link.url, linkLine, images: images.length,
@@ -217,7 +221,7 @@ export async function waitForReview(root: string, id: string, { home, timeoutMs 
       if (!left) return { data: { session: id, state: 'ended', how, images: [] }, text: `Look review ${id} is gone (${how}): start a new one with pixelriver targets review <files…>.`, exitCode: 1 };
       return { data: { ...left, how }, text: `${handOverText(left)}\nThe review ended (${how}): a new round starts a new review (pixelriver targets review <files…>).`, exitCode: left.images.some((im) => im.mark || im.notes.length) ? 0 : 1 };
     }
-    if (Date.now() >= deadline) return { data: { session: id, state: 'pending', images: [] }, text: `Look review ${id}: the user has not sent the round yet. Run pixelriver targets wait again, or ask them in chat.`, exitCode: 1 };
+    if (Date.now() >= deadline) return { data: { session: id, state: 'pending', images: [] }, text: `Look review ${id}: no new send to collect. To keep waiting, run pixelriver play wait --session ${id}.`, exitCode: 1 };
     await sleep(Math.min(WAIT_POLL_MS, Math.max(1, deadline - Date.now())));
   }
 }
@@ -226,7 +230,7 @@ async function wait(ctx: TargetsContext) {
   checkFlags(ctx.flags, { values: ['timeout'] }, 'wait');
   if (ctx.argv.length) usage('pixelriver targets wait takes no arguments (it follows the open look review)');
   const root = requireProject(ctx);
-  const session = newestReview(root);
+  const session = newestReview(root, { open: true }) ?? newestReview(root);
   if (!session) throw new CliError('there is no look review yet', 1, { error: { code: 'targets-review-missing', fix: 'start one: pixelriver targets review <file|state=file>…' } });
   return waitForReview(root, session.id, { home: pixelriverHome(ctx.env ?? process.env), timeoutMs: ctx.flags.timeout === undefined ? REVIEW_TIMEOUT_MS : parseDuration(ctx.flags.timeout) });
 }
@@ -235,7 +239,7 @@ async function show(ctx: TargetsContext) {
   checkFlags(ctx.flags, {}, 'show');
   if (ctx.argv.length) usage('pixelriver targets show takes no arguments');
   const root = requireProject(ctx);
-  const session = newestReview(root);
+  const session = newestReview(root, { open: true }) ?? newestReview(root);
   if (!session) throw new CliError('there is no look review yet', 1, { error: { code: 'targets-review-missing', fix: 'start one: pixelriver targets review <file|state=file>…' } });
   const images = reviewImages(root, session.id);
   const looks = readLooks(root, session.id);
@@ -244,7 +248,8 @@ async function show(ctx: TargetsContext) {
   const lines = [`Look review "${session.review.scope}" (session ${session.id}${session.ended ? ', ended' : ''}): ${count(session.review.rounds.length, 'round')}, ${count(images.length, 'image')}, ${count(sends.length, 'send')}.`];
   for (const im of images) lines.push(`  ${im.n}  round ${im.round}  ${im.kind ?? 'image'}  ${im.title ?? im.state ?? ''}  ${looks[im.n]?.mark ?? '—'}  ${im.source}`);
   for (const s of summaries) lines.push(`Round ${s.r} summary: ${plain(s.text, 160)}`);
-  lines.push(sends.some((s) => !s.delivered) ? 'A send is waiting: pixelriver targets wait hands it over.' : 'Nothing waiting (pixelriver targets wait follows the review).');
+  lines.push(legacyPending(sends) ? 'Older feedback needs owner confirmation. Ask the owner to check it in Studio or confirm on a new review.' :
+    sends.some((s) => !s.delivered) ? 'A send is waiting. Use pixelriver targets wait for the sent version.' : 'No pending sends. The marks above are current.');
   return { data: { session: session.id, scope: session.review.scope, rounds: session.review.rounds, images, looks, sends, summaries }, text: lines.join('\n') };
 }
 
@@ -253,21 +258,50 @@ async function show(ctx: TargetsContext) {
  * the answer to the round the owner sent, which the start of a new game reads: game-start.mts), shown nowhere.
  * @returns whether an open review shows it
  */
-const postToWindow = (root: string, { r, text }: { r: number; text: string }) => {
+const postToWindow = (root: string, { r, text, replyTo }: { r: number; text: string; replyTo?: string }) => {
   const open = newestReview(root, { open: true });
   const s = open ?? newestReview(root);
   if (!s) return false;
-  postSummary(root, s.id, { r: Math.min(r, s.review.rounds.length || r), text });
-  return Boolean(open);
+  postSummary(root, s.id, { r: Math.min(r, s.review.rounds.length || r), text, replyTo });
+  return Boolean(open) && readSummaries(root, s.id).at(-1)?.r === r;
 };
 
 /** A Game Targets subcommand (./game-targets.mts), with its flags checked and the project found. */
 const gameTargets = (sub: string) => async (ctx: TargetsContext) => {
   checkFlags(ctx.flags, { values: GAME_TARGET_FLAGS[sub] }, sub);
-  return GAME_TARGET_COMMANDS[sub](ctx, requireProject(ctx), sub === 'summary' ? { post: postToWindow } : undefined);
+  const root = requireProject(ctx);
+  const run = (context: TargetsContext) => GAME_TARGET_COMMANDS[sub](context, root, sub === 'summary' ? { post: postToWindow } : undefined);
+  const reply = ctx.flags['reply-to'];
+  if (sub !== 'summary') return run(ctx);
+  return withReviewWriter(root, () => {
+    const current = newestReview(root, { open: true });
+    const wrong = () => new CliError('This summary no longer matches the feedback waiting in Studio.', 1, { error: {
+      code: 'targets-summary-stale', fix: 'Keep the summary file. Check pixelriver turn and confirm which round you are answering.',
+    } });
+    if (reply === undefined) {
+      const session = current ?? newestReview(root);
+      const explicit = ctx.flags.round !== undefined;
+      const round = Number(ctx.flags.round);
+      if (session && explicit && round > session.review.rounds.length) throw wrong();
+      // A chat decision can still name a round with no Send. Never let an old
+      // command or the wiki's automatic number answer a different approval.
+      if (current && readSends(root, current.id).some(s => s.round && (!explicit || s.round === round))) {
+        throw new CliError('Use the receipt for this review summary.', 1, { error: {
+          code: 'targets-summary-receipt', fix: 'Use --reply-to from the latest pickup for that round. For a different round answered in chat, specify --round.',
+        } });
+      }
+      return run(ctx);
+    }
+    if (!current) throw wrong();
+    const sends = readSends(root, current.id);
+    const found = sends.find(row => current.id + '/' + row.k === reply);
+    if (!found?.round || !found.delivered || (ctx.flags.round !== undefined && Number(ctx.flags.round) !== found.round)
+      || sends.some(s => s.round === found.round && s.k > found.k)) throw wrong();
+    return run({ ...ctx, flags: { ...ctx.flags, round: String(found.round) } });
+  });
 };
 
-const SUBCOMMANDS = { review, wait, show, ...Object.fromEntries(Object.keys(GAME_TARGET_COMMANDS).map((sub) => [sub, gameTargets(sub)])) };
+const SUBCOMMANDS: Readonly<Record<string, (ctx: TargetsContext) => Promise<CommandResult & { text: string }>>> = { review, wait, show, ...Object.fromEntries(Object.keys(GAME_TARGET_COMMANDS).map((sub) => [sub, gameTargets(sub)])) };
 
 /** @param ctx */
 export async function run(ctx: TargetsContext) {

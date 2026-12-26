@@ -17,8 +17,10 @@
 // The Library, a thing and the shelf also carry who approves the art (`approval`: the rule and the newest request to
 // change it), for the top bar; a `workshop-request` of kind `approval` asks the agent to change it. A note (a request
 // of kind `note`) travels separately in a thing or run's `notes` list.
-// and six checked POSTs of Home's own form: `workshop-request` (a run request: ./recipes/requests.mts writeRunRequest,
-// held to the checks the commands make), `workshop-withdraw` (its take-back until the agent says its run is running),
+// and eight checked POSTs of Home's own form: `workshop-cost` (a read-only quote too long for the URL),
+// `workshop-request` (a run request: ./recipes/requests.mts writeRunRequest,
+// held to the checks the commands make), `workshop-receipt` (check a previous send without writing),
+// `workshop-withdraw` (its take-back until the agent says its run is running),
 // `workshop-edit` (a note edited), `workshop-answer` (a choice on a brief), `workshop-art-reference` (pin or remove a
 // game object's view as an art reference) and `workshop-bring` (a file the owner drops, kept
 // under .pixelriver/drafts/brought for a run that starts part way).
@@ -27,18 +29,19 @@
 // The page never runs or spends anything: a request asks the agent, and grants no consent of its own. Its data comes
 // from ./recipes/workshop-data.mts (which never names a path of this machine: a picture is an index of Home's `f/<n>`
 // route, from the Workshop's range, recipe-home.mts addWorkshopFiles), joined to the requests the owner sent.
-import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { realpathSync, statSync } from 'node:fs';
 import { editArtReference } from './art-references.mts';
 import type { ArtReferenceAnswer } from './art-references.mts';
 import { listensFor } from './listening.mts';
 import { dropWorkshop, workshopCompare, workshopDock, workshopLibrary, workshopShelf, workshopThing } from './recipes/workshop-data.mts';
 import { workshopRunList } from './recipes/workshop-data.mts';
 import type { WorkshopRequest } from './recipes/workshop-data.mts';
-import { answerBriefRequest, editNoteRequest, parseRunRequestForm, REQUESTS_LISTEN_KIND, requestsStamp, runRequestCost, runRequestViews, withdrawRunRequest, writeRunRequest } from './recipes/requests.mts';
-import { approvalRuleNow, bringFit, broughtPath, entrySteps, NOTE_FRAME, NOTE_MARKED, noteMoment, notePicturePath, writeBrought } from './recipes/requests.mts';
+import { answerBriefRequest, editNoteRequest, parseRunRequestForm, requestReceipt, REQUESTS_LISTEN_KIND, requestsStamp, runRequestCost, runRequestViews, withdrawRunRequest, writeRunRequest } from './recipes/requests.mts';
+import { approvalRuleNow, bringFit, broughtPath, entrySteps, noteMoment, notePicturePath, writeBrought } from './recipes/requests.mts';
+import { readyStamp } from './recipes/variants.mts';
 import type { BringFit } from './recipes/requests.mts';
-import type { RunRequestView, ThingFinder } from './recipes/requests.mts';
+import type { NotePicture, RunRequestView, ThingFinder } from './recipes/requests.mts';
 import { loadRecipe, personalRecipesDir } from './recipes/recipe-file.mts';
 import { pickWho, runNow, setAsideFit, unfoldedChoices, writeSetAside } from './recipes/choices.mts';
 import type { SetAsideMisfit } from './recipes/choices.mts';
@@ -49,7 +52,7 @@ import { dropScan, factWords, fileHashNow, pictureSrc } from './recipe-home.mts'
 import { textOf } from './recipe-home.mts';
 import { whyOf } from './review-take.mts';
 import type { WsAnswer, WsCompareAnswer, WsDockAnswer, WsLibraryAnswer, WsRequestView, WsShelfAnswer, WsThingAnswer } from './workshop.page.mjs';
-import type { WsApprovalRule, WsBringAnswer, WsCostAnswer, WsEntryAnswer, WsFitsAnswer } from './workshop.page.mjs';
+import type { WsApprovalRule, WsBringAnswer, WsCostAnswer, WsEntryAnswer, WsFitsAnswer, WsPrice } from './workshop.page.mjs';
 import type { WsRunsAnswer } from './workshop.page.mjs';
 import type { WsTextAnswer } from './workshop.page.mjs';
 
@@ -58,10 +61,22 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** The API names the Workshop answers. */
 export const WORKSHOP_API = Object.freeze(['workshop', 'workshop-thing', 'workshop-dock', 'workshop-compare', 'workshop-shelf', 'workshop-runs', 'workshop-text', 'workshop-entry', 'workshop-fits', 'workshop-cost'] as const);
 /** The sends it takes (Home's form field `action`). */
-export const WORKSHOP_ACTIONS = Object.freeze(['workshop-request', 'workshop-withdraw', 'workshop-edit', 'workshop-bring', 'workshop-answer', 'workshop-art-reference'] as const);
+export const WORKSHOP_ACTIONS = Object.freeze(['workshop-cost', 'workshop-request', 'workshop-receipt', 'workshop-withdraw', 'workshop-edit', 'workshop-bring', 'workshop-answer', 'workshop-art-reference'] as const);
 
 /** What the Workshop keeps for Home's life (ctx.state): the request views and their recipes' titles, read again when the request store changes. */
 export type WorkshopHolder = { workshop?: { stamp: string; views: RunRequestView[]; titles: Map<string, string | null> } | null };
+
+// Include this non-authorizing namespace in authenticated page data when the Home is prepared.
+const origins = new WeakMap<WorkshopHolder, { root: string; epoch: string }>();
+export function workshopOrigin(root: string, state: WorkshopHolder): string | null {
+  let resolved: string;
+  try { resolved = realpathSync.native(root); } catch { return null; }
+  const previous = origins.get(state);
+  if (previous) return previous.root === resolved ? previous.epoch : null;
+  const epoch = randomBytes(16).toString('hex');
+  origins.set(state, { root: resolved, epoch });
+  return epoch;
+}
 
 const safe = <T, F>(f: () => T, fallback: F): T | F => {
   try {
@@ -96,8 +111,8 @@ function recipeTitle(root: string, id: string | null, state: WorkshopHolder, env
 export const toWorkshopRequest = (v: RunRequestView): WorkshopRequest => ({ n: v.n, kind: v.kind, state: v.state, run: v.parentRun, step: v.step, started: v.run, recipe: v.recipe, name: v.name, at: v.sentAt, note: v.note });
 
 /** A note's picture's address (served by index, as every Workshop picture), or null where it is not kept or not served. */
-const notePictureSrc = (root: string, n: number, file: typeof NOTE_FRAME | typeof NOTE_MARKED, p: { hash: string; bytes: number } | null) =>
-  p ? safe(() => pictureSrc(root, { kind: 'kept', path: notePicturePath(n, file), hash: p.hash, bytes: p.bytes }), null) : null;
+const notePictureSrc = (root: string, n: number, p: NotePicture | null | undefined) =>
+  p ? safe(() => pictureSrc(root, { kind: 'kept', path: notePicturePath(n, p), hash: p.hash, bytes: p.bytes }), null) : null;
 
 /**
  * A request as the page shows it: what it asks, its state, the owner's note, the agent's last words and every reply; a
@@ -109,14 +124,19 @@ const pageRequest = (root: string, v: RunRequestView, recipeTitle: string | null
   ...(v.artRefs ? { artRefs: v.artRefs } : {}),
   stage: v.stage, points: v.points.map((p) => ({ ...p, tags: [...p.tags] })), rev: v.rev, editedAt: v.editedAt, named: v.named, editable: v.editable,
   ...noteMoment(v),
-  marked: notePictureSrc(root, v.n, NOTE_MARKED, v.pictures?.marked ?? null), clean: notePictureSrc(root, v.n, NOTE_FRAME, v.pictures?.clean ?? null),
+  marked: notePictureSrc(root, v.n, v.pictures?.marked), clean: notePictureSrc(root, v.n, v.pictures?.clean),
   bring: v.bring ? { ...v.bring } : null, refs: [...v.refs], like: v.like,
 });
 
 /** Notes have their own list on the bench. */
 const isNote = (v: RunRequestView) => v.kind === 'note';
 
-const basePageRequest = (v: RunRequestView, recipeTitle: string | null): WsRequestView => ({ n: v.n, kind: v.kind, state: v.state, since: v.since, sentAt: v.sentAt, recipe: v.recipe, recipeTitle, name: v.name, parentRun: v.parentRun, step: v.step, entry: v.entry, take: v.take ? { ...v.take } : null, preset: v.preset, set: { ...v.set }, variants: { ...v.variants }, inputs: { ...v.inputs }, note: v.note, said: v.said, thread: v.thread.map((m) => ({ ...m })), run: v.run, takeBack: v.takeBack, handed: v.handed, late: v.late === true, approval: v.approval ? { ...v.approval } : null, price: v.price ? { steps: v.price.steps.map((s) => ({ ...s })), balance: v.price.balance, ...(v.price.at !== undefined ? { at: v.price.at } : {}) } : null, out: v.out ? { ...v.out } : null, replaces: v.replaces ? [...v.replaces] : null, ...(v.skip ? { skip: [...v.skip] } : {}), ...(v.stop !== undefined ? { stop: v.stop } : {}) });
+/** A draft and its receipt expose the same figures, without the store's internal flags. */
+const estimateView = (price: WsPrice): WsPrice => ({
+  steps: price.steps.map((s) => ({ ...s })), balance: price.balance, ...(price.at !== undefined ? { at: price.at } : {}),
+});
+
+const basePageRequest = (v: RunRequestView, recipeTitle: string | null): WsRequestView => ({ n: v.n, kind: v.kind, state: v.state, since: v.since, sentAt: v.sentAt, recipe: v.recipe, recipeTitle, name: v.name, parentRun: v.parentRun, step: v.step, entry: v.entry, take: v.take ? { ...v.take } : null, preset: v.preset, set: { ...v.set }, variants: { ...v.variants }, inputs: { ...v.inputs }, note: v.note, said: v.said, thread: v.thread.map((m) => ({ ...m })), run: v.run, takeBack: v.takeBack, handed: v.handed, late: v.late === true, approval: v.approval ? { ...v.approval } : null, price: v.price ? estimateView(v.price) : null, out: v.out ? { ...v.out } : null, replaces: v.replaces ? [...v.replaces] : null, ...(v.skip ? { skip: [...v.skip] } : {}), ...(v.stop !== undefined ? { stop: v.stop } : {}) });
 
 /** How long the top bar keeps a request to change who approves the art that the agent declined (as the Library keeps a declined request: its reason one press away). */
 const DECLINED_SHOWN_MS = 3 * 86_400_000;
@@ -147,6 +167,16 @@ function answer<T extends object>(body: T, had: string | null, now: string): (T 
   return had && had === version ? { same: true, now } : { ...body, version, now };
 }
 
+/** Read-only quote for both the query and a long form. Neither operation reserves a request. */
+function quoteOf(root: string, fields: URLSearchParams, env: Env): WsCostAnswer | null {
+  const methods = versionOf(readyStamp(root, env));
+  const got = safe(() => runRequestCost(root, parseRunRequestForm(fields), env, true), null);
+  if (!got) return null;
+  return got.ok
+    ? { cost: got.cost, methods, ...(got.offer && got.price ? { offer: got.offer, price: estimateView(got.price), needsSetup: got.needsSetup } : {}) }
+    : { refused: got.words, ...(got.field ? { field: got.field } : {}) };
+}
+
 /**
  * The Workshop's GET routes (`undefined` for a name it does not answer): the Library, a thing, a run's dock, compare and
  * the shelf and the runs list, each with the requests about it and whether a session of the agent listens for requests now.
@@ -167,10 +197,8 @@ export async function workshopApi(root: string | null, name: string, query: URLS
   if (name === 'workshop-cost') {
     // the fields as a send carries them (the query's `v` is the version the page has, never a field)
     const fields = new URLSearchParams([...query].filter(([k]) => k !== 'v'));
-    const got = safe(() => runRequestCost(root, parseRunRequestForm(fields), env), null);
-    if (!got) return { none: true, now: at };
-    const body: WsCostAnswer = got.ok ? { cost: got.cost } : { refused: got.words, ...(got.field ? { field: got.field } : {}) };
-    return answer(body, query.get('v'), at);
+    const body = quoteOf(root, fields, env);
+    return body ? answer(body, query.get('v'), at) : { none: true, now: at };
   }
   const all = requestViews(root, state);
   // Keep bench notes out of the general request list.
@@ -221,9 +249,11 @@ export async function workshopApi(root: string | null, name: string, query: URLS
     const body: WsRunsAnswer = { runs, asked: open, listening, ...bar };
     return answer(body, had, at);
   }
+  // A new estimate may arrive while a slower shelf response is still in flight.
+  const methods = versionOf(readyStamp(root, opts.env));
   const shelf = await workshopShelf(root, opts).catch(() => null);
   if (!shelf) return { trouble: 'cannot-read', now: at };
-  const body: WsShelfAnswer = { shelf, listening, ...bar };
+  const body: WsShelfAnswer = { shelf, listening, methods, ...bar };
   return answer(body, had, at);
 }
 
@@ -273,19 +303,37 @@ const numberOf = (v: unknown) => (typeof v === 'string' && /^[1-9]\d{0,3}$/.test
  * `field`: the recipe input a refusal is about), never a throw; null for another action.
  * A send forgets what the Workshop kept, so the next read shows it.
  */
-export function workshopSubmit(form: URLSearchParams, root: string | null, state: WorkshopHolder, now: Date): { json: { ok: true; request: WsRequestView } | { ok: false; error: string; field?: string } | WsBringAnswer | ArtReferenceAnswer } | null {
+export function workshopSubmit(form: URLSearchParams, root: string | null, state: WorkshopHolder, now: Date): { json: { ok: true; request: WsRequestView; prior?: boolean } | { ok: false; error: string; field?: string; decision?: string; code?: 'offer-changed'; n?: number } | WsBringAnswer | ArtReferenceAnswer | { ok: true; quote: WsCostAnswer } } | null {
   const action = form.get('action');
   if (!(WORKSHOP_ACTIONS as readonly (string | null)[]).includes(action)) return null;
   if (!root) return { json: { ok: false, error: 'Home cannot read the game folder. Your agent has the detail. Nothing was lost.' } };
   try {
+    if (action === 'workshop-cost') {
+      const quote = quoteOf(root, form, process.env);
+      return { json: quote ? { ok: true, quote } : { ok: false, error: 'Could not check this cost.' } };
+    }
     if (action === 'workshop-art-reference') return { json: editArtReference(root, form) };
     if (action === 'workshop-bring') return { json: bringAnswer(root, form.get('file')) };
-    if (action === 'workshop-request') {
+    if (action === 'workshop-request' || action === 'workshop-receipt') {
       // a look to match named by a Library thing's id: its name and the paths it has in the game
       const things: ThingFinder = (id) => {
         const t = safe(() => workshopThing(root, id, { requests: [] }), null);
         return t ? { name: t.name, paths: [...t.paths] } : null;
       };
+      if (action === 'workshop-receipt' || form.has('intent') || form.has('offer')) {
+        const ids = form.getAll('intent');
+        const epoch = workshopOrigin(root, state);
+        const keys = [...form.keys()];
+        const lookup = action === 'workshop-receipt' && !form.has('kind');
+        if (keys.length !== new Set(keys).size || !ids[0] || !epoch ||
+          (lookup && keys.some((k) => k !== 'action' && k !== 'token' && k !== 'intent'))) return { json: { ok: false, decision: 'uncertain', error: 'Check the original game and draft.' } };
+        const ask = action === 'workshop-request' || form.has('kind') ? parseRunRequestForm(form) : null;
+        const result = requestReceipt(root, ids[0], ask, now, things, action === 'workshop-request' && ids[0].startsWith(epoch + '.'), form.get('offer') ?? undefined);
+        if (!result.ok) return { json: { ok: false, error: result.words, decision: result.decision,
+          ...(result.code === 'recipe-request-offer' ? { code: 'offer-changed' as const } : {}),
+          ...(result.field ? { field: result.field } : {}), ...(result.n ? { n: result.n } : {}) } };
+        return { json: { ok: true, prior: result.prior, request: pageRequest(root, result.request, recipeTitle(root, result.request.recipe, state)) } };
+      }
       const out = writeRunRequest(root, parseRunRequestForm(form), now, { things });
       return { json: out.ok ? { ok: true, request: pageRequest(root, out.request, recipeTitle(root, out.request.recipe, state)) } : { ok: false, error: out.words, ...(out.field ? { field: out.field } : {}) } };
     }
@@ -295,7 +343,7 @@ export function workshopSubmit(form: URLSearchParams, root: string | null, state
       : action === 'workshop-edit' ? editNoteRequest(root, n, { name: form.get('name'), items: form.get('items') }, now) : withdrawRunRequest(root, n, now);
     return { json: out.ok ? { ok: true, request: pageRequest(root, out.request, recipeTitle(root, out.request.recipe, state)) } : { ok: false, error: out.words, ...(out.field ? { field: out.field } : {}) } };
   } catch {
-    return { json: { ok: false, error: 'Home could not save that. Tell your agent.' } };
+    return { json: { ok: false, error: 'Home could not save that. Tell your agent.', ...(action === 'workshop-receipt' || form.has('intent') ? { decision: 'uncertain' } : {}) } };
   } finally {
     state.workshop = null;
     dropWorkshop();

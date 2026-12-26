@@ -3,14 +3,20 @@
 // run, so it commits over a FAIL. git runs without a shell, from PATH folders outside the project, with the message on
 // stdin (`git commit -F -`), in the project root.
 //
-// Before the run, the wiki check (wikiPrecheck) holds the commit to the wiki. A staged constant whose feel row says
-// another number is refused. Wiki pages that own staged files and are unchanged since the last M commit are a
-// note, a warning on an "M<n>" commit and a refusal at Finishing. An "M<n>" commit
-// while M<n> has open tasks and an empty learnings log from M2 on warn while building and refuse at
-// Finishing. A reason that clears one (--wiki-unchanged, --no-learnings) goes into the commit as a trailer that the
-// gate reads back: a page kept with a reason stays cleared until the next M commit, and at Finishing one No-learnings
-// reason covers the commits after it (an M commit asks again). Every attempt's checks go to .pixelriver/gate/checks.jsonl,
-// so how often each fires and what clears it can be measured before a warning becomes a refusal.
+// A run that is not green only because scenarios ran out of time saw nothing wrong: such a commit goes in as a checkpoint
+// that lists them as not proven (checkpointOf), unless it closes a milestone or the game is at Finishing. A run that saw
+// anything wrong commits nothing.
+//
+// Before the run, the wiki check (wikiPrecheck) reads the commit against the wiki. It warns, and never refuses over a
+// record: a record that is behind says nothing of the game, and no gate rewrites one by itself. A staged constant whose
+// feel row says another number is a warning with its one-line fix. Wiki pages that own staged files and are unchanged
+// since the last M commit are a note, and a warning on an "M<n>" commit and at Finishing. An "M<n>" commit while M<n>
+// has open tasks and an empty learnings log from M2 on are warnings. A picture, sound or model whose record no longer
+// fits it (recipes/stale-records.mts) is a note with the one command that records it again. The one refusal is an M2+ commit while the asset
+// pipeline has not started. A reason that clears a warning (--wiki-unchanged, --no-learnings) goes into the commit as a
+// trailer that the gate reads back: a page kept with a reason stays cleared until the next M commit, and at Finishing
+// one No-learnings reason covers the commits after it (an M commit asks again). Every attempt's checks go to
+// .pixelriver/gate/checks.jsonl, so how often each fires and what clears it can be measured.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -23,10 +29,11 @@ import { toPosix } from './paths.mts';
 import { readProject } from './project.mts';
 import { assetPipeline, pipelineText } from './asset-pipeline.mts';
 import type { BundlePage } from './wiki.mts';
-import { CODE_FILE_RE, appendLog, loadBundle, projectStage, readWikiPage, wikiRootFor } from './wiki.mts';
+import { CHECKBOX_RE, CODE_FILE_RE, appendLog, loadBundle, projectStage, readWikiPage, wikiRootFor } from './wiki.mts';
 import { codeConstants, commentsBlanked, definitionsIn, feelRows, rowValues, sameNumber } from './lint-drift.mts';
 import { RANK, WATCHED, ownerIndex, wikiHealth, wikiOwners } from './wiki-owners.mts';
 import { clip, computeProgress, planOutline } from './progress.mts';
+import { refsIn } from './evidence.mts';
 
 type Env = Record<string, string | undefined>;
 
@@ -335,12 +342,12 @@ async function committedWiki({ bin, root, env, wikiRel, allTracked, staged = nul
   };
 }
 
-type DriftFinding = { name: string, page: string, line: number, wiki: string, code: number | null, file: string, codeLine: number, level: 'note' | 'refuse', unstagedFix: boolean };
+type DriftFinding = { name: string, page: string, line: number, wiki: string, code: number | null, file: string, codeLine: number, level: 'note' | 'warn', unstagedFix: boolean };
 
 /**
  * The constants a staged code file under src/ defines with a new or changed number, against the feel rows of the
  * wiki as the commit will hold it. A row whose value differs from every definition of its constant (src/'s, the staged
- * files read as staged) is a finding: `refuse`, or `note` when the row's cell names the new number too ("400 then
+ * files read as staged) is a finding: `warn`, or `note` when the row's cell names the new number too ("400 then
  * 250": a sequence, not a value).
  */
 async function constantDrift({ bin, root, env, files, allTracked, wikiRoot, wikiRel, staged: gated = null }: { bin: string; root: string; env: Env; files: Array<{ path: string; status: string }>; allTracked: boolean; wikiRoot: string; wikiRel: string; staged?: StagedTree | null }) {
@@ -404,7 +411,7 @@ async function constantDrift({ bin, root, env, files, allTracked, wikiRoot, wiki
         const workSays = work ? rowValues(work)[work.names.indexOf(name)] : null;
         findings.push({
           name, page: rel, line: row.line, wiki: clip(cell, 40), code: c.value, file: c.file, codeLine: c.line,
-          level: numbersIn(cell).some((n) => sameNumber(n, c.value, unit)) ? 'note' : 'refuse',
+          level: numbersIn(cell).some((n) => sameNumber(n, c.value, unit)) ? 'note' : 'warn',
           unstagedFix: workSays !== null && workSays !== undefined && sameNumber(workSays, c.value, unit),
         });
       });
@@ -491,7 +498,7 @@ async function unchangedOwners({ bin, root, env, files, allTracked, wikiRel, bas
   return [...byPage].filter(([page]) => !changed.has(page)).map(([page, list]) => ({ page, files: list }));
 }
 
-/** Scenario runs with a failure since `since` (ms): .pixelriver/scenarios/<run>/report.json. */
+/** Scenario runs with a failure (not one in which scenarios only ran out of time) since `since` (ms): .pixelriver/scenarios/<run>/report.json. */
 function redRunsSince(root: string, since: number) {
   const dir = path.join(root, '.pixelriver', 'scenarios');
   let names = [];
@@ -505,7 +512,8 @@ function redRunsSince(root: string, since: number) {
     const file = path.join(dir, name, 'report.json');
     try {
       if (statSync(file).mtimeMs < since) continue;
-      if (Number(JSON.parse(readFileSync(file, 'utf8'))?.failed) > 0) n += 1;
+      const r = JSON.parse(readFileSync(file, 'utf8'));
+      if (Number(r?.failed) > 0 && !r.unproven) n += 1;
     } catch {
       // no report in that folder
     }
@@ -537,8 +545,8 @@ function signalsSince(root: string, since: number) {
 
 /**
  * Record a signal for the M gate's summary: `tick-refused` from a refused `pixelriver wiki tick`, `force` from an
- * `pixelriver project set --force` that was refused (--force alone overrides nothing: the user's words do, and write a
- * budget.forced entry, counted from pixelriver/project.json instead). Usage errors are no signal. Best effort; never throws.
+ * `pixelriver project set --force` that was refused (--force alone overrides nothing: only the user's words do). Usage
+ * errors are no signal. Best effort; never throws.
  * @param root project root
  */
 export function recordGateSignal(root: string, kind: string, detail: Record<string, unknown> = {}, now: Date = new Date()) {
@@ -551,23 +559,10 @@ export function recordGateSignal(root: string, kind: string, detail: Record<stri
   }
 }
 
-/** budget.forced entries added since the base M commit (all of them before the first M commit). */
-async function forcedSince(bin: string, root: string, env: Env, project: ReturnType<typeof readProject>, base: GateBase | null | undefined) {
-  const count = (p: ReturnType<typeof readProject> | null) => (Array.isArray(p?.budget?.forced) ? p.budget.forced.length : 0);
-  if (!base || base.kind !== 'milestone') return count(project);
-  let before = 0;
-  try {
-    before = count(JSON.parse((await blob(bin, root, env, `${base.sha}:./pixelriver/project.json`)) ?? 'null'));
-  } catch {
-    before = 0;
-  }
-  return Math.max(0, count(project) - before);
-}
-
 /**
  * The wiki check of a gate commit, before the gate runs (see the head of this file). `applies` is false outside an
- * PixelRiver project. Severity: the constant check refuses at every stage; the others are notes or warnings while
- * building and refusals at Finishing or done.
+ * PixelRiver project. Severity: the record checks are warnings (on an ordinary commit while building, the pages left as
+ * they were are a note); only an M2+ commit with an asset pipeline not started is refused.
  */
 export async function wikiPrecheck({ bin, root, env = process.env, files, message, allTracked = false, wikiUnchanged = null, noLearnings = null, staged = null }: {
     bin: string; root: string; env?: Record<string, string | undefined>; files: Array<{ path: string; status: string }>;
@@ -588,16 +583,15 @@ export async function wikiPrecheck({ bin, root, env = process.env, files, messag
   const finishing = projectStage(project, pages).stage === 'finishing';
   out.stage = finishing ? 'finishing' : 'building';
   const isM = out.milestones.length > 0;
-  const later = finishing ? '' : ' (a refusal at Finishing)';
-  /** A refusal at Finishing or done; while building a warning, or a note on an ordinary commit. */
-  const levelFor = (mCommit: boolean) => (finishing ? 'refuse' : mCommit ? 'warn' : 'note');
+  /** A warning on an M commit and at Finishing or done; a note on an ordinary commit while building. */
+  const levelFor = (mCommit: boolean) => (finishing || mCommit ? 'warn' : 'note');
   const say = (rule: string, level: 'refuse' | 'warn' | 'note', text: string, extra: Record<string, unknown> = {}) => {
     out.checks.push({ rule, level, ...extra });
     (level === 'refuse' ? out.refusals : level === 'warn' ? out.warnings : out.notes).push(text);
   };
   const waiver = parseWikiUnchanged(wikiUnchanged, wikiRel);
 
-  // 1. a staged constant against its feel row: a refusal at every stage
+  // 1. a staged constant against its feel row: a warning at every stage, with the one line that puts the two in step
   const drift = await constantDrift({ bin, root, env, files, allTracked, wikiRoot, wikiRel, staged });
   out.notes.push(...drift.notes);
   for (const d of drift.findings) {
@@ -605,8 +599,8 @@ export async function wikiPrecheck({ bin, root, env = process.env, files, messag
     const where = `${d.file}:${d.codeLine} sets ${d.name} = ${d.code}, but ${d.page}:${d.line} says ${d.wiki}`;
     if (d.level === 'note') say('constant-drift', 'note', `${where} (the row names ${d.code} too): check the row says what the game does`, { name: d.name });
     else {
-      const fix = d.unstagedFix ? `the working tree's row already says ${d.code}: git add ${d.page}` : `write ${d.code} in that row (or set the code back to ${d.wiki}) and git add ${d.page}`;
-      say('constant-drift', 'refuse', `${where}: ${fix}, then run the same command again`, { name: d.name });
+      const fix = d.unstagedFix ? `git add ${d.page} (its row already says ${d.code} in the working tree)` : `${d.page}:${d.line}: ${d.wiki} -> ${d.code} (or set ${d.file}:${d.codeLine} back to ${d.wiki} if the feel was not meant to change)`;
+      say('constant-drift', 'warn', `${where}. Fix: ${fix}`, { name: d.name });
     }
   }
 
@@ -655,7 +649,7 @@ export async function wikiPrecheck({ bin, root, env = process.env, files, messag
       const head = `${plural(left.length, 'wiki page')} owning this commit's files ${left.length === 1 ? 'is' : 'are'} unchanged since ${baseText(base!)}: ${list}`;
       say('wiki-unchanged', level, level === 'note'
         ? `${head}: when this change made something there untrue, update it by the M commit (pixelriver wiki owners --since ${short(base!.sha)} lists the owners)`
-        : `${head}: update what the change made untrue and git add ${left.length === 1 ? 'it' : 'them'}, or pass --wiki-unchanged "<page|all>: <why>"${later}`, { pages: left.length });
+        : `${head}: update what the change made untrue and git add ${left.length === 1 ? 'it' : 'them'}, or pass --wiki-unchanged "<page|all>: <why>"`, { pages: left.length });
       if (waiver && !cleared.length && level !== 'note') {
         waiverSaid = true;
         out.notes.push(`--wiki-unchanged names ${waiver.pages.join(', ')}, none of the unchanged owning pages (${left.map((s) => s.page).join(', ')}), so nothing was recorded`);
@@ -676,7 +670,7 @@ export async function wikiPrecheck({ bin, root, env = process.env, files, messag
     }
     const open = m.items.filter((x) => !x.closed);
     if (!open.length) continue;
-    say('milestone-open', levelFor(true), `M${n} has ${plural(open.length, 'open task')}, first: "${clip(open[0].claim, 70)}" (${prefix}plan.md:${open[0].line}): tick it with its evidence (pixelriver wiki tick plan.md "<task>" --evidence <ref…>) or record it as left open (--gap "<reason>"), then pixelriver milestone close M${n} --playable "<what the player can do now>"${later}`, { milestone: n });
+    say('milestone-open', levelFor(true), `M${n} has ${plural(open.length, 'open task')}, first: "${clip(open[0].claim, 70)}" (${prefix}plan.md:${open[0].line}): tick it with its evidence (pixelriver wiki tick plan.md "<task>" --evidence <ref…>) or record it as left open (--gap "<reason>"), then pixelriver milestone close M${n} --playable "<what the player can do now>"`, { milestone: n });
   }
   // 3b. an M<n> commit while an earlier milestone has not one task ticked: built out of plan order (such as all of
   //     M3's sections on code stand-ins while M2's art trial and character bake-off have not started)
@@ -724,13 +718,24 @@ export async function wikiPrecheck({ bin, root, env = process.env, files, messag
         out.logLines.push(`no learnings entry yet: ${noLearnings}`);
         out.checks.push({ rule: 'learnings-empty', level, cleared: 'flag' });
       } else {
-        say('learnings-empty', level, `${prefix}learnings.md has no entry after ${plural(doneMilestones, 'done milestone')}: record what cost more than one attempt (a red run, a refused tick, a tool workaround with its exact command): pixelriver wiki learn "<area>: <title>" --symptom … --cause … --fix …, or pass --no-learnings "<why>"${later}`);
+        say('learnings-empty', level, `${prefix}learnings.md has no entry after ${plural(doneMilestones, 'done milestone')}: record what cost more than one attempt (a red run, a refused tick, a tool workaround with its exact command): pixelriver wiki learn "<area>: <title>" --symptom … --cause … --fix …, or pass --no-learnings "<why>"`);
       }
     }
   }
   if (noLearnings && !usedNoLearnings) out.notes.push(`--no-learnings was not needed (${notNeeded}), so nothing was recorded`);
 
-  // 5. the M gate's summary: the milestone's signals next to the new learnings, the wiki's health, the inbox
+  // 5. media this commit takes that was made again since its record: named once, by the commit that takes it (not what is
+  // handed in to an open run, whose answer records it)
+  const media = files.filter((f) => f.status !== 'D' && !CODE_FILE_RE.test(f.path) && !/\.(?:md|json)$/i.test(f.path)).map((f) => f.path);
+  if (media.length) {
+    const { staleAt, staleLines } = await import('./recipes/stale-records.mts');
+    const { ASSET_DIRS, isAssetMedia, shippedMedia } = await import('./services/licenses.mts');
+    const art = media.filter((f) => isAssetMedia(f, root));
+    const held = (await import('./recipes/shipping.mts')).heldByRuns(root, art);
+    for (const line of staleLines(staleAt(root, art.filter((f) => !held.has(f))), () => staleAt(root, shippedMedia(root, ASSET_DIRS)))) say('record-stale', 'note', line);
+  }
+
+  // 6. the M gate's summary: the milestone's signals next to the new learnings, the wiki's health, the inbox
   if (isM) {
     const b = await baseOf();
     const since = b?.kind === 'milestone' ? b.at : 0;
@@ -745,7 +750,7 @@ export async function wikiPrecheck({ bin, root, env = process.env, files, messag
       since: b?.kind === 'milestone' ? b.sha : null,
       red: redRunsSince(root, since),
       refusedTicks: sig['tick-refused'] ?? 0,
-      force: (sig.force ?? 0) + (await forcedSince(bin, root, env, project, b)),
+      force: sig.force ?? 0,
       learnings: health ? health.learnings : null,
       learningsNew: health ? health.learningsNew : null,
     };
@@ -771,6 +776,129 @@ export function wikiCheckLines(w: WikiCheck | null): string[] {
     lines.push(w.health.line);
     if (w.health.inbox) lines.push(`wiki inbox: ${plural(w.health.inbox, 'report line')} from subagents wait${w.health.inbox === 1 ? 's' : ''}: pixelriver wiki inbox`);
   }
+  return lines;
+}
+
+/**
+ * A commit whose run is not green only because scenarios ran out of time (scenarios.mts unprovenNames: `unproven`).
+ * While building, an ordinary commit goes in as a checkpoint: a trailer and its line name what is not proven, and those
+ * scenarios stay owed. A commit that closes a milestone ("M<n>: …") and any at Finishing need every scenario proven.
+ * null when nothing is unproven.
+ */
+export function checkpointOf(unproven: readonly string[] | null | undefined, { message, stage }: { message: string; stage: 'building' | 'finishing' }): { names: string[]; trailer: string; refused: null } | { names: string[]; refused: string } | null {
+  if (!unproven?.length) return null;
+  const names = [...unproven];
+  const shown = `${names.slice(0, 20).join(', ')}${names.length > 20 ? ` and ${names.length - 20} more` : ''}`;
+  const milestones = messageMilestones(message);
+  const needs = stage === 'finishing' ? 'at Finishing every scenario is proven before a commit' : milestones.length ? `a commit that closes ${milestones.map((n) => `M${n}`).join(', ')} needs every scenario proven` : null;
+  if (needs) return { names, refused: `${shown} ran out of time, and ${needs}: run them again when the machine is quieter (pixelriver scenario run --changed)${stage === 'finishing' ? '' : ', or save the work now under a message that does not start with M<n>'}` };
+  return { names, trailer: `Not-proven: ${shown} (ran out of time; owed to the next gate run)`, refused: null };
+}
+
+/** A plan task or a scenario's `proves` as compared: its words alone, without marks, "Asked for:" or a leading article. */
+const claimWords = (s: unknown) => String(s ?? '').toLowerCase().replace(/[*_`"]/g, '').replace(/^\s*(?:asked for|plan task|task)\s*:\s*/, '').replace(/^\s*(?:a|an|the)\s+/, '').replace(/\s+/g, ' ').replace(/[\s.!;:]+$/, '').trim();
+
+/** What a task's accept may say beside the scenarios it cites and still ask for nothing more: "accept: scenario:boss passes". */
+const ACCEPT_WORDS = /\b(?:accept|the|scenarios?|pass(?:es|ed)?|is|are|green|and|in|gate)\b|[\s\p{P}]/giu;
+
+/** An open plan task a passing scenario speaks for; `asks`: what its accept asks for that no scenario of it checked, else null. */
+type SpokenFor = { line: number; claim: string; milestone: string; scenario: string; asks: string | null };
+
+/** A line that starts a block of its own, so it never goes on with the task above it: a list item, a heading, a fence, a comment, a rule. */
+const OWN_BLOCK_RE = /^(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|```|~~~|<!--|(?:[-*_]\s*){3,}$)/;
+/** How far a line is indented, a tab as four. */
+const indentOf = (l: string) => (/^\s*/.exec(l)?.[0] ?? '').replace(/\t/g, '    ').length;
+
+/**
+ * The lines that belong to a task (its own is 1-based `line`), as one text: the indented ones under it (a wrapped accept,
+ * a nested bullet) and, as Markdown reads them, those that follow at once with no indent. A nested checkbox is a task of
+ * its own: it and what is indented under it are left out, and what comes after it is read.
+ */
+function textUnder(lines: readonly string[], line: number): string {
+  const own = indentOf(lines[line - 1] ?? '');
+  const out: string[] = [];
+  // the nested checkbox whose lines are passed over, by its indent
+  let nested: number | null = null;
+  let blank = false;
+  for (const l of lines.slice(line)) {
+    if (!l.trim()) {
+      blank = true;
+      continue;
+    }
+    if (/^\S/.test(l) && (blank || OWN_BLOCK_RE.test(l))) break;
+    blank = false;
+    if (CHECKBOX_RE.test(l)) {
+      if (indentOf(l) <= own) break;
+      nested = indentOf(l);
+      continue;
+    }
+    if (nested !== null && indentOf(l) > nested) continue;
+    nested = null;
+    out.push(l.trim());
+  }
+  return out.join(' ');
+}
+
+/**
+ * The open milestone tasks the passing scenarios speak for: a task whose accept cites them (`scenario:<name>`), all of
+ * them passed, or whose claim is what a scenario's `proves` says, word for word. It is proven (`asks` null) when the
+ * accept asks for nothing more than that they pass: the scenario checked nothing else it says, so such a task is ticked
+ * by hand (what stands on the lines under the task is read with it: textUnder). A near match speaks for nothing. A scenario counts
+ * when every run of it passed; Finishing's tasks are never ticked this way.
+ */
+export function provenTasks(plan: { text: string; error?: unknown } | null, results: ReadonlyArray<{ name: string; status: string; proves?: string }>): SpokenFor[] {
+  const passed = new Map<string, string>();
+  for (const x of results) if (results.every((y) => y.name !== x.name || y.status === 'pass')) passed.set(x.name, claimWords(x.proves));
+  const lines = plan?.text.split('\n') ?? [];
+  const open = planOutline(plan).milestones.filter((m) => !m.finishing).flatMap((m) => m.items.filter((x) => !x.closed).map((x) => ({ ...x, id: m.id, text: `${x.text} ${textUnder(lines, x.line)}` })));
+  return open.flatMap((t) => {
+    const refs = refsIn(t.text);
+    const cited = refs.filter((r) => r.kind === 'scenario').map((r) => r.name);
+    const words = claimWords(t.claim);
+    // what the accept asks for besides the scenarios it cites passing
+    const tail = t.text.slice(t.text.indexOf(t.claim) + t.claim.length);
+    const rest = refs.filter((r) => r.kind === 'scenario').reduce((s, r) => s.replace(r.raw, ''), tail).replace(ACCEPT_WORDS, '');
+    const by = cited.length ? (cited.every((n) => passed.has(n)) ? cited[0] : undefined) : [...passed].find(([, proves]) => proves !== '' && proves === words)?.[0];
+    return by === undefined ? [] : [{ line: t.line, claim: t.claim, milestone: t.id, scenario: by, asks: rest === '' ? null : tail.replace(/^[\s—–-]*(?:accept\s*:)?\s*/i, '').trim() }];
+  });
+}
+
+/**
+ * After a gate commit: tick the open plan tasks its passing scenarios prove (provenTasks), each with `scenario:<name>` as
+ * its evidence, so the plan's next task is the next work. The tick is wiki tick's own (its evidence check and stamp). One
+ * whose accept asks for more stays open, and its line says for what.
+ * @returns the lines to print; a task that could not be ticked is said, and never stops the commit's report
+ */
+export async function tickProven(root: string, results: ReadonlyArray<{ name: string; status: string; proves?: string }>): Promise<string[]> {
+  const lines: string[] = [];
+  let ticked = 0;
+  try {
+    const wikiRoot = wikiRootFor(root, readProject(root));
+    const plan = readWikiPage(wikiRoot, 'plan.md');
+    const tasks = provenTasks(plan, results);
+    if (!plan || !tasks.length) return [];
+    const { pageItems, tickItems } = await import('./wiki-records.mts');
+    const items = pageItems(plan.text);
+    for (const t of tasks) {
+      if (t.asks !== null) {
+        lines.push(`note: ${t.milestone} "${clip(t.claim, 80)}" (plan.md:${t.line}) stays open: scenario ${t.scenario} passed, but its accept asks for more than that: "${clip(t.asks, 120)}". Check it, then pixelriver wiki tick`);
+        continue;
+      }
+      const n = items.find((it) => it.index + 1 === t.line)?.n;
+      if (n === undefined) continue;
+      try {
+        if (tickItems(root, wikiRoot, 'plan.md', { items: [`#${n}`], evidence: [`scenario:${t.scenario}`] }).changed.length) {
+          ticked += 1;
+          lines.push(`ticked: ${t.milestone} "${clip(t.claim, 80)}" (plan.md:${t.line}): scenario ${t.scenario} proves it`);
+        }
+      } catch (err) {
+        lines.push(`note: ${t.milestone} "${clip(t.claim, 80)}" was not ticked: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  } catch (err) {
+    lines.push(`note: the plan was not read for tasks these scenarios prove: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (ticked) lines.push('note: plan.md is changed and not staged: git add it with your next commit');
   return lines;
 }
 

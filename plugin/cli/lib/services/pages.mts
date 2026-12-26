@@ -33,6 +33,13 @@
 //     worker script is refused), so a game's worker can never answer a later window's `/k/` or `/s/`;
 //   - it exits on a done submit, on its timeout, or when a newer ticket for the same page replaces it. Key and approval
 //     pages show until when they stay open;
+//   - the playtest window goes on when its server is replaced or was killed (`resumes`): the next server of the same
+//     session (`payload.session`) takes over its paths, its links and its ports, so an open tab carries on where it was, a
+//     note being written in it included. The ticket holds only SHA-256 of them (`bound`). A server of another session
+//     tells the tabs of the one before that a newer window replaced them (`gone`). While no server runs, any program may
+//     take the port, so nothing a tab sends by itself opens the next server: a tab first has its server prove itself
+//     (`GET /proof/<nonce>`), its cookie ends with the server that set it, and it gets a new one for the token its page
+//     holds (`POST /s/<path id>/session`);
 //   - a page that can be opened again (`reopenable`) says whether it runs and when a tab last asked it anything:
 //     `GET /alive/<ticket id>` answers `{ "seen": <seconds or null> }` for its own ticket id and for no other, so a
 //     command asks the address, never a process id;
@@ -63,11 +70,14 @@
  * never approves anything. The playtest window (`play`) is NOT a boundary against the game it shows either: the game
  * runs in a frame on the window's own origin, so any script the game loads (its own code, a dependency, a CDN file)
  * can read the window's page and its form token and send notes as the player. A send from the play kind is therefore
- * no proof of a user gesture: it tells the agent what to look at, and it approves or stores nothing.
+ * no proof of a user gesture: it tells the agent what to look at, and it approves or stores nothing. Its link opens the
+ * window for as long as the session goes on, over its servers, so an old link followed while another user's program holds
+ * the port hands that program the window. So does a file the game loads then: its frame goes on while the server is away,
+ * and only the window's own requests ask for proof.
  * @module
  */
 import { spawn as nodeSpawn } from 'node:child_process';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, createReadStream, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { Stats } from 'node:fs';
 import http from 'node:http';
@@ -75,6 +85,8 @@ import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:
 import type { AddressInfo, Socket } from 'node:net';
 import path from 'node:path';
 import { isoDateTime } from '../dates.mts';
+import { FOCUS_HOLD_SCRIPT } from '../game-focus.mts';
+import { FRAME_KEEP_SCRIPT } from '../game-frame.mts';
 import { SOUND_GATE_SCRIPT } from '../game-sound.mts';
 import { errorCode, errorMessage, isRecord } from '../guards.mts';
 import { detectHostCard } from '../host.mts';
@@ -82,7 +94,8 @@ import { CliError } from '../output.mts';
 import { CLI_ROOT } from '../paths.mts';
 import { MIME } from '../serve.mts';
 import { windowsSystemRoot } from '../proc.mts';
-import { renameWithRetry } from './fsutil.mts';
+import { renameWithRetry, withFileLock } from './fsutil.mts';
+import { assertHomeOpen } from './home-access.mts';
 import { homePaths } from './home.mts';
 import { inCodex } from './sandbox.mts';
 import { testKeystoreFile } from './keystore.mts';
@@ -96,10 +109,19 @@ export { licenseRows, namedWithId, renderApprovePage, renderApprovedPage, render
 export const DEFAULT_PAGE_TIMEOUT_MS = 15 * 60 * 1000;
 /** How often a running page checks whether its ticket was replaced. */
 const TICKET_POLL_MS = 2000;
-/** How long `startDetachedPage` waits for the child to write its URL. */
-const START_TIMEOUT_MS = 5000;
+/**
+ * How long `startDetachedPage` waits for a child that runs to write its URL. A child that ends is said at once, so this
+ * bounds only one that hangs: a start takes about a second, over five on a busy computer, and one that replaces a page
+ * first waits for that page's port (PREFER_PORT_WAIT_MS). Under the 30 s a hook that opens Home gets.
+ */
+const START_TIMEOUT_MS = 20_000;
 /** How long a page that replaces another waits for that page's port (it notices within one ticket poll). */
 const PREFER_PORT_WAIT_MS = 2400;
+/**
+ * The same for a page that goes on with the one before it (`resumes`): its tabs know only that port, and the server that
+ * holds it first answers what it has in hand, or still tells its tabs that it ended (TELL_END_MS).
+ */
+const RESUME_PORT_WAIT_MS = 10_000;
 /** Pages listen on a port of their own in this range when it is free (stablePort). */
 export const STABLE_PORTS = Object.freeze({ from: 41000, count: 8000 });
 /**
@@ -144,7 +166,7 @@ export const REOPENED_MESSAGE = 'If that was not you, close this tab and run the
  * The same page for a page your agent opened (the Codex gateway's keys_add, or a `pixelriver keys add` / `services approve`
  * your agent ran under Claude Code or Codex): the user ran no command, so there is none to run again.
  */
-export const AGENT_REOPENED_MESSAGE = 'If that was not you, close this tab and ask your agent to open it again. Nothing was saved.';
+export const AGENT_REOPENED_MESSAGE = 'If that was not you, close this tab and request a new link in Agent Chat. Nothing was saved.';
 /** What a page that saved a key says to any later load (its tab can go). */
 export const KEY_SAVED_MESSAGE = 'This key was already saved.';
 /** What an approval page that recorded its approval says to any later load. */
@@ -152,7 +174,7 @@ export const CARD_APPROVED_MESSAGE = 'This card was already approved.';
 /** What an ended page says to any later load, when the user ran the command that opened it. */
 const CLOSED_MESSAGE = 'Run the PixelRiver command again to get a new page.';
 /** The same, for a page an agent opened (`startedByAgent`): the user ran no command. */
-const AGENT_CLOSED_MESSAGE = 'Ask your agent to open it again.';
+const AGENT_CLOSED_MESSAGE = 'Request a new link in Agent Chat.';
 
 /**
  * Did an agent start this page? True when the page's env carries an agent host's own mark: `CLAUDECODE` (Claude Code),
@@ -200,6 +222,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** How long an ended page server keeps reading after its last answer before it stops listening (servePage shutdown). */
 const SHUTDOWN_GRACE_MS = 250;
+/** How long a window that ended (`resumes`) still answers, so every tab that polls it hears the end, and how lately one must have asked. */
+const TELL_END_MS = 4000;
+const POLLED_LATELY_MS = 15_000;
 /** How recently a page's ticket ended for a new page of it to wait for the port its server may still hold (createTicket). */
 const ENDED_PORT_MS = 10_000;
 
@@ -331,9 +356,49 @@ export function ticketMayHoldUrl(env: Record<string, string | undefined> = proce
  */
 export function createTicket({ home, kind, name, payload }: { home: string; kind: string; name: string; payload?: object }): { id: string; token: string; file: string; superseded?: string } {
   const file = ticketFile(home, kind, name);
+  if (kind === 'home') mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  return ticketWrite(file, () => createAt(file, kind, name, payload));
+}
+
+/**
+ * What a page that `resumes` leaves in its ticket for the servers after it: SHA-256, in hex, of its path ids, of the
+ * tokens in its links and forms, and of its game cookies (they open the game's files and nothing else). Never of its
+ * session cookies: a tab sends those with every request, so they end with their server.
+ */
+type Bound = { paths: string[]; tokens: string[]; games: string[] };
+/** The paths, tokens and game cookies a window remembers over its servers (one or two more with each `pixelriver play`). */
+const MAX_BOUND = 64;
+const HASH_RE = /^[0-9a-f]{64}$/;
+const hashList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((h): h is string => typeof h === 'string' && HASH_RE.test(h)).slice(-MAX_BOUND) : []);
+const boundOf = (v: unknown): Bound => {
+  const b = isRecord(v) ? v : {};
+  return { paths: hashList(b.paths), tokens: hashList(b.tokens), games: hashList(b.games) };
+};
+const isPort = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v <= 65535;
+/** The ports a page's open tabs wait on, the last one first: more than one after another program held the page's own. */
+const MAX_TAB_PORTS = 4;
+const portList = (v: unknown): number[] => (Array.isArray(v) ? [...new Set(v.filter(isPort))].slice(0, MAX_TAB_PORTS) : []);
+
+/**
+ * What a new ticket takes over from the one it replaces, by the session both are for (`payload.session`): the same
+ * session goes on (`bound`), another one, or a page that shows something else of it (`payload.apart`), leaves the pages
+ * before it (`gone`), whose tabs are then told; and the ports either's tabs wait on. Only a kind that `resumes` reads them.
+ */
+function takenOver(old: Record<string, unknown> | null, payload: unknown): { bound?: Bound; gone?: Bound; ports?: number[] } {
+  const session = isRecord(payload) ? payload.session : undefined;
+  if (!old || typeof session !== 'string') return {};
+  const before = boundOf(old.bound);
+  before.tokens = hashList([...before.tokens, old.tokenHash]);
+  const gone = boundOf(old.gone);
+  const ports = portList([old.port, ...portList(old.ports)]);
+  const same = isRecord(old.payload) && old.payload.session === session && !(isRecord(payload) && payload.apart === true);
+  return same ? { bound: before, gone, ports } : { gone: { paths: hashList([...gone.paths, ...before.paths]), tokens: hashList([...gone.tokens, ...before.tokens]), games: [] }, ports };
+}
+
+function createAt(file: string, kind: string, name: string, payload?: object) {
   const old = readJson(file);
   const token = randomBytes(16).toString('hex');
-  const ticket: { id: string; kind: string; name: string; tokenHash: string; createdAt: string; state: string; payload?: object; supersedes?: string; follows?: string } = {
+  const ticket: { id: string; kind: string; name: string; tokenHash: string; createdAt: string; state: string; payload?: object; supersedes?: string; follows?: string; bound?: Bound; gone?: Bound; ports?: number[] } = {
     id: randomBytes(8).toString('hex'),
     kind,
     name,
@@ -346,6 +411,7 @@ export function createTicket({ home, kind, name, payload }: { home: string; kind
   if (superseded) ticket.supersedes = superseded;
   const ended = old && !superseded && typeof old.id === 'string' && typeof old.finishedAt === 'string' ? Date.parse(old.finishedAt) : NaN;
   if (Number.isFinite(ended) && Date.now() - ended < ENDED_PORT_MS) ticket.follows = old!.id as string;
+  Object.assign(ticket, takenOver(old, payload));
   writeJsonAtomic(file, ticket);
   return { id: ticket.id, token, file, ...(superseded ? { superseded } : {}) };
 }
@@ -401,14 +467,53 @@ export function findTicket(home: string, id: string, { readFile = readFileSync }
  * reason other than "missing" throws instead of pretending the ticket was replaced.
  * @returns whether the ticket was updated
  */
-export function updateTicket(file: string, id: string, patch: Record<string, unknown>, { ifPending = false, readFile = readFileSync }: { ifPending?: boolean; readFile?: ReadTicketText } = {}): boolean {
-  const r = readTicketSettled(file, readFile);
-  if (r.error) throw Object.assign(new Error(`the page ticket could not be read (${r.error})`), { code: r.error });
-  const current = r.ticket;
-  if (!current || current.id !== id) return false;
-  if (ifPending && current.state !== 'pending') return false;
-  writeJsonAtomic(file, { ...current, ...patch });
-  return true;
+export function updateTicket(file: string, id: string, patch: Record<string, unknown> | ((current: Record<string, unknown>) => Record<string, unknown> | null), { ifPending = false, readFile = readFileSync }: { ifPending?: boolean; readFile?: ReadTicketText } = {}): boolean {
+  return ticketWrite(file, () => {
+    const r = readTicketSettled(file, readFile);
+    if (r.error) throw Object.assign(new Error(`the page ticket could not be read (${r.error})`), { code: r.error });
+    const current = r.ticket;
+    if (!current || current.id !== id) return false;
+    if (ifPending && current.state !== 'pending') return false;
+    const fields = typeof patch === 'function' ? patch(current) : patch;
+    if (!fields) return false;
+    writeJsonAtomic(file, { ...current, ...fields });
+    return true;
+  });
+}
+
+// Home has several writers. A simultaneous command, session bind or ticket replacement must neither
+// drop a newly issued link nor write a redeemed link back into the ticket.
+function ticketWrite<T>(file: string, write: () => T): T {
+  if (!path.basename(file).startsWith('home-')) return write();
+  return withFileLock(file + '.lock', write, { unlocked() { throw new CliError('Home is busy. Run pixelriver home again.', 1); } });
+}
+
+/** A fresh entry for an existing Home. Only its hash goes into the private ticket. No web endpoint can issue one. */
+export function homeEntry(file: string, id: string) {
+  const token = randomBytes(16).toString('hex');
+  const ok = updateTicket(file, id, (current) => {
+    if (current.kind !== 'home' || !Array.isArray(current.homeLinks)) return null;
+    const now = Date.now();
+    const links = current.homeLinks.filter((item: unknown) => isRecord(item) && typeof item.until === 'number' && item.until > now);
+    if (links.length >= 64) throw new CliError('Too many unused Home links. Use the latest link or run pixelriver home --new-link.', 1);
+    return { homeLinks: [...links, { hash: tokenHash(token), until: now + 10 * 60_000 }], touchedAt: isoDateTime() };
+  }, { ifPending: true });
+  if (!ok) throw new CliError('Home changed while opening. Run pixelriver home again.', 1);
+  return token;
+}
+
+/** Only an unexpired, single-use entry for this running Home may bind a browser. Never a form token. */
+function redeemHomeEntry(file: string, id: string, token: string) {
+  const hash = tokenHash(token);
+  return updateTicket(file, id, (current) => {
+    if (current.kind !== 'home' || !Array.isArray(current.homeLinks)) return null;
+    const links: unknown[] = current.homeLinks;
+    const index = links.findIndex((item) => isRecord(item) && typeof item.until === 'number' && item.until > Date.now() &&
+      typeof item.hash === 'string' && sameSecret(hash, item.hash));
+    if (index < 0) return null;
+    links.splice(index, 1);
+    return { homeLinks: links };
+  }, { ifPending: true });
 }
 
 /** The tone of a closing screen, as `renderMessagePage` takes it. */
@@ -509,10 +614,13 @@ const MAX_GAME_HTML_BYTES = 8 * 1024 * 1024;
  * The first scripts of a served game page. The first keeps what goes wrong before the frame's load event (console
  * errors and warnings, uncaught errors, unhandled rejections, and what `GAME_CSP` blocked) in
  * `window.__pixelriverEarly`, at most 50 lines, until the Play window takes them and sets `off` on that list. The
+ * first also reserves the Editor's shortcut handlers ahead of the game's own key listeners. The
  * second is the window's sound switch (../game-sound.mts): every sound of the page goes through it, so the window's
- * Mute silences the game before its first sound.
+ * Mute silences the game before its first sound. The third is the window's focus hold (../game-focus.mts): while the
+ * owner writes a note, the game hears no blur from it. The fourth keeps every WebGL canvas's last frame
+ * (../game-frame.mts), so a snap reads it although the game drew it frames ago.
  */
-export const GAME_EARLY_SCRIPT = `<script data-pixelriver-early>(function(){var b=window.__pixelriverEarly=[];function p(l,t){if(!b.off&&b.length<50)b.push({level:l,text:String(t).slice(0,400)})}function s(a){try{return a&&a.message?(a.name||'Error')+': '+a.message:String(a)}catch(e){return'?'}}['error','warn'].forEach(function(l){var o=console[l];console[l]=function(){if(!b.off)p(l,[].map.call(arguments,s).join(' '));return o.apply(this,arguments)}});addEventListener('error',function(e){p('error',e.message||'uncaught error')});addEventListener('unhandledrejection',function(e){p('error','unhandled rejection: '+s(e.reason))});document.addEventListener('securitypolicyviolation',function(e){p('error','The Play window blocked '+(e.blockedURI||e.violatedDirective)+': a game here loads and reaches only its own files')})})()</script>${SOUND_GATE_SCRIPT}`;
+export const GAME_EARLY_SCRIPT = `<script data-pixelriver-early>(function(){var b=window.__pixelriverEarly=[];b.editorKey=null;function key(e){if(b.editorKey)b.editorKey(e)}addEventListener('keydown',key,true);addEventListener('keyup',key,true);function p(l,t){if(!b.off&&b.length<50)b.push({level:l,text:String(t).slice(0,400)})}function s(a){try{return a&&a.message?(a.name||'Error')+': '+a.message:String(a)}catch(e){return'?'}}['error','warn'].forEach(function(l){var o=console[l];console[l]=function(){if(!b.off)p(l,[].map.call(arguments,s).join(' '));return o.apply(this,arguments)}});addEventListener('error',function(e){p('error',e.message||'uncaught error')});addEventListener('unhandledrejection',function(e){p('error','unhandled rejection: '+s(e.reason))});document.addEventListener('securitypolicyviolation',function(e){p('error','The Play window blocked '+(e.blockedURI||e.violatedDirective)+': a game here loads and reaches only its own files')})})()</script>${SOUND_GATE_SCRIPT}${FOCUS_HOLD_SCRIPT}${FRAME_KEEP_SCRIPT}`;
 /** What may stand before a page's first tag: white space, HTML comments and the doctype. */
 const HTML_LEAD_RE = /^(?:\s+|<!--[\s\S]*?-->|<!doctype[^>]*>)*/i;
 /**
@@ -686,10 +794,10 @@ function dropBody(req: IncomingMessage, declared: number) {
 
 /**
  * What servePage hands `render`, `onSubmit`, `files`, `api`, `game` and `modules`: the page token, when the page closes by
- * itself (set once it listens), the answer's script nonce (`scripts`) and, for `onSubmit` of a page that lists files,
- * `dataImages`.
+ * itself (set once it listens), the answer's script nonce (`scripts`), for `render` the address's query, and, for
+ * `onSubmit` of a page that lists files, `dataImages`.
  */
-type ServeCtx = { token: string; expiresAt: string | null; nonce?: string; dataImages?: true };
+type ServeCtx = { token: string; expiresAt: string | null; nonce?: string; query?: URLSearchParams; dataImages?: true };
 /** What `onSubmit` answers (servePage): `{ html, done, result? }`, `{ json, done?, result? }` or `{ html, fail }`. */
 type SubmitAnswer = { html?: string; json?: unknown; done?: boolean; result?: unknown; fail?: string };
 
@@ -734,7 +842,7 @@ type SubmitAnswer = { html?: string; json?: unknown; done?: boolean; result?: un
  * `reopenedMessage` (default `REOPENED_MESSAGE`) is what that page says. `doneMessage` (`{ title, text, tone? }`) is
  * what any later request to a page that ended `done` gets instead of "This page is closed" (a key page: "This key was
  * already saved"), on the closing screen in its `tone` (default `done`). `closedMessage` is what "This page is closed"
- * goes on to say (default: run the command again; `runPage` says "ask your agent" for a page an agent opened).
+ * goes on to say (default: run the command again; `runPage` says "Agent Chat" for a page an agent opened).
  * `render` and `onSubmit` also get `ctx.expiresAt` (ISO), when the page closes by itself.
  *
  * Some options are for a page that is no consent gate (a review the agent that opened it could answer itself, the
@@ -783,15 +891,27 @@ type SubmitAnswer = { html?: string; json?: unknown; done?: boolean; result?: un
  * a gap of more than `sleepGapMs` between two checks (the computer slept) starts the idle time again. `clock`
  * replaces `Date.now` for those checks (tests).
  *
+ * `resumes` (a `reopenable` page, the playtest window): the server goes on with the page the one before it served for the
+ * same session (the ticket's `bound`: hashes only). Its tabs keep their address and form token, an older link still opens
+ * the page, and it listens wherever its tabs wait (the ticket's `ports`: the page's own first, one that another program
+ * holds as soon as that is free). What an earlier server handed out counts on those ports only. Another program may hold
+ * a port between two servers, so what a tab sends by itself never opens the next one: `GET /proof/<nonce>` (32 hex
+ * digits; no session) answers `{ proof: [...] }`, the nonce and this host signed (HMAC-SHA-256) with the hash of each
+ * token a tab may hold, which a tab checks before it sends anything else; and `POST /s/<path id>/session` with the
+ * page's form token gives a tab of an earlier server a session cookie of this one. While one server hands over to the
+ * next, a request gets a JSON 503 `{ state: 'restarting' }` (nothing was read or saved) and no cookie expires; a tab of a
+ * session this page replaced (`gone`) gets a JSON 410 `{ state: 'superseded' }`. A window that ended goes on answering for
+ * TELL_END_MS while a tab polls it, so each tab hears how it ended.
+ *
  * `GET /alive/<ticket id>` (a `reopenable` page; Host check only, no session) answers `{ "seen": <seconds> }`: how
  * long ago a request that carried a session arrived, null when none has. Any other id is 404.
- * `port` 0 (the default) listens on `preferPort` when given and free (a page's own port: stablePort), else on a random
- * port; a ticket that supersedes an older page, or follows one that ended a moment ago, waits up to `preferWaitMs` for
- * that page to let its port go.
+ * `port` 0 (the default) listens on `preferPort` (a page's own port: stablePort) when free, else on a port its tabs wait
+ * on, else on a random port; a ticket that supersedes an older page, or follows one that ended a moment ago, waits up to
+ * `preferWaitMs` for that page to let its port go.
  */
-export async function servePage({ home, ticketId, token, publishUrl = false, port = 0, preferPort = 0, preferWaitMs = PREFER_PORT_WAIT_MS, timeoutMs = DEFAULT_PAGE_TIMEOUT_MS, pollMs = TICKET_POLL_MS, reopenedMessage = REOPENED_MESSAGE, closedMessage = CLOSED_MESSAGE, doneMessage = null, scripts = false, reopenable = false, cacheFiles = false, maxBodyBytes = MAX_BODY_BYTES, viewer = false, rootRedirect = false, noSession = null, idleMs = 0, maxMs = 0, lifeCheckMs = LIFE_CHECK_MS, sleepGapMs = SLEEP_GAP_MS, clock = Date.now, render, onSubmit, files, api, game, modules, readFile = readFileSync }: {
+export async function servePage({ home, ticketId, token, publishUrl = false, port = 0, preferPort = 0, preferWaitMs, timeoutMs = DEFAULT_PAGE_TIMEOUT_MS, pollMs = TICKET_POLL_MS, reopenedMessage = REOPENED_MESSAGE, closedMessage = CLOSED_MESSAGE, doneMessage = null, scripts = false, reopenable = false, resumes = false, cacheFiles = false, maxBodyBytes = MAX_BODY_BYTES, viewer = false, rootRedirect = false, noSession = null, idleMs = 0, maxMs = 0, lifeCheckMs = LIFE_CHECK_MS, sleepGapMs = SLEEP_GAP_MS, clock = Date.now, render, onSubmit, files, api, game, modules, readFile = readFileSync }: {
     home: string; ticketId: string; token: string; publishUrl?: boolean; port?: number; preferPort?: number; preferWaitMs?: number; timeoutMs?: number; pollMs?: number;
-    reopenedMessage?: string; closedMessage?: string; doneMessage?: { title?: string; text: string; tone?: MessageTone } | null; scripts?: boolean; reopenable?: boolean; cacheFiles?: boolean; maxBodyBytes?: number;
+    reopenedMessage?: string; closedMessage?: string; doneMessage?: { title?: string; text: string; tone?: MessageTone } | null; scripts?: boolean; reopenable?: boolean; resumes?: boolean; cacheFiles?: boolean; maxBodyBytes?: number;
     viewer?: boolean; rootRedirect?: boolean; noSession?: { title: string; text: string } | null; idleMs?: number; maxMs?: number;
     lifeCheckMs?: number; sleepGapMs?: number; clock?: () => number;
     render: (ctx: ServeCtx) => string | Promise<string>;
@@ -809,6 +929,7 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
   if (modules !== undefined && typeof modules !== 'function') throw new TypeError('servePage modules must be a function');
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1 || maxBodyBytes > MAX_BODY_BYTES_CAP) throw new TypeError(`servePage maxBodyBytes must be a whole number from 1 to ${MAX_BODY_BYTES_CAP}`);
   if (viewer && (!files || game)) throw new TypeError('servePage viewer goes with files and without game');
+  if (resumes && !reopenable) throw new TypeError('servePage resumes goes with reopenable');
   const baseHeaders = game ? GAME_WINDOW_HEADERS : viewer ? VIEWER_HEADERS : files ? MEDIA_HEADERS : SECURITY_HEADERS;
   const idle = clampTimer(idleMs, 0);
   // the game cookie's value (a page that serves a game): one per page, so every browser that opened it can load the game
@@ -818,19 +939,34 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
   if (!found) throw new CliError('this page ticket no longer exists (it was replaced or removed)', 1, { error: { code: 'page-ticket-missing', fix: 'start the page again' } });
   if (found.ticket.state !== 'pending') throw new CliError(`this page ticket is already ${found.ticket.state}`, 1, { error: { code: 'page-ticket-used', fix: 'start the page again' } });
   const { file } = found;
+  const homeEntries = rootRedirect && reopenable && found.ticket.kind === 'home';
   // The token comes from the caller (in memory, or the child's stdin), never from disk; the ticket holds its hash.
   const invalid = () => new CliError('this page was started without the token of its ticket', 1, { error: { code: 'page-ticket-invalid', fix: 'start the page again' } });
   if (typeof token !== 'string' || !TOKEN_RE.test(token) || typeof found.ticket.tokenHash !== 'string' || !sameSecret(tokenHash(token), found.ticket.tokenHash)) throw invalid();
   const expected = Buffer.from(tokenHash(token), 'hex');
-  /** Is `candidate` this page's token? Hashed, then compared in constant time (no length or prefix leak). */
-  const tokenOk = (candidate: unknown) => typeof candidate === 'string' && timingSafeEqual(Buffer.from(tokenHash(candidate), 'hex'), expected);
+  /** What this server goes on with (`resumes`), and the paths of the session it replaced. */
+  const kept = boundOf(resumes ? found.ticket.bound : null);
+  const gone = boundOf(resumes ? found.ticket.gone : null);
+  const tabPorts = resumes ? portList(found.ticket.ports) : [];
+  /** What the servers before this one handed out, for a request that comes where they did (on another port, nothing). */
+  const keptFor = (req: IncomingMessage) => (tabPorts.includes(req.socket.localPort ?? 0) ? kept : boundOf(null));
+  /** The address a request came to, and must name as its Host: this page's own, or a port its tabs wait on. */
+  const hostOf = (req: IncomingMessage) => `${LOOPBACK}:${req.socket.localPort}`;
+  /** Is the SHA-256 of `value` one of `hashes`? Compared in constant time. */
+  const oneOf = (value: string, hashes: readonly string[]) => hashes.reduce((ok, h) => sameSecret(tokenHash(value), h) || ok, false);
+  /** Is `candidate` this page's token (or one of the page it goes on with)? Hashed, then compared in constant time (no length or prefix leak). */
+  const tokenOk = (req: IncomingMessage, candidate: unknown) => typeof candidate === 'string' && (timingSafeEqual(Buffer.from(tokenHash(candidate), 'hex'), expected) || oneOf(candidate, keptFor(req).tokens));
   const limit = clampTimer(idle && maxMs ? maxMs : timeoutMs, DEFAULT_PAGE_TIMEOUT_MS);
   /** What `render`, `onSubmit` and the other callbacks get; `expiresAt` is set once the page listens. */
   const ctx: { token: string; expiresAt: string | null } = { token, expiresAt: null };
 
-  let live: { origin: string; host: string; path: string; port: number } | null = null; // { origin, host, path } once listening
-  // { pathId, hashes: Buffer[] } once the token was used (first-load binding); more than one hash only when reopenable
-  let session: { pathId: string; hashes: Buffer[] } | null = null;
+  let live = false; // once listening
+  // the page's own path once the token was used (first-load binding), and the hash of each browser session bound to the
+  // page: more than one only when reopenable
+  const ownPathId = randomBytes(16).toString('hex');
+  let session: { pathId: string } | null = null;
+  const hashes: Buffer[] = [];
+  let binds = 0;
   let reopened = 0;
   let settled = false;
   let finalState: 'done' | 'timeout' | 'superseded' | 'failed' | null = null;
@@ -851,6 +987,8 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
   type Ended = { state: 'done' | 'timeout' | 'superseded' | 'failed'; result?: unknown; error?: string };
   let resolveDone: (ended: Ended) => void;
   const done = new Promise<Ended>((resolve) => (resolveDone = resolve));
+  /** One per port: the page's own, and any other its tabs wait on. */
+  const servers: http.Server[] = [];
   const sockets = new Set<Socket>();
 
   /**
@@ -885,28 +1023,39 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
 
   let shut = false;
   /**
-   * Stop serving: keep reading for SHUTDOWN_GRACE_MS first, then stop listening and close what is left. Node 26's
+   * Stop serving: keep reading for a moment first, then stop listening and close what is left. Node 26's
    * server.close() resets every connection it has not read a request from yet (Node 22 still read and answered those),
    * and an ask a browser sent just before the save ended is one of them: in the grace it is read and gets the final
-   * state (410) like any ask after the end, instead of a dropped connection the page would take for a server gone.
+   * state (410) like any ask after the end, instead of a dropped connection the page would take for a server gone. A
+   * page that `resumes` and was polled lately reads on until each tab's next poll has heard the end; one that was
+   * replaced lets its ports go at once (the next server tells its tabs).
    */
   function shutdown() {
     if (shut) return;
     shut = true;
+    const polled = resumes && finalState !== 'superseded' && lastSeen !== null && clock() - lastSeen < POLLED_LATELY_MS;
     setTimeout(() => {
-      server.close();
-      server.closeIdleConnections();
+      for (const s of servers) {
+        s.close();
+        s.closeIdleConnections();
+      }
       setTimeout(() => {
         for (const s of sockets) s.destroy();
       }, 1000).unref();
-    }, SHUTDOWN_GRACE_MS);
+    }, polled ? TELL_END_MS : SHUTDOWN_GRACE_MS);
   }
+
+  /** Does the ticket that replaced this one go on with this page (`resumes`: the same session)? Read once it was replaced. */
+  const wentOn = () => resumes && oneOf(token, boundOf(readTicketSettled(file, readFile).ticket?.bound).tokens);
+  /** This page goes on at the server that replaced this one: nothing ended for its tabs. */
+  let handedOver = false;
 
   const end = (state: 'done' | 'timeout' | 'superseded') => {
     if (busy) {
       deferred ??= state;
       return;
     }
+    handedOver ||= state === 'superseded' && wentOn();
     settle(state);
     shutdown();
   };
@@ -933,49 +1082,69 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     res.writeHead(status, { ...STATE_HEADERS, ...extra });
     res.end(JSON.stringify(value ?? null));
   }
+  /** This page goes on at the next server in a moment: nothing of this request was acted on, and no cookie goes. */
+  const restarting = (res: ServerResponse, asks: boolean) => (asks
+    ? sendJson(res, 503, { state: 'restarting' }, { 'Retry-After': '1' })
+    : retry(res, 503, 'Starting again', 'This page starts again. Reload it in a moment.', { 'Retry-After': '1' }));
   /** A send's answer from `onSubmit`: its `json` when it has one, else its `html` (under `headers`). */
   function answer(res: ServerResponse, out: Awaited<ReturnType<typeof onSubmit>>, extra: OutgoingHttpHeaders = {}, headers: PageHeaders = baseHeaders) {
     if (out && Object.hasOwn(out, 'json')) return sendJson(res, 200, out.json, extra);
     return send(res, 200, String(out?.html ?? ''), extra, headers);
   }
 
-  /** The first GET of the token: a session for this browser, and a 303 to the page's own path (the token leaves the address bar). */
-  function bind(res: ServerResponse) {
+  /** The game cookie's name where `req` came to (a socket that still reads has its port). */
+  const gameCookieOf = (req: IncomingMessage) => gameCookieName(req.socket.localPort!);
+
+  /** A session for the browser of `req` at `pathId`: the header that sets its cookie, and the game's. */
+  function giveSession(req: IncomingMessage, pathId: string) {
     const id = randomBytes(32).toString('hex');
-    session ??= { pathId: randomBytes(16).toString('hex'), hashes: [] };
-    session.hashes.push(createHash('sha256').update(id, 'utf8').digest());
+    hashes.push(createHash('sha256').update(id, 'utf8').digest());
     // reopenable only: the session used least recently gives way (hasSession moves each one it sees to the end), so a
     // tab in use survives any number of fresh loads of the link elsewhere
-    if (session.hashes.length > MAX_SESSIONS) session.hashes.shift();
+    if (hashes.length > MAX_SESSIONS) hashes.shift();
+    const cookie = `${SESSION_COOKIE}=${id}; Path=/s/${pathId}; HttpOnly; SameSite=Lax`;
+    return { 'Set-Cookie': gameSecret ? [cookie, `${gameCookieOf(req)}=${gameSecret}; Path=/; HttpOnly; SameSite=Strict`] : cookie };
+  }
+
+  /** The first GET of the token: a session for this browser, and a 303 to the page's own path (the token leaves the address bar). */
+  function bind(req: IncomingMessage, res: ServerResponse) {
+    session ??= { pathId: ownPathId };
+    const cookies = giveSession(req, session.pathId);
     const where = `/s/${session.pathId}/`;
     try {
-      const opens = session.hashes.length;
-      updateTicket(file, ticketId, opens === 1 ? { openedAt: isoDateTime() } : { reopenedAt: isoDateTime(), opens }, { ifPending: true, readFile });
+      const opens = hashes.length;
+      binds += 1;
+      updateTicket(file, ticketId, binds === 1 ? { openedAt: isoDateTime() } : { reopenedAt: isoDateTime(), opens }, { ifPending: true, readFile });
     } catch {
       // bookkeeping only: the page works without it
     }
-    const cookie = `${SESSION_COOKIE}=${id}; Path=/s/${session.pathId}; HttpOnly; SameSite=Lax`;
-    send(res, 303, htmlPage({ title: 'PixelRiver: opening the page', body: `<p><a href="${escapeHtml(where)}">Continue to the page</a></p>` }), {
-      Location: where,
-      // a request comes only once the server listens, and live is set as it starts to (pages.mts:1371)
-      'Set-Cookie': gameSecret ? [cookie, `${gameCookieName(live!.port)}=${gameSecret}; Path=/; HttpOnly; SameSite=Strict`] : cookie,
-    });
+    send(res, 303, htmlPage({ title: 'PixelRiver: opening the page', body: `<p><a href="${escapeHtml(where)}">Continue to the page</a></p>` }), { Location: where, ...cookies });
   }
 
-  /** The header that removes this page's session cookie (and its game cookie) from the browser (sent with the page's final answer). */
-  const expireSession = () => {
-    if (!session) return {};
-    const cookie = `${SESSION_COOKIE}=; Path=/s/${session.pathId}; Max-Age=0; HttpOnly; SameSite=Lax`;
-    // a session comes only from a request (bind), and a request only once live is set (pages.mts:1371)
-    return { 'Set-Cookie': gameSecret ? [cookie, `${gameCookieName(live!.port)}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`] : cookie };
+  /** `POST /s/<path id>/session` (`resumes`): a tab of an earlier server of this page, by the token its page holds, gets a session of this one. */
+  async function renew(req: IncomingMessage, res: ServerResponse, pathId: string) {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'not-allowed' }, { Allow: 'POST' });
+    let form;
+    try {
+      form = new URLSearchParams(await readBody(req, MAX_BODY_BYTES));
+    } catch {
+      return sendJson(res, 413, { error: 'too-large' }, { Connection: 'close' });
+    }
+    if (req.headers.origin !== `http://${hostOf(req)}` || !tokenOk(req, form.get('token'))) return sendJson(res, 403, { error: 'no-session' });
+    return sendJson(res, 200, { ok: true }, giveSession(req, pathId));
+  }
+
+  /** The header that removes the page's session cookie at `pathId` (and its game cookie) from the browser (sent with the page's final answer). */
+  const expireSession = (req: IncomingMessage, pathId: string) => {
+    const cookie = `${SESSION_COOKIE}=; Path=/s/${pathId}; Max-Age=0; HttpOnly; SameSite=Lax`;
+    return { 'Set-Cookie': gameSecret ? [cookie, `${gameCookieOf(req)}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`] : cookie };
   };
 
   /** Does the request carry this page's game cookie (a page that serves a game)? Hashed, compared in constant time. */
   function hasGameCookie(req: IncomingMessage) {
-    if (!gameSecretHash || !session || settled) return false;
+    if (!gameSecretHash || settled) return false;
     const header = typeof req.headers.cookie === 'string' ? req.headers.cookie : '';
-    // a request comes only once the server listens, and live is set as it starts to (pages.mts:1371)
-    const name = gameCookieName(live!.port);
+    const name = gameCookieOf(req);
     let ok = false;
     // every part: the game cookie (Path=/, set last) comes after every older Path=/ cookie of 127.0.0.1, and the
     // header is bounded by the server's header size limit
@@ -984,14 +1153,14 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
       if (eq === -1 || part.slice(0, eq).trim() !== name) continue;
       const value = part.slice(eq + 1).trim();
       if (!SESSION_ID_RE.test(value)) continue;
-      if (timingSafeEqual(createHash('sha256').update(value, 'utf8').digest(), gameSecretHash)) ok = true;
+      if (timingSafeEqual(createHash('sha256').update(value, 'utf8').digest(), gameSecretHash) || oneOf(value, keptFor(req).games)) ok = true;
     }
     return ok;
   }
 
   /** Does the request carry this page's session cookie? Each candidate is hashed and compared in constant time. */
   function hasSession(req: IncomingMessage) {
-    if (!session || settled) return false; // an ended page takes no session any more
+    if (settled) return false; // an ended page takes no session any more
     const header = typeof req.headers.cookie === 'string' ? req.headers.cookie : '';
     let found = -1;
     for (const part of header.split(';')) {
@@ -1000,13 +1169,13 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
       const value = part.slice(eq + 1).trim();
       if (!SESSION_ID_RE.test(value)) continue;
       const digest = createHash('sha256').update(value, 'utf8').digest();
-      session.hashes.forEach((hash, i) => {
+      hashes.forEach((hash, i) => {
         if (timingSafeEqual(digest, hash)) found = i;
       });
     }
     if (found === -1) return false;
     lastSeen = clock();
-    if (found !== session.hashes.length - 1) session.hashes.push(...session.hashes.splice(found, 1)); // most recently used last
+    if (found !== hashes.length - 1) hashes.push(...hashes.splice(found, 1)); // most recently used last
     return true;
   }
 
@@ -1022,7 +1191,7 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     }
     // a browser that blocks cookies for 127.0.0.1 follows the redirect without the cookie and lands here too
     const hint = why === 'no-session' ? ' (PixelRiver pages need cookies for 127.0.0.1: a browser that blocks them shows this page too.)' : '';
-    return message(res, 403, 'This page was opened somewhere else', `${reopenedMessage}${hint}`, undefined, 'warn');
+    return message(res, 403, 'This page was opened somewhere else', `If you opened this page twice, return to the first tab. ${reopenedMessage}${hint}`, undefined, 'warn');
   }
 
   /** What a browser without this page's session gets when the kind says so (`noSession`): a page that stays open, so no closing sentence. */
@@ -1098,7 +1267,8 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
       res.writeHead(status, { ...GAME_TEXT_HEADERS, ...extra });
       res.end(body);
     };
-    if (settled) return text(410, 'This playtest window is closed. Ask your agent to open it again.');
+    if (settled && handedOver) return text(503, 'The playtest window starts again.', { 'Retry-After': '1' });
+    if (settled) return text(410, 'This playtest window is closed. Request a new link in Agent Chat.');
     if (req.method !== 'GET' && req.method !== 'HEAD') return text(405, 'Game files can only be read.', { Allow: 'GET, HEAD' });
     // a worker installed here would outlive the window and could answer a later window's /k/ and /s/ on this origin
     if (String(req.headers['service-worker'] ?? '').trim().toLowerCase() === 'script') return text(404, 'The playtest window runs no service worker.');
@@ -1108,13 +1278,7 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     let roots: string[] = [];
     try {
       const got = await game!(ctx); // the router calls serveGame only for a page that serves a game
-      roots = (Array.isArray(got) ? got : [got]).filter((r) => typeof r === 'string' && path.isAbsolute(r)).map((r) => {
-        try {
-          return realpathSync(r);
-        } catch {
-          return null;
-        }
-      }).filter(Boolean) as string[]; // filter(Boolean) drops the nulls
+      roots = (Array.isArray(got) ? got : [got]).filter((r): r is string => typeof r === 'string' && path.isAbsolute(r));
     } catch {
       roots = [];
     }
@@ -1135,18 +1299,19 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
         return null;
       }
     };
-    /** `[real path, stat]` of the file in `realRoot`, or null: its real path must lie inside the root's real path. */
-    const lookUp = (realRoot: string, rel: string[]): [string, Stats] | null => {
-      let file = path.join(realRoot, ...rel);
+    /** `[real path, stat]` of the file in `root`, or null: its real path must lie inside the root's real path. */
+    const lookUp = (root: string, rel: string[]): [string, Stats] | null => {
+      let file = path.join(root, ...rel);
       let st = statOf(file);
       if (st?.isDirectory()) {
         file = path.join(file, 'index.html');
         st = statOf(file);
       }
       if (!st?.isFile()) return null;
-      let real;
+      let real, realRoot;
       try {
         real = realpathSync(file);
+        realRoot = realpathSync(root);
       } catch {
         return null;
       }
@@ -1215,8 +1380,7 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     let value;
     // the router calls serveApi only for a page with an api
     try {
-      // a request comes only once the server listens, and live is set as it starts to (pages.mts:1371)
-      value = await api!(name, new URL(req.url ?? '/', live!.origin).searchParams, ctx);
+      value = await api!(name, new URL(req.url ?? '/', `http://${hostOf(req)}`).searchParams, ctx);
     } catch (err) {
       return sendJson(res, 500, { error: safeMessage(err) });
     }
@@ -1225,10 +1389,12 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!live) return retry(res, 503, 'Starting', 'This page is starting; reload in a moment.');
-    if (req.headers.host !== live.host) return retry(res, 421, 'Wrong address', `Open this page with the exact address PixelRiver printed (http://${live.host}/…).`);
+    const host = hostOf(req);
+    const origin = `http://${host}`;
+    if (req.headers.host !== host) return retry(res, 421, 'Wrong address', `Open this page with the exact address PixelRiver printed (${origin}/…).`);
     let pathname = '';
     try {
-      pathname = new URL(req.url ?? '/', live.origin).pathname;
+      pathname = new URL(req.url ?? '/', origin).pathname;
     } catch {
       // stays empty: not found
     }
@@ -1237,6 +1403,12 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
       const site = String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase();
       const navigation = String(req.headers['sec-fetch-mode'] ?? '').trim().toLowerCase() === 'navigate' && String(req.headers['sec-fetch-dest'] ?? '').trim().toLowerCase() === 'document';
       if ((site === 'same-site' || site === 'cross-site') && !navigation) return retry(res, 403, 'Forbidden', 'This page answers only its own tab.');
+    }
+    // `/proof/<nonce>`: a tab asks whether its own server holds this port before it sends it anything
+    const nonce = resumes ? /^\/proof\/([0-9a-f]{32})$/.exec(pathname) : null;
+    if (nonce) {
+      const signed = (hash: string) => createHmac('sha256', Buffer.from(hash, 'hex')).update(`${host} ${nonce[1]}`).digest('hex');
+      return sendJson(res, 200, { proof: [tokenHash(token), ...kept.tokens, ...gone.tokens].map(signed) });
     }
     // `/alive/<ticket id>`: does this page run, and when did a tab last ask it anything
     const alive = reopenable ? /^\/alive\/([0-9a-f]{16})$/.exec(pathname) : null;
@@ -1255,29 +1427,39 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     }
     // `/k/<token>`: the token is hashed and compared in constant time, and it opens the page once (first-load binding)
     const tokenPath = /^\/k\/([^/]*)\/?$/s.exec(pathname);
-    if (tokenPath && tokenOk(tokenPath[1])) {
-      if (settled) return closed(res);
+    if (tokenPath && (tokenOk(req, tokenPath[1]) ||
+      (homeEntries && !settled && req.method === 'GET' && TOKEN_RE.test(tokenPath[1]) && redeemHomeEntry(file, ticketId, tokenPath[1])))) {
+      if (settled) return handedOver ? restarting(res, false) : closed(res);
       if (session && !reopenable) return refuseReopen(res, 'token-reused');
       if (req.method !== 'GET') return retry(res, 405, 'Not allowed', "Open this page's address in your browser.", { Allow: 'GET' });
-      return bind(res);
+      return bind(req, res);
     }
-    // `/s/<path id>/`, `/s/<path id>/f/<n>`, `/s/<path id>/state` or `/s/<path id>/api/<name>`: the page itself, for the browser that holds its session cookie
-    const parts = /^\/s\/([^/]*)\/(?:f\/(.*)|(state)|api\/([^/]*)|m\/([^/]*))?$/s.exec(pathname);
-    const ownPath = Boolean(parts && session && sameSecret(parts[1], session.pathId));
+    // `/s/<path id>/`, `/s/<path id>/f/<n>`, `/s/<path id>/state` or `/s/<path id>/api/<name>`: the page itself, for the
+    // browser that holds its session cookie; `/s/<path id>/session` gives a tab of an earlier server one
+    const parts = /^\/s\/([^/]*)\/(?:f\/(.*)|(state)|api\/([^/]*)|m\/([^/]*)|(session))?$/s.exec(pathname);
+    const ownPath = Boolean(parts && ((session && sameSecret(parts[1], session.pathId)) || oneOf(parts[1], keptFor(req).paths)));
     // a page that serves a game: every other path is a file of the game build (a build may hold its own s/ or k/
     // folder), except one shaped like a page address: an older window's path or a wrong token is never a game file
     if (game && pathname && !ownPath && !PAGE_ADDRESS_RE.test(pathname)) return serveGame(req, res, pathname);
     // an address of an earlier page of a kind with `noSession` (an old link, a tab the new page replaced): the way back
     if (!ownPath && noSession && PAGE_ADDRESS_RE.test(pathname)) return parts?.[4] !== undefined ? sendJson(res, 403, { error: 'no-session' }) : lostSession(res);
+    // a tab of the session before this one: a newer window replaced it, and its script hears that as JSON
+    if (!ownPath && parts && oneOf(parts[1], gone.paths)) {
+      if (parts[3] !== undefined || parts[4] !== undefined || req.method === 'POST') return sendJson(res, 410, { state: 'superseded' });
+      return message(res, 410, 'This page was replaced', 'A newer page was opened for the same thing. Use that one.');
+    }
     if (!ownPath) return message(res, 404, 'Not found', 'There is no page here.');
     // ownPath is true only for a match (parts)
+    const pathId = parts![1];
     const asksState = parts![3] !== undefined;
     const asksApi = parts![4] !== undefined;
-    if (asksState && !scripts) return message(res, 404, 'Not found', 'There is no page here.');
+    if ((asksState && !scripts) || (parts![6] !== undefined && !resumes)) return message(res, 404, 'Not found', 'There is no page here.');
     if (asksApi && (!api || !API_NAME_RE.test(parts![4]))) return message(res, 404, 'Not found', 'There is no page here.');
     if (asksState && req.method !== 'GET') return message(res, 405, 'Not allowed', 'Only the page itself reads this.', { Allow: 'GET' });
     // an ended page shows nothing more, but tells its script how it ended (a send answered after a long save)
-    if (settled) return asksState || asksApi ? sendState(res, 410, expireSession()) : closed(res, expireSession());
+    if (settled && handedOver) return restarting(res, asksState || asksApi || req.method === 'POST');
+    if (settled) return asksState || asksApi ? sendState(res, 410, expireSession(req, pathId)) : closed(res, expireSession(req, pathId));
+    if (parts![6] !== undefined) return renew(req, res, pathId);
     // the window's own polls never count as a reopen: they answer JSON
     if (asksApi && !hasSession(req)) return sendJson(res, 403, { error: 'no-session' });
     if (!hasSession(req)) return noSession ? lostSession(res) : refuseReopen(res, 'no-session');
@@ -1291,26 +1473,28 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     if (req.method === 'GET') {
       let html;
       try {
-        html = await render(nonces.has(res) ? { ...ctx, nonce: nonces.get(res) } : ctx);
+        // the address was read above, so it parses
+        const query = new URL(req.url ?? '/', origin).searchParams;
+        html = await render({ ...ctx, query, ...(nonces.has(res) ? { nonce: nonces.get(res) } : {}) });
       } catch (err) {
         return message(res, 500, 'Something went wrong', `${sentence(safeMessage(err))} Nothing was saved.`);
       }
       return send(res, 200, html);
     }
     if (req.method !== 'POST') return retry(res, 405, 'Not allowed', 'Use the form on this page.', { Allow: 'GET, POST' });
-    if (req.headers.origin !== live.origin) return retry(res, 403, 'Forbidden', 'The form must be sent from this page.');
+    if (req.headers.origin !== origin) return retry(res, 403, 'Forbidden', 'The form must be sent from this page.');
     const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     if (type !== 'application/x-www-form-urlencoded') return retry(res, 415, 'Unsupported form', 'Use the form on this page.');
     posting += 1; // a send in hand from here until it is answered: the page's `state` ask hears "saving"
     try {
-      return await receive(req, res);
+      return await receive(req, res, pathId);
     } finally {
       posting -= 1;
     }
   }
 
   /** A send of the page's form, from its body to its answer: read and check it, then `onSubmit` saves it. */
-  async function receive(req: IncomingMessage, res: ServerResponse) {
+  async function receive(req: IncomingMessage, res: ServerResponse, pathId: string) {
     const declared = Number(req.headers['content-length']);
     let body;
     try {
@@ -1323,7 +1507,7 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
       return undefined;
     }
     const form = new URLSearchParams(body);
-    if (!tokenOk(form.get('token') ?? '')) return retry(res, 403, 'Forbidden', 'This form does not belong to this page. Reload it and try again.');
+    if (!tokenOk(req, form.get('token'))) return retry(res, 403, 'Forbidden', 'This form does not belong to this page. Reload it and try again.');
     if (busy) return retry(res, 409, 'Already received', 'Your earlier send was received and is still being saved or checked. There is no need to send it again: wait a moment, then reload this page.');
     busy = true;
     let status = ticketStatus();
@@ -1334,15 +1518,18 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     }
     if (status !== 'ours') {
       busy = false;
-      if (status === 'replaced') {
-        message(res, 410, 'This page was replaced', 'A newer page was opened for the same thing. Use that one; nothing was saved here.', expireSession());
+      if (status === 'replaced' && wentOn()) {
+        restarting(res, true);
+        end('superseded');
+      } else if (status === 'replaced') {
+        message(res, 410, 'This page was replaced', 'A newer page was opened for the same thing. Use that one; nothing was saved here.', expireSession(req, pathId));
         end('superseded');
       } else if (status === 'ended') {
         // the ticket keeps the state it ended with (`superseded` writes nothing)
-        message(res, 410, 'This page is closed', `Nothing was saved here. ${closedMessage}`, expireSession());
+        message(res, 410, 'This page is closed', `Nothing was saved here. ${closedMessage}`, expireSession(req, pathId));
         end('superseded');
       } else if (status === 'done') {
-        message(res, 410, 'This page has ended', 'It was closed from the command that opened it. Nothing was saved here.', expireSession());
+        message(res, 410, 'This page has ended', 'It was closed from the command that opened it. Nothing was saved here.', expireSession(req, pathId));
         end('done');
       } else {
         retry(res, 503, 'Try again', 'PixelRiver could not read this page\'s ticket just now. Nothing was sent or saved; send the form again in a moment.');
@@ -1354,22 +1541,22 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     try {
       out = await onSubmit(form, { ...ctx, ...(nonces.has(res) ? { nonce: nonces.get(res) } : {}), ...(files ? { dataImages: true } : {}) });
     } catch (err) {
-      out = { html: renderMessagePage({ title: 'Something went wrong', message: `${sentence(safeMessage(err))} Nothing was saved. Reload the page to try again.`, tone: 'error', next: false }), done: false };
+      out = { html: renderMessagePage({ title: 'Something went wrong', message: 'PixelRiver could not confirm whether your submission was saved. Check the result before sending again.', tone: 'error', next: false, fresh: true }), done: false };
     } finally {
       busy = false;
     }
     // `fail`: the page can never succeed any more (its card changed): the ticket ends `failed` with that error
     if (typeof out?.fail === 'string' && out.fail) {
       settle('failed', undefined, out.fail);
-      res.once('close', shutdown);
-      answer(res, out, { Connection: 'close', ...expireSession() });
+      res.once('close', () => shutdown());
+      answer(res, out, { Connection: 'close', ...expireSession(req, pathId) });
       setTimeout(shutdown, 2000).unref();
       return undefined;
     }
     if (out?.done) {
       settle('done', out.result);
-      res.once('close', shutdown);
-      answer(res, out, { Connection: 'close', ...expireSession() }, baseHeaders === MEDIA_HEADERS ? MEDIA_DONE_HEADERS : baseHeaders);
+      res.once('close', () => shutdown());
+      answer(res, out, { Connection: 'close', ...expireSession(req, pathId) }, baseHeaders === MEDIA_HEADERS ? MEDIA_DONE_HEADERS : baseHeaders);
       setTimeout(shutdown, 2000).unref();
       return undefined;
     }
@@ -1378,58 +1565,65 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     return undefined;
   }
 
-  const server = http.createServer((req, res) => {
-    if (scripts) nonces.set(res, randomBytes(16).toString('base64'));
-    handle(req, res).catch((err) => message(res, 500, 'Something went wrong', `${sentence(safeMessage(err))} Nothing was saved.`));
+  /** Listen on port `p` (0: a random one), with this page's answers. */
+  const listenOn = (p: number) => new Promise<number>((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      if (scripts) nonces.set(res, randomBytes(16).toString('base64'));
+      handle(req, res).catch((err) => message(res, 500, 'Something went wrong', `${sentence(safeMessage(err))} Nothing was saved.`));
+    });
+    server.headersTimeout = 30_000;
+    server.requestTimeout = 60_000;
+    server.on('connection', (socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+    server.once('error', reject);
+    server.listen(p, LOOPBACK, () => {
+      server.off('error', reject);
+      resolve((server.address() as AddressInfo).port);
+      if (shut) server.close();
+      else servers.push(server);
+    });
   });
-  server.headersTimeout = 30_000;
-  server.requestTimeout = 60_000;
-  server.on('connection', (socket) => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-  });
-
-  const listenOn = (p: number) => new Promise<void>((resolve, reject) => {
-    const failed = (err: Error) => {
-      server.off('listening', ok);
-      reject(err);
-    };
-    const ok = () => {
-      server.off('error', failed);
-      resolve();
-    };
-    server.once('error', failed);
-    server.once('listening', ok);
-    server.listen(p, LOOPBACK);
-  });
-  if (!port && preferPort) {
-    // the page's own port, so what its browser keeps per origin (a window's layout) outlives the window; the page this
-    // ticket replaces may still hold it for a moment (it notices within a ticket poll), else a random port
-    const until = Date.now() + (found.ticket.supersedes || found.ticket.follows ? preferWaitMs : 0);
-    for (;;) {
+  // the page's own port first, so what its browser keeps per origin (a window's layout) outlives the window; then those
+  // its open tabs wait on. The page this ticket replaces may still hold one for a moment (it notices within a ticket
+  // poll), so they are tried until `until`, then a random port is taken
+  let wanted = port ? [] : [...new Set([preferPort, ...tabPorts])].filter(Boolean);
+  let actual = 0;
+  const until = Date.now() + (found.ticket.supersedes || found.ticket.follows ? preferWaitMs ?? (resumes ? RESUME_PORT_WAIT_MS : PREFER_PORT_WAIT_MS) : 0);
+  while (!actual && wanted.length) {
+    for (const p of wanted) {
       try {
-        await listenOn(preferPort);
+        actual = await listenOn(p);
         break;
       } catch (err) {
-        if (err && errorCode(err) === 'EADDRINUSE' && Date.now() < until) {
-          await new Promise((r) => setTimeout(r, 200));
-          continue;
-        }
-        await listenOn(0);
-        break;
+        if (errorCode(err) !== 'EADDRINUSE') wanted = wanted.filter((x) => x !== p);
       }
     }
-  } else await listenOn(port);
-  const actual = (server.address() as AddressInfo).port;
-  live = { origin: `http://${LOOPBACK}:${actual}`, host: `${LOOPBACK}:${actual}`, path: `/k/${token}`, port: actual };
-  const url = `${live.origin}${live.path}`;
+    if (actual || Date.now() >= until) break;
+    await sleep(200);
+  }
+  if (!actual) actual = await listenOn(port);
+  live = true;
+  const origin = `http://${LOOPBACK}:${actual}`;
+  const url = `${origin}/k/${token}`;
+  /** The other ports this page's tabs wait on, once the program that holds one lets it go (the server before this one, or a stranger). */
+  let claiming = false;
+  const claimPorts = async () => {
+    if (claiming) return;
+    claiming = true;
+    for (const p of tabPorts) if (!servers.some((s) => (s.address() as AddressInfo | null)?.port === p)) await listenOn(p).catch(() => {});
+    claiming = false;
+  };
   ctx.expiresAt = new Date(Date.now() + limit).toISOString();
   const close = () => end('superseded');
 
   let recorded = false;
   try {
     // The ticket gets the page's origin (no secret), never its tokened URL, except in a test or unattended run (publishUrl).
-    recorded = updateTicket(file, ticketId, { origin: live.origin, port: actual, pid: process.pid, touchedAt: isoDateTime(), expiresAt: ctx.expiresAt, ...(publishUrl ? { url } : {}) }, { ifPending: true, readFile });
+    // What the next server of its session needs to go on with this page is written now: hashes only (Bound).
+    const bound = resumes ? { bound: { ...kept, paths: hashList([...kept.paths, tokenHash(ownPathId)]), games: hashList([...kept.games, ...(gameSecret ? [tokenHash(gameSecret)] : [])]) } } : {};
+    recorded = updateTicket(file, ticketId, { ...bound, origin, port: actual, pid: process.pid, touchedAt: isoDateTime(), expiresAt: ctx.expiresAt, ...(homeEntries ? { homeLinks: [] } : {}), ...(publishUrl ? { url } : {}) }, { ifPending: true, readFile });
   } catch {
     recorded = false; // the ticket stayed unreadable: nobody can find this page, so it ends
   }
@@ -1445,7 +1639,8 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
     const st = ticketStatus(read);
     if (st === 'replaced' || st === 'ended') end('superseded');
     else if (st === 'done') end('done');
-    else if (st === 'ours' && idle) {
+    if (st === 'ours') void claimPorts();
+    if (st === 'ours' && idle) {
       // a command that touched the ticket keeps the page alive
       // touchedAt: the ISO time updateTicket writes, not checked to be text
       const at = Date.parse((read.ticket!.touchedAt ?? '') as string); // ticketStatus says 'ours' only for a read ticket
@@ -1470,7 +1665,7 @@ export async function servePage({ home, ticketId, token, publishUrl = false, por
 
 const KINDS = new Map();
 /** What a consent gate (`consent: true`) can never be registered with. */
-export const CONSENT_FORBIDS = Object.freeze(['scripts', 'reopenable', 'files', 'api', 'game', 'modules', 'stablePort', 'viewer', 'rootRedirect'] as const);
+export const CONSENT_FORBIDS = Object.freeze(['scripts', 'reopenable', 'resumes', 'files', 'api', 'game', 'modules', 'stablePort', 'viewer', 'rootRedirect'] as const);
 
 /**
  * What runPage hands a page kind's `prepare`, `reopenedMessage` and `doneMessage`, before the page listens: the page's
@@ -1489,7 +1684,7 @@ export type PageKindSpec<State> = {
   files?: (ctx: PageKindCtx<State>) => unknown; api?: (name: string, query: URLSearchParams, ctx: PageKindCtx<State>) => unknown;
   game?: (ctx: PageKindCtx<State>) => unknown; modules?: (ctx: PageKindCtx<State>) => unknown;
   reopenedMessage?: (ctx: PagePrepareCtx<State>) => unknown; doneMessage?: (ctx: PagePrepareCtx<State>) => unknown;
-  scripts?: boolean; reopenable?: boolean; cacheFiles?: boolean; maxBodyBytes?: number; stablePort?: boolean;
+  scripts?: boolean; reopenable?: boolean; resumes?: boolean; cacheFiles?: boolean; maxBodyBytes?: number; stablePort?: boolean;
   consent?: boolean; viewer?: boolean; rootRedirect?: boolean; noSession?: { title: string; text: string }; idleMs?: number; maxMs?: number;
 };
 
@@ -1502,11 +1697,11 @@ export type PageKindSpec<State> = {
  * The "closed" page of an ended page says to ask the agent when an agent opened it (`startedByAgent`). `files(ctx)` (optional) lists
  * the files the page shows (`servePage`'s `files`). `reopenedMessage(ctx)` (optional) is what its "already opened
  * elsewhere" page says (`servePage`'s `reopenedMessage`); `doneMessage(ctx)` (optional) what it says once done.
- * `scripts`, `reopenable`, `cacheFiles` (booleans) and `maxBodyBytes` (a number) are `servePage`'s, for a kind that is no
+ * `scripts`, `reopenable`, `resumes`, `cacheFiles` (booleans) and `maxBodyBytes` (a number) are `servePage`'s, for a kind that is no
  * consent gate; so are `api(name, query, ctx)` and `game(ctx)` (the playtest window). `stablePort` (boolean): the page listens
  * on a port of its own (stablePort(kind, name)) when free, so what it keeps in the browser survives a new page.
  * `consent` (boolean) marks a consent gate (the key and approval pages): such a kind can have none of `scripts`,
- * `reopenable`, `files`, `api`, `game`, `modules`, `stablePort`, `viewer` and `rootRedirect`. `viewer`, `rootRedirect`
+ * `reopenable`, `resumes`, `files`, `api`, `game`, `modules`, `stablePort`, `viewer` and `rootRedirect`. `viewer`, `rootRedirect`
  * (booleans), `noSession` (`{ title, text }`), `idleMs` and `maxMs` (numbers) are `servePage`'s, for the Home page.
  */
 export function registerPageKind<State>(kind: string, spec: PageKindSpec<State>) {
@@ -1516,7 +1711,7 @@ export function registerPageKind<State>(kind: string, spec: PageKindSpec<State>)
   for (const fn of ['api', 'game', 'modules'] as const) if (spec[fn] !== undefined && typeof spec[fn] !== 'function') throw new TypeError(`page kind "${kind}": ${fn} must be a function`);
   if (spec.reopenedMessage !== undefined && typeof spec.reopenedMessage !== 'function') throw new TypeError(`page kind "${kind}": reopenedMessage must be a function`);
   if (spec.doneMessage !== undefined && typeof spec.doneMessage !== 'function') throw new TypeError(`page kind "${kind}": doneMessage must be a function`);
-  for (const flag of ['scripts', 'reopenable', 'cacheFiles', 'stablePort', 'consent', 'viewer', 'rootRedirect'] as const) if (spec[flag] !== undefined && typeof spec[flag] !== 'boolean') throw new TypeError(`page kind "${kind}": ${flag} must be a boolean`);
+  for (const flag of ['scripts', 'reopenable', 'resumes', 'cacheFiles', 'stablePort', 'consent', 'viewer', 'rootRedirect'] as const) if (spec[flag] !== undefined && typeof spec[flag] !== 'boolean') throw new TypeError(`page kind "${kind}": ${flag} must be a boolean`);
   for (const ms of ['idleMs', 'maxMs'] as const) if (spec[ms] !== undefined && (!Number.isSafeInteger(spec[ms]) || spec[ms] < 1 || spec[ms] > MAX_TIMER_MS)) throw new TypeError(`page kind "${kind}": ${ms} must be a whole number of milliseconds a timer can hold`);
   if (spec.noSession !== undefined && !(isRecord(spec.noSession) && typeof spec.noSession.title === 'string' && spec.noSession.title && typeof spec.noSession.text === 'string' && spec.noSession.text)) throw new TypeError(`page kind "${kind}": noSession must be { title, text }`);
   if (spec.viewer && (!spec.files || spec.game)) throw new TypeError(`page kind "${kind}": viewer goes with files and without game`);
@@ -1565,6 +1760,7 @@ export async function runPage({ home, kind, name, ticketId, token, flags = {}, c
       ...(isRecord(doneMessage) && typeof doneMessage.text === 'string' ? { doneMessage } as Pick<Parameters<typeof servePage>[0], 'doneMessage'> : {}),
       ...(spec.scripts ? { scripts: true } : {}),
       ...(spec.reopenable ? { reopenable: true } : {}),
+      ...(spec.resumes ? { resumes: true } : {}),
       ...(spec.cacheFiles ? { cacheFiles: true } : {}),
       ...(spec.maxBodyBytes ? { maxBodyBytes: spec.maxBodyBytes } : {}),
       ...(spec.viewer ? { viewer: true } : {}),
@@ -1752,6 +1948,7 @@ export async function startDetachedPage({
     env?: Record<string, string | undefined>; timeoutMs?: number; startTimeoutMs?: number; spawn?: typeof nodeSpawn;
     cliPath?: string; execPath?: string; readFile?: ReadTicketText;
   }): Promise<{ url: string; id: string }> {
+  assertHomeOpen(home, { env, ...(kind === 'home' ? { tool: 'studio_open' as const } : {}) });
   const ticket = createTicket({ home, kind, name, payload });
   // The project directory goes in as --cwd; the child's own working directory is the PixelRiver home, so a page
   // left open never locks the project folder (Windows cannot delete or rename a process's cwd).

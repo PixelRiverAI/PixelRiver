@@ -1,11 +1,11 @@
 // The Workshop's runs list (workshopRuns): every run of every thing and every request not carried out yet, by day, with
 // segments by whose turn it is and a recipe filter, at `#/workshop/runs?recipe=<id>&show=<which>[&view=all]`. By
 // default a line per thing (its runs and the requests about it), newest first by what last happened in it, that opens in
-// place on its rows; `view=all` is the flat list of rows, newest first. A row opens its run's dock on its thing's page, a
-// request's row the request. Its pure logic (workshopRunsLogic: each row's state, cost and chip words, the segments and
-// their counts, the filters, the groups, the order) is a function of its own, so
-// Node tests it. Both ship into the page as source text beside ./workshop.page.mjs; workshop-runs.page.d.mts declares
-// their types. Every word of a state comes from ./workshop-logic.page.mjs, the thing page's own.
+// place on its rows; a thing with one row is that row. `view=all` is the flat list of rows, newest first. A row opens its
+// run's dock on its thing's page, a request's row the request. Its pure logic (workshopRunsLogic: each row's state, cost
+// and chip words, the segments and their counts, the filters, the groups, the order) is a function of its own, so Node
+// tests it. Both ship into the page as source text beside ./workshop.page.mjs; workshop-runs.page.d.mts declares their
+// types. Every word of a state comes from ./workshop-logic.page.mjs, the thing page's own.
 
 /** The runs list's logic, over the Workshop's logic `L`: plain data in, plain data out. */
 export const workshopRunsLogic = function workshopRunsLogic(L) {
@@ -119,6 +119,8 @@ export const workshopRunsLogic = function workshopRunsLogic(L) {
   }
   const DOT_WORDS = { done: 'made', you: 'your turn', bad: 'failed', run: 'running', agent: 'agent\'s turn', skip: 'skipped', todo: 'not yet' };
   const enc = encodeURIComponent;
+  /** The glyph of what a request asks (any other: again, changed). */
+  const ASK_ICONS = { reroll: 'refresh', run: 'plus', brief: 'plus', continue: 'right' };
   /**
    * Every row of the list from the answer of `api/workshop-runs`, newest first: a run's (its thing and number, recipe and
    * chip, stage dots, state, cost, when, picture, where it opens) and a request's (its thing or the name asked, what it
@@ -134,7 +136,7 @@ export const workshopRunsLogic = function workshopRunsLogic(L) {
         const dot = dotOf(st, r.standing);
         return { word: st.word, dot, long: L.stageName(st.word, r.stageTitles) + ': ' + DOT_WORDS[dot] };
       }),
-      picture: r.picture, frame: r.frame || null, mesh: r.mesh, kindOf: null,
+      picture: r.picture, frame: r.frame || null, mesh: r.mesh, makes: r.kind || null, icon: L.kindGlyph(r.kind),
       href: r.thing ? '#/workshop/bench/' + enc(r.thing) + '/run/' + enc(r.run) : '#/workshop',
     }));
     const byN = {};
@@ -150,7 +152,7 @@ export const workshopRunsLogic = function workshopRunsLogic(L) {
         name: a.name || q.name || (q.inputs && (q.inputs.brief || q.inputs.prompt)) || (recipe ? recipe.title : 'New asset'), line: L.askedWords(q.kind), recipe,
         // its price where it has one (its steps in the tip), else what it makes again of its run, else what may spend
         chip: askChip(q), state: askState(q, D.listening), cost: price ? { paid: price.paid, words: price.paid ? '' : 'free', long: price.long } : L.spendWords(a.paid !== null ? a.paid : true, null, a.paid !== null && a.known),
-        dots: [], picture: a.picture, frame: null, mesh: a.mesh, kindOf: q.kind,
+        dots: [], picture: a.picture, frame: null, mesh: a.mesh, makes: null, icon: ASK_ICONS[q.kind] || 'fork',
         href: '#/workshop/request/' + q.n,
       });
     }
@@ -176,10 +178,10 @@ export const workshopRunsLogic = function workshopRunsLogic(L) {
   }
   /** The segments a group's line looks to, in the order of what most needs a person. */
   const PRESSING = ['yours', 'agent', 'running'];
-  const MANY_WORDS = { yours: 'your turn', agent: 'agent\'s turn', running: 'running' };
+  const MANY_WORDS = { yours: 'for you', agent: 'with your agent', running: 'running' };
   /**
    * A group's state, for its rows (newest first): the owner's turn first, then the agent's, then a worker's, each in its
-   * row's own words when one row is so and as a count when several are ("2 your turn"); else what the newest row says.
+   * row's own words when one row is so and as a count when several are ("2 for you"); else what the newest row says.
    */
   function groupState(rows) {
     for (const seg of PRESSING) {
@@ -197,7 +199,8 @@ export const workshopRunsLogic = function workshopRunsLogic(L) {
   /**
    * The list as groups: a thing with its runs and the requests about it. `rows`: the rows the recipe filter keeps;
    * `shown`: those the segment keeps too, newest first. A group shows when a row of it is shown, and speaks for those
-   * rows: its name, recipe, picture (its newest, else the newest of the group's other rows), state, cost and time (its
+   * rows: its name, recipe, picture (its newest, else the newest of the group's other rows; with none the glyph of what
+   * its runs make, else of what a request asks), state, cost and time (its
    * newest's), how many runs and requests, and how many of its rows the segment hides (`other`). Newest first by its
    * newest shown row, so a group moves to the top when something new happens in it.
    */
@@ -221,10 +224,11 @@ export const workshopRunsLogic = function workshopRunsLogic(L) {
       const pic = xs.find((r) => r.picture || r.mesh) || all.find((r) => r.picture || r.mesh) || null;
       const runs = xs.filter((r) => r.kind === 'run').length;
       const recipeRow = xs.find((r) => r.recipe);
+      const made = all.find((r) => r.makes);
       return {
         key, thing: top.thing, name: (xs.find((r) => r.kind === 'run') || top).name, recipe: recipeRow ? recipeRow.recipe : null,
         at: top.at, day: top.day, state: groupState(xs), cost: top.cost,
-        picture: pic ? pic.picture : null, mesh: pic ? pic.mesh : false, icon: pic ? null : top.kind === 'ask' ? top.kindOf : 'image',
+        picture: pic ? pic.picture : null, mesh: pic ? pic.mesh : false, icon: pic ? null : (made || top).icon,
         runs, asks: xs.length - runs, other: Math.max(0, all.length - xs.length), rows: xs, every: all,
       };
     });
@@ -261,26 +265,27 @@ export const workshopRuns = function workshopRuns(X, R) {
   const { K, L } = X;
   const { h, fill, ic } = K;
   const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
-  /** The glyph of what a request asks. */
-  const kindIcon = (kind) => (kind === 'reroll' ? 'refresh' : kind === 'run' ? 'plus' : kind === 'continue' ? 'right' : 'fork');
+  /** What stands for a row or a group: its picture, a model's mark, else its glyph. */
+  const faceEl = (r) => (r.picture || r.mesh ? X.pic(r.picture, 40, { mesh: r.mesh, frame: r.frame }) : h('span', { class: 'ws-rico t-' + (r.state.tone || 'none') }, ic(r.icon, 20)));
 
   /**
-   * One row: a link that opens its run's dock (a request's: the request). `inGroup`: under its group's line, which names
-   * the thing, so the row leads with what differs (its run, or what it asks) in the name's place, its chip beside it.
+   * One row: a link that opens its run's dock (a request's: the request). In a group (`place` 'group') its line names the
+   * thing, so the row leads with what differs (its run, or what it asks) in the name's place, its chip beside it; a
+   * thing's one run (`place` 'alone') is the name alone.
    */
-  function rowEl(r, now, inGroup) {
+  function rowEl(r, now, place) {
     const st = r.state;
-    const picture = r.picture || r.mesh ? X.pic(r.picture, 40, { mesh: r.mesh, frame: r.frame }) : h('span', { class: 'ws-rico t-' + (st.tone || 'none') }, ic(r.kind === 'ask' ? kindIcon(r.kindOf) : 'image', 16));
+    const inGroup = place === 'group';
     const chip = r.chip ? h('span', { class: 'ws-chip is-quiet', title: r.chip.long }, r.chip.label ? h('b', { text: r.chip.label }) : null, (r.chip.label ? ' ' : '') + r.chip.value) : null;
     const when = R.whenWords(r.at, now);
     const long = r.name + (r.line ? ', ' + r.line : '') + ': ' + st.long + (r.recipe ? ' · ' + r.recipe.title : '') + (r.cost.paid ? ' · ' + r.cost.long : '') + (when ? ' · ' + when : '');
     return h('a', { class: 'ws-rrow t-' + (st.seg === 'yours' ? 'warn' : st.seg === 'agent' || st.seg === 'running' ? 'info' : 'none'), href: r.href, 'aria-label': long, 'data-fk': r.key, 'data-seg': st.seg, 'data-recipe': r.recipe ? r.recipe.id : null },
-      h('span', { class: 'ws-rpic' }, picture),
+      h('span', { class: 'ws-rpic' }, faceEl(r)),
       inGroup && r.line
-        ? h('span', { class: 'ws-rname' }, h('span', { class: 'ws-rlead' }, r.kind === 'ask' ? ic(kindIcon(r.kindOf), 12) : null, h('b', { class: 'ws-brand', text: r.line }), chip))
-        : h('span', { class: 'ws-rname' }, h('b', { class: 'ws-brand' }, K.vis(r.name)), h('span', { class: 'ws-rsub' }, r.kind === 'ask' ? ic(kindIcon(r.kindOf), 11) : null, r.line)),
+        ? h('span', { class: 'ws-rname' }, h('span', { class: 'ws-rlead' }, r.kind === 'ask' ? ic(r.icon, 12) : null, h('b', { class: 'ws-brand', text: r.line }), chip))
+        : h('span', { class: 'ws-rname' }, h('b', { class: 'ws-brand' }, K.vis(r.name)), place === 'alone' && r.kind === 'run' ? null : h('span', { class: 'ws-rsub' }, r.kind === 'ask' ? ic(r.icon, 11) : null, r.line)),
       h('span', { class: 'ws-rrecipe' }, r.recipe ? h('span', { class: 'ws-rrtitle', text: r.recipe.title }) : null, inGroup && r.line ? null : chip),
-      h('span', { class: 'ws-rdots', title: r.dots.map((d) => d.long).join(' · ') || null }, r.dots.map((d) => h('i', { class: 'd-' + d.dot }))),
+      h('span', { class: 'ws-rdots', title: r.dots.map((d) => d.long).join(' · ') || null }, r.dots.length < 2 ? null : r.dots.map((d) => h('i', { class: 'd-' + d.dot }))),
       h('span', { class: 'ws-rstate t-' + (st.tone || 'none'), title: st.long }, X.mark(st.mark), h('b', { text: st.words }), st.detail ? h('span', { class: 'ws-rdetail', text: st.detail }) : null),
       costEl(r.cost),
       h('span', { class: 'ws-rwhen ws-tnum', text: when }),
@@ -300,7 +305,7 @@ export const workshopRuns = function workshopRuns(X, R) {
   function kidsOf(g, now, kids) {
     const all = unfiltered.has(g.key);
     const rows = (all ? g.every : g.rows).map((r) => {
-      const el = rowEl(r, now, true);
+      const el = rowEl(r, now, 'group');
       el.addEventListener('keydown', (ev) => {
         if (ev.key !== 'ArrowLeft') return;
         const line = kids.previousElementSibling;
@@ -324,19 +329,19 @@ export const workshopRuns = function workshopRuns(X, R) {
     const st = g.state;
     const id = idOf(g.key);
     const isOpen = opened.has(g.key);
-    const picture = g.picture || g.mesh ? X.pic(g.picture, 40, { mesh: g.mesh }) : h('span', { class: 'ws-rico t-' + (st.tone || 'none') }, ic(g.icon === 'image' ? 'image' : kindIcon(g.icon), 16));
-    const count = g.runs ? plural(g.runs, 'run') + (g.asks ? ' · ' + plural(g.asks, 'request') : '') : plural(g.asks, 'request');
+    const pending = g.every.filter((r) => r.state.seg === 'yours').length;
+    const count = [g.runs && plural(g.runs, 'run'), g.asks && plural(g.asks, 'request'), pending && (pending === 1 || st.seg !== 'yours') && pending + ' for you'].filter(Boolean).join(' · ');
     const when = R.whenWords(g.at, now);
     const long = g.name + ', ' + count + ': ' + st.long + (g.recipe ? ' · ' + g.recipe.title : '') + (g.cost.paid ? ' · ' + g.cost.long : '') + (when ? ' · ' + when : '');
     const kids = h('div', { class: 'ws-rkids', id, role: 'group', 'aria-label': g.name, hidden: !isOpen });
     const line = h('button', { type: 'button', class: 'ws-rrow ws-rline t-' + (st.seg === 'yours' ? 'warn' : st.seg === 'agent' || st.seg === 'running' ? 'info' : 'none'), 'aria-expanded': String(isOpen), 'aria-controls': id, 'aria-label': long, 'data-fk': 'group:' + g.key, 'data-group': g.key, 'data-seg': st.seg, 'data-recipe': g.recipe ? g.recipe.id : null },
-      h('span', { class: 'ws-rpic' }, picture),
+      h('span', { class: 'ws-rpic' }, faceEl(g)),
       h('span', { class: 'ws-rname' }, h('b', { class: 'ws-brand' }, K.vis(g.name)), h('span', { class: 'ws-rsub ws-tnum', text: count })),
       h('span', { class: 'ws-rrecipe' }, g.recipe ? h('span', { class: 'ws-rrtitle', text: g.recipe.title }) : null),
       h('span', { class: 'ws-rstate t-' + (st.tone || 'none'), title: st.long }, X.mark(st.mark), h('b', { text: st.words }), st.detail ? h('span', { class: 'ws-rdetail', text: st.detail }) : null),
       costEl(g.cost),
       h('span', { class: 'ws-rwhen ws-tnum', text: when }),
-      h('span', { class: 'ws-rgo', 'aria-hidden': 'true' }, ic('right', 12)));
+      h('span', { class: 'ws-rgo', 'aria-hidden': 'true' }, ic('down', 12)));
     const wrap = h('div', { class: 'ws-rgrp' + (isOpen ? ' is-open' : ''), 'data-group': g.key }, line, kids);
     /** Open or close the group in place; the rows are made when it opens. */
     const set = (to) => {
@@ -380,7 +385,7 @@ export const workshopRuns = function workshopRuns(X, R) {
     const head = h('header', { class: 'ws-head ws-runshead' },
       h('h1', null, h('span', { class: 'ws-brand', text: 'Runs' }), h('span', { class: 'ws-plain ws-tnum', text: counted })),
       all.length ? h('div', { class: 'ws-rtools' }, view, segs) : null);
-    if (!all.length) return fill(box, h('div', { class: 'ws-runs' }, head, h('div', { class: 'ws-empty' }, h('span', { text: 'No runs yet.' }), h('a', { class: 'btn btn-sm', href: '#/workshop/bench/new' }, 'Ask agent', ic('right', 12)))));
+    if (!all.length) return fill(box, h('div', { class: 'ws-runs' }, head, h('div', { class: 'ws-empty' }, h('span', { text: 'No runs yet.' }), h('a', { class: 'btn btn-sm', href: '#/workshop/bench/new' }, 'Agent Chat', ic('right', 12)))));
     // "+2 other runs" holds for the filter it was pressed under
     const filterKey = f.recipe + '|' + f.show;
     if (filterKey !== unfilteredFor) {
@@ -393,7 +398,7 @@ export const workshopRuns = function workshopRuns(X, R) {
         h('div', { class: 'ws-rrows' }, g.rows.map((r) => rowEl(r, now)))))
       : R.byDay(R.groupsOf(all, shown)).map((d) => h('section', { class: 'ws-rday', 'data-day': d.day || 'none' },
         h('h2', { class: 'ws-eyebrow' }, R.dayWords(d.day, now), h('span', { class: 'ws-tnum', text: ' · ' + d.rows.length })),
-        h('div', { class: 'ws-rrows is-groups' }, d.rows.map((g) => groupEl(g, now)))));
+        h('div', { class: 'ws-rrows is-groups' }, d.rows.map((g) => (g.every.length === 1 ? rowEl(g.every[0], now, 'alone') : groupEl(g, now))))));
     fill(box, h('div', { class: 'ws-runs' }, head, days.length ? days : h('p', { class: 'ws-plain', text: 'None' })));
   }
   return { draw };

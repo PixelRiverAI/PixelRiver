@@ -2,9 +2,8 @@
 
 `pixelriver targets review` adds a round of items to the game's look review and prints the link line to it in the
 game's Home page (`#/review/target-images`): one item on the stage, the strip of them all by round, the notes beside
-it. The user marks what they like and dislike all over each item, the way they annotate a playtest frame; you get
-the whole round at once. It starts no window of its own. Rounds, the summary, the lock and Game Targets:
-[game-targets.md](game-targets.md).
+it. The owner marks each item as they would a playtest frame. **Send round** saves the version to use.
+See [game-targets.md](game-targets.md) for the summary, lock and Game Targets.
 
 ## Starting a round
 
@@ -38,7 +37,7 @@ the whole round at once. It starts no window of its own. Rounds, the summary, th
   picture by its number, then "Answer here, or open the review to mark them up", then **the link, alone on the last
   line of your message, in bold, nothing after it**: `**[Your turn: mark 5 target images](<url>)**`, as the command
   printed it. A link buried mid-message gets missed. Keep working while the round is
-  pending (a new game's build itself starts after the lock), but the message that ends your turn while the round is still unsent ends with the same link line again:
+  pending (a new game's build itself starts after the lock, unless they ordered it), but the message that ends your turn while the round is still unsent ends with the same link line again:
   keep the line from the review's output. The link is never stored (`targets show` prints none), so when you no
   longer have it (after a compaction, in a new session) and the round is still unsent, run `pixelriver targets review` with
   no files (or `pixelriver turn`): it prints the link line again without adding a round.
@@ -89,35 +88,45 @@ a note that sets a new bar for that asset becomes game targets in its area, or s
 
 - **One image on the stage at a time**, with a strip of every image (its round, its check or X, its note count).
   The arrow keys and the strip move between images. Side by side and Flip compare it with another image, or with
-  the locked look once there is one; a held `Z` magnifies.
-- **Per image:** a check (almost perfect, `C`), an X (nothing wanted from it, `X`) or neither (the send sheet says you read that as "in between"). An
-  X'd image offers "Still keep:" its palette, layout, camera, characters, HUD, lighting or mood.
-- **Notes**, as in a playtest: the Note tool snapshots the image on the stage; a note holds up to 30 points, each with
-  words and a box, pen or pin mark (red "change this", green "keep this") and tags (Like, Dislike, Idea). Any number
-  of notes per image: twenty on one image is ordinary. An overall note is about no image. Notes can be edited or
-  deleted until you pick them up.
-- **Send round** (top right; filled once something is marked or noted) sends the round's notes and marks, and the
-  page goes back to Home ("Sent. Your agent has round 2.").
-- The notes panel shows your latest round summary as its first card, and your replies in each note's thread.
+  the locked look once there is one. In Flip, the reference is read-only. Click it or press Space to return
+  to the image being reviewed before marking or adding a note. Hold `Z` to magnify.
+- Choose **Almost perfect** (`C`), **Not this** (`X`) or leave an image unmarked for “in between”.
+  With **Not this**, the owner can still keep the palette, layout, camera, characters, HUD, lighting or mood.
+- **Notes.** The Note tool snapshots the item. Each note holds up to 30 points with words, a box, pen or
+  pin (red for change, green for keep) and tags (Like, Dislike, Idea). An item can have many notes.
+- **Send round** saves a copy and returns to Home. “Round 2 sent” confirms the save. The owner can
+  reopen the review, edit or delete notes and change marks. **Send changes** shares the edits.
+  Earlier sent copies stay on disk.
+- The first card shows the summary for the latest round you have answered. Replies stay in each note’s thread.
 - After a lock the review is read-only and says which image is the look.
 
 ## Acting on the hand-over
 
-`pixelriver targets wait` prints the round grouped by image: the overall notes, then per image
-`Image <n> (round <r>, <title or state>): ✓ almost perfect | ✗ nothing wanted | — between; keep: …` and each note's
-points as `note <n>.<k> (tags) [change|keep box|pen|pin at <where>]: <words>` (where the mark is and how much of the
-image it covers), then notes about no image. State `sent` is a Send; `ended` means the review was ended with the round
-unsent (`pixelriver play stop --session <id>`), and every unsent note and verdict is handed over, so nothing is lost. `pixelriver targets show` reprints the review's
-images, checks, notes and summaries. Open a note's frame and marked image (`.pixelriver/play/<session>/notes/<n>/`) to see
-the marks drawn on it.
+Use one wait at a time for this review. Keep the result. `pixelriver targets wait --json` returns
+feedback directly. For a `mark` answer from `pixelriver turn wait --json`, read `result`. A second
+wait can collect a different answer. If you lost the result, confirm the decision in chat.
+`targets show` shows current marks. `play notes` can include drafts.
 
-- **Answer in the threads** where it helps the user:
-  `pixelriver play reply <n> --session <id> --status working --say "<what you will do>"` (the session `targets wait`
-  printed; `--item <k>` for one point); a question goes in chat too.
-- **Then the round summary and your decision** (`pixelriver targets summary`: heard, settled, open, another round or the
-  lock): [game-targets.md](game-targets.md) §3-4. It shows as the first card of the review's notes.
-- **Kept parts, notes, marks** go into `art/direction.md` and the next prompts; at the lock they become game targets.
-- **A change to the named reference game:** a check, note or mark that changes what the reference game sets (camera,
+- **Sent.** The oldest pending round comes first. Several sends can arrive together. Read the round
+  comments in order. Use the latest sent marks and keep choices. Update notes by number, retain
+  unchanged notes and remove those in `deleted`. Earlier items can change too. Read `other` for
+  notes without an item. Open `images[].file` and the returned `marked` paths to see the sent version.
+- **More.** When `more` is true, run `pixelriver play wait --session <id> --json` for that session
+  before deciding. If `superseded` is true, the owner sent this round again. Collect the correction
+  before replying. Resolve conflicts in chat.
+- **Older sends.** For `targets-send-legacy` ask the owner to check the review, repeat any round
+  comment they want to keep and decide whether to **Replace and send**. If locked or ended, keep
+  the files and ask again on a new review. If verification fails, preserve the files for recovery.
+- **Ended.** Use `pixelriver play stop --session <id>` only at the owner's request after explaining
+  that ending a review can release unsent notes and marks. Never end it to get an answer. For
+  `sent` with `closed: true` or `ended`, confirm the decision in chat before using it. A timeout leaves
+  the review open.
+- **Reply** to a current delivered note with `pixelriver play reply <n> --session <id> --status working --say "<plan>"`.
+  For `note <n>.<k>` use `--item <k>`. If unavailable, use the summary or chat. Ask questions in chat too.
+- **Summarize** each sent round in an open review with its latest `replyTo`
+  ([game-targets.md](game-targets.md) section 3).
+  Apply confirmed choices to `art/direction.md` and prompts. A review grants no spending permission.
+- **Reference changes.** A confirmed choice that changes what the reference game sets (camera,
   scroll direction, layout or where targets sit, a scoring or fail rule; "wrong camera", "change this" on the layout,
   "but keep its camera" from another image) is a departure the user approved. Record it on `design/concept.md`
   `## References and inspirations` next to the `Keep:` list, citing the round on `art/targets/rounds.md`, then in

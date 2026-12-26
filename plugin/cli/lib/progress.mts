@@ -1,17 +1,21 @@
 // Build progress, computed once for everything that shows it: `pixelriver status` (--line, --tasklist, --json), `pixelriver wiki
 // tick`, `pixelriver milestone close`, the hooks and lint. It reads the plan's milestones (the current one is the first with
-// open tasks), the budget clock and any forced stage, the last critic round, open review findings, background helpers,
+// open tasks), the budget clock, the last critic round, open review findings, background helpers,
 // the orchestration each check ran with, the recorded orchestration consent and the hooks' heartbeat; on request also
 // the wiki's health and the host profile. Everything here only reads (the wiki health fills .pixelriver/cache).
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { errorMessage, field, isFiniteNumber, isInt } from './guards.mts';
+import { errorMessage, isInt } from './guards.mts';
 import { count } from './output.mts';
 import { readProject } from './project.mts';
+import { beforeBuild, interviewCommand, lookSettled, pressOf, startStatus } from './game-start.mts';
+import type { SentLook } from './game-start.mts';
+import type { startRound } from './interview.mts';
+import { gameHash } from './game-hash.mts';
 import type { BundlePage } from './wiki.mts';
 import { grantedView } from './machine-record.mts';
 import { readGameStyle } from './game-style.mts';
-import { gpuRecords } from './scenario-runs.mts';
+import { gpuRecords, meantCommand, pendingPictures, pictureText } from './scenario-runs.mts';
 import { checkTargets, readTargets } from './game-targets.mts';
 import { lookSummary } from './scene-record.mts';
 import { budgetReport, fmtClock } from './budget.mts';
@@ -246,12 +250,12 @@ export function loggedClosed(text: string): Set<number> {
 }
 
 /**
- * The last critic round (or round `n`): its mean over the scored dimensions of the 13, how many are at the bar, and the
- * three lowest. Null when no round is logged (or round `n` is not). As lint and the quality floor read it: the scoped
- * extra round's left-out dimensions keep their last earlier score (`carried`: wiki.mts criticRoundScope, from the
- * round's "Scoped round:" line, else its packet in `root`), and a dimension the brief caps (`capped`: dimension → the
- * user's quoted words, wiki.mts briefCapsAt) counts as at the bar and is no "lowest" to raise; `waived` names each
- * capped dimension scored under the bar, with its words.
+ * The last critic round (or round `n`): how many of the 13 dimensions are at the bar, and the three lowest. No mean: two
+ * rounds are scored by different critics, so a mean that moved is no progress. Null when no round is logged (or round
+ * `n` is not). As lint reads it: the scoped extra round's left-out dimensions keep their last earlier score (`carried`:
+ * wiki.mts criticRoundScope, from the round's "Scoped round:" line, else its packet in `root`), and a dimension the
+ * brief caps (`capped`: dimension → the user's quoted words, wiki.mts briefCapsAt) counts as at the bar and is no
+ * "lowest" to raise; `waived` names each capped dimension scored under the bar, with its words.
  */
 export function criticSummary(log: ReturnType<typeof criticLog>, project: Record<string, any> | null, n: number | null = null, { capped = new Map<string, string>(), root = null }: { capped?: ReadonlyMap<string, string>; root?: string | null } = {}) {
   const rounds = log?.rounds ?? [];
@@ -261,12 +265,11 @@ export function criticSummary(log: ReturnType<typeof criticLog>, project: Record
   const own = roundScores(log, r, criticRoundScope(log, root, r.n));
   // roundScores keeps the rubric's order
   const scored = [...own].map(([dim, s]) => ({ dim, score: s.score, from: s.from }));
-  const mean = scored.length ? Math.round((scored.reduce((s, x) => s + x.score, 0) / scored.length) * 10) / 10 : null;
   const lowest = scored.filter((x) => !capped.has(x.dim)).sort((a, b) => a.score - b.score || CRITIC_DIMENSIONS.indexOf(a.dim) - CRITIC_DIMENSIONS.indexOf(b.dim)).slice(0, 3).map(({ dim, score }) => ({ dim, score }));
   const waived = CRITIC_DIMENSIONS.filter((d) => capped.has(d) && (own.get(d)?.score ?? -1) < bar).map((d) => ({ dim: d, score: own.get(d)?.score ?? null, quote: capped.get(d) ?? '' }));
   const carried = scored.filter((x) => x.from !== r.n).map((x) => ({ dim: x.dim, from: x.from }));
   return {
-    round: r.n, mean, atBar: scored.filter((x) => x.score >= bar).length + waived.length, total: CRITIC_DIMENSIONS.length, scored: scored.length + waived.filter((w) => w.score === null).length, bar, lowest,
+    round: r.n, atBar: scored.filter((x) => x.score >= bar).length + waived.length, total: CRITIC_DIMENSIONS.length, scored: scored.length + waived.filter((w) => w.score === null).length, bar, lowest,
     ...(waived.length ? { waived } : {}), ...(carried.length ? { carried } : {}),
   };
 }
@@ -446,9 +449,9 @@ const userChose = (c: Consent) => String(c.by ?? '').toLowerCase() === 'user';
 export const WORKFLOW_COST = 'a review workflow measured 0.3-2.6M tokens';
 
 /**
- * `consent: "use workflows" by user at 22:41 (mode workflow); cost notice given at 22:42`, or what is missing and the
- * command that records it. A host that gates workflows gets the ask (a /pixelriver command the user typed or Ultracode
- * already counts) with the cost; a mode the user already chose without workflows is not asked again.
+ * `consent: "use workflows" by user at 22:41 (mode workflow); cost notice given at 22:42`, or, with no words recorded on
+ * a host that gates workflows, what one costs, to be told once (the host line says when they are allowed: host.mts
+ * effortLine). A mode the user already chose without workflows is not asked again.
  */
 export function consentLine(c: ReturnType<typeof readConsent>, { now = new Date() }: { now?: Date } = {}) {
   const when = (iso: string | null) => answeredAt(iso, now) ?? iso;
@@ -459,7 +462,7 @@ export function consentLine(c: ReturnType<typeof readConsent>, { now = new Date(
   } else {
     const rec = c.mode ? ` (mode ${c.mode}${who})` : '';
     if (c.needed !== false && (c.mode === 'single' || c.mode === 'subagents') && userChose(c)) s = `consent: the user chose ${c.mode === 'single' ? 'a single agent' : 'subagents'}${rec}; workflows stay off unless they ask for them`;
-    else if (c.needed) s = `consent: none recorded${rec}; workflows here need the user's opt-in (a typed /pixelriver command or Ultracode already counts): say what the workflow runs and costs (${WORKFLOW_COST}), ask once ("say 'use workflows' to allow them"), then pixelriver project set orchestration.consent="<their words>" orchestration.mode=workflow orchestration.by=user orchestration.at=now (CLI output is never consent)`;
+    else if (c.needed) s = `workflow cost${rec}: before the first one, tell the user once what it runs and uses (${WORKFLOW_COST})`;
     else if (c.needed === false) s = `consent: not needed here${rec}${c.why ? ` (${c.why})` : ''}`;
     else s = `consent: none recorded${rec}`;
   }
@@ -480,51 +483,6 @@ function openReviewIds(root: string) {
   } catch {
     return [];
   }
-}
-
-/**
- * A stage set before the quality floor: the newest pixelriver/project.json budget.forced entry ({ stage, atMin, reason,
- * userApproved }) while the stage is still finishing or done, else one read from the clock (stage finishing or done
- * before the floor with the early-finish exception not applying). Null otherwise. `atMin` is null when only the clock
- * tells (nothing records when the stage was set while it runs). `userApproved`: the entry holds the user's words (a
- * non-empty string) or true.
- */
-export function forcedStage(project: ReturnType<typeof readProject> | null, report: ReturnType<typeof budgetReport>) {
-  const stage = project?.stage;
-  if (stage !== 'finishing' && stage !== 'done') return null;
-  const recs = Array.isArray(project?.budget?.forced) ? project.budget.forced.filter((f: unknown) => f && typeof f === 'object' && typeof field(f, 'stage') === 'string') : [];
-  // only the newest entry counts. The entries carry no time and a reopen (stage=building) writes none, so a force the
-  // stage was reopened from and then set again legitimately after the floor still shows here; an entry for another
-  // stage written after it would end that
-  const rec = recs.at(-1);
-  if (rec && (rec.stage === stage || (rec.stage === 'finishing' && stage === 'done'))) {
-    const approved = rec.userApproved === true || (typeof rec.userApproved === 'string' && rec.userApproved.trim() !== '');
-    return { stage: rec.stage, atMin: isFiniteNumber(rec.atMin) ? rec.atMin : null, reason: typeof rec.reason === 'string' && rec.reason.trim() ? rec.reason.trim() : null, userApproved: approved, recorded: true };
-  }
-  const f = report?.set ? report.floor : null;
-  const c = report?.set ? report.clock : null;
-  if (!f?.known || f.exception.applies) return null;
-  if (c!.done ? c!.elapsed >= f.at : f.passed) return null;
-  return { stage, atMin: c!.done ? c!.elapsed : null, reason: null, userApproved: false, recorded: false };
-}
-
-/**
- * "forced: stage=finishing at 117 of 240 min, 51 min before the quality floor, 10 of 13 below 8; say keep going to use
- * the time": while the quality floor is still ahead, it ends with what the owner can say. A waived critic pass (round
- * 0 with `waived`) reads "critic pass waived".
- */
-export function forcedText(forced: { stage: string; atMin: number | null; reason: string | null }, budget: { total?: number; elapsed?: number | null; floorAt?: number | null } | null | undefined, criticLast: ReturnType<typeof budgetFacts>['criticLast']) {
-  const below = !criticLast ? 'no critic round logged'
-    : criticLast.waived ? 'critic pass waived'
-      : `${criticLast.below.length} of ${CRITIC_DIMENSIONS.length} below ${criticLast.bar}`;
-  const floorAt = budget?.floorAt;
-  const when = forced.atMin !== null
-    ? `at ${forced.atMin} of ${budget?.total ?? '?'} min${isFiniteNumber(floorAt) && floorAt > forced.atMin ? `, ${floorAt - forced.atMin} min before the quality floor` : ''}`
-    : `before the quality floor${isFiniteNumber(floorAt) && isFiniteNumber(budget?.elapsed) && floorAt > budget.elapsed ? ` (${floorAt - budget.elapsed} min to go)` : ''}`;
-  const now = isFiniteNumber(budget?.elapsed) ? budget.elapsed : forced.atMin;
-  // the clock decides when it is known; with no clock and no recorded minute, the force is read as before the floor
-  const ahead = isFiniteNumber(floorAt) && isFiniteNumber(now) ? floorAt > now : forced.atMin === null;
-  return `forced: stage=${forced.stage} ${when}, ${below}${forced.reason ? `: ${forced.reason}` : ''}${ahead ? '; say keep going to use the time' : ''}`;
 }
 
 /** Does plan.md's Current milestone read as done ("None: M1-M8 are done", "All milestones done")? */
@@ -674,8 +632,8 @@ function gather(list: TaskEntry[], pick: (e: TaskEntry, k: number) => unknown, s
 
 /**
  * The one-sentence progress line for the owner and the agent, which `pixelriver milestone close` hands the owner at each
- * close: "M3 Street and houses: 4 of 6 tasks; plan 14 of 26; 1:52 of 4:00 used; critic r2 mean 7.6 (5 of 13 at 8+); next:
- * <task>", plus a forced stage, late milestones, open review findings, how the newest review, critic round and audit
+ * close: "M3 Street and houses: 4 of 6 tasks; plan 14 of 26; 1:52 of 4:00 used; critic r2 (5 of 13 at 8+); next:
+ * <task>", plus late milestones, open review findings, how the newest review, critic round and audit
  * ran ("checks ran as review 2: 3 subagents (workflows not allowed)") and dead helpers when there are any.
  */
 export function progressLine(p: ReturnType<typeof computeProgress>) {
@@ -685,7 +643,7 @@ export function progressLine(p: ReturnType<typeof computeProgress>) {
 
 /**
  * The progress line in its three parts: `head` (done, the current milestone and its tasks), `facts` (the plan count,
- * the game's style, the clock, a forced stage, late milestones, the critic round, open review findings, how the newest checks ran, the
+ * the game's style, the clock, late milestones, the critic round, open review findings, how the newest checks ran, the
  * helpers) and `next` (the next task). The session-start hook says the head and the next task on its first line and
  * the facts on a line of their own.
  */
@@ -705,23 +663,24 @@ export function progressParts(p: ReturnType<typeof computeProgress>): { head: st
   if (b) {
     if (b.elapsed === null) parts.push(`${fmtClock(b.total)} budget, clock not started`);
     else parts.push(`${fmtClock(b.elapsed)} of ${fmtClock(b.total)} used${b.done ? '' : b.elapsed >= b.total ? ' (past the budget)' : ''}`);
-    if (b.forced) parts.push(forcedText(b.forced, b, p.criticLast));
   }
   for (const m of p.late ?? []) parts.push(`behind: ${m.id} (by ${fmtClock(m.by)}) has ${m.open} open`);
-  if (p.critic) parts.push(`critic r${p.critic.round}${p.critic.mean !== null ? ` mean ${p.critic.mean}` : ''} (${p.critic.atBar} of ${p.critic.total} at ${p.critic.bar}+)`);
+  if (p.critic) parts.push(`critic r${p.critic.round} (${p.critic.atBar} of ${p.critic.total} at ${p.critic.bar}+)`);
   if (p.review.open.length) parts.push(`review: ${p.review.open.length} open (${p.review.open.slice(0, 4).join(', ')}${p.review.open.length > 4 ? ', …' : ''})`);
   const checks = newestChecks(p.orchestration);
   if (checks.length) parts.push(`checks ran as ${checks.map(orchestrationText).join(' · ')}`);
-  // dead or past its box by its box and notes, or finished with no `pixelriver agent done`: named, with both ways out
-  const named = (state: string) => p.background.filter((a) => a.state === state).map((a) => a.name);
+  // dead or past its box by its box and notes, or finished with no `pixelriver agent done`: named, with both ways out. A
+  // helper the host tracks may still be at work however late it is, so it is never called dead here
+  const dying = (a: (typeof p.background)[number]) => a.state === 'dead' && !('agentId' in a);
   const names = (list: string[]) => `${list.slice(0, 4).join(', ')}${list.length > 4 ? ', …' : ''}`;
-  const dead = named('dead');
-  const over = named('over-box');
+  const dead = p.background.filter(dying).map((a) => a.name);
+  const over = p.background.filter((a) => a.state === 'over-box' || (a.state === 'dead' && !dying(a))).map((a) => a.name);
   const out = p.background.length - dead.length - over.length;
   if (dead.length) parts.push(`${count(dead.length, 'helper')} dead (${names(dead)}): relaunch the missing items, or pixelriver agent done <name> if it finished`);
   if (over.length) parts.push(`${count(over.length, 'helper')} past their box (${names(over)}): use what their notes hold, or pixelriver agent done <name> if it finished`);
   if (out) parts.push(`${count(out, 'helper')} out`);
-  return { head, facts: parts, next: p.next ? [`next: ${clip(p.next, 70)}`] : [] };
+  if (p.immediate) head.unshift(p.immediate + (p.folder ? ' · folder ' + p.folder : ''));
+  return { head, facts: parts, next: p.next ? [`${p.immediate ? 'planned' : 'next'}: ${clip(p.next, 70)}`] : [] };
 }
 
 /**
@@ -731,7 +690,7 @@ export function progressParts(p: ReturnType<typeof computeProgress>): { head: st
 export function sessionLine(p: ReturnType<typeof computeProgress>) {
   const c = p.current;
   const now = c ? `${c.id === FINISHING_ID ? 'Finishing' : c.id} ${c.done} of ${c.total}` : !p.milestones.length ? 'no plan milestones yet' : p.stage !== 'done' && p.plan.done === p.plan.total ? 'every plan task closed' : null;
-  const parts = [p.title ?? '(untitled)', p.stage ?? 'no stage set', now, p.next ? `next: ${clip(p.next, 100)}` : null];
+  const parts = [p.title ?? '(untitled)', p.immediate, p.folder ? 'folder ' + p.folder : null, p.stage ?? 'no stage set', now, p.next ? `${p.immediate ? 'planned' : 'next'}: ${clip(p.next, 100)}` : null];
   return `PixelRiver: ${parts.filter(Boolean).join(' · ')}`;
 }
 
@@ -750,19 +709,19 @@ export function lanesHookLine(l: NonNullable<ReturnType<typeof computeLanes>>) {
 // ------------------------------------------------------------------------------------------- the three lanes
 
 /** The newest full scenario run `pixelriver scenario run` remembered (scenarios.mts LAST_GREEN). */
-const LAST_GREEN = path.join('.pixelriver', 'scenarios', 'last-green.json');
+export const LAST_GREEN = path.join('.pixelriver', 'scenarios', 'last-green.json');
 
 
 /**
  * Where Game Targets stand, for `pixelriver status` (pixelriver-target-art references/game-targets.md): null before the first lock;
  * `{ invalid: true }` when the file does not read.
  */
-export function targetsSummary(root: string): { invalid?: boolean; weighted?: number; accepted?: number; counted?: number; unscored?: number; findings?: number; unjudged?: string[]; aim?: { set: boolean; met: boolean; below: number; min: number | null; importance: number | null }; diminishing?: boolean; decided?: string | null; complete?: boolean } | null {
+export function targetsSummary(root: string): { invalid?: boolean; weighted?: number; accepted?: number; counted?: number; unscored?: number; findings?: number; unjudged?: string[]; aim?: { set: boolean; met: boolean; asBefore?: boolean; below: number; min: number; importance: number; floor: number }; left?: ReturnType<typeof checkTargets>['below']; diminishing?: boolean; decided?: string | null; complete?: boolean } | null {
   const read = readTargets(root);
   if (!read.ok) return { invalid: true };
   if (!read.data?.locks?.length) return null;
   const c = checkTargets(read.data);
-  return { weighted: c.weighted, accepted: c.accepted, counted: c.counted, unscored: c.unscored.length, findings: c.openFindings.length, unjudged: c.unjudged ?? [], aim: { set: c.aim.set, met: c.aim.met, below: c.aim.failing.length, min: read.data.aim?.min ?? null, importance: read.data.aim?.importance ?? null }, diminishing: c.diminishing, decided: c.decided?.choice ?? null, complete: c.complete };
+  return { weighted: c.weighted, accepted: c.accepted, counted: c.counted, unscored: c.unscored.length, findings: c.openFindings.length, unjudged: c.unjudged ?? [], aim: { set: c.aim.set, met: c.aim.met, asBefore: c.aim.asBefore, below: c.aim.failing.length, min: c.aim.min, importance: c.aim.importance, floor: c.aim.floor }, left: c.below, diminishing: c.diminishing, decided: c.decided?.choice ?? null, complete: c.complete };
 }
 export type Lane = { met: boolean|null, text: string, reports?: number };
 
@@ -798,7 +757,16 @@ export function computeLanes(root: string, project: Record<string, any> | null, 
   const names = (list: string[]) => `${list.slice(0, 3).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`;
   const gone = gpu.failed.filter((n) => gpu.stale?.[n]);
   if (gpu.failed.length) works = { met: false, text: `${works.text}; GPU check failed ${names(gpu.failed)} (blank or failing only on the GPU) until a check passes it${gone.length ? ` (${names(gone)}: the scenario is renamed or gone, which does not clear it)` : ''}` };
-  else if (gpu.pending.length) works = { ...works, text: `${works.text}; GPU check pending for ${names(gpu.pending)} (the gate's own replay: the next pixelriver scenario run --changed or --all runs it; nothing to do by hand)` };
+  else if (gpu.pending.length) {
+    const open = pendingPictures(root);
+    const seen = open.filter((x) => x.pictures.length);
+    const unseen = open.filter((x) => !x.pictures.length).map((x) => x.name);
+    const parts = [
+      ...(unseen.length ? [`GPU check pending for ${names(unseen)} (the gate's own replay: the next pixelriver scenario run --changed or --all runs it; nothing to do by hand)`] : []),
+      ...(seen.length ? [`GPU check could not compare ${names(seen.map(pictureText))} with software yet: look at the picture${seen.length === 1 ? '' : 's'}, and when it is meant: ${meantCommand(seen.length === 1 ? seen[0].name : '<name>')}`] : []),
+    ];
+    works = { ...works, text: [works.text, ...parts].join('; ') };
+  }
   // the feel contract as the newest scenario run measured it, and which bots played (a reachability bot proves no feel)
   const feel = feelSummary(readJson(path.join(root, FEEL_LATEST_FILE)));
   if (feel) works = { met: works.met && !feel.missed, text: `${works.text}; ${feel.text}` };
@@ -857,6 +825,68 @@ function checklistCount(page: BundlePage | null, section: RegExp | null) {
   return { done: items.filter((it) => it.ticked || OPEN_OK_RE.test(it.text)).length, total: items.length };
 }
 
+/** The next step for what the owner sent on the look (game-start.mts), before the build and beside one that runs. */
+function sentLookAction(look: SentLook, before: boolean): string {
+  if (look.state === 'recovery') return `Recover the look review history${before ? ' before building' : ''} · pixelriver status`;
+  if (look.ended) return `Confirm the decision for ended look round ${look.round}`;
+  if (look.pending) return `The owner sent look round ${look.round} · pixelriver turn wait --only mark --timeout 1s`;
+  return `pixelriver targets summary <file.md> ${look.replyTo ? `--reply-to ${look.replyTo}` : `--round ${look.round}`}`;
+}
+
+/** Read only existing records in the detected project. A sent reply is input to interpret, never consent by itself. */
+export function resumeStart(root: string, env: Record<string, string | undefined>, readRound: typeof startRound) {
+  try {
+    const project = readProject(root);
+    const standing = beforeBuild(root, project) ? readRound(root, { env }) : null;
+    const start = startStatus(root, project, { env, round: standing });
+    // a press on a design that changed since is no round to read or wait on: the start line and the next step say it
+    const round = standing?.lapsed ? null : standing;
+    const press = pressOf(project, standing);
+    // once the build runs, only what the owner sent on the look and nobody answered comes before the plan
+    if (start?.state !== 'before') return { start, round, action: start?.state === 'started' && start.look ? sentLookAction(start.look, false) : null };
+    const { by, look, design } = start;
+    const read = round ? `pixelriver home --wait-for ${round.round} --json` : '';
+    const review = Boolean(round?.plan.review);
+    const withOwner = (round: number, ended?: true) => (ended ? `Confirm ended look round ${round} with the owner` : `Await marks on look round ${round} · pixelriver turn`);
+    // with nobody to ask, the pages and the plan are the agent's own to write, and they come before the stage
+    const alone = (start: string) => (design.length ? 'Write the pages and the plan before building · pixelriver guide one-shot --section "A hands-off build"' : `${start} · pixelriver project set stage=building`);
+    const action = () => {
+      if (by === 'unattended') return alone('Unattended start');
+      if (by === 'hands-off-here') return 'Confirm hands-off authority on this machine before building';
+      if (look.state === 'recovery' || look.state === 'unanswered') return sentLookAction(look, true);
+      // what they typed on the design stays named after an edit or a compaction in the middle of it. A new frame they
+      // asked for is settled first, since the design goes back to them with its look locked
+      if (round?.state === 'sent' && round.decision === 'revise' && !round.chatPending) {
+        const open = by !== 'owner' ? null : look.state === 'with-owner' ? withOwner(look.round, look.ended) : look.state === 'answered' && !look.svg ? `Settle the look after round ${look.round}` : null;
+        if (open) return `${open} · then the changes they typed on the design, before it goes back to them: ${read}`;
+        return `Apply the changes they asked for${by === 'owner' ? ', then send the design again' : ''} · ${read}`;
+      }
+      if (by === 'hands-off') return alone('Hands-off start');
+      // an ordered build waits for no interview, review or look round, but a question they sent from Studio is answered
+      if ((round?.state === 'pending' && by !== 'ordered') || round?.chatPending) {
+        const state = round.chatPending ? 'Studio chat' : review ? 'Design review' : 'Interview';
+        return `${state} · ${read}`;
+      }
+      if (look.state === 'with-owner' && by !== 'ordered') return withOwner(look.round, look.ended);
+      if (start.interview) return `Open the interview · ${interviewCommand(env)} (they ordered a build: pixelriver guide one-shot)`;
+      // the frame in their brief is locked before the pages: they are written from it
+      if (by === 'owner' && start.brief && look.state === 'none') {
+        const then = start.design.length ? ', then write the design' : '';
+        return round?.state === 'sent' && !review && !round.collected ? `Read the brief they sent, lock the frame they picked${then} · ${read}` : `Lock the frame they picked in Studio${then} · pixelriver guide game-targets --section "4. The lock"`;
+      }
+      if (start.design.length) return 'Complete the design before building · pixelriver guide design-round';
+      if (by === 'ordered') return 'Ordered start · pixelriver project set stage=building';
+      if (!lookSettled(look)) return look.state === 'answered' ? `Settle the look after round ${look.round} · pixelriver status` : 'Settle the look with the owner before building · pixelriver status';
+      if (press && (press.state === 'lapsed' || press.state === 'void')) return 'Send the design to the owner again: their Approve and build no longer counts · pixelriver guide studio-interview --section "The design review"';
+      if (round?.state === 'sent' && review) return `Act on their yes to the design · ${read}`;
+      return `Get the owner's yes to the design before building · pixelriver guide ${start.brief ? 'studio-interview --section "The design review"' : 'design-round --section "1. The round"'}`;
+    };
+    return { start, round, action: action(), folder: gameHash(root).slice(0, 8) };
+  } catch {
+    return { start: null, round: null, action: 'Check the project and start records before continuing · pixelriver status' };
+  }
+}
+
 /**
  * Everything PixelRiver tracks about where a build stands, read fresh from pixelriver/project.json and the wiki.
  * `budget` is null without a time budget; `critic` null before the first logged round; `hooks` null when no PixelRiver hook
@@ -865,17 +895,20 @@ function checklistCount(page: BundlePage | null, section: RegExp | null) {
  * `notConfirmed` the consent keys project.json sets that the user has not confirmed on this machine (machine-record.mts
  * unconfirmedConsents: every reader here takes them as unset); `wiki`
  * (wiki-owners.mts wikiHealth) and `host` (hostSummary of detectHost) are null unless asked for, and
- * `unverified` and `tasklist` are computed on their first read (the evidence check walks .pixelriver/), because the line
- * alone (`--line`, a status line) must stay fast. Throws when `root` is not a PixelRiver project.
+ * `unverified` and `tasklist` are lazy unless full status or session orientation requests `verify` for the next action;
+ * `verify: 'skip'` takes every tick as it stands (`unverified` empty, the task list plan.md's own), with no walk at all.
+ * The line alone skips the walk of .pixelriver/. Throws when `root` is not a PixelRiver project.
  * @param root project root
  * @param [opts] `review: false` skips the open review findings; `wiki`: true
  *   reads git for the health line's history facts (cached until HEAD moves), 'cached' only the cache (hooks); `host`:
  *   true, or detectHost options (hint, userHome, home, managedSettings, cards, tools); `env` for the host profile and
  *   the plugin option
  */
-export function computeProgress(root: string, { now = new Date(), review = true, wiki = false, host = false, env = process.env }: {
+export function computeProgress(root: string, { now = new Date(), review = true, wiki = false, host = false, env = process.env, resume, verify = false }: {
   now?: Date; review?: boolean; wiki?: boolean | 'cached'; host?: boolean | Record<string, any>;
   env?: Record<string, string | undefined>;
+  resume?: ReturnType<typeof resumeStart>;
+  verify?: boolean | 'skip';
 } = {}) {
   // as the user's yes on this machine stands: a hands-off build or a workflow consent a cloned or copied project.json
   // names, and nobody confirmed here, is unset (machine-record.mts), and `notConfirmed` names it
@@ -904,7 +937,7 @@ export function computeProgress(root: string, { now = new Date(), review = true,
   let late: Array<{ id: string; by: number; open: number; first: string }> = [];
   if (report.set) {
     const c = report.clock;
-    budget = { elapsed: c.known ? c.elapsed : null, total: c.total, left: c.known ? c.left : null, floorAt: report.floor?.at ?? null, done: Boolean(c.done), forced: forcedStage(project, report) };
+    budget = { elapsed: c.known ? c.elapsed : null, total: c.total, left: c.known ? c.left : null, done: Boolean(c.done) };
     if (c.known && !c.done && !c.finishingDue && stage !== 'finishing' && stage !== 'done') {
       late = lateMilestones(plan, c).map((m) => ({ id: `M${m.n}`, by: m.by, open: m.open, first: m.first }));
     }
@@ -925,8 +958,15 @@ export function computeProgress(root: string, { now = new Date(), review = true,
       hostInfo = null;
     }
   }
+  // Only status and host orientation project the immediate obligation. The plan's next task
+  // stays intact for consumers computing milestones and evidence independently of startup.
+  const immediateFor = (plan: typeof outline) => {
+    const preceding = resume && stage !== 'done' ? plan.milestones.find((m) =>
+      !m.open && !closed.has(m.n) && (!plan.current || m.line < plan.current.line)) : null;
+    return resume?.action || (preceding ? `pixelriver milestone close ${preceding.id} --playable "<what the player can do now>"` : null);
+  };
   const p = {
-    stage,
+    stage, immediate: immediateFor(outline), ...(resume?.folder ? { folder: resume.folder } : {}),
     title: typeof project.title === 'string' ? project.title : null,
     // the game's art style (project.json `style`, game-style.mts): none, a record, or why it does not read
     style: readGameStyle(project),
@@ -951,7 +991,7 @@ export function computeProgress(root: string, { now = new Date(), review = true,
     consent: readConsent(project, { env, host: hostInfo, now }),
     notConfirmed,
     hooks: hooksStatus(root, { now }),
-    unverified: [],
+    unverified: [] as ReturnType<typeof evidenceGaps>,
     wiki: health,
     host: hostInfo,
     tasklist: [],
@@ -959,9 +999,8 @@ export function computeProgress(root: string, { now = new Date(), review = true,
     line: '',
   };
   p.lanes = computeLanes(root, project, { critic, reviewOpen: review ? p.review.open.length : null, env, outline, logText });
-  // the evidence check lists every capture under .pixelriver/ (evidenceGaps): run it once, on the first read of `unverified`
-  // or `tasklist`, so the line alone (`pixelriver status --line`, a status line, an orientation at done) never pays for it
-  let gaps: ReturnType<typeof evidenceGaps> | null = null;
+  // Share one walk of .pixelriver/ across orientation, unverified and the task list.
+  let gaps: ReturnType<typeof evidenceGaps> | null = verify === 'skip' ? [] : null;
   const gapsNow = () => {
     if (gaps === null) {
       try {
@@ -973,7 +1012,19 @@ export function computeProgress(root: string, { now = new Date(), review = true,
     return gaps;
   };
   lazy(p, 'unverified', gapsNow);
-  lazy(p, 'tasklist', () => buildTasklist(withEvidence(outline, gapsNow()), { stage }));
+  const verified = verify === true && stage !== 'done' ? withEvidence(outline, gapsNow()) : null;
+  if (verified && verified !== outline) {
+    p.immediate = immediateFor(verified);
+    if (p.mismatch) p.mismatch = currentMismatch(pages, verified, { stage });
+  }
+  lazy(p, 'tasklist', () => {
+    const checked = verified ?? withEvidence(outline, gapsNow());
+    const immediate = immediateFor(checked);
+    if (!immediate || !outline.milestones.length) return buildTasklist(checked, { stage });
+    const list = buildTasklist(checked, { stage, max: TASKLIST_MAX - 1 });
+    for (const item of list) if (item.status === 'in_progress') item.status = 'pending';
+    return [{ content: entryText(immediate), status: 'in_progress' }, ...list];
+  });
   // p.lanes is computeLanes' answer from above (nothing after it sets lanes again)
   p.line = progressLine(p as typeof p & { lanes: ReturnType<typeof computeLanes> });
   return p as typeof p & { lanes: ReturnType<typeof computeLanes> };

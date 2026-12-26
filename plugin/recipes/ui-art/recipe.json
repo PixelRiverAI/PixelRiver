@@ -1,0 +1,215 @@
+{
+  "schema": 1,
+  "id": "ui-art",
+  "revision": 2,
+  "title": "Game interface",
+  "makes": {
+    "kind": "image",
+    "what": "a game-ready PNG for a family of marks, the parts of the game's own interface in every state, or what carries its title"
+  },
+  "summary": "Draw or paint the parts of an interface that belongs to this game's world, fit them to an exact sheet in code and preview over the game. Words, values and input stay live.",
+  "from": null,
+  "inputs": [
+    {
+      "name": "brief",
+      "type": "text",
+      "summary": "What each thing is in this world, in order, what it is for, the states it is seen in, and where words or values go."
+    },
+    {
+      "name": "size",
+      "type": "size",
+      "summary": "Total PNG size in pixels, including all cells, e.g. 192x32 for six marks."
+    },
+    {
+      "name": "look",
+      "type": "text",
+      "optional": true,
+      "tier": "main",
+      "summary": "The game's palette roles, light, materials and hand, from art/direction.md."
+    },
+    {
+      "name": "reference",
+      "type": "file",
+      "kind": "image",
+      "optional": true,
+      "summary": "A crop of the target frame that shows this part of the interface."
+    },
+    {
+      "name": "capture",
+      "type": "file",
+      "kind": "image",
+      "optional": true,
+      "summary": "A PNG from gameplay for the scale preview."
+    }
+  ],
+  "steps": [
+    {
+      "id": "design",
+      "stage": "takes",
+      "title": "Make the original artwork",
+      "variants": [
+        {
+          "id": "drawn",
+          "kind": "agent",
+          "instructions": "prompts/draw.md",
+          "needs": {
+            "reference": "$input.reference"
+          },
+          "outputs": [
+            {
+              "name": "image",
+              "kind": "image",
+              "promises": {
+                "format": "png"
+              }
+            },
+            {
+              "name": "script",
+              "kind": "any"
+            }
+          ]
+        },
+        {
+          "id": "painted",
+          "kind": "tool",
+          "type": "image",
+          "takes": 2,
+          "needs": {
+            "ref": "$input.reference"
+          },
+          "with": {
+            "prompt": {
+              "text": "prompts/paint.md"
+            },
+            "size": "1024x1024",
+            "transparent": true,
+            "purpose": "asset"
+          },
+          "rail": {
+            "basic": [],
+            "advanced": [
+              {
+                "option": "quality",
+                "label": "Quality"
+              },
+              {
+                "option": "model",
+                "label": "Image model"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pick",
+      "stage": "pick",
+      "title": "Choose the artwork to finish",
+      "kind": "choose",
+      "from": "design.image"
+    },
+    {
+      "id": "finish",
+      "stage": "layout",
+      "title": "Fit the parts and check the layout at play size",
+      "variants": [
+        {
+          "id": "icons",
+          "kind": "agent",
+          "instructions": "prompts/icons.md",
+          "needs": {
+            "source": "$step.pick"
+          },
+          "outputs": [
+            {
+              "name": "image",
+              "kind": "image",
+              "promises": {
+                "format": "png",
+                "size": {
+                  "input": "size"
+                }
+              }
+            },
+            {
+              "name": "script",
+              "kind": "any"
+            }
+          ]
+        },
+        {
+          "id": "parts",
+          "kind": "agent",
+          "instructions": "prompts/parts.md",
+          "needs": {
+            "source": "$step.pick"
+          },
+          "outputs": [
+            {
+              "name": "image",
+              "kind": "image",
+              "promises": {
+                "format": "png",
+                "size": {
+                  "input": "size"
+                }
+              }
+            },
+            {
+              "name": "script",
+              "kind": "any"
+            }
+          ]
+        },
+        {
+          "id": "title",
+          "kind": "agent",
+          "instructions": "prompts/title.md",
+          "needs": {
+            "source": "$step.pick"
+          },
+          "outputs": [
+            {
+              "name": "image",
+              "kind": "image",
+              "promises": {
+                "format": "png",
+                "size": {
+                  "input": "size"
+                }
+              }
+            },
+            {
+              "name": "script",
+              "kind": "any"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "place",
+      "stage": "preview",
+      "title": "Preview the sheet at native size",
+      "kind": "tool",
+      "type": "sprite.place",
+      "needs": {
+        "sprite": "$step.finish.image",
+        "capture": "$input.capture"
+      },
+      "with": {
+        "scale": 1
+      },
+      "rail": {
+        "basic": [],
+        "advanced": []
+      }
+    }
+  ],
+  "results": [
+    {
+      "name": "art",
+      "from": "$step.finish.image"
+    }
+  ]
+}

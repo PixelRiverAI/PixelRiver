@@ -145,7 +145,7 @@ export function greenSince(root: string, sinceMs: number): boolean {
 }
 
 /** The newest run folder of .pixelriver/<kind>/ with a report.json: its time, or null. */
-function newestRun(root: string, kind: string, file: string = 'report.json'): number | null {
+export function newestRun(root: string, kind: string, file: string = 'report.json'): number | null {
   let best: number | null = null;
   try {
     for (const e of readdirSync(path.join(root, '.pixelriver', kind), { withFileTypes: true })) {

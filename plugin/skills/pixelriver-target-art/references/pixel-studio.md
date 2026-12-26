@@ -28,11 +28,11 @@ and `pixelriver zoom | sheet | compare | sprite check | pixel stats`.
 - **Who:** the agent running the build is the lead. Each other role is one of your host's general-purpose subagents,
   briefed from this page (the rung and the caps of pixelriver-build references/orchestration.md; artists in the
   background, at most one per discipline at once); not PixelRiver's asset worker, whose art-trial rule stops after
-  one representative asset. Every artist and reviewer prompt names its wiki brief path (prompts.md §7), the
+  one representative asset. Every artist prompt names its wiki brief path (prompts.md §7), the
   direction, the files it owns and the references by name, never by a path into the plugin: the recipe
   (`pixelriver guide recipes/<style id>`), the kit's method (`pixelriver guide pixel-kit`) and this page
-  (`pixelriver guide pixel-studio --section "<its phase>"`). With no subagents, run the roles in turn yourself, and say
-  in the review notes that the reviews were not fresh.
+  (`pixelriver guide pixel-studio --section "<its phase>"`). With no subagents, do the art roles in turn.
+  Without a fresh independent reviewer leave the judgment unverified.
 - **Budget:** about 2 hours of wall time and 20-25 agent runs per frame (lead, 4 artists, 6 reviews, 3 polish passes
   per artist, one extra sprite round, the edge pass). A tighter time budget (`pixelriver budget`) cuts polish rounds
   first, never the pose sheet lock, the fresh reviews or the edge pass. Under about 6 hours in all, the studio makes
@@ -145,16 +145,15 @@ order, a glow over a face) before the reviewers see it.
 
 **Rule changes are recorded, with a reason, and judged.** Every change the lead makes to a rule or target after Phase
 0 goes into the decisions log on `art/direction.md`: the rule before, the rule after, the measured reason, and what it
-overrides. The next round's reviewers read the log first and judge each change: a justified correction, or a moved
-goalpost (a target relaxed to fit the work, a gate retired because it failed, a number swapped for an easier one). A
-goalpost move is an issue in the review like any other. Accepting an artist's departure from a spec number (a larger
+overrides. Reviewers assess each rule change against the original target using the two rules and measured reason.
+Flag a target relaxed to fit the work, a gate retired because it failed or an easier number substituted. Accepting an artist's departure from a spec number (a larger
 radius because a cut removed the centre) is logged the same way.
 
 ## 6. Phase 3: fresh reviewers, one per area, in parallel
 
 - **Environment** (background + terrain), **Characters** (sprites; from round 2 an animation reviewer as well),
   **Light and frame** (effects + the whole frame's read, hierarchy, edges and loop). Each is a new subagent that never
-  built art for this frame.
+  built art for this frame. Use a new isolated session each round and retest (Codex `fork_turns="none"`).
 - Each scores 1-10 per axis against the target's finish (= 10) and the direction's hard rules. Ordered dither at the
   direction's style is the look, not noise. Compare our dither map with the target's: WHERE the dither sits matters as
   much as how much. **Never ask to remove, flatten or despeckle dither on a speckle number alone.**
@@ -163,9 +162,9 @@ radius because a cut removed the centre) is logged the same way.
   hero rule (the hero the highest-contrast element when the spec says so), the hero's saturated pixels (`--item`),
   the light budget (`K.lightBudget`) and how much masonry survives into the dark core (`K.masonryBands`). A frame in its total band with its dither
   or its light in the wrong place scores as off target.
-- Each first reads the decisions log and judges every rule change since the last round (Phase 2).
-- From round 2 on, each verifies every previous issue as fixed / partly / not fixed **by measurement on the current
-  pack**, not by the artist's notes; an issue logged "fixed" that measures otherwise is reported as an overclaim.
+- Supply the current pack, direction, original target and neutral measurements to repeat. Keep prior
+  reviews and artist notes with the lead. After independent scoring the lead checks each previous issue
+  against the current measurements and records any claimed fix they contradict.
 - Issues ranked high / medium / low (at most 12), each with the exact place, a crop, the target's counterpart and a
   concrete fix with numbers; then the three changes that would raise the score most.
 

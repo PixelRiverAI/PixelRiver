@@ -7,7 +7,7 @@ game, and before shipping.
 
 - Every capability on a card has `license.byPlan` (keyed by plan id, `*` for any plan), each entry
   `{ commercial: true | false | "conditional", summary, obligations? }`, with a `source` URL and a
-  `checked` date. `pixelriver services show <id>` prints it.
+  `checked` date. `pixelriver services show <id>` prints it in short, `--json` in full.
 - **Card summaries are a convenience.** They restate other companies' terms as of their `checked` date, may be out of
   date and are not legal advice. The provider's own terms decide.
 - **The PixelRiver credit is separate.** The logo and "Made with PixelRiver" on the credits page are not a

@@ -129,7 +129,7 @@ export interface WorkshopLogic {
   /** Whether a lane's wait on the owner is kept on its own page, from what the river has (a mesh take). */
   laneOnPage(lane: WsLane | null): boolean;
   /** A run's decision as its dock offers it; null where it waits on none of the owner's. */
-  decisionOf(dock: WsDock, review: WsReview | null, sent?: string | null): WsDecision | null;
+  decisionOf(dock: WsDock, review: WsReview | null, sent?: string | null, id?: string | null): WsDecision | null;
   readonly STAND: Readonly<Record<string, WsWords>>;
   readonly WAIT_WORDS: Readonly<Record<string, Readonly<Record<string, WsWords>>>>;
   readonly REQUEST_WORDS: Readonly<Record<string, { readonly tone: string; readonly words: string; readonly long: string }>>;
@@ -245,6 +245,9 @@ export interface WorkshopLogic {
   miniLanes(lanes: WsMini['lanes'], max: number): WsMini['lanes'][number][];
   readonly MINI_LANES: number;
   /** What a take's tile shows: its run's shot or the mesh mark (a mesh), its file tile (no picture), or its picture. */
+  readonly PICKS_BY: Readonly<Record<'agent' | 'stand-in' | 'person', string>>;
+  kindGlyph(kind: string | null | undefined): string;
+  takeKind(t: Pick<WsTake, 'src' | 'output' | 'mesh' | 'measured'>): string;
   tileOf(t: Pick<WsTake, 'src' | 'output' | 'mesh' | 'shot'>): { readonly show: 'shot' | 'mesh' | 'file' | 'picture'; readonly src: string | null };
   /** Whether a step runs an operation not yet proven by a live run (its variant row's `candidate: true`). */
   isCandidate(step: { readonly candidate?: unknown; readonly variants?: unknown } | null): boolean;
@@ -256,6 +259,8 @@ export interface WorkshopLogic {
   presetFirst(presets: readonly { readonly name: string; readonly ready?: boolean | null }[], asked: string | null): string | null;
   /** What a run request can cost, by its price: one figure per provider, each step's line for the tip; "free"; null for no price. */
   priceLine(price: unknown, now: number): { readonly paid: boolean; readonly known: boolean; readonly words: string; readonly long: string } | null;
+  /** The saved estimate shown on a receipt and its request detail. */
+  receiptCost(price: WsRequestView['price'], now: number): { readonly state: string; readonly text: string; readonly paid?: boolean; readonly long?: string };
   /** A service step's job at the provider as its row says it (running, kept, expired, unclear); null where there is nothing to tell. */
   jobWords(job: unknown, state: string, now: number, held: boolean): { readonly state: 'running' | 'waiting' | 'kept' | 'expired' | 'unclear'; readonly tone: string; readonly icon: string; readonly words: string; readonly long: string } | null;
   /** A recipe's presets in the order its card and a sheet's chips show them: `default`, those that spend nothing, those that can. */

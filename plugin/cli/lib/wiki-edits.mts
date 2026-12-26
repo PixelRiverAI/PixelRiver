@@ -17,13 +17,14 @@
 // back after the agent got it). The owner's page says so from the two files; the agent is told by the hand-over or
 // reply that saw it, else by its next hand-over or reply (undeliveredEdits, writeEditReply), once (delivered.json
 // `takenBack`). `pixelriver wiki edits` lists it as taken back all along, and marks nothing told (it is read-only).
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isoDateTime } from './dates.mts';
 import { isRecord } from './guards.mts';
 import { CliError, count as countOf } from './output.mts';
 import { linkBelowScratch, toPosix } from './paths.mts';
-import { REPLY_STATUSES, anchorFrom, parseNoteForm, quoted, writeJsonAtomic } from './play.mts';
+import { MAX_NOTE_TEXT, REPLY_STATUSES, anchorFrom, parseNoteForm, quoted, writeJsonAtomic } from './play.mts';
 import type { NoteItem } from './play.mts';
 import { decodePng, encodePng } from './png.mts';
 import { ensureScratch } from './services/ledger.mts';
@@ -181,6 +182,17 @@ export function parseEditRequestForm(form: URLSearchParams): { input: EditInput;
   let frame: Buffer | null = null;
   let subject: EditRecordFile['subject'] = null;
   if (form.get('items') || form.get('frame') || form.get('subject')) {
+    // A picture turns the whole composer's text into a single point. Do not let
+    // the shared note parser silently truncate a longer paragraph on that path.
+    const points = form.get('items');
+    if (points) {
+      try {
+        const list: unknown = JSON.parse(points);
+        if (Array.isArray(list) && list.some((item) => isRecord(item) && str(item.text).trim().length > MAX_NOTE_TEXT)) {
+          return { error: `Use up to ${MAX_NOTE_TEXT} characters per picture point. Your words are still here.` };
+        }
+      } catch { /* The note parser reports malformed input below. */ }
+    }
     const note = parseNoteForm(form, { tags: EDIT_TAGS, anchors: true });
     if (note.error !== undefined) {
       // a refused picture, too many points or a frame too large is said, even with words: the owner's marks would be
@@ -232,11 +244,46 @@ function drawMarked(root: string, dir: string, rec: EditRecordFile): string | nu
   }
 }
 
+/** A replacement is bound to the original owner input and game, independent of mutable thread and delivery state. */
+export function editIdentity(root: string, rec: EditRecord) {
+  const { n, page, section, quote, kind, words, subject, items, sentAt } = rec;
+  return createHash('sha256').update(JSON.stringify([root, n, page, section, quote, kind, words, subject, items, sentAt])).digest('hex');
+}
+
 /**
  * Save a new request (the page server): request.json, and for a marked-up picture frame.png and marked.png. Returns the
- * request as readEditRequest gives it.
+ * request as readEditRequest gives it. For Change my words, stage the complete new request first. A single atomic
+ * change of the original records its withdrawal and publishes the replacement. An interrupted write before that
+ * leaves the old request visible and the staged one outside the queue. The same send can recover its receipt.
  */
-export function writeEditRequest(root: string, input: EditInput & { pageTitle?: string }, now = new Date()): EditRecord {
+export function writeEditRequest(root: string, input: EditInput & { pageTitle?: string; replaces?: { n: number; identity: string } }, now = new Date()): EditRecord {
+  let digest = '';
+  const old = input.replaces?.n;
+  if (old !== undefined) {
+    const original = readEditRequest(root, old);
+    if (!original) throw fail('That request is missing.', 'wiki-edit-missing');
+    if (input.replaces?.identity !== editIdentity(root, original)) throw fail('The original changed.', 'wiki-edit-changed');
+    // Hash the validated owner input, including image bytes, independent of a changed wiki page title.
+    const { page, kind, section, quote, words, items, subject, frame } = input;
+    const hash = createHash('sha256').update(JSON.stringify([page, kind, section, quote, words, items, subject]));
+    if (frame) hash.update(frame);
+    digest = hash.digest('hex');
+    if (original.withdrawnAt) {
+      const receipt = readJson(path.join(reqDir(root, old), 'request.json'))?.replacement;
+      if (isRecord(receipt) && receipt.digest === digest) {
+        const n = posInt(receipt.n);
+        if (n > old && n <= MAX_REQUESTS && readJson(path.join(reqDir(root, n), 'request.json'))?.replaces === old) {
+          const saved = readEditRequest(root, n);
+          if (saved && !saved.withdrawnAt) return saved;
+        }
+      }
+      throw fail('Check the latest request before sending a further change.', 'wiki-edit-replaced');
+    }
+    if (original.delivered || original.thread.length || existsSync(path.join(reqDir(root, old), 'delivered.json'))) {
+      throw fail('Your agent already has this request.', 'wiki-edit-delivered');
+    }
+    writable(root, [path.join(reqDir(root, old), 'request.json')]);
+  }
   const n = (editNumbers(root).at(-1) ?? 0) + 1;
   if (n > MAX_REQUESTS) throw fail(`this game already holds ${MAX_REQUESTS} wiki edit requests`, 'wiki-edits-full');
   const dir = reqDir(root, n);
@@ -264,9 +311,15 @@ export function writeEditRequest(root: string, input: EditInput & { pageTitle?: 
     if (input.frame.length >= 24 && input.frame.toString('latin1', 12, 16) === 'IHDR') rec.size = { w: input.frame.readUInt32BE(16), h: input.frame.readUInt32BE(20) };
     rec.marked = drawMarked(root, dir, rec);
   }
-  writeJsonAtomic(path.join(dir, 'request.json'), rec);
-  // request.json was written with this n on the line above
-  return readEditRequest(root, n)!;
+  writeJsonAtomic(path.join(dir, 'request.json'), old === undefined ? rec : { ...rec, replaces: old });
+  if (old !== undefined) {
+    // The CLI can take delivery during this change. Preserve the same late-withdrawal
+    // semantics as withdrawEditRequest, including the original delivery and thread.
+    patchRequest(root, old, (raw) => ({ ...raw, withdrawnAt: rec.sentAt, replacement: { n, digest } }));
+  }
+  const saved = readEditRequest(root, n);
+  if (!saved) throw fail('Could not confirm the saved request.', 'wiki-edit-unconfirmed');
+  return saved;
 }
 
 const ONE = new Set([1]);
@@ -308,6 +361,13 @@ function requestFile(root: string, n: number): { file: EditRecordFile; problem?:
     return { problem: 'request.json is not JSON, cut short or garbled' };
   }
   if (!isRecord(raw)) return { problem: 'request.json is JSON but no request record' };
+  if (raw.replaces !== undefined) {
+    const prior = posInt(raw.replaces);
+    if (!prior || prior >= n) return { problem: 'its original request number is invalid' };
+    const origin = readJson(path.join(reqDir(root, prior), 'request.json'));
+    // Until the original publishes this particular replacement, nobody can pick it up.
+    if (!origin || origin.n !== prior || !str(origin.withdrawnAt) || !isRecord(origin.replacement) || origin.replacement.n !== n) return null;
+  }
   if (raw.n !== n) return { problem: typeof raw.n === 'number' && Number.isSafeInteger(raw.n) ? `request.json is numbered ${raw.n}, not ${n}` : 'request.json carries no request number' };
   // a record whose page, kind, subject or pictures do not check out is unreadable, as a damaged file is: it is never
   // re-homed to the wiki as a whole, to a change, or to another file
@@ -562,9 +622,9 @@ export function editRequestView(rec: EditRecord, picture: string | null = null) 
     quote: rec.quote,
     kind: rec.kind,
     words: rec.words,
-    items: rec.items.map((it) => ({ text: it.text, ...(it.mark ? { mark: it.mark } : {}) })),
+    items: rec.items.map((it) => ({ text: it.text, tags: it.tags, ...(it.mark ? { mark: it.mark } : {}) })),
     picture,
-    subject: rec.subject ? { file: rec.subject.file, ...(rec.subject.kind ? { kind: rec.subject.kind } : {}) } : null,
+    subject: rec.subject,
     status: rec.status,
     // taken back after a hand-over gave it to the agent: the page says so
     ...(rec.late ? { late: true as const } : {}),

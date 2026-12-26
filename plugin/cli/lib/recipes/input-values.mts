@@ -10,7 +10,7 @@ import { givenOfOne, literalFits, numberMisfit, typeWords } from './check.mts';
 import type { CheckedRecipe } from './check.mts';
 import { itemsOf, needsExpansion, presetOut, runFiles } from './expand.mts';
 import type { Expansion } from './expand.mts';
-import { fillPromptText, inputValue, MAX_LIST_ITEMS, MAX_WORD, parseRef, placeholders } from './recipe-file.mts';
+import { fillPromptText, inputValue, maxItems, MAX_WORD, parseRef, placeholders } from './recipe-file.mts';
 import { standingProblem } from '../model-states.mts';
 import { parseHeads, STYLE_VALUES, styleHeads } from '../model.mts';
 import { isRecord } from '../guards.mts';
@@ -106,7 +106,7 @@ export function inputFromText(input: RecipeInput, raw: string, cwd: string): unk
       const what = input.of === 'size' ? 'sizes such as 32x32,64x64' : `words of lower-case letters and digits joined by single hyphens, at most ${MAX_WORD} characters each, such as walk,run`;
       const items = raw.split(',').map((x) => (input.of === 'size' ? sizeText(x) : x));
       if (!raw || /\s/.test(raw) || items.some((x) => !listItemFits(input.of, x))) throw no(`a list of ${what}, joined by commas with no spaces`);
-      if (items.length > MAX_LIST_ITEMS) throw no(`a list of at most ${MAX_LIST_ITEMS} items`);
+      if (items.length > maxItems(input.of)) throw no(`a list of at most ${maxItems(input.of)} items`);
       // a list of words that declares its words holds only those, as a choice holds only its values
       if (input.values && items.some((x) => !(input.values ?? []).includes(x))) throw no(`a list of ${(input.values ?? []).join(', ')}, joined by commas with no spaces`);
       const twice = items.find((x, i) => items.indexOf(x) !== i);

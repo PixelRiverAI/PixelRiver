@@ -4,7 +4,8 @@
 import { formatScaffold, formatView, GAME_STACKS, ORIENTATIONS, scaffold, setView } from '../scaffold.mts';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { beforeBuild, SCAFFOLD_HOLD, scaffoldFix } from '../game-start.mts';
+import { beforeBuild, scaffoldHold } from '../game-start.mts';
+import { startRound } from '../interview.mts';
 import { CliError, usage } from '../output.mts';
 import { PROJECT_FILE, findProjectRoot, readProject } from '../project.mts';
 import type { CommandContext } from './index.mts';
@@ -49,7 +50,10 @@ export async function run({ argv, flags, cwd, env = process.env }: CommandContex
     } catch {
       project = null;
     }
-    if (project && beforeBuild(root, project)) throw new CliError(SCAFFOLD_HOLD, 1, { error: { code: 'build-not-started', fix: scaffoldFix(env) } });
+    if (project && beforeBuild(root, project)) {
+      const { message, fix } = scaffoldHold(root, project, { env, round: startRound(root, { env }) });
+      throw new CliError(message, 1, { error: { code: 'build-not-started', fix } });
+    }
   }
   const title = typeof flags.title === 'string' ? flags.title : undefined;
   const result = scaffold(cwd, {

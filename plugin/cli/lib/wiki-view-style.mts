@@ -49,7 +49,7 @@ export const WIKI_CSS = `<style>
 @media (min-width:1360px){.wk{--wk-navw:248px;--wk-nav:248px;--wk-g1:48px;--wk-measure:68ch;--wk-g2:48px;--wk-margin:320px}}
 @media (max-width:599px){html.wk-on,.wk{--top-h:52px}}
 html.wk-on{--wk-sb:0px;scroll-padding-bottom:calc(var(--wk-sb) + var(--sp-3))}
-:where(.wk-content) *{scroll-margin-top:calc(var(--top-h) + var(--sp-3))}
+:where(.wk-content) *{scroll-margin-bottom:var(--sp-5);scroll-margin-top:calc(var(--top-h) + var(--sp-3))}
 :where(.wk) button{margin:0;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit;text-align:inherit;cursor:pointer}
 :where(.wk) button:disabled{cursor:default}
 :where(.wk) :is(h1,h2,h3,h4,h5,h6,p,figure,blockquote,dl,dd){margin:0}
@@ -184,7 +184,7 @@ html.wk-on{--wk-sb:0px;scroll-padding-bottom:calc(var(--wk-sb) + var(--sp-3))}
 .wk-head{margin:0 0 var(--sp-6);padding-bottom:var(--sp-5);border-bottom:1px solid var(--line-soft)}
 .wk-head.is-lead{margin-bottom:var(--sp-5);padding-bottom:var(--sp-4)}
 .wk-eyerow{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);min-height:var(--h-md);margin-bottom:var(--sp-3)}
-.wk-crumb{display:inline-flex;align-items:center;gap:4px;min-width:0;color:var(--muted);transition:color var(--t-fast) var(--ease)}
+.wk-crumb{display:inline-flex;min-height:24px;align-items:center;gap:4px;min-width:0;color:var(--muted);transition:color var(--t-fast) var(--ease)}
 a.wk-crumb:hover{color:var(--text)}
 .wk-askbtn{flex:none;font-size:var(--fs-ui)}
 .wk-askbtn .kbd{margin-left:2px}
@@ -285,6 +285,7 @@ a.wk-crumb:hover{color:var(--text)}
 .wk-pre.is-folded{max-height:calc(24 * 1.55em + var(--sp-5));overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,rgba(0,0,0,0));mask-image:linear-gradient(#000 70%,rgba(0,0,0,0))}
 .wk-code>.wk-more{margin:0 var(--sp-3) var(--sp-3)}
 .wk-table{margin:0 0 1.4em}
+.wk-table:has(>.wk-scroll.is-over.at-r)::after{content:"More columns →";display:block;padding:var(--sp-2) var(--sp-3) 0;color:var(--muted);font:500 var(--fs-small)/1.3 var(--font-ui);text-align:right}
 .wk-scroll{overflow-x:auto;border:1px solid var(--line-soft);border-radius:var(--r-lg);background:var(--surface-1);outline-offset:-2px;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
 .wk-scroll.is-tall{max-height:70vh;overflow-y:auto}
 .wk-scroll .table{margin:0;font-size:var(--fs-ui);line-height:1.5}
@@ -310,7 +311,7 @@ a.wk-crumb:hover{color:var(--text)}
 .wk-managed{margin:0 0 1.4em;padding:.1em 0 .1em var(--sp-4);border-left:2px dashed var(--line-strong)}
 .wk-managed>:last-child{margin-bottom:0}
 .wk-prose .wk-kept{display:flex;align-items:center;gap:6px;margin:0 0 .7em}
-.wk-gap{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:1px dashed var(--edt-line);border-radius:var(--r-sm);background:var(--edt-soft);color:var(--edt);font:600 var(--fs-small)/1.45 var(--font-code);vertical-align:baseline;cursor:pointer;transition:border-color var(--t-fast) var(--ease)}
+.wk-gap{display:inline-flex;min-height:24px;align-items:center;gap:5px;padding:1px 8px;border:1px dashed var(--edt-line);border-radius:var(--r-sm);background:var(--edt-soft);color:var(--edt);font:600 var(--fs-small)/1.45 var(--font-code);vertical-align:baseline;cursor:pointer;transition:border-color var(--t-fast) var(--ease)}
 .wk-gap:hover{border-style:solid;border-color:var(--edt)}
 .wk-fnref{line-height:0}
 .wk-fnbtn{position:relative;min-width:1.5em;padding:.15em .3em;border-radius:var(--r-sm);color:var(--link);font:700 .7em/1 var(--font-ui);vertical-align:super;transition:background var(--t-fast) var(--ease)}
@@ -410,7 +411,9 @@ a.wk-entry-more{color:var(--muted);font-weight:600}
 .wk-creq:hover{background:var(--hover)}
 .wk-creq>.num,.wk-creq>.st{justify-self:start}
 .wk-creq-w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-.wk-creq-p{grid-column:3;color:var(--faint);font-size:var(--fs-small)}
+.wk-creq:has(>.s-question){align-items:start}
+.wk-creq:has(>.s-question) .wk-creq-w{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.wk-creq-p{grid-column:3;color:var(--faint);font-size:var(--fs-small);overflow-wrap:anywhere}
 .wk-rule{display:flex;align-items:center;gap:var(--sp-4);margin:var(--sp-7) 0 var(--sp-6)}
 .wk-rule::before,.wk-rule::after{content:"";flex:1 1 auto;height:1px;background:var(--line)}
 

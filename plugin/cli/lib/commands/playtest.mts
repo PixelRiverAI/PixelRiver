@@ -3,6 +3,7 @@
 // `pixelriver playtest script <file.json> [dir] [--url U | --cmd "<dev cmd>" --port N | --preview | --prod] [--seed N]
 //    [--sizes all|<list>] [--sheet] [--audio-coverage] [--reuse-build] [--out dir] [--max-seconds N]`
 // `pixelriver playtest install-browser [dir] [--with-deps] [--force] [--wait <seconds>]`
+// `pixelriver playtest step <session> new [--from <setup>] | "<moves>" | end` (./playtest-step.mts)
 import path from 'node:path';
 import { playtest, DEFAULT_KEYS, isUrlTarget, keysCostNote, keysForSize, OUTPUT_DIRS, playtestProject, smokeLine, starvedText, TIME_LIMIT_EXIT, timeLimitReason } from '../playtest.mts';
 import type { TimeLimit } from '../playtest.mts';
@@ -10,8 +11,8 @@ import { formatScript, runScriptFile, scriptFailed } from '../scenarios.mts';
 import { count, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
 import { parseSizes, SizeError, sizeText } from '../viewports.mts';
-import { audioLine, captureLines, coverageLines, legibilityLines, rendererLine, uiSystemLines, uiSystemLinesBySize, warningsLine } from '../page-watch.mts';
-import type { pixelScale } from '../page-watch.mts';
+import { assetWarnings, audioLine, captureLines, coverageLines, glErrors, legibilityLines, rendererLine, uiSystemLines, uiSystemLinesBySize, warningsLine } from '../page-watch.mts';
+import type { ConsoleWarning, pixelScale } from '../page-watch.mts';
 import { gpuCheckLines } from '../gpu-check.mts';
 import { gameFolderFor, installBrowser, installBrowserText } from '../browser-install.mts';
 import { BROWSER_WAIT_MS, inBrowserTurn } from '../browser-run.mts';
@@ -25,7 +26,7 @@ type Report = Awaited<ReturnType<typeof playtest>>;
 
 const str = (flags: Record<string, unknown>, k: string) => (flags[k] === undefined || flags[k] === false ? undefined : flags[k] === true ? usage(`--${k} needs a value`) : String(flags[k]));
 
-function intFlag(flags: Record<string, unknown>, k: string, min: number, max: number) {
+export function intFlag(flags: Record<string, unknown>, k: string, min: number, max: number) {
   const v = str(flags, k);
   if (v === undefined) return undefined;
   const n = Number(v);
@@ -59,6 +60,19 @@ export function sizesFlag(flags: Record<string, unknown>) {
   return v;
 }
 
+/** --size <one size>: a name or WxH, checked here so a typo is a usage error. */
+export function sizeFlag(flags: Record<string, unknown>) {
+  const v = str(flags, 'size');
+  if (v === undefined) return undefined;
+  try {
+    if (parseSizes(v).length !== 1) usage(`--size takes one size (got ${v})`);
+  } catch (err) {
+    if (err instanceof SizeError) usage(`--size: ${err.message}`);
+    throw err;
+  }
+  return v;
+}
+
 /** --url / --cmd + --port / --preview / --prod / --reuse-build / --out, shared by `playtest script` and `scenario run`. */
 export function targetFlags(flags: Record<string, unknown>) {
   const url = str(flags, 'url');
@@ -73,9 +87,11 @@ export function targetFlags(flags: Record<string, unknown>) {
 }
 
 /** @param ctx */
-export async function run({ argv, flags, cwd, stderr }: CommandContext) {
+export async function run(ctx: CommandContext) {
+  const { argv, flags, cwd, stderr } = ctx;
   if (argv[0] === 'script') return runScript(argv.slice(1), flags, cwd, stderr);
   if (argv[0] === 'install-browser') return runInstallBrowser(argv.slice(1), flags, cwd, stderr);
+  if (argv[0] === 'step') return (await import('./playtest-step.mts')).run({ ...ctx, argv: argv.slice(1) });
   const num = (k: string, def: number, min: number, max: number) => {
     const v = str(flags, k);
     if (v === undefined) return def;
@@ -202,14 +218,23 @@ export function playtestExitCode(report: Report) {
  * "CLEAN: …" or "NOT CLEAN: reason; reason", with what it means at this stage. `cut`: the run's --max-seconds limit cut
  * it, and its last reason says so (cutVerdict); when that is the only reason, the run exits 3, never 1.
  */
-export function verdictLine(v: Report['verdict'] | null, cut = false) {
+export function verdictLine(v: Report['verdict'] | null, cut = false, warnings: readonly ConsoleWarning[] = []) {
   if (!v) return null;
-  if (v.clean) return 'CLEAN: loaded, no failed requests, page or console errors, or asset warnings';
-  if (cut && v.reasons.length === 1) return `NOT CLEAN: ${v.reasons[0]} (exit ${TIME_LIMIT_EXIT}: the last line says how to run the rest)`;
+  // The detail line groups messages by text. Count occurrences here, excluding any assets the verdict already names.
+  const assets = new Set(assetWarnings(warnings));
+  const other = warnings.filter((w) => !assets.has(w));
+  const messages = glErrors(other);
+  const gl = messages.reduce((sum, w) => sum + w.count, 0);
+  const rest = other.reduce((sum, w) => sum + w.count, 0) - gl;
+  const repeated = gl > messages.length ? ' from ' + count(messages.length, 'distinct message') : '';
+  const review = [gl && count(gl, 'WebGL error') + repeated, rest && count(rest, gl ? 'other console warning' : 'console warning')].filter(Boolean);
+  const suffix = review.length ? ` | review ${review.join(' and ')} (nonblocking)` : '';
+  if (v.clean) return `CLEAN: loaded, no failed requests, page or console errors, or asset warnings${suffix}`;
+  if (cut && v.reasons.length === 1) return `NOT CLEAN: ${v.reasons[0]} (exit ${TIME_LIMIT_EXIT}: the last line says how to run the rest)${suffix}`;
   // only the reasons evidence.mts also checks refuse a capture (a pixel scale, a decode failure or a leaked key do not)
   const refused = v.capturesRefused ? '; a capture whose page logged a failed request, an error or an asset warning is refused as evidence' : '';
   const next = v.blocking ? `exit 1: Finishing needs a clean run; fix each, then run pixelriver playtest . again${refused}` : `fix each before Finishing, where NOT CLEAN exits 1${refused}`;
-  return `NOT CLEAN: ${v.reasons.join('; ')} (${next})`;
+  return `NOT CLEAN: ${v.reasons.join('; ')} (${next})${suffix}`;
 }
 
 const MAX_LEAK_LINES = 10;
@@ -289,6 +314,36 @@ function kitLine(r: Report) {
   return playedProductionBuild(r) ? 'kit: absent (production build; the kit is dev-only)' : 'kit: absent';
 }
 
+/** Keep scope beside the captures. A clean load says nothing about the art or whether the game can be won. */
+function reviewLines(r: Report) {
+  const lines: string[] = [];
+  const sizes = r.sizes ?? [r];
+  for (const s of sizes) {
+    const ev = s.inputEvidence;
+    if (!ev?.perKey?.length) continue;
+    const keys = ev.perKey.map((p) => p.key);
+    const name = 'size' in s ? ` [${s.size.id}]` : '';
+    const responses = [
+      ['frame', ev.responsiveKeys], ['text', ev.textKeys], ['sound', ev.soundKeys],
+    ] as const;
+    const replies = responses.filter(([, hit]) => hit.length).map(([label, hit]) => hit.length === keys.length ? label : `${label} (${hit.join(', ')})`);
+    lines.push(`keyboard${name}: ${keys.join(', ')} → ${replies.join(' + ') || 'no clear response'} · pointer ${s.pointer === 'none' ? 'off' : s.pointer}`);
+  }
+  const hints = r.textWarnings ?? [];
+  for (const w of hints.slice(0, 3)) lines.push(`review text [${w.size}]: ${w.el} at ${w.at} “${w.text}” · check UTF-8 encoding`);
+  if (hints.length > 3) lines.push(`review text: ${hints.length - 3} more samples in report.json`);
+  const warnings = [...new Set(sizes.flatMap((s) => s.capture?.warnings ?? []))];
+  for (const w of warnings.slice(0, 2)) lines.push(`review capture: ${w.split(': ')[0]}`);
+  const skipped = [
+    !r.smoke?.pad && 'gamepad', !r.smoke?.touch && 'touch controls',
+    r.gpuCheck?.status !== 'ok' && r.gpuCheck?.status !== 'failed' && 'GPU comparison',
+    r.secrets?.checked === false && 'build scan',
+  ].filter(Boolean);
+  if (skipped.length) lines.push(`not checked: ${skipped.join(', ')}`);
+  if (r.screenshots.length) lines.push('manual checks: layout, canvas labels and game rules');
+  return lines;
+}
+
 export function formatReport(r: Report, cwd: string) {
   const rel = (f: string) => toPosix(path.relative(cwd, f)) || f;
   const relUrl = (u: string) => {
@@ -301,8 +356,11 @@ export function formatReport(r: Report, cwd: string) {
   };
   const yn = (b: unknown) => (b ? 'yes' : 'NO');
   const kit = kitLine(r);
+  // the verdict second and near the end: a host that shows only the start or the end still shows it
+  const verdict = verdictLine(r.verdict, r.timeLimit?.reached === true, r.consoleWarnings);
   const lines = [
     `playtest ${r.url} (build: ${r.buildRecipe}${r.degradedBuild ? `, DEGRADED: fallback vite build${r.buildRecipe === 'reused' ? ' (npm run build failed when it was built; fix it and run without --reuse-build)' : ''}` : ''})${r.outDir ? ` -> ${rel(r.outDir)}` : ''}`,
+    ...(verdict ? [verdict] : []),
     `load: ${r.loadOk ? `ok${r.captureStalled?.length ? `, then the capture stalled (${safe(r.captureStalled[0].reason)}${starvedText(String(r.captureStalled[0].reason), r.chromiumProcesses)}${r.captureStalled[0].alone ? ', run again alone too' : ''})` : ''}` : `FAILED${r.loadError ? ` (${safe(r.loadError)})` : ''}`} | console errors: ${r.consoleErrors.length} | page errors: ${r.pageErrors.length}${r.failedRequests?.length ? ` | failed requests: ${r.failedRequests.length}` : ''}`,
     `canvas: ${r.canvas.present ? `present${r.canvas.width ? ` ${r.canvas.width}x${r.canvas.height}` : ''}` : 'none'} | non-blank: ${yn(r.canvas.nonBlank)} | frames changed: ${yn(r.framesChanged)} | ${inputLine(r)}`,
     audioLine(r.audio),
@@ -345,11 +403,11 @@ export function formatReport(r: Report, cwd: string) {
     const t = r.timings;
     lines.push(`time: ${Math.round((r.durationMs ?? 0) / 1000)} s (build ${Math.round((t.buildMs ?? 0) / 1000)} s, session ${Math.round((t.sessionMs ?? 0) / 1000)} s, ${t.shots ?? 0} captures at avg ${((t.shotAvgMs ?? 0) / 1000).toFixed(2)} s)`);
   }
+  lines.push('', ...reviewLines(r));
   lines.push(`screenshots: ${r.screenshots.map(rel).join(', ')}`);
   const smokeShots = Object.values(r.smoke ?? {}).flatMap((s) => s.screenshots ?? []);
   if (smokeShots.length) lines.push(`smoke screenshots: ${smokeShots.map(rel).join(', ')}`);
   if (r.sheet) lines.push(`sheet: ${rel(r.sheet)}`);
-  const verdict = verdictLine(r.verdict, r.timeLimit?.reached === true);
   if (verdict) lines.push(safe(verdict));
   lines.push(`report: ${rel(path.join(r.outDir, 'report.json'))}`);
   const stopped = timeLimitLine(r);

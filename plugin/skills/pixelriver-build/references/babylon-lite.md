@@ -141,8 +141,8 @@ Chromium build (`pixelriver playtest install-browser` installs it).
     `setSubtreeVisible(mesh, on)` (also exported as `setMeshVisible`), before or after
     `registerScene`; before 1.37 an assignment after `registerScene` did not re-record Lite's cached
     render bundles, so a mesh that was hidden could stay invisible.
-18. Device-loss recovery (`enableDeviceLostSceneRecovery`, seen on 1.34.0) rebuilds meshes, materials and
-    textures but leaves thin-instance buffers on the lost device, so every frame after
-    `onRecovered` fails validation. Replace thin-instanced meshes then (`removeFromScene`, build a
+18. Device-loss recovery (`enableDeviceLostSceneRecovery`) rebuilds meshes, materials and textures but leaves
+    thin-instance buffers on the lost device: the next frame after `onRecovered` fails validation (1.34.0) or
+    crashes the page (1.39.3). Replace thin-instanced meshes then (`removeFromScene`, build a
     new one, `addToScene`: meshes added after `registerScene` are built on the fly). Recovery also
     ignores a loss caused by `device.destroy()`: `onEngineDeviceLost` still reports it.

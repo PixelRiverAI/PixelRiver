@@ -13,11 +13,11 @@ Part of [{{title}}](/game.md). The work itself is broken down in [the plan](/pla
 
 ## Shape of work
 
-TODO(pixelriver): one of demo / vertical slice / full game / staged collaboration / exploration, with one sentence on what that means here (a vertical slice = one representative piece at final gameplay AND presentation quality).
+TODO(pixelriver): demo, vertical slice, full game, staged or exploration, with one sentence on what that means here.
 
 ## Target playtime
 
-TODO(pixelriver): minutes of gameplay for a first full playthrough (e.g. "about 5 minutes to beat; runs of 1-2 minutes") and the replay expectation; then the time budget as in pixelriver/project.json `budget` (e.g. "Budget: 4 h of building for a 5-minute first playthrough, small complete tier; set by the user"), or "No time budget". An agent choice is also listed under Assumptions.
+TODO(pixelriver): minutes for a first full playthrough and why someone plays again; then the time budget as in pixelriver/project.json `budget` ("Budget: 4 h of building, set by the user"), or "No time budget" when they named no time.
 
 ## Asked for
 
@@ -25,31 +25,36 @@ TODO(pixelriver): every concrete thing the user said they want, close to their w
 
 ## Capped by the brief
 
-TODO(pixelriver): when the user's own words narrow how much content there is ("one full battle you can win or lose", "just three levels"), list each critic dimension they cap, one per line, with those words quoted as they wrote them in pixelriver/sources/brief.md (a whole sentence, clause or list item with a count or a limit), such as `- completeness: "One full battle you can win or lose"`. Only contentVariety, progressionGoals and completeness can be capped; PixelRiver then counts them as met and the critics judge them against the brief. Write "None." when their words cap nothing.
+TODO(pixelriver): when the user's own words narrow how much content there is ("one full battle you can win or lose"), one line per critic dimension they cap (contentVariety, progressionGoals and completeness only), with a whole sentence, clause or list item of theirs that holds a count or a limit, word for word from pixelriver/sources/brief.md: `- completeness: "One full battle you can win or lose"`. PixelRiver counts those as met. "None." when their words cap nothing.
 
 ## Signature hook
 
-TODO(pixelriver): the one thing that makes this more than the reference game it resembles (e.g. "Suika, but every merge chain melts a blocker"), and the main mode it lives in: the one behind the big Play button, never only a side mode. The critic checks it there.
+TODO(pixelriver): the one thing that makes this more than the game it resembles (e.g. "Suika, but every merge chain melts a blocker"), and the main mode it lives in: the one behind the big Play button, never only a side mode. The critic checks it there.
 
 ## In
 
-TODO(pixelriver): bullet list of what this round includes, with counts (levels, enemy types, screens, mechanics, music tracks).
+TODO(pixelriver): what this round includes, with counts (levels, kinds, screens, mechanics, music tracks), at the size they asked for.
 
 ## Out
 
-TODO(pixelriver): bullet list of what is explicitly NOT in this round (e.g. "online multiplayer", "save slots"), so nobody builds it by accident. Input devices (keyboard and mouse, gamepad, touch) and phone support are the web platform baseline, never listed here for time or budget; only the user drops one (their words, with a [^interview] footnote).
+TODO(pixelriver): what is NOT in this round, so nobody builds it by accident; a kind the genre's players would miss as `- <kind> — design reason: <reason>`. Input devices (keyboard and mouse, gamepad, touch) and phone support are the web platform baseline, never listed here for time or budget; only the user drops one (their words, with a [^interview] footnote).
 
 ## Involvement and review points
 
-TODO(pixelriver): how hands-on the user wants to be (e.g. "hands-off: build everything, polished") and the moments they asked to review; write "None requested." if none. Never invent approval gates.
+TODO(pixelriver): how hands-on the user wants to be and the moments they asked to review; "None requested." if none. Never invent approval gates.
 
 ## Assumptions
 
-TODO(pixelriver): choices made by the agent rather than the user, each marked as an assumption with its reason; write "None." if every choice came from the user.
+TODO(pixelriver): choices made by the agent rather than the user, each with its reason; "None." if every choice came from the user.
 
 ## Definition of Done
 
-TODO(pixelriver): checkable statements that must all hold before this round is done: every task in /plan.md checked with evidence at its rung (rung 5, seen in the running game, for anything visible or interactive; rung 4 for wiring and sound, with sound quality noted as unverified by ear; "(user judgment)" tasks checked against the written spec and listed as awaiting the user's judgment, never blocking); polish milestone complete when applicable (one-shot, vertical slice, or "polished" request); no placeholder art; `pixelriver wiki lint` reports 0 errors and no draft or unfilled pages the plan relies on; every `## Asked for` item seen in the running game (or moved to Out with a reason); the clumsy-bot difficulty check passed (or n/a with a reason).
+TODO(pixelriver): what must hold for this game before the round is done, beyond these, which always hold (keep them):
+
+- every task in /plan.md ticked with evidence at its rung; "(user judgment)" tasks checked against the written spec and listed as awaiting the user's judgment
+- every `## Asked for` item seen in the running game, or moved to Out with a reason
+- no placeholder art, a planned polish milestone finished, difficulty measured with the clumsy bot (or n/a with a reason)
+- `pixelriver wiki lint` reports 0 errors and no unfilled page the plan relies on
 
 ## Open questions
 

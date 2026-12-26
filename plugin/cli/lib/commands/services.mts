@@ -12,10 +12,11 @@ import { grantedView } from '../machine-record.mts';
 import { formatHookOutput } from '../hooks/index.mts';
 import { detectHostCard } from '../host.mts';
 import { COMPACT_LINE, STATUS_DEPS, compactLine, hookBrief, stageAt } from '../hooks/session-start.mts';
-import { ID_RE, THIRD_PARTY_CODE_WARNING, cardJsonSchema, findCapability, hiddenShipped, loadCards, operationLines, runsThirdPartyCode, securityHash } from '../services/cards.mts';
+import { ID_RE, cardJsonSchema, findCapability, hiddenShipped, loadCards, securityHash } from '../services/cards.mts';
+import { cardText, licenseWord } from '../services/card-view.mts';
 import { GATEWAY_ID, HOSTS, SCOPES, hostCommand } from '../services/connect.mts';
 import { checkAppPath, programNameList, readAppPathsFile, removeAppPath, setAppPath } from '../services/apppaths.mts';
-import { insideAnyOf, renderBrief, servicesStatus, untrustedRoots } from '../services/detect.mts';
+import { USABLE_STATES, insideAnyOf, renderBrief, servicesStatus, untrustedRoots } from '../services/detect.mts';
 import { addCard, checkCards, projectRootOf, renderAdded, renderChecks } from '../services/extend.mts';
 import { pixelriverHome } from '../services/home.mts';
 import { DEFAULT_PAGE_TIMEOUT_MS, createTicket, openBrowser, parseDuration, readTicket, reopenedCount, reopenedNote, runPage, startDetachedPage, visibleText } from '../services/pages.mts';
@@ -27,7 +28,7 @@ import type { SetupResult } from '../services/setup.mts';
 import { renderSuggest, suggestResult } from '../services/suggest.mts';
 import type { otherSpend, SpendFigure, SpendRow } from '../services/ledger.mts';
 import type { LoadedCard } from '../services/cards.mts';
-import type { CommandContext } from './index.mts';
+import type { CommandContext, CommandResult } from './index.mts';
 import type { Backends } from '../services/credentials.mts';
 
 /**
@@ -47,20 +48,12 @@ type SubCtx = CommandContext & { env?: Record<string, string | undefined>; deps?
 
 /** Flags that never take a value (registered in commands/index.mts). */
 export const SERVICES_BOOLEANS = Object.freeze(['deep', 'brief', 'hook', 'compact', 'wait', 'browser', 'apply', 'write', 'list', 'no-questions']);
-const STATUS_BOOLEANS = Object.freeze(['deep', 'brief', 'hook', 'compact'] as const);
+const STATUS_BOOLEANS = Object.freeze(['deep', 'brief', 'hook', 'compact', 'all'] as const);
 const GLOBAL_FLAGS = Object.freeze(['json', 'cwd', 'help']);
 
 const plain = (s: unknown, max = 80) => visibleText(String(s ?? '').replace(/\s+/g, ' ')).slice(0, max);
 /** A non-empty env var (case-insensitive name on Windows). */
 const isSet = (env: Record<string, string | undefined> | undefined, name: string) => Object.entries(env ?? {}).some(([k, v]) => (process.platform === 'win32' ? k.toUpperCase() === name : k === name) && typeof v === 'string' && v.trim() !== '');
-const hex4 = (n: number) => n.toString(16).padStart(4, '0');
-/** Pretty JSON whose C1 controls and format characters (bidi, zero-width) are escaped, so it round-trips. */
-const prettyJson = (v: unknown) => JSON.stringify(v, null, 2).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => {
-  const cp = c.codePointAt(0)!; // the regex matched this character, so there is one
-  if (cp <= 0xffff) return `\\u${hex4(cp)}`;
-  const off = cp - 0x10000;
-  return `\\u${hex4(0xd800 + (off >> 10))}\\u${hex4(0xdc00 + (off & 0x3ff))}`;
-});
 
 // past checkFlags, each flag of `values` it was given is a string and each of `booleans` a boolean (or absent)
 /** Refuse options a subcommand does not take; the option itself is never echoed beyond its name. */
@@ -132,22 +125,21 @@ function howCell(row: { provider?: unknown; how?: unknown }) {
   return `${head.replace(/ --$/, '')}, then ${head.endsWith(' --') ? '-- and ' : ''}the program's own arguments`;
 }
 
-function licenseWord(license: unknown) {
-  const c = license && typeof license === 'object' ? field(license, 'commercial') : null;
-  if (c === true) return 'commercial ok';
-  if (c === false) return 'not cleared for commercial use';
-  if (c === 'conditional') return 'commercial: conditional';
-  return 'license unknown';
-}
+/** The states the short status lists: usable now, or something the user set up that only they can put right. */
+const SHORT_STATES: readonly unknown[] = Object.freeze([...USABLE_STATES, 'invalid-key', 'unreviewed']);
+/** A row's detail in the short status, in characters. */
+const SHORT_DETAIL = 100;
 
 /**
- * The full status as text: one line per capability (state, capability, how, then version, plan, credits, the license
- * word and the detail, joined by ` · `), the capability column as wide as the longest id, and a last line that sums the
- * states. Rows keep their order.
+ * The status as text: the counts of the states, then one line per capability (state, capability, how, then version,
+ * plan, credits, the license word and the detail, joined by ` · `), the capability column as wide as the longest id.
+ * Rows keep their order. With `all` false it lists only what is usable now or waits on the user (SHORT_STATES), its
+ * details cut, and its second line says how to see the others.
  */
-export function statusText({ rows, errors }: { rows: Array<Record<string, any>>; errors: Array<{ source: string; message: string }> }): string {
+export function statusText({ rows: every, errors }: { rows: Array<Record<string, any>>; errors: Array<{ source: string; message: string }> }, { all = true }: { all?: boolean } = {}): string {
   const lines = [];
-  if (rows.length === 0) lines.push('No capabilities match (cards: pixelriver services list).');
+  const rows = all ? every : every.filter((r) => SHORT_STATES.includes(r.state));
+  if (every.length === 0) lines.push('No capabilities match (cards: pixelriver services list).');
   else {
     const sw = Math.max('STATE'.length, ...rows.map((r) => r.state.length)) + 2;
     const cw = Math.max('CAPABILITY'.length, ...rows.map((r) => r.capability.length)) + 2;
@@ -159,16 +151,25 @@ export function statusText({ rows, errors }: { rows: Array<Record<string, any>>;
       if (r.credits !== undefined) facts.push(`credits ${r.credits}`);
       facts.push(licenseWord(r.license));
       if (r.detected) facts.push(`detected: ${r.detected}`);
-      if (r.detail) facts.push(r.detail);
+      if (r.detail) facts.push(all || r.detail.length <= SHORT_DETAIL ? r.detail : `${r.detail.slice(0, SHORT_DETAIL)}…`);
       lines.push(`${r.state.padEnd(sw)}${r.capability.padEnd(cw)}${facts.join(' · ')}`);
     }
-    const states = [...STATE_SUM_ORDER, ...new Set(rows.map((r) => r.state).filter((st) => !STATE_SUM_ORDER.includes(st)))];
+    const states = [...STATE_SUM_ORDER, ...new Set(every.map((r) => r.state).filter((st) => !STATE_SUM_ORDER.includes(st)))];
     const sum = states
-      .map((st) => [st, rows.filter((r) => r.state === st).length])
+      .map((st) => [st, every.filter((r) => r.state === st).length])
       .filter(([, n]) => n > 0)
       .map(([st, n]) => (STATE_SUM[st] ? STATE_SUM[st](n) : `${n} ${st.replace(/-/g, ' ')}`));
-    lines.push('', 'Use ready, free and unverified ones; ask the user before anything else. --need <kind> filters; --deep adds version and login checks.');
-    lines.push(sum.join(' · '));
+    const guide = [
+      sum.join(' · '),
+      all
+        ? 'Filter with --need <kind>. Use --deep for version and login checks.'
+        : `Listed: the ${rows.length} usable now or waiting on the user. The other ${every.length - rows.length}: --need <kind> lists every service of a kind, --all lists them all.`,
+      'Capabilities are separate from permission. Check unverified connections and confirm paid work first.',
+    ];
+    if (rows.some((row) => row.kind === 'image-gen' || row.capability.endsWith('.image-gen'))) {
+      guide.push('The image command supports --provider openai or codex. Other image services use their listed commands.');
+    }
+    lines.unshift(...guide, '');
   }
   for (const e of errors) lines.push(`warning: ${plain(e.source, 200)}: ${plain(e.message, 300)}`);
   return lines.join('\n');
@@ -184,7 +185,7 @@ async function status(ctx: SubCtx) {
   if (!HOOK_FORMATS.includes(format)) usage(`--format takes ${HOOK_FORMATS.join(', ')} (for example pixelriver services status --hook --format copilot)`);
   const projectRoot = projectRootOf(ctx.cwd);
   // The session-start hook: silent outside a PixelRiver project, and silent on any failure (it must never break a session).
-  if (hook && !projectRoot) return { data: null, silent: true };
+  if (hook && !projectRoot) return { data: null, text: '', silent: true };
   const compact = hook && ctx.flags.compact === true;
   try {
     const cards = statusCards(ctx, projectRoot);
@@ -197,11 +198,11 @@ async function status(ctx: SubCtx) {
     // a user's or project's copy of a shipped card hides the shipped one: said, with the copy's path
     const hides = hiddenShipped(cards);
     const hidden = hides.map((h) => `note: ${h.id}: your ${h.layer} copy at ${visibleText(h.file)} hides the shipped card`);
-    return { data: { ...result, hides }, text: [ctx.flags.brief === true ? renderBrief(result) : statusText(result), ...hidden].join('\n') };
+    return { data: { ...result, hides }, text: [ctx.flags.brief === true ? renderBrief(result) : statusText(result, { all: ctx.flags.all === true || ctx.flags.need !== undefined }), ...hidden].join('\n') };
   } catch (err) {
-    // the reload line for the stage (no session transcript here, so it never says the interview is over)
+    // the reload line for the stage, in the words that hold on any host
     if (compact && projectRoot) return { data: null, text: hookText(compactLine(stageAt(projectRoot)), format), textOnly: true };
-    if (hook) return { data: null, silent: true };
+    if (hook) return { data: null, text: '', silent: true };
     throw err;
   }
 }
@@ -395,15 +396,12 @@ function show(ctx: SubCtx) {
   const [id, ...extra] = ctx.argv;
   if (!id || extra.length) usage('usage: pixelriver services show <provider-id|capability-id>');
   const cards = loaded(ctx);
-  const card = cards.providers.get(id) ?? findCapability(cards, id)?.provider;
+  const provider = cards.providers.get(id);
+  const card = provider ?? findCapability(cards, id)?.provider;
   if (!card) fail(`No provider card or capability "${plain(id)}"`, 1, { error: { code: 'not-found', fix: 'pixelriver services list shows the loaded cards' } });
-  // a card that runs community models says so before its JSON (the JSON carries auth.thirdPartyCode too)
-  const warning = runsThirdPartyCode(card) ? `warning: ${THIRD_PARTY_CODE_WARNING}\n` : '';
   const hides = card.layer !== 'seed' && cards.seeds.has(card.id) ? `note: your ${card.layer} copy at ${visibleText(card.file)} hides the shipped card ${card.id}\n` : '';
-  // what a recipe may name: each operation's inputs, options (with ranges) and outputs, before the JSON that holds them
-  const operations = operationLines(card);
-  // --json: direction and other invisible characters in the card's text shown as escapes, as the text shows them
-  return { data: visibleStrings(card), text: `${warning}${hides}${operations.length ? `${operations.join('\n')}\n\n` : ''}${prettyJson(card)}` };
+  // --json is the whole card: direction and other invisible characters in its text shown as escapes, as the text shows them
+  return { data: visibleStrings(card), text: `${hides}${cardText(card, { capability: provider ? null : id })}` };
 }
 
 /** A JSON value with every string's invisible characters (direction marks included) shown as escapes (visibleText). */
@@ -952,7 +950,7 @@ async function spend(ctx: SubCtx) {
   }
   if (t.unclear) out.push(`unclear: ${countOf(t.unclear, 'call')} ended without a clear answer (a timeout, a dropped connection, a 5xx): the vendor may have run and charged them; pixelriver http checks before sending the same request again`);
   const notHere = granted.unconfirmed.filter((k) => k.startsWith('services.'));
-  if (notHere.length) out.push(`not confirmed on this machine: ${notHere.map((k) => plain(k)).join(', ')} in pixelriver/project.json (a cloned or copied project carries it), so it allows no paid call here: ask the user, then record their yes with pixelriver project set`);
+  if (notHere.length) out.push(`not confirmed on this machine: ${notHere.map((k) => plain(k)).join(', ')} in pixelriver/project.json (a cloned or copied project carries it), so it allows no paid call here: ask the user, then record their yes with pixelriver project set and --user-approved "<their words>"`);
   return { data: { byProvider, allowance: summary.allowance, totals: summary.totals, ...(notHere.length ? { notConfirmed: notHere } : {}) }, text: out.join('\n') };
 }
 
@@ -1013,9 +1011,9 @@ const SUBCOMMANDS = { status, suggest: suggestCommand, setup, 'app-path': appPat
 export type ServicesResult<K extends keyof typeof SUBCOMMANDS> = Awaited<ReturnType<(typeof SUBCOMMANDS)[K]>>;
 
 /** @param ctx */
-export async function run(ctx: CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> }) {
+export async function run(ctx: CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, unknown> }): Promise<CommandResult & { text: string }> {
   const [sub, ...rest] = ctx.argv;
-  const fn = Object.hasOwn(SUBCOMMANDS, sub ?? '') ? SUBCOMMANDS[sub] : null;
+  const fn = Object.hasOwn(SUBCOMMANDS, sub ?? '') ? SUBCOMMANDS[sub as keyof typeof SUBCOMMANDS] : null;
   if (!fn) usage(`Unknown or missing services subcommand "${plain(sub ?? '')}" (expected: ${Object.keys(SUBCOMMANDS).join(', ')})`);
   return fn({ ...ctx, argv: rest });
 }

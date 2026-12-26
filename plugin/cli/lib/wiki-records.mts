@@ -11,23 +11,26 @@ import { styled, textStyle } from './eol.mts';
 import { normalizeText, parseFrontmatter } from './frontmatter.mts';
 import { isIsoDateTime, isoDateTime, stampForPath } from './dates.mts';
 import { readAgentRuns } from './agent-ledger.mts';
-import { AUDIT_NOTES_RE, isAuditorRun, notesStartMs, readAuditStops, type AuditStop } from './hooks/subagent-stop.mts';
+import { AUDIT_NOTES_RE } from './audit-checks.mts';
+import { isAuditorRun, notesStartMs, readAuditStops, type AuditStop } from './hooks/subagent-stop.mts';
 import { errorCode, errorMessage, field, isFiniteNumber, isInt, isRecord } from './guards.mts';
 import { CliError, count } from './output.mts';
 import { LOCK_DIR, withLock } from './wiki-learn.mts';
-import { toPosix } from './paths.mts';
+import { QUICK_PICTURE_FIX, quickPictureIn, toPosix } from './paths.mts';
+import { OWN_CHOICE, aimText, checkTargets, readTargets } from './game-targets.mts';
 import { readProject } from './project.mts';
 import { grantedProject } from './machine-record.mts';
-import { IDLE_AFTER_DONE, approvalsOf, budgetClock, budgetOf, budgetReport } from './budget.mts';
+import { holdSince } from './owner-hold.mts';
+import { IDLE_AFTER_DONE, OPEN_AGENT_MINUTES, approvalsOf, budgetClock, budgetOf, budgetReport, withHold } from './budget.mts';
 import { SCENARIOS_DIR } from './kit.mts';
 import { parseJsonText, parseScenario } from './scenario-spec.mts';
-import { evidenceIndex, freshnessStamp, kindOf, outcomeIn, refsIn, resolveRef, scenarioRuns, shortTime, unknownKinds, SCENARIO_RUNS_DIR } from './evidence.mts';
+import { COMPARE_ONLY_FIX, evidenceIndex, freshnessStamp, kindOf, onlyCompareNumbers, outcomeIn, refsIn, resolveRef, scenarioRuns, shortTime, unknownKinds, SCENARIO_RUNS_DIR } from './evidence.mts';
 import {
   ASSET_DIR, BUILD_TIME_LINE_RE, CHECKBOX_RE, CHECKLIST_PAGES, CRITIC_BAR, CRITIC_DIMENSIONS, FUTURE_SLACK_MS, HEADING_RE, LIST_ITEM_RE, OPEN_OK_RE, aspectCovered, auditRecord,
-  budgetFacts, buildIndexes, bulkOpenCover, checklistItems, contentRoster, criticBarOf, criticLog, criticReading, fenceBlanked, roundScores, gitCall, headCommit, labelLeadSource, lineOfKey, loadBundle, mapsGamepad, normalizePagePath,
+  budgetFacts, buildIndexes, bulkOpenCover, checklistItems, contentRoster, criticBarOf, criticLog, criticReading, doneAuditGaps, fenceBlanked, isLookRound, LOOK_ROUND_LINE, roundScores, gitCall, headCommit, labelLeadSource, lineOfKey, loadBundle, mapsGamepad, normalizePagePath,
   projectAspects, rangeFiles, sectionOf, uncoveredShipped, wikiRootFor, wikiStampTimes,
 } from './wiki.mts';
-import { claimOf, computeLanes, criticSummary, dimLabel, forcedStage, planOutline, readOrchestration, waivedText } from './progress.mts';
+import { claimOf, computeLanes, criticSummary, dimLabel, planOutline, readOrchestration, waivedText } from './progress.mts';
 import { CORE_LOOP, areaState, readVerdicts } from './verdicts.mts';
 import { reviewOrchestration, reviewStatus } from './review.mts';
 import type { BundlePage } from './wiki.mts';
@@ -37,6 +40,7 @@ import { ASSET_BLOCK_START, recordsUnder, shippedLookup, writeAssetPage, writeFi
 import { readAllAssetMeta, symlinkInChain } from './services/provenance.mts';
 import { audioKindOf } from './aspect-names.mts';
 import { FEEL_LATEST } from './feel.mts';
+import { backgroundEndsWithRun } from './unattended.mts';
 
 // ---------------------------------------------------------------------------------------------
 // Pages: read and write a page's text as it is (line endings kept), never through a link.
@@ -165,26 +169,45 @@ export function pageItems(text: string) {
 
 const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
 
-/** The items `selectors` name: "#3", "#3-5", or the text of one item (a unique part of its claim). */
+/** The items that share the most words of 4 letters or more with `want`, at most 3, as a refusal names them; empty when none does. */
+function closestItems(items: ReturnType<typeof pageItems>, want: string): string {
+  const words = new Set(want.match(/[a-z0-9]{4,}/g) ?? []);
+  return items
+    .map((it) => ({ it, shared: new Set((norm(it.claim).match(/[a-z0-9]{4,}/g) ?? []).filter((w) => words.has(w))).size }))
+    .filter((x) => x.shared > 0)
+    .sort((a, b) => b.shared - a.shared || a.it.n - b.it.n)
+    .slice(0, 3)
+    .map(({ it }) => `#${it.n} ${it.claim.slice(0, 70)}`)
+    .join('; ');
+}
+
+/**
+ * The items `selectors` name: "#3", "#3-5", a line as the list prints it ("#3 [ ] the text") or as the page has it
+ * ("- [ ] the text"), or the text of one item (a unique part of its claim). A text that is no item's names the closest
+ * ones in its refusal and ticks none: a tick is a claim about one task.
+ */
 export function pickItems(items: ReturnType<typeof pageItems>, selectors: Iterable<unknown>) {
   const picked = new Map();
   for (const raw of selectors) {
     const sel = String(raw).trim();
-    const num = /^#(\d+)(?:\s*-\s*#?(\d+))?$/.exec(sel);
+    const num = /^#(\d+)(?:\s*-\s*#?(\d+))?$/.exec(sel.replace(/^(#\d+)\s+\[[^\]]?\]\s.*$/s, '$1'));
     if (num) {
       const [a, b] = [Number(num[1]), Number(num[2] ?? num[1])];
       if (a < 1 || b < a || b > items.length) throw new CliError(`${sel}: the page has ${count(items.length, 'checklist item')} (pixelriver wiki tick <page> lists them)`, 2);
       for (let n = a; n <= b; n++) picked.set(n, items[n - 1]);
       continue;
     }
-    const want = norm(sel);
+    const want = norm(sel.replace(/^(?:[-*+]\s+)?\[[^\]]?\]\s+/, ''));
     if (!want) throw new CliError('an item selector is empty: give the item text or #n', 2);
     let found = items.filter((it) => norm(it.claim).includes(want));
     if (found.length > 1) {
       const exact = found.filter((it) => norm(it.claim) === want);
       if (exact.length === 1) found = exact;
     }
-    if (!found.length) throw new CliError(`no checklist item matches "${sel.slice(0, 80)}" (pixelriver wiki tick <page> lists them with their #n)`, 1);
+    if (!found.length) {
+      const close = closestItems(items, want);
+      throw new CliError(`no checklist item matches "${sel.slice(0, 80)}" (${close ? `closest: ${close}; ` : ''}pixelriver wiki tick <page> lists them with their #n)`, 1);
+    }
     if (found.length > 1) throw new CliError(`"${sel.slice(0, 80)}" matches ${found.length} items (${found.slice(0, 5).map((it) => `#${it.n} ${it.claim.slice(0, 40)}`).join('; ')}): use #n`, 1);
     picked.set(found[0].n, found[0]);
   }
@@ -298,8 +321,12 @@ function tickItemsUnlocked(projectRoot: string, wikiRoot: string, page: string, 
   if (!chosen.length) return { page: rel, items, changed: [], notes: [] };
   const notes = [];
   if (ev.length) {
+    const quick = quickPictureIn(ev.join(' '));
+    if (quick) throw new CliError(`nothing was ticked: ${quick} is ${QUICK_PICTURE_FIX}`, 1);
     const checked = evidenceProblems(ev, { projectRoot, wikiRoot, pageRel: rel, index: evidenceIndex(projectRoot) });
     if (checked.problems.length) throw new CliError(`nothing was ticked: the evidence does not exist: ${checked.problems.join('; ')}`, 1);
+    const colourOnly = chosen.find((it) => onlyCompareNumbers(claimOf(it.claim), [...ev, note ?? ''].join('; ')));
+    if (colourOnly) throw new CliError(`nothing was ticked: "${clipText(claimOf(colourOnly.claim), 70)}" is about how the game looks: ${COMPARE_ONLY_FIX}`, 1);
     notes.push(...checked.notes);
   }
   // the freshness stamp: the commit the evidence was made at and what it covers (a fresh project with no commit: none)
@@ -959,14 +986,38 @@ const MAX_LEFT_OPEN = 8;
  * Known gaps from the records: no critic round, critic dimensions left below the bar, items left open, the done audit's
  * own gaps. Text is cut at word ends with "…", never mid-word.
  */
-function knownGaps(pages: BundlePage[], project: ReturnType<typeof readProject> | null, now = new Date(), scores: ReturnType<typeof lastCriticScores> = null) {
+/**
+ * What the last target check leaves (a complete check too: its weighted score passes over a weak target), or null with
+ * nothing below: the weighted score under an aim not met, the targets not scored, and each one under the aim's floor
+ * in the picture's own words, its score and what is off.
+ */
+function targetGaps(projectRoot: string): string | null {
+  const read = readTargets(projectRoot);
+  if (!read.ok) return 'pixelriver/targets/game-targets.json does not read, so what is left of the picture is not known';
+  const c = checkTargets(read.data);
+  if (!c.accepted) return null;
+  const parts = [];
+  const lowNote = (t: { own: boolean; gap: string }) => {
+    const note = [t.own ? OWN_CHOICE : '', t.gap ? clipText(plain(t.gap), 80) : ''].filter(Boolean).join('; ');
+    return note ? ` (${note})` : '';
+  };
+  if (!c.aim.met) parts.push(`${c.weighted.toFixed(1)} of 10, the aim not met (${aimText(c.aim)})`);
+  if (c.unscored.length) parts.push(`${count(c.unscored.length, 'target')} never scored`);
+  if (c.below.length) parts.push(`still below ${c.aim.floor.toFixed(1)}: ${c.below.slice(0, MAX_LEFT_OPEN).map((t) => `"${clipText(plain(t.statement), 80)}" ${t.score.toFixed(1)}${lowNote(t)}`).join(', ')}${c.below.length > MAX_LEFT_OPEN ? ` and ${c.below.length - MAX_LEFT_OPEN} more` : ''}`);
+  return parts.length ? `the look against the locked pictures: ${parts.join('; ')} (pixelriver targets check)` : null;
+}
+
+function knownGaps(projectRoot: string, pages: BundlePage[], project: ReturnType<typeof readProject> | null, now = new Date(), scores: ReturnType<typeof lastCriticScores> = null) {
   const gaps = [];
   const juice = pages.find((p) => p.path === 'polish/juice.md' && !p.error);
   const log = juice ? criticLog(juice.body) : null;
-  if (!log?.rounds?.length && !log?.na) {
+  // a look check made while the game was being built judged no finished game
+  const looks = log?.rounds.filter((r) => isLookRound(projectRoot, r)).length ?? 0;
+  if (!log?.na && (log?.rounds.length ?? 0) === looks) {
     // under a budget, say whether the time allowed one (budget.mts nextCriticRound)
     const r = budgetReport(project, { now, criticRounds: 0 });
-    gaps.push(r.set && r.critic && !r.critic.fits ? `no critic round (the time budget allowed none: ${r.critic.why})` : 'no critic round logged (polish/juice.md ## Critic pass)');
+    const only = looks ? `, only ${count(looks, 'look check')} made while building` : '';
+    gaps.push(r.set && r.critic && !r.critic.fits ? `no critic round${only} (the time budget allowed none: ${r.critic.why})` : `no critic round logged${only} (polish/juice.md ## Critic pass)`);
   }
   if (log?.rounds?.length) {
     const rawBar = Number(project?.critic?.bar);
@@ -978,12 +1029,14 @@ function knownGaps(pages: BundlePage[], project: ReturnType<typeof readProject> 
       // names holds only dimensions some round's scores has, so the filter keeps a round, and its scores has dim
       const r = log.rounds.filter((x) => x.scores.has(dim)).at(-1)!;
       const s = r.scores.get(dim)!;
-      // a dimension the brief caps is met at its cap: named with the user's words, never as a missing row
+      // a dimension the brief caps is met at its cap: named with the user's words
       const cap = scores?.rows.find((x) => x.dim === dim)?.capped ?? null;
-      if (s.score < bar) low.push(`${s.name} ${s.score}${cap !== null ? ` (capped by the brief: "${clipText(cap, 60)}")` : log.couldNotRaise.has(dim) ? '' : ' (no Could not raise row)'}`);
+      if (s.score < bar) low.push(`${s.name} ${s.score}${cap !== null ? ` (capped by the brief: "${clipText(cap, 60)}")` : ''}`);
     }
-    if (low.length) gaps.push(`after ${count(log.rounds.length, 'critic round')}, below the bar (${bar}): ${low.join(', ')} (polish/juice.md Could not raise)`);
+    if (low.length) gaps.push(`after ${count(log.rounds.length, 'critic round')}, below the bar (${bar}): ${low.join(', ')} (polish/juice.md ## Critic pass)`);
   }
+  const look = targetGaps(projectRoot);
+  if (look) gaps.push(look);
   const verificationPage = pages.find((p) => p.path === 'tech/verification.md' && !p.error);
   const audited = Boolean(verificationPage && auditRecord(verificationPage.body).result);
   const leftOpen = [];
@@ -1018,9 +1071,10 @@ function knownGaps(pages: BundlePage[], project: ReturnType<typeof readProject> 
       const t = l.replace(LIST_ITEM_RE, '').replace(/[*_]/g, '').trim();
       if (t && !/^known gaps?\s*:?\s*(?:none|-)?\.?$/i.test(t)) gaps.push(`done audit: ${clipText(t, 200).replace(/[\s,;:]+$/, '')}`);
     }
-    const rec = auditRecord(verification.body);
-    if (rec.result && rec.result !== 'pass') gaps.push(`the done audit's last result is "${rec.result}"`);
   }
+  // what keeps the done audit from standing: what stage=done was refused for, or what the owner accepted
+  const stage = project?.stage;
+  if (stage === 'finishing' || stage === 'done') gaps.push(...doneAuditGaps(projectRoot, verification ?? null, { finished: stage === 'done' }).map((g) => g.what));
   return gaps.length ? gaps.join('; ') : 'none recorded';
 }
 
@@ -1056,7 +1110,7 @@ const BUILT_RE = /^\s*(?:[-*+]\s+)?(?:\*\*|__)?changes built(?:\*\*|__)?\s*:\s*(
 /**
  * The last critic round, every one of the 13 dimensions under its display name: `{ round, rounds, bar, rows: [{ dim,
  * label, score, from, capped }], below: rows under the bar or not scored, waived: capped rows under the bar, built: the
- * "Changes built:" lines under the round }`, or null when no round is logged. As lint and the quality floor read it
+ * "Changes built:" lines under the round }`, or null when no round is logged. As lint reads it
  * (wiki.mts criticReading): a scoped extra round's left-out dimensions at their last earlier score (`from` that
  * round), and a dimension the brief caps (`capped`: the user's words) met at its cap.
  */
@@ -1096,34 +1150,21 @@ function belowText(scores: ReturnType<typeof lastCriticScores>) {
 
 /**
  * The openings of the note's first line as `headline` writes it; `--refresh-time` rewrites a line that still opens so
- * (one the builder reworded is theirs).
+ * (one the builder reworded is theirs); "Finished …" is how an older PixelRiver opened it.
  */
 const HEADLINE_RE = /^(?:Finished (?:\d+ min early|at \d+ of \d+ min) \(|Done(?: at \d+ of \d+ min \(|;)|Not done yet \(stage: )/;
 
 /**
- * The note's first line, its minutes the Build time line's (budget.doneAt, or now while the clock runs). A forced
- * finish says so first: "Finished 40 min early (stage=finishing forced at 144 of 240 min, 24 min before the quality
- * floor: <reason>); below the bar: …" once done, "Not done yet (stage: finishing, forced at 144 of 240 min, …) at 160
- * of 240 min; …" before. Otherwise where the build stands on its budget, then the critic's verdict.
+ * The note's first line, its minutes the Build time line's (budget.doneAt, or now while the clock runs): where the
+ * build stands on its budget, then the critic's verdict.
  */
 function headline(project: ReturnType<typeof readProject>, pages: BundlePage[], now: Date, scores: ReturnType<typeof lastCriticScores>, projectRoot: string | null) {
   const report = budgetReport(project, { now, ...budgetFacts(pages, project, projectRoot) });
-  const forced = forcedStage(project, report);
   const c = report.set ? report.clock : null;
   const verdict = belowText(scores);
   const done = project?.stage === 'done';
   // the Build time line's minutes (rounded the same way), so the two lines agree
   const used = c?.known ? (buildClock(project, now).elapsedMin ?? c.elapsed) : null;
-  if (forced && c?.known) {
-    const floorAt = report.floor?.at;
-    const at = forced.atMin;
-    const verb = forced.recorded ? 'forced' : 'set';
-    const why = forced.reason ? `: ${clipText(plain(forced.reason), 120)}` : forced.recorded ? '' : ', with no recorded reason';
-    const when = at !== null ? `${verb} at ${at} of ${c.total} min${isFiniteNumber(floorAt) && floorAt > at ? `, ${floorAt - at} min before the quality floor` : ''}` : `${verb} before the quality floor`;
-    // used! here and below: used is null only without c?.known, which both branches test (a known clock's elapsed is a number)
-    if (done) return `${used! < c.total ? `Finished ${c.total - used!} min early` : `Finished at ${used} of ${c.total} min`} (stage=${forced.stage} ${when}${why}); ${verdict}.`;
-    return `Not done yet (stage: ${project.stage}, ${when}${why}) at ${used} of ${c.total} min; ${verdict}.`;
-  }
   const stage = typeof project?.stage === 'string' ? project.stage : null;
   const head = done ? 'Done' : `Not done yet (stage: ${stage ?? 'not set'})`;
   if (c?.known) return `${head} at ${used} of ${c.total} min (${used! <= c.total ? 'within' : 'past'} the ${report.hours}-hour budget); ${verdict}.`;
@@ -1187,23 +1228,6 @@ export async function portOpen(port: number, timeoutMs = 500) {
       sock.once('error', () => done(false));
     });
   return (await one('127.0.0.1')) || (await one('::1'));
-}
-
-/**
- * Claude Code's print mode (`claude -p`) and Agent SDK runs, by CLAUDE_CODE_ENTRYPOINT (sdk-cli, sdk-ts, sdk-py). Two
- * limits stop a dev server started there as a background command before the owner plays: each background command has
- * a deadline (10 minutes by default in a print run: a measured build's server was stopped at it), and the background
- * shells end with the run (print mode waits for them at most CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS). Interactive Claude
- * Code may stop a background command at a longer deadline too (30 minutes by default where it applies; not verified),
- * so the interactive start says to check the URL before any restart, and the note's Where line names the command.
- * A stop may leave the server holding its port (Windows), so a restart while the URL answers fails.
- */
-const RUN_BOUND_ENTRYPOINTS = new Set(['sdk-cli', 'sdk-ts', 'sdk-py']);
-
-/** Whether this run's background shells end with it (RUN_BOUND_ENTRYPOINTS). */
-export function backgroundEndsWithRun(env: Record<string, string | undefined>): boolean {
-  const entry = env.CLAUDE_CODE_ENTRYPOINT;
-  return typeof entry === 'string' && RUN_BOUND_ENTRYPOINTS.has(entry.trim());
 }
 
 /**
@@ -1303,26 +1327,14 @@ function judgmentItems(pages: BundlePage[]) {
   return out;
 }
 
-/** The overrides the records hold: stages forced (budget.forced) and budget changes with the user's words (budget.approvals). */
-function overridesText(project: ReturnType<typeof readProject> | null, report: ReturnType<typeof budgetReport>) {
+/** The overrides the records hold: budget changes with the user's words (budget.approvals). */
+function overridesText(project: ReturnType<typeof readProject> | null) {
   const out = [];
-  const total = report?.set ? report.clock.total : null;
-  for (const f of Array.isArray(project?.budget?.forced) ? project.budget.forced : []) {
-    if (!f || typeof f !== 'object' || typeof f.stage !== 'string') continue;
-    const at = Number.isFinite(f.atMin) ? ` at ${f.atMin}${total ? ` of ${total}` : ''} min` : '';
-    const why = typeof f.reason === 'string' && f.reason.trim() ? `: ${clipText(plain(f.reason), 120)}` : ' with no reason recorded';
-    out.push(`stage=${f.stage} forced${at}${why}`);
-  }
   for (const a of approvalsOf(project)) {
     if (typeof a.key !== 'string') continue;
     const from = a.was !== undefined ? ` (was ${a.was})` : a.default !== undefined ? ` (default ${a.default})` : '';
     const words = typeof a.userApproved === 'string' && a.userApproved.trim() ? ` with the user's words "${clipText(plain(a.userApproved), 100)}"` : '';
     out.push(`budget.${a.key} set to ${a.value}${from}${words}`);
-  }
-  if (!out.length) {
-    // a stage set before the floor that no record explains (a hand edit, or an older PixelRiver)
-    const forced = report?.set ? forcedStage(project, report) : null;
-    if (forced && !forced.recorded) out.push(`stage=${forced.stage} set before the quality floor with no recorded reason`);
   }
   return out;
 }
@@ -1451,8 +1463,8 @@ const LEAD_MARK_RE = /\(\s*lead\s*\)/i;
 const NOTES_RESULT_RE = /^\s*(?:[-*+]\s+)?(?:\*\*|__)?result\b[^:\n]{0,40}:/i;
 /** The ledger's times are whole seconds, and a file's change time trails the write: this close to a run's ends is in it. */
 const RUN_EDGE_SLACK_MS = 2000;
-/** The longest time box an auditor gets (agents/auditor.md: agentMinutes, 10 or 15). */
-const AUDITOR_BOX_MAX_MIN = 15;
+/** The longest time box an auditor gets (budget.mts deriveCaps agentMinutes). */
+const AUDITOR_BOX_MAX_MIN = OPEN_AGENT_MINUTES;
 /** A script folder named after an auditor (its own scratch folder, "auditor-a00be43/tab-and-end.json"). */
 const AUDITOR_FOLDER_RE = /^(?:re-?)?auditor(?:[-_.]|$)/i;
 
@@ -1737,8 +1749,8 @@ function lanesItems(projectRoot: string, project: ReturnType<typeof readProject>
 type NoteLaunch = { url: string | null; running?: boolean | null; dev?: string | null } | null;
 
 /**
- * The `## Final note` section text: the plain-language final report. Its first line says how the build ended
- * (a forced finish first), then Where it stands (the Works, Looks and Owner lanes and which is open), Play it
+ * The `## Final note` section text: the plain-language final report. Its first line says how the build ended,
+ * then Where it stands (the Works, Looks and Owner lanes and which is open), Play it
  * (URL, whether it ran, controls, the done audit's Gamepad line), What you asked for, Critic scores (all
  * 13 under display names; changes built after the last round marked unrated), Not proven (known gaps, who ran the done
  * audit's runs and the auditor's own result line, findings closed without a regression scenario), Awaiting your
@@ -1751,11 +1763,10 @@ export function finalNoteText(projectRoot: string, opts: { now?: Date; spend?: s
 
 /** finalNoteText's text, and `standing`: done under a time budget with a lane open (doneStanding), else null. */
 function finalNoteParts(projectRoot: string, { now = new Date(), spend = null, launch = null }: { now?: Date; spend?: string | null; launch?: NoteLaunch } = {}): { text: string; standing: string | null } {
-  const project = readProject(projectRoot);
+  const project = withHold(readProject(projectRoot), holdSince(projectRoot), now);
   const wikiRoot = wikiRootFor(projectRoot, project);
   const pages = loadBundle(wikiRoot);
   const scores = lastCriticScores(pages, project, projectRoot);
-  const report = budgetReport(project, { now, ...budgetFacts(pages, project, projectRoot) });
   const port = validPort(project?.port) ?? launchConfigs(projectRoot).find((c) => c.port)?.port ?? null;
   const url = launch?.url ?? (port ? `http://localhost:${port}/` : null);
   const dev = launch?.dev ?? devCommand(projectRoot);
@@ -1767,7 +1778,7 @@ function finalNoteParts(projectRoot: string, { now = new Date(), spend = null, l
   const scope = pages.find((p) => p.path === 'design/scope.md' && !p.error);
   const asked = scope ? askedItems(scope.text).map((a) => plain(a.text)).filter(Boolean) : [];
   const judgment = judgmentItems(pages);
-  const overrides = overridesText(project, report);
+  const overrides = overridesText(project);
   const after = afterDoneText(projectRoot, project);
   const closed = closedWithoutScenario(projectRoot);
   const usage = usageText(projectRoot);
@@ -1798,7 +1809,7 @@ function finalNoteParts(projectRoot: string, { now = new Date(), spend = null, l
     out.push(`- **Round ${scores.round}${scores.rounds === scores.round ? ` of ${scores.rounds}` : ''} (bar ${scores.bar}):** ${scores.rows.map(row).join(', ')}.`);
     if (scores.built.length) out.push(`- **Built after round ${scores.round}, not rated by a critic:** ${sentenceEnd(scores.built.join(' '))}`);
   } else out.push('- No critic round was logged.');
-  out.push('', '### Not proven', '', `- **Known gaps:** ${sentenceEnd(knownGaps(pages, project, now, scores))}`);
+  out.push('', '### Not proven', '', `- **Known gaps:** ${sentenceEnd(knownGaps(projectRoot, pages, project, now, scores))}`);
   // who ran what the done audit judged, and the auditor's own words (a report must not lend the lead's runs to it)
   const audit = auditRunsText(projectRoot);
   if (audit) {
@@ -1913,7 +1924,7 @@ function refreshBuildTime(p: ReturnType<typeof readPage>, project: ReturnType<ty
  */
 export function finalNote(projectRoot: string, { now = new Date(), spend = null, replace = false, write = true, refreshTime = false, launch = null }: { now?: Date; spend?: string | null; replace?: boolean; write?: boolean; refreshTime?: boolean; launch?: Awaited<ReturnType<typeof gameLaunch>> | NoteLaunch } = {}): { page: 'game.md'; text: string; written: boolean; replaced: boolean; draftReplaced?: string; refreshed?: boolean; headline?: string | null; running: boolean; standing?: string | null } {
   if (refreshTime && replace) throw new CliError('--refresh-time rewrites only the clock lines (the first line and Build time) and --replace the whole note: give one of them', 2);
-  const project = readProject(projectRoot);
+  const project = withHold(readProject(projectRoot), holdSince(projectRoot), now);
   const b = budgetOf(project);
   const running = Boolean(b && !b.doneAt);
   const wikiRoot = wikiRootFor(projectRoot, project);
@@ -1974,6 +1985,29 @@ export function markScopedRound(projectRoot: string, project: Record<string, unk
   lines.splice(r.line + 1, 0, '', mark);
   writePage(page, page.head + lines.join('\n'));
   return { written: true, text: `  wrote "${mark}" under round ${n} in polish/juice.md (the scoped extra round: lint reads the other dimensions from earlier rounds)` };
+}
+
+/**
+ * `pixelriver critic record --round <n>` for a look check made while the game was being built (its packet's `window.look`):
+ * write the durable mark under the round's heading in polish/juice.md, as markScopedRound does. What it did as a line, or
+ * null for a round that is none.
+ * @param [opts] `look`: what the caller found for a round with no packet (checks-due.mts newestIsLookCheck)
+ */
+export function markLookRound(projectRoot: string, project: Record<string, unknown> | null, n: number, { look = false }: { look?: boolean } = {}): string | null {
+  if (!look && !isLookRound(projectRoot, { n, look: false })) return null;
+  let page;
+  try {
+    page = readPage(wikiRootFor(projectRoot, project), 'polish/juice.md');
+  } catch {
+    page = null;
+  }
+  const r = page && !page.error ? criticLog(page.body)?.rounds.find((x) => x.n === n) : null;
+  if (!page || !r) return `  round ${n} is a look check made while building: log it in polish/juice.md with the line "${LOOK_ROUND_LINE}" under its heading`;
+  if (r.look) return null;
+  const lines = page.body.split('\n');
+  lines.splice(r.line + 1, 0, '', LOOK_ROUND_LINE);
+  writePage(page, page.head + lines.join('\n'));
+  return `  wrote "${LOOK_ROUND_LINE}" under round ${n} in polish/juice.md`;
 }
 
 /** The `pixelriver ship-check` warnings the Final note answers: each is fixed, or named in the note with its reason. */

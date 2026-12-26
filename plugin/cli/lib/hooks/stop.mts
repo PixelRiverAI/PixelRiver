@@ -1,11 +1,12 @@
-// The Stop hook (Claude Stop, Codex Stop, Copilot agentStop; the handler of `pixelriver hook Stop`). First, in every
-// project: while an asynchronous question tool (Codex request_user_input_async) only confirmed that its questions were
+// The Stop hook (Claude Stop, Codex Stop, Copilot agentStop; the handler of `pixelriver hook Stop`). While the owner's pause
+// stands (`pixelriver hold "<their words>"`, ../owner-hold.mts) every stop goes through, whatever follows here. Else first,
+// in every project: while an asynchronous question tool (Codex request_user_input_async) only confirmed that its questions were
 // shown and the owner has not written since (question-wait.mts), it continues the turn once with one reason: the
 // answers are owed, so no final reply yet. Once per batch of questions, at any stage, with or without keep-going, also
 // on a stop the host already continues (on Codex every stop after an earlier continuation of the turn is one, and this
 // hold cannot repeat); never in an unattended run or past the loop cap below. Then, in every project:
-// while the owner has the game's Play window or a Home tab open and no `pixelriver play wait` or `turn wait`
-// listens (listening.mts), it continues the turn once with one reason: start the wait (in the background on Claude Code),
+// while the owner has the game's Play window open, or a Home tab they used in the last 30 minutes, and no `pixelriver
+// play wait` or `turn wait` listens (listening.mts; never in a hands-off build, which takes what they send between tasks), it continues the turn once with one reason: start the wait (in the background on Claude Code),
 // so what the owner sends there never goes unnoticed. Not in an unattended run (CI, PIXELRIVER_UNATTENDED, a print or SDK
 // session), nor when the host is already continuing from a stop hook. On Claude Code, in any build past the design round,
 // a stop that ends while PixelRiver work runs in the background gets the owner's line about it (below). The rest is the
@@ -15,16 +16,17 @@
 // is off by default. It lets the stop through when the host is already continuing
 // from a stop hook (stop_hook_active), the project is still in the design round (stage `interviewing`, or unset while
 // plan.md has no ticked task: the build sets stage=building, and a build that never did counts from its first tick), a
-// background agent is still inside its time box (.pixelriver/agents.jsonl; a helper whose transcript ended with its
-// hand-back but whose SubagentStop never came is closed first), the last message asked the user a question or
+// helper is still at work (Claude Code names its running tasks in the payload's `background_tasks`; where a host sends no
+// such list, the ledger's runs inside their time box: .pixelriver/agents.jsonl, a helper whose transcript ended with its
+// hand-back but whose SubagentStop never came closed first), the last message asked the user a question or
 // ends with a local page's link line, the
 // stage is done or the budget has passed, or another session holds the build lease (build-lease.mts; this session was
 // told not to resume the build). When a row of the owner's turn has a place in the Home page and the message does not
 // end with a link line, it continues the turn with one reason: end the message with the link line. It lets the stop
 // through when, on Claude Code, the session's own PixelRiver work runs in the background (a PixelRiver command, a gate
-// or a packet, its main agent started with run_in_background in this host process and whose task notification has not
-// come: that notification wakes the turn, as the pre-tool hook's sleep-loop denial says; a wait on the owner or a
-// server is no such work). On Claude Code a stop let through for a helper inside its box or for that work, a continued
+// or a packet, its main agent started with run_in_background in this host process and that has not ended, as
+// `background_tasks` says or, without it, the transcript: its task notification wakes the turn, as the pre-tool hook's
+// sleep-loop denial says; a wait on the owner or a server is no such work). On Claude Code a stop let through for a helper inside its box or for that work, a continued
 // one too, and in a build that does not keep going as well, comes with a line the owner sees (`systemMessage`): what runs, and that the agent carries on by itself when
 // it finishes, so the turn's end does not look like the end of the work. No line when the turn ends on the owner (a
 // question, a link line, a row waiting in Home), and a helper is named only when it started after this session's host
@@ -34,10 +36,11 @@
 // BLOCK_WINDOW_MIN it lets the stop through (.pixelriver/hooks/stop-blocks.json). Fast, no network.
 // A stop that goes through also names, once per session and never holding it, the media this session wrote into the game
 // that still have no record (post-tool.mts unrecordedAtStop), in the line the owner sees.
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, fstatSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, fstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { readAgentRuns } from '../agent-ledger.mts';
-import { budgetOf, budgetReport, deriveCaps, fmtClock, windowWaitLine } from '../budget.mts';
+import { HELPER_TASKS } from '../activity.mts';
+import { normAgentId, readAgentRuns } from '../agent-ledger.mts';
+import { budgetOf, budgetReport, capsOf, fmtClock } from '../budget.mts';
 import { otherDriverLine, payloadSession } from '../build-lease.mts';
 import { gateRunText, liveGateRun, type GateRunRead } from '../gate-run.mts';
 import { clampText, processStartedAt } from './index.mts';
@@ -48,13 +51,14 @@ import { linkBelowScratch } from '../paths.mts';
 import { ensureScratch } from '../services/ledger.mts';
 import { QUESTION_TOOL_RE } from '../owner-words.mts';
 import { holdQuestionStop } from '../question-wait.mts';
-import { gameHash } from '../game-hash.mts';
-import { homeTabOpen, listeners, listensFor } from '../listening.mts';
+import { agoWords, readHold } from '../owner-hold.mts';
+import { playTicket } from '../game-hash.mts';
+import { LISTEN_HOLDS_FILE, homeTabOpen, homeUsedRecently, listeners, listensFor, ownerLastWrote, readListenHolds, writeListenHolds } from '../listening.mts';
 import { pixelriverHome } from '../services/home.mts';
 import { unattendedReason } from '../unattended.mts';
 import { unrecordedAtStop } from './post-tool.mts';
 
-/** Minutes after an agent's time box during which its run still counts as live (5+ silent minutes is dead). */
+/** Minutes after an agent's time box during which its run still counts as live, where the host does not say what runs. */
 export const AGENT_GRACE_MIN = 5;
 /** An unfinished ledger run older than this (minutes) is left out: a session long gone, not a running agent. */
 const AGENT_HORIZON_MIN = 24 * 60;
@@ -91,12 +95,13 @@ type StopContext = {
 };
 
 export async function handle(ctx: StopContext): Promise<StopResult | null> {
-  const result = await held(ctx);
+  // the owner asked to pause: no reason of PixelRiver's holds a stop until `pixelriver hold --end`
+  const result = ctx?.root && ctx.project && readHold(ctx.root) ? null : await held(ctx);
   if (result?.decision === 'block' || !ctx?.root || !ctx.project) return result;
   // the stop goes through: the files this session wrote into the game with no record, once per session, never held
   let line: string | null = null;
   try {
-    line = unrecordedAtStop(ctx.root, ctx.payload ?? {});
+    line = await unrecordedAtStop(ctx.root, ctx.payload ?? {});
   } catch {
     // the hook never fails the stop: a record that cannot be read names nothing
   }
@@ -131,11 +136,11 @@ async function held(ctx: StopContext): Promise<StopResult | null> {
   if (host !== 'claude') {
     const told = toldNotListening(payload);
     if (continued && told) return null;
-    const listen = told ? null : await listenReason(root, { env, now, host, payload });
+    const listen = told ? null : await listenReason(root, { env, now, host, payload, project });
     if (listen) return recordListenHold(root, now) && recordBlock(root, now) ? { decision: 'block', reason: listen } : null;
     if (continued) return null;
   } else {
-    const listen = continued ? null : await listenReason(root, { env, now, host, payload });
+    const listen = continued ? null : await listenReason(root, { env, now, host, payload, project });
     if (listen) return recordBlock(root, now) ? { decision: 'block', reason: listen } : null;
   }
   // a build that does not keep going is never held; on Claude Code it still gets the owner's line about what runs in
@@ -157,20 +162,22 @@ async function held(ctx: StopContext): Promise<StopResult | null> {
     report = budgetReport(project, { now, ...facts });
     if (report.set && report.clock?.known && (report.clock.past || report.clock.done)) return null;
   }
-  const caps = deriveCaps(budgetOf(project));
+  const caps = capsOf(project);
+  // what Claude Code itself says runs in this session (null: an older version, or another host)
+  const tasks = host === 'claude' ? hostTasks(payload) : null;
   // a build that does not keep going and has nothing of PixelRiver's running ends here, before the Home and ledger reads
-  if (!keepGoing && !backgroundWork(root, payload, now).length && !backgroundAgents(root, now, caps.agentMinutes).live.length) return null;
+  if (!keepGoing && !backgroundWork(root, payload, now).length && !backgroundAgents(root, now, caps.agentMinutes, tasks).live.length) return null;
   // a helper whose SubagentStop never came, though its transcript ended with the hand-back: closed first, so it is
   // neither a live agent nor an overdue one (agent-auto.mts closeEndedRuns)
   await closeEnded(root, now);
-  const agents = backgroundAgents(root, now, caps.agentMinutes);
+  const agents = backgroundAgents(root, now, caps.agentMinutes, tasks);
   // the turn ends on the owner (a question, or a page's link line): it goes through with no line of PixelRiver's under it
   if (askedQuestion(payload) || endsWithReviewLink(payload)) return null;
-  // a helper inside its box: it wakes the turn when it finishes, so the stop goes through whatever waits in Home; on
+  // a helper at work: it wakes the turn when it finishes, so the stop goes through whatever waits in Home; on
   // Claude Code the owner sees a line naming the helpers this host process started, unless a row of theirs waits there
   if (agents.live.length) {
     if (host !== 'claude') return null;
-    const mine = helpersSince(root, payload, agents.live);
+    const mine = tasks ? agents.live : helpersSince(root, payload, agents.live);
     return mine.length && !linkReason(await ownerRows(root, { env, now })) ? { systemMessage: helpersNote(mine) } : null;
   }
   // a row of the owner's turn waits in Home: the message that ends the turn ends with its link line, whatever runs in
@@ -186,7 +193,27 @@ async function held(ctx: StopContext): Promise<StopResult | null> {
   }
   if (!report || continued) return null; // no report: a build that does not keep going is never held
   if (!recordBlock(root, now)) return null; // MAX_BLOCKS within BLOCK_WINDOW_MIN: a loop; let this stop through
-  return { decision: 'block', reason: continuation({ root, project, report, overdue: agents.overdue, host }) };
+  return { decision: 'block', reason: continuation({ root, project, report, overdue: agents.overdue, host, now }) };
+}
+
+/** One task Claude Code says is running in this session: its id, its kind (`shell`, `subagent`, `workflow`, …), its command and what it is called. */
+type HostTask = { id: string | null; type: string; command: string | null; label: string | null };
+/** A status that says a task is over; the list holds what is in flight, so any other counts as running. */
+const TASK_OVER_RE = /^(?:completed|done|failed|error|errored|killed|stopped|cancell?ed)$/i;
+
+/**
+ * The tasks the Stop payload's `background_tasks` lists as in flight (Claude Code; an empty list says nothing runs), or
+ * null when the payload has no such list (an older Claude Code, one whose task registry was out of reach, another host).
+ */
+export function hostTasks(payload: Record<string, unknown>): HostTask[] | null {
+  const list = payload.background_tasks;
+  if (!Array.isArray(list)) return null;
+  return list.flatMap((raw: unknown) => {
+    const t = fieldsOf(raw);
+    if (!t || typeof t.type !== 'string' || (typeof t.status === 'string' && TASK_OVER_RE.test(t.status))) return [];
+    const text = (...keys: string[]) => keys.map((k) => t[k]).find((v): v is string => typeof v === 'string' && v.trim() !== '') ?? null;
+    return [{ id: text('id'), type: t.type, command: text('command'), label: text('name', 'description') }];
+  });
 }
 
 /**
@@ -249,30 +276,6 @@ export function toldNotListening(payload: Record<string, unknown> | null | undef
  */
 export const LISTEN_HOLDS_MAX = 3;
 export const LISTEN_HOLD_WINDOW_MIN = 60;
-export const LISTEN_HOLDS_FILE = path.join('.pixelriver', 'hooks', 'listen-holds.json');
-
-/** The listen holds file: the holds given, and when the owner last wrote in the chat (`ownerAt`). */
-function readListenHolds(file: string): { holds: string[]; ownerAt: string | null } {
-  try {
-    const kept: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    const holds = field(kept, 'holds');
-    const ownerAt = field(kept, 'ownerAt');
-    return { holds: Array.isArray(holds) ? holds.filter((t): t is string => typeof t === 'string') : [], ownerAt: typeof ownerAt === 'string' ? ownerAt : null };
-  } catch {
-    return { holds: [], ownerAt: null };
-  }
-}
-
-function writeListenHolds(root: string, file: string, data: { holds: string[]; ownerAt: string | null }) {
-  if (linkBelowScratch(file)) return; // never written through a link
-  try {
-    ensureScratch(root, { noLinks: true });
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, `${JSON.stringify({ holds: data.holds, ...(data.ownerAt ? { ownerAt: data.ownerAt } : {}) })}\n`);
-  } catch {
-    // a read-only project: the loop cap applies
-  }
-}
 
 /**
  * Records a listen hold and says whether it may be given: fewer than LISTEN_HOLDS_MAX within the window, counted since
@@ -291,29 +294,25 @@ export function recordListenHold(root: string, now = new Date()) {
 }
 
 /**
- * The owner wrote in the chat (a message of theirs: question-wait.mts isOwnerMessage, never a stop reason handed back):
- * the listen holds count again from now. Never throws.
- */
-export function noteOwnerWrote(root: string, now = new Date()) {
-  const file = path.join(root, LISTEN_HOLDS_FILE);
-  writeListenHolds(root, file, { ...readListenHolds(file), ownerAt: now.toISOString() });
-}
-
-/**
  * The reason a stop is held so the owner is heard, or null: the game's Play window is open, or a tab of its Home page
- * (one asked Home anything in the last TAB_SEEN_MS: listening.mts homeTabOpen), and no `pixelriver play wait` or
+ * (one asked Home anything in the last TAB_SEEN_MS: listening.mts homeTabOpen) that the owner used in the last
+ * HOME_USED_MS (homeUsedRecently), and no `pixelriver play wait` or
  * `pixelriver turn wait` listens for it (listening.mts: Home needs `turn wait`, which hands over everything Home holds).
- * Files only, no request; nothing more is read while neither page is open. Never throws.
+ * Files only, no request; nothing more is read while neither page is open. Never in a hands-off build (`project.handsOff`,
+ * as the dispatcher grants it). Never throws.
  */
-export async function listenReason(root: string, { env = process.env, now = new Date(), host = 'claude', payload = {} }: { env?: Record<string, string | undefined>; now?: Date; host?: string; payload?: Record<string, unknown> } = {}) {
+export async function listenReason(root: string, { env = process.env, now = new Date(), host = 'claude', payload = {}, project = null }: { env?: Record<string, string | undefined>; now?: Date; host?: string; payload?: Record<string, unknown>; project?: Record<string, unknown> | null } = {}) {
   try {
     const home = pixelriverHome(env);
-    const playTicket = existsSync(path.join(home, 'pending', `play-game-${gameHash(root)}.json`));
-    const homeOpen = homeTabOpen(root, now);
-    if (!playTicket && !homeOpen) return null;
+    const playOpen = playTicket(root, home);
+    // a hands-off build never waits for the owner: what they send reaches it between tasks
+    if (project?.handsOff === true) return null;
+    // a Home tab holds only when the owner used it lately: one that opened by itself and sits untouched holds nothing
+    const homeOpen = homeTabOpen(root, now) && homeUsedRecently(root, now);
+    if (!playOpen && !homeOpen) return null;
     if (nobodyThere(env, payload)) return null;
     // turns.mts (and the play store under it) loads only for a window that may be open
-    const play = playTicket ? await (await import('../turns.mts')).openPlayWindow(root, { home, now }) : null;
+    const play = playOpen ? await (await import('../turns.mts')).openPlayWindow(root, { home, now }) : null;
     if (!play && !homeOpen) return null;
     if (listensFor(root, homeOpen ? 'all' : 'play', now)) return null;
     const where = play && homeOpen ? 'the Play window and Home open' : play ? 'the Play window open' : 'Home open';
@@ -411,7 +410,29 @@ const fieldsOf = (v: unknown): Record<string, unknown> | null => (v && typeof v 
 export type BackgroundWork = { what: string; since: string | null };
 
 /**
- * The PixelRiver work of this session still running in the background, whose end wakes the turn: the PixelRiver
+ * The text of a background command whose end the turn can wait on, or null: a PixelRiver command that is no wait on the
+ * owner and no server, and no loop that may never end. A gate queued behind a wait loop that only sleeps counts while
+ * this session's gate runs (`gateIsMine`: the one it waits for, then its own), as the gate does unqueued.
+ */
+function waitedOn(command: string, gateIsMine: boolean): string | null {
+  // the command as the shell runs it: a word inside a quoted argument (a commit message) is no command
+  const text = shellText(command);
+  if (!PIXELRIVER_COMMAND.test(command) || OWNER_WAIT_COMMAND.test(text)) return null;
+  if (!LOOP_COMMAND.test(text)) return text;
+  const queued = afterWaitLoop(text);
+  return queued === null || LOOP_COMMAND.test(queued) || !GATE_COMMAND.test(queued) || !gateIsMine ? null : queued;
+}
+
+/** A background command as the note names it: from its pixelriver on, 70 characters at most. */
+function workWords(command: string): string {
+  const words = command.replace(/\s+/g, ' ').trim();
+  const from = Math.max(0, words.search(/pixelriver(?:\.mjs|\.cmd)?["']?\s/i));
+  return words.slice(from, from + 70);
+}
+
+/**
+ * The PixelRiver work of this session still running in the background, whose end wakes the turn. Where Claude Code lists
+ * its running tasks (hostTasks), the shell commands among them. Else, from the transcript, the PixelRiver
  * commands the main agent started with run_in_background whose task notification has not come (Claude Code's
  * transcript: the launch, the host's backgroundTaskId for it, no <task-notification> naming it and no TaskStop or
  * KillShell of it), started after this session's process last started (heartbeat `processes` under the payload's
@@ -433,6 +454,8 @@ export function backgroundWork(root: string, payload: Record<string, unknown>, n
   } catch {
     // no readable heartbeat
   }
+  const tasks = hostTasks(payload);
+  if (tasks) return tasks.flatMap((t) => (t.type === 'shell' && t.command !== null && waitedOn(t.command, gateIsMine) !== null ? [{ what: workWords(t.command), since: null }] : []));
   return backgroundCommands(payload, now, { since, gateIsMine });
 }
 
@@ -565,24 +588,12 @@ export function backgroundCommands(payload: Record<string, unknown>, now = new D
     const task = taskOf.get(id);
     // the host never said it runs in the background (refused, failed to start): nothing runs
     if (!task || endedTasks.has(task) || endedTools.has(id)) continue;
-    // the command as the shell runs it: a word inside a quoted argument (a commit message) is no command
-    const text = shellText(command);
-    // a wait on the owner, or a server: no work of the agent's ends it
-    if (OWNER_WAIT_COMMAND.test(text)) continue;
-    // a loop may never end; but a gate queued behind a wait loop that only sleeps counts while this session's gate runs
-    // (its gate record: the one it waits for, then its own), as the gate does unqueued
-    let rest = text;
-    if (LOOP_COMMAND.test(text)) {
-      const queued = afterWaitLoop(text);
-      if (queued === null || LOOP_COMMAND.test(queued) || !GATE_COMMAND.test(queued) || !gateIsMine) continue;
-      rest = queued;
-    }
+    const rest = waitedOn(command, gateIsMine);
+    if (rest === null) continue;
     const atMs = at === null ? NaN : Date.parse(at);
     if (Number.isFinite(atMs) && Number.isFinite(sinceMs) && atMs < sinceMs) continue; // launched before a restart
     if (Number.isFinite(atMs) && now.getTime() - atMs > BACKGROUND_HORIZON_MIN * 60000 && !(gateIsMine && GATE_COMMAND.test(rest))) continue;
-    const words = command.replace(/\s+/g, ' ').trim();
-    const from = words.search(/pixelriver(?:\.mjs|\.cmd)?["']?\s/i);
-    out.push({ what: words.slice(Math.max(0, from), Math.max(0, from) + 70), since: at });
+    out.push({ what: workWords(command), since: at });
   }
   return out;
 }
@@ -656,22 +667,34 @@ export function keepGoingOn(project: Record<string, unknown> | null | undefined)
   return project?.handsOff === true || (typeof hooks === 'object' && hooks !== null && 'keepGoing' in hooks && hooks.keepGoing === true);
 }
 
+/** A helper past its time box: whether the host still runs it (`ended`: it says it does not; `unknown`: nothing says). */
+type OverdueAgent = { name: string; notes?: string; agentId?: string; lateMin: number; host: 'ended' | 'unknown' };
+
 /**
- * The background agents of the ledger still out (the newest run of each name with no doneAt: a reused name's new run,
- * never the old run's doneAt; within AGENT_HORIZON_MIN): `live` while inside their box (plus AGENT_GRACE_MIN),
- * `overdue` once past it (their notes are read and the missing items relaunched).
+ * The background helpers still out. With the host's own list of running tasks (`tasks`, hostTasks) `live` are the helpers
+ * and workflows it names, whatever their time box, and a helper started by hand while anything of the host's runs. Without
+ * one, the ledger's runs inside their box plus AGENT_GRACE_MIN (the newest run of each name with no doneAt: a reused
+ * name's new run, never the old run's doneAt; within AGENT_HORIZON_MIN). `overdue`: the ledger's other open runs past
+ * their box.
  */
-export function backgroundAgents(root: string, now = new Date(), boxMinutes = 15): { live: Array<Record<string, any>>; overdue: Array<Record<string, any> & { lateMin: number }> } {
-  const live = [];
-  const overdue = [];
+export function backgroundAgents(root: string, now = new Date(), boxMinutes = 15, tasks: readonly HostTask[] | null = null): { live: Array<{ name: string; startedAt?: string }>; overdue: OverdueAgent[] } {
+  const helpers = (tasks ?? []).filter((t) => HELPER_TASKS.has(t.type));
+  const unnamed = new Map(helpers.map((t, i) => [normAgentId(t.id) ?? `#${i}`, t]));
+  const live: Array<{ name: string; startedAt?: string }> = [];
+  const overdue: OverdueAgent[] = [];
   for (const a of readAgentRuns(root)) {
     const start = Date.parse(a.startedAt ?? '');
     if (a.doneAt || a.supersededAt || !Number.isFinite(start) || now.getTime() - start > AGENT_HORIZON_MIN * 60000) continue;
+    const id = normAgentId(a.agentId);
     const box = typeof a.box === 'number' && a.box > 0 ? a.box : boxMinutes;
     const late = Math.floor((now.getTime() - start) / 60000 - box);
-    if (late <= AGENT_GRACE_MIN) live.push(a);
-    else overdue.push({ ...a, lateMin: late });
+    const inBox = late <= AGENT_GRACE_MIN;
+    const runs = tasks === null ? inBox : id !== null ? unnamed.delete(id) : inBox && tasks.length > 0;
+    if (runs) live.push(a);
+    else if (!inBox) overdue.push({ name: a.name, ...(a.notes ? { notes: a.notes } : {}), ...(id ? { agentId: id } : {}), lateMin: late, host: tasks !== null && id !== null ? 'ended' : 'unknown' });
   }
+  // a helper or workflow the ledger does not hold
+  for (const t of unnamed.values()) live.push({ name: t.label ?? t.type });
   return { live, overdue };
 }
 
@@ -790,29 +813,40 @@ export function planWork(root: string, project: StopProject | null): { current: 
  */
 export const CONTINUATION_LEAD = 'PixelRiver hands-off build:';
 
+/** When the owner last wrote is named in the continuation while it is at most this many minutes ago: it may be the word to stop. */
+const OWNER_RECENT_MIN = 30;
+
 /**
- * The continuation: the next open task, any overdue agent, and the budget's "now" (while the last critic round waits for
- * its window: when it opens and the work until then).
+ * What an agent past its time box needs. One the host tracks (an agent id) and has not reported ended may simply still
+ * be at work, so it is never called gone; one the host says it no longer runs has its work picked up.
  */
-function continuation({ root, project, report, overdue, host = 'claude' }: { root: string; project: StopProject; report: ReturnType<typeof budgetReport>; overdue: ReturnType<typeof backgroundAgents>['overdue']; host?: string }) {
-  const parts = [`${CONTINUATION_LEAD} not done yet, so keep going (the user is away; a stop now ends the build early).`];
-  for (const a of overdue.slice(0, 3)) {
-    parts.push(`Background agent ${a.name}'s box ended ${a.lateMin} min ago with no "pixelriver agent done": read its notes${a.notes ? ` (${a.notes})` : ''}, use what it wrote and relaunch only the missing items.`);
-  }
+function overdueText(a: OverdueAgent) {
+  const notes = `its notes${a.notes ? ` (${a.notes})` : ''}`;
+  if (a.host === 'ended') return `Helper ${a.name} no longer runs and never reported: use what ${notes} hold, do only what is missing, then pixelriver agent done ${a.name}.`;
+  if (a.agentId) return `Helper ${a.name} is ${a.lateMin} min past its time box with no end reported, so it may still be at work: ${notes} hold what it has so far.`;
+  return `Background agent ${a.name}'s box ended ${a.lateMin} min ago with no "pixelriver agent done": once it has stopped, use what ${notes} hold and do only what is missing.`;
+}
+
+/**
+ * The continuation: how to pause instead when the owner asked for it, the next open task, any overdue agent, and the
+ * budget's "now" (while the last critic round waits for its window: when it opens and the work until then). It never
+ * says where the owner is: a hook knows only when they last wrote.
+ */
+function continuation({ root, project, report, overdue, host = 'claude', now: at = new Date() }: { root: string; project: StopProject; report: ReturnType<typeof budgetReport>; overdue: OverdueAgent[]; host?: string; now?: Date }) {
+  const wrote = ownerLastWrote(root);
+  const ago = wrote === null ? null : at.getTime() - wrote;
+  const asked = ago !== null && ago < OWNER_RECENT_MIN * 60_000 ? `The owner last wrote ${agoWords(ago)}: if they asked` : 'If the owner asked';
+  const parts = [`${CONTINUATION_LEAD} not done yet, so keep going (a stop now ends the build early). ${asked} to pause or stop, run pixelriver hold "<their words>" and stop instead: every stop then goes through until pixelriver hold --end.`];
+  for (const a of overdue.slice(0, 3)) parts.push(overdueText(a));
   const work = planWork(root, project);
   if (work.current) {
     parts.push(`${work.current.id} has ${count(work.current.open, 'open task')} (next: ${work.current.next}); ${work.open} open in plan.md in all.`);
   } else {
     const finishing = project.stage === 'finishing';
-    parts.push(`plan.md has no open task and the stage is ${project.stage ?? 'unset'}: ${finishing ? 'Finishing next' : 'stage=finishing first (under a time budget it waits for the quality floor: raise the lowest critic dimensions until then), then Finishing'} (ship checks, the done audit, stage=done, the final note).`);
+    parts.push(`plan.md has no open task and the stage is ${project.stage ?? 'unset'}: ${finishing ? 'Finishing next' : 'stage=finishing first, then Finishing'} (ship checks, the done audit, stage=done, the final note).`);
   }
-  // the last critic round waits for its window: when it opens and the work until then (the packet's refusal names the
-  // same), in place of the budget's "now", which says it too; never once Finishing may start or is under way (the
-  // budget's "now" names Finishing then)
-  const wait = windowWaitLine(report, { stage: project.stage });
   const now = report?.set ? report.now : null;
-  if (wait) parts.push(wait);
-  else if (now?.target) parts.push(`Budget now: ${now.id}, by ${fmtClock(now.by)}: ${now.target}.`);
+  if (now?.target) parts.push(`Budget now: ${now.id}, by ${fmtClock(now.by)}: ${now.target}.`);
   parts.push(host === 'claude' ? STOP_RULE : STOP_RULE_ELSEWHERE);
   return parts.join(' ').slice(0, REASON_MAX);
 }
@@ -821,6 +855,6 @@ function continuation({ root, project, report, overdue, host = 'claude' }: { roo
  * When a stop is right, as this hook reads it, and what it saw: the pre-tool hook's sleep-loop denial (CLAUDE_WAIT_RULE)
  * says the same about waiting.
  */
-export const STOP_RULE = 'Stopping is right only to ask the user a question (or hand them a page), at stage=done or past the budget, or to wait while background work runs: a background agent inside its time box (the hooks record each helper, resumed ones too: pixelriver agent list), or a PixelRiver command you started with run_in_background (a gate, a packet, not a wait on the owner; its task notification wakes you). None runs now, so start the work named above; never register a helper the hooks record under a second name. pixelriver status has the rest.';
+export const STOP_RULE = 'Stopping is right only to ask the user a question (or hand them a page), when they asked to pause, at stage=done or past the budget, or to wait while background work runs: a helper still at work (the hooks record each one, resumed ones too: pixelriver agent list), or a PixelRiver command you started with run_in_background (a gate, a packet, not a wait on the owner; its task notification wakes you). None runs now, so start the work named above; never register a helper the hooks record under a second name. pixelriver status has the rest.';
 /** STOP_RULE on a host that sends no task notification (Codex, Copilot): only a helper inside its box counts. */
-export const STOP_RULE_ELSEWHERE = 'Stopping is right only to ask the user a question (or hand them a page), at stage=done or past the budget, or while a background agent is inside its time box (pixelriver agent list). None is, so start the work named above. pixelriver status has the rest.';
+export const STOP_RULE_ELSEWHERE = 'Stopping is right only to ask the user a question (or hand them a page), when they asked to pause, at stage=done or past the budget, or while a background agent is inside its time box (pixelriver agent list). None is, so start the work named above. pixelriver status has the rest.';

@@ -581,7 +581,7 @@ function readyLauncher(home: string, ensure: typeof ensureLauncher | undefined) 
 /**
  * The checks that tie a credential to the card whose server will use it, as `pixelriver run`'s gate does (so the server
  * would start): the card names a valid environment variable for its key, and the credential belongs to the card:
- * a recorded one by its recorded provider, an unrecorded one named like another card is that card's.
+ * a recorded one by its recorded provider. A loaded card id always wins over an alias in run --with.
  * @returns whether keys.json records the credential, and the
  *   card's key fields that name a valid environment variable
  */
@@ -594,9 +594,10 @@ function checkCredential(provider: Parameters<typeof mcpPlan>[0], credential: st
   const all = readCredentials(home);
   const stored = Object.hasOwn(all, credential);
   const owner = stored && isNonEmpty(all[credential]?.provider) ? all[credential].provider : credential;
-  const named = stored || (cards?.providers instanceof Map && cards.providers.has(credential));
-  if (named && owner !== provider.id) {
-    throw connectError('credential-mismatch', `credential "${oneLine(credential, 64)}" belongs to provider "${oneLine(owner, 64)}", not "${id}", so it cannot start this MCP server`, {
+  const otherCard = credential !== provider.id && cards?.providers instanceof Map && cards.providers.has(credential);
+  if (otherCard || (stored && owner !== provider.id)) {
+    const reason = owner === provider.id ? 'also names another provider card' : `belongs to provider "${oneLine(owner, 64)}", not "${id}"`;
+    throw connectError('credential-mismatch', `credential "${oneLine(credential, 64)}" ${reason}, so it cannot start this MCP server`, {
       fix: `choose a credential for ${id} (pixelriver/project.json services.${id}.credential)`,
     });
   }
@@ -699,7 +700,7 @@ export async function hostCommand({ action, id, host, scope, apply = false, card
     if (plan?.keyed) {
       credential = credentialForProvider(projectRoot, provider.id);
       const { stored, fields } = checkCredential(provider, credential, { cards, home });
-      const inEnv = fields.every((f) => isNonEmpty(Object.entries(env).find(([k]) => k.toUpperCase() === f.env.toUpperCase())?.[1]));
+      const inEnv = credential === provider.id && fields.every((f) => isNonEmpty(Object.entries(env).find(([k]) => k.toUpperCase() === f.env.toUpperCase())?.[1]));
       if (!stored && !inEnv) {
         // credential!: credentialForProvider set it above (a let loses its narrowing in a closure)
         const add = relayOr(() => keysAddRelay(credential!, provider.id, { home, env, projectRoot, platform, execPath, ...(deps.ensureLauncher ? { ensure: deps.ensureLauncher } : {}) }));

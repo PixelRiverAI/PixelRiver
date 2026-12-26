@@ -1,16 +1,9 @@
-// The browser code of the reviews (./review-page.mts): the `reviews` function, whose text the page's script carries
-// (review-page.mts reviewScriptArgs sends it from its toString()). It stays JavaScript because its text ships: Node
-// blanks a .mts file's types with spaces, so a typed function would ship the gaps. Typed by review-page.page.d.mts.
+// Browser code for review-page.mts. The page ships reviews.toString(), typed by review-page.page.d.mts.
 
 /** @import { KitHelpRow } from './review-kit.page.mjs' */
 
 /* eslint-disable no-inner-declarations */
-/**
- * The reviews of a page. `reviews(K, P, env)` returns `{ open(id), close(), isOpen(), refresh(), hooks() }`:
- * `open` shows the review `id` in `env.root` (false at once when the address is no review's; a review the server
- * does not know goes back to Home). `P` is the code the page's script carries: `{ noteKit, modelKit, reviewMedia,
- * autoName, kinds }`; `env` is the page: `{ root, token, title(), mark(), home(toast?), off(), nonce }`.
- */
+/** Open a review in env.root using the supplied kits and kinds. An unknown address returns to Home. */
 export const reviews = function reviews(K, P, env) {
   'use strict';
   const { h, ic, fill, clamp, plural, store } = K;
@@ -26,9 +19,10 @@ export const reviews = function reviews(K, P, env) {
 
   /** One open review: its state, its elements and what its kind adds. */
   function session(id) {
-    const S = { id, data: null, notes: [], cur: 0, mode: 'one', partner: null, flipB: false, sending: false, unsent: null, fresh: new Set(), otherOpen: false, over: false, gone: false };
+    const S = { id, data: null, notes: [], cur: 0, mode: 'one', partner: null, flipB: false, saving: 0, sending: false, unsent: null, fresh: new Set(), otherOpen: false, over: false, gone: false };
     const root = env.root;
     let N = null;
+    let capture = 0;
     let media = null;
     let kind = null;
     let view = null;
@@ -44,14 +38,11 @@ export const reviews = function reviews(K, P, env) {
     const frameUrl = (im, k) => `f/${im.anim.base + k}`;
     const caption = (im) => `${CAPTION[kindOf(im)] || 'Item'} ${im.n}`;
     const imageName = (im) => im.title || im.state || caption(im);
-    const itemOfNote = (note) => {
-      const file = note && note.subject && note.subject.file;
-      return file ? images().find((im) => im.file === file) || null : null;
-    };
+    const itemOfNote = (note) => note?.subject?.file ? images().find((im) => im.file === note.subject.file) || null : null;
     const notesOn = (n) => S.notes.filter((x) => (itemOfNote(x) || {}).n === n);
     const locked = () => Boolean(S.data && S.data.locked);
     /** Can nothing be marked, noted or sent any more (the round is locked, it was sent from here, or Home is off)? */
-    const frozen = () => Boolean(locked() || S.over || env.off());
+    const frozen = () => Boolean(locked() || S.over || env.off() || (S.sending && S.data?.kind === 'round'));
     /** What an item says beyond its name: frames and fps, its length, lines, colours. */
     function itemFacts(im) {
       const a = im.anim;
@@ -76,7 +67,6 @@ export const reviews = function reviews(K, P, env) {
       if (at.lines) return at.lines[0] === at.lines[1] ? `line ${at.lines[0]}` : `lines ${at.lines[0]}–${at.lines[1]}`;
       return '';
     }
-
     // ------------------------------------------------------------------------------------------ the elements
     const el = {
       shell: h('div', { class: 'app shell review', 'data-review': id }),
@@ -128,16 +118,15 @@ export const reviews = function reviews(K, P, env) {
       el.pills,
       h('div', { class: 'top-actions' }, helpBtn, el.main, el.unsent));
     const VIEW_MODES = [['one', 'single', 'One'], ['side', 'side', 'Side by side'], ['flip', 'flip', 'Flip']];
-    fill(el.seg, VIEW_MODES.map(([m, icon, label]) => h('button', { class: 'seg-btn', type: 'button', 'data-mode': m, 'aria-pressed': 'false', on: { click: () => setMode(m) } }, ic(icon, 15), h('span', { text: label }))));
+    fill(el.seg, VIEW_MODES.map(([m, icon, label]) => h('button', { class: 'seg-btn', type: 'button', 'data-mode': m, 'aria-label': label, title: label, 'aria-pressed': 'false', on: { click: () => setMode(m) } }, ic(icon, 15), h('span', { text: label }))));
     fill(el.withBox, h('span', { text: 'with' }), el.withSel);
     el.withSel.addEventListener('change', () => {
       S.partner = el.withSel.value;
       S.flipB = false;
-      drawStage();
+      draw();
     });
     const tools = h('div', { class: 'shell-tools rv-tools' }, el.seg, el.withBox, h('span', { class: 'grow' }), h('span', { class: 'hint', 'aria-hidden': 'true' }, 'Hold ', K.kbd('Z'), ': magnify'));
     fill(el.shell, top, el.strip, tools, stage, el.act, panel, el.help, el.say);
-
     // ------------------------------------------------------------------------------------------ sends
     /** A send of the page for this review: the form token, the review and its kind, then `fields`. */
     async function post(fields) {
@@ -145,44 +134,70 @@ export const reviews = function reviews(K, P, env) {
       body.set('token', env.token);
       body.set('review', id);
       body.set('review-kind', S.data ? S.data.kind : '');
+      if (S.data?.kind === 'round' && S.data.session) body.set('session', S.data.session);
       try {
         const res = await fetch(window.location.pathname, { method: 'POST', body, credentials: 'same-origin', headers: { accept: 'application/json' } });
         if ((res.headers.get('content-type') || '').includes('application/json')) {
           const json = await res.json();
           if (res.ok && json && json.ok) return { ok: true, json };
-          return { ok: false, error: (json && json.error) || `Home answered ${res.status}.` };
+          return { ok: false, uncertain: json?.ok !== false, conflict: json?.conflict === true, error: (json && json.error) || `Home answered ${res.status}.` };
         }
-        if (res.status === 410 || res.status === 403 || res.status === 404) return { ok: false, error: 'Home has stopped or has a newer link. Ask your agent for Home.' };
+        if (res.status === 410 || res.status === 403 || res.status === 404) return { ok: false, error: 'Home has stopped or has a newer link. Request a new Home link in Agent Chat.' };
         if (res.status === 409) return { ok: false, error: 'Your last send is still being saved. Wait a moment, then try again.' };
         if (res.status === 413) return { ok: false, error: 'That note is too large to save.' };
-        return { ok: false, error: `Home could not save it (HTTP ${res.status}). Try again.` };
+        return { ok: false, uncertain: true, error: `Home could not save it (HTTP ${res.status}). Try again.` };
       } catch {
-        return { ok: false, error: 'Home could not be reached. Ask your agent for Home if this goes on.' };
+        if (S.data?.kind === 'round' && (body.get('action') === 'note' || body.get('action') === 'update')) {
+          return { ok: false, uncertain: true, error: 'Couldn’t confirm the save. Check your notes before retrying.' };
+        }
+        return { ok: false, error: 'Couldn’t reach Studio. Check the connection and retry.' };
       }
     }
-    /**
-     * Send the review (the kind says what with: `fields`). While it is on its way the main button holds a spinner and
-     * reads Sending; a send that fails leaves a notice at the button with Send again and says `unsentSay` (a kind whose
-     * notice announces itself passes ''); one that arrives goes back to Home with `sent(json)`'s toast.
-     */
-    async function send(fields, sent, unsentSay = 'Not sent. Your marks are still here.') {
+    // A note deletion closes its sheet before the reply. It must finish before the owner can send the round,
+    // just like a mark. A poll begun before or during a save cannot replace its result or advance our version.
+    let editRevision = 0;
+    async function save(fields) {
+      if (S.data.kind !== 'round') {
+        const result = await post(fields);
+        if (!result.ok && !S.over) await poll(true);
+        return result;
+      }
+      S.saving++;
+      if (!S.over) drawTop();
+      try {
+        const result = await post(fields);
+        // A lost reply can leave the server back at our last poll's version (e.g. a note added and removed).
+        // Request a complete snapshot next time, even if the version hash has not changed.
+        if (!result.ok) S.data.version = '';
+        return result;
+      } finally {
+        editRevision++;
+        S.saving--;
+        if (!S.over) drawTop();
+      }
+    }
+    /** Each kind supplies the fields and success notice. An empty failure message lets it announce its own retry. */
+    async function send(fields, sent, unsentSay = 'Not sent. Your marks are still here.', receipt = null) {
       if (S.sending || frozen()) return false;
       S.sending = true;
       S.unsent = null;
       draw();
       const r = await post(fields);
+      // A dropped response is ambiguous. Reconcile the exact request before offering a retry.
+      if (!r.ok && receipt && !S.over) await poll(true);
+      const confirmed = !r.ok && receipt ? receipt() : null;
       S.sending = false;
-      if (!r.ok) {
-        S.unsent = { fields, sent, why: r.error };
+      if (S.over) return false;
+      if (!r.ok && !confirmed) {
+        S.unsent = { why: r.error };
         draw();
         if (unsentSay) say(unsentSay);
         return false;
       }
       S.over = true;
-      env.home(sent(r.json));
+      env.home(sent(confirmed || r.json));
       return true;
     }
-
     // ------------------------------------------------------------------------------------------ the stage
     const isPicture = (im) => kindOf(im) === 'image';
     /** What the item shown can be compared with: the look the owner picked, and every other picture. */
@@ -202,7 +217,7 @@ export const reviews = function reviews(K, P, env) {
       S.mode = m;
       S.flipB = false;
       store.set('pixelriver-review:view', m);
-      drawStage();
+      draw();
       focusStage();
     }
     function focusStage() {
@@ -222,13 +237,16 @@ export const reviews = function reviews(K, P, env) {
       fill(el.ctl);
       el.ctl.hidden = true;
     }
+    /** The newest item's number: a place kept before a newer round came leads to that round. */
+    const lastItem = () => Math.max(0, ...images().map((im) => im.n));
     /** Put item n on the stage (false when there is no such item); `at`: show that place in it (a note's frame, time…). */
     function show(n, at = null) {
       const im = imageAt(Number(n));
       if (!im) return false;
+      if (S.cur !== im.n) capture++;
       S.cur = im.n;
       S.flipB = false;
-      store.set('pixelriver-review:item', { id, n: im.n });
+      store.set('pixelriver-review:item', { id, n: im.n, last: lastItem() });
       draw();
       paintStrip(true);
       if (at && view && view.n === im.n && view.goTo) view.goTo(at);
@@ -276,13 +294,23 @@ export const reviews = function reviews(K, P, env) {
         }
       }
     }
+    function flipView() {
+      S.flipB = !S.flipB;
+      draw();
+      focusStage();
+      say(S.flipB ? `Reference: ${partner().label}` : caption(curImage()));
+    }
     /** A pane of a comparison: a picture with its tag. */
     function pane(src, label, item, flip) {
       const img = h('img', { src, alt: label, draggable: 'false', decoding: 'async' });
       img.addEventListener('load', layout);
       const p = h('div', { class: 'rv-pane' + (flip ? ' is-flip' : '') }, img, h('span', { class: 'tag', text: label }));
+      if (flip && S.flipB && S.data?.kind === 'round') {
+        p.classList.add('rv-reference');
+        img.alt = `Reference · ${label}`;
+      }
       p.item = item;
-      if (flip) p.addEventListener('click', () => { S.flipB = !S.flipB; drawStage(); });
+      if (flip) p.addEventListener('click', flipView);
       return p;
     }
     let stageKey = '';
@@ -291,11 +319,12 @@ export const reviews = function reviews(K, P, env) {
       const picture = Boolean(im) && isPicture(im);
       const other = picture ? partner() : null;
       const mode = picture && other ? S.mode : 'one';
+      if (mode !== 'flip') S.flipB = false;
       for (const b of el.seg.querySelectorAll('[data-mode]')) {
         b.setAttribute('aria-pressed', String(b.getAttribute('data-mode') === mode));
         b.disabled = b.getAttribute('data-mode') !== 'one' && !(picture && other);
       }
-      el.seg.hidden = !im || (images().length < 2 && !(S.data && S.data.target));
+      el.seg.hidden = !other;
       // nothing to compare with: the tools row has nothing to hold
       el.shell.classList.toggle('no-tools', el.seg.hidden);
       el.withBox.hidden = mode === 'one';
@@ -317,7 +346,7 @@ export const reviews = function reviews(K, P, env) {
           el.img.hidden = el.cmp.hidden = true;
           const making = S.data && S.data.making;
           fill(el.wait, making
-            ? [h('p', { text: 'The pictures are still being made. They appear here as each one finishes.' }), making.have ? h('p', { class: 'rv-count-line', text: making.of ? `${making.have} of ${making.of} so far` : `${making.have} so far` }) : null]
+            ? [h('p', { text: 'Waiting for your agent to open the round.' }), making.have ? h('p', { class: 'rv-count-line', text: `${making.have}${making.of ? ` of ${making.of}` : ''} generated · none ready to review` }) : null]
             : S.data ? h('p', { text: 'Nothing to mark here yet.' }) : null);
         } else if (!picture) {
           el.img.hidden = el.cmp.hidden = true;
@@ -411,7 +440,6 @@ export const reviews = function reviews(K, P, env) {
       if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5 && performance.now() - s.t < 900) step(dx < 0 ? 1 : -1);
     });
     el.pic.addEventListener('pointercancel', () => { swipe = null; });
-
     // ------------------------------------------------------------------------------------------ the strip
     let stripKey = '';
     let paintKey = '';
@@ -476,21 +504,27 @@ export const reviews = function reviews(K, P, env) {
       } else if (r.top < s.top + 46) el.strip.scrollTop -= s.top + 46 - r.top; // the round's sticky label covers the strip's top
       else if (r.bottom > s.bottom - 8) el.strip.scrollTop += r.bottom - s.bottom + 8;
     }
-
     // ------------------------------------------------------------------------------------------ notes
     /** The Note tool: the stage as the note's PNG frame (a picture drawn to a canvas, or the view's snapshot). */
     async function startNote() {
       const im = curImage();
       if (!im || !N || N.snap.open || frozen()) return;
+      if (S.data.kind === 'round' && S.flipB) {
+        const back = el.kind.querySelector('[data-fk="return-image"]');
+        if (back instanceof HTMLButtonElement) back.focus();
+        return;
+      }
       const k = kindOf(im);
       const base = { review: { n: im.n, round: im.round, state: im.state, title: im.title, kind: k } };
       if (k !== 'image') {
+        const request = ++capture;
         let s = null;
         try {
           s = view && view.n === im.n ? await view.snap() : null;
         } catch {
           s = null;
         }
+        if (request !== capture || N.snap.open || frozen() || sheetOpen() || curImage()?.n !== im.n) return;
         if (!s || !s.url) {
           toast.show({ text: `The ${CAPTION[k].toLowerCase()} is not ready yet`, sub: 'Try again in a moment.', icon: 'info', timeout: 2500 });
           return;
@@ -533,20 +567,36 @@ export const reviews = function reviews(K, P, env) {
     }
     /** The panel: what the kind puts first (the agent's summary), the notes on the item shown, then the others, folded. */
     function drawPanel() {
+      el.panel.inert = S.sending && S.data.kind === 'round';
       const list = [...S.notes].reverse();
       const im = curImage();
       const here = im ? list.filter((n) => (itemOfNote(n) || {}).n === im.n) : [];
+      panel.setAttribute('aria-label', S.data.kind === 'round' && S.flipB ? 'Comparison' : 'Notes');
+      // Keep the comparison at the same scale. The side panel identifies the owner of the verdict.
+      if (im && S.data.kind === 'round' && S.flipB) {
+        const label = caption(im);
+        const returnToItem = () => { show(im.n); focusStage(); };
+        K.keepFocus(el.panel, () => fill(el.panel, h('div', { class: 'nlist' },
+          h('div', { class: 'ngroup' }, h('span', { class: 'eyebrow', text: 'Review target' })),
+          h('button', { type: 'button', class: 'rv-resume', 'data-fk': 'review-target', 'aria-label': `Return to ${label}`, on: { click: returnToItem } },
+            h('img', { src: imageUrl(im.n), alt: '' }), h('b', { text: label }), h('span', { text: imageName(im) })),
+          kind.panel())));
+        fill(fold.querySelector('span'), 'Review target');
+        return;
+      }
       const rest = list.filter((n) => !here.includes(n));
       K.keepFocus(el.panel, () => fill(el.panel, h('div', { class: 'nlist' },
         kind.panel(),
         im ? h('div', { class: 'ngroup' }, h('span', { class: 'eyebrow', text: `${caption(im)} · ${here.length ? `${here.length} ${plural(here.length, 'note')}` : 'no notes yet'}` })) : null,
         here.map(N.card),
-        im && !here.length ? h('p', { class: 'ngroup-empty', text: frozen() ? 'No notes on it.' : K.isNarrow() ? 'Press Note, then drag on the item to point at something.' : `Press ${NOTE_KEY}, then drag on the ${isPicture(im) ? 'image' : 'item'} to point at something.` }) : null,
+        im && !here.length && !S.flipB ? h('p', { class: 'ngroup-empty', text: frozen() ? 'No notes on it.' : K.isNarrow() ? 'Press Note, then drag on the item to point at something.' : `Press ${NOTE_KEY}, then drag on the ${isPicture(im) ? 'image' : 'item'} to point at something.` }) : null,
         rest.length ? [h('button', { class: 'disclose rv-other', type: 'button', 'aria-expanded': String(S.otherOpen), 'data-fk': 'other-notes', on: { click: () => { S.otherOpen = !S.otherOpen; drawPanel(); } } }, h('span', { class: 'eyebrow', text: `${im ? 'Other notes' : 'Notes'} · ${rest.length}` }), ic('chev', 14, 'chev')), S.otherOpen ? rest.map(N.card) : null] : null)));
-      fill(fold.querySelector('span'), `Notes${S.notes.length ? ` · ${S.notes.length}` : ''}`);
+      const round = S.data.kind === 'round' ? S.data : null;
+      const unsent = round && list.some(n => n.status === 'sent' && round.lastSend?.notes?.[String(n.n)] !== n.rev);
+      fill(fold.querySelector('span'), `Notes${S.notes.length ? ` · ${S.notes.length}` : ''}`,
+        unsent ? h('span', { class: 'rv-draft', text: 'Unsent' }) : null);
       S.fresh.clear();
     }
-
     // ------------------------------------------------------------------------------------------ drawing
     let actKey = '';
     function drawAct() {
@@ -555,10 +605,12 @@ export const reviews = function reviews(K, P, env) {
       if (!im) return;
       const nn = notesOn(im.n).length;
       const sub = [`round ${im.round}`, isPicture(im) ? null : CAPTION[kindOf(im)], itemFacts(im) || null, nn ? `${nn} ${plural(nn, 'note')}` : null].filter(Boolean).join(' · ');
-      const key = JSON.stringify([im.n, imageName(im), sub]);
+      const reference = S.flipB ? partner()?.label : '';
+      const key = JSON.stringify([im.n, imageName(im), sub, reference]);
       if (key !== actKey) {
         actKey = key;
-        fill(el.titles, h('span', { class: 'num', text: String(im.n) }), h('span', { class: 'rv-title', title: imageName(im), text: imageName(im) }), h('span', { class: 'rv-sub', title: sub, text: sub }));
+        if (reference) fill(el.titles, h('span', { class: 'rv-title', text: reference, title: reference }));
+        else fill(el.titles, h('span', { class: 'num', text: String(im.n) }), h('span', { class: 'rv-title', title: imageName(im), text: imageName(im) }), h('span', { class: 'rv-sub', title: sub, text: sub }));
       }
       kind.act(el.kind, im);
     }
@@ -568,47 +620,52 @@ export const reviews = function reviews(K, P, env) {
       const list = images();
       const at = list.findIndex((im) => im.n === S.cur);
       // a review with nothing in it yet has nothing to send or note: no button, no panel
-      const main = D && !locked() && list.length ? kind.main() : null;
+      const action = D && list.length ? kind.main() : null;
+      const main = locked() ? null : action;
       el.shell.classList.toggle('no-panel', !list.length);
       const off = env.off();
-      const key = JSON.stringify([D && D.where, at, list.length, kind ? kind.pills() : null, main && [main.label, main.filled, main.title], S.sending, S.unsent && S.unsent.why, frozen(), off, D && D.locked]);
+      const key = JSON.stringify([D && D.where, at, list.length, kind ? kind.pills() : null, main && [main.label, main.filled, main.title, main.disabled], S.sending, frozen(), off, D && D.locked]);
       if (key === topKey) return;
       topKey = key;
       el.where.textContent = D ? D.where : '';
       el.where.title = D ? D.where : '';
-      fill(el.pills, D ? h('span', { class: 'rv-where-n', text: D.where }) : null, list.length ? h('span', { class: 'pill', 'aria-label': `Item ${at + 1} of ${list.length}` }, h('b', { text: String(at + 1) }), ` of ${list.length}`) : null, kind ? kind.pills().map((p) => h('span', { class: 'pill' }, h('b', { text: String(p[0]) }), ` ${p[1]}`)) : null);
+      fill(el.pills, D ? h('span', { class: 'rv-where-n', text: D.where }) : null, list.length > 1 ? h('span', { class: 'pill', 'aria-label': `Item ${at + 1} of ${list.length}` }, h('b', { text: String(at + 1) }), ` of ${list.length}`) : null, kind ? kind.pills().map((p) => h('span', { class: 'pill' }, h('b', { text: String(p[0]) }), ` ${p[1]}`)) : null);
       el.main.hidden = !main;
       if (main) {
         K.keepFocus(el.main.parentElement, () => {
           el.main.className = 'btn' + (main.filled && !S.sending ? ' btn-primary' : '') + (S.sending ? ' is-busy' : '');
-          el.main.disabled = S.sending || frozen();
+          el.main.disabled = S.sending || frozen() || Boolean(main.disabled);
           el.main.title = main.title || '';
           fill(el.main, S.sending ? null : ic('send', 16), S.sending ? 'Sending' : main.label);
         });
       }
-      el.unsent.hidden = !S.unsent;
-      if (S.unsent) fill(el.unsent, ic('alert-circle', 16), h('p', { title: S.unsent.why || null, text: 'Not sent. Your marks are still here.' }), h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'send-again', on: { click: () => send(S.unsent.fields, S.unsent.sent) } }, 'Send again'));
       el.line.hidden = !(D && D.locked) && !off;
       el.line.className = 'rv-line' + (off ? ' is-warn' : '');
       if (off) fill(el.line, ic('alert', 16), h('span', { text: off }));
       else if (D && D.locked) fill(el.line, ic('lock', 16), h('span', { text: D.locked }));
-      foot.hidden = frozen() || !list.length;
     }
     function draw() {
       if (!S.data || !kind) return;
       drawTop();
       drawStage();
+      foot.hidden = frozen() || !images().length;
+      foot.style.visibility = S.flipB ? 'hidden' : '';
+      foot.inert = S.flipB;
       drawAct();
       paintStrip(false);
       drawPanel();
     }
-
     // ------------------------------------------------------------------------------------------ keys
     const typingIn = (t) => Boolean(t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || (t.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'range'].includes(t.type))));
     const sheetOpen = () => [...el.shell.querySelectorAll('dialog')].some((d) => d.open);
     function onKey(ev) {
       if (!el.shell.isConnected || el.shell.hidden || !S.data || !kind) return;
+      if (ev.isComposing || ev.keyCode === 229) return;
       const k = ev.key;
+      if (ev.repeat && k === 'Enter' && ev.target?.closest?.('button')) {
+        ev.preventDefault();
+        return;
+      }
       const mod = ev.ctrlKey || ev.metaKey;
       if (N && N.snap.open) {
         if (sheetOpen()) return;
@@ -620,14 +677,15 @@ export const reviews = function reviews(K, P, env) {
           N.undo();
         } else if (mod && k === 'Enter') {
           ev.preventDefault();
-          N.send();
+          if (!ev.repeat && !ev.isComposing) N.send();
         }
         return;
       }
       if (sheetOpen() || mod || ev.altKey) return;
+      if (k === 'Escape') capture++;
       if (k === 'F2') {
         ev.preventDefault();
-        startNote();
+        if (!ev.repeat) startNote();
         return;
       }
       if (typingIn(ev.target)) return;
@@ -646,9 +704,8 @@ export const reviews = function reviews(K, P, env) {
         if (view && view.key && view.key(' ')) ev.preventDefault();
         else if (S.mode === 'flip' && !el.cmp.hidden) {
           ev.preventDefault();
-          S.flipB = !S.flipB;
-          drawStage();
-        }
+          if (!ev.repeat) flipView();
+        } else if (!ev.repeat && kind.key(' ', ev)) ev.preventDefault();
       } else if ((k === ',' || k === '.') && view && view.key && view.key(k)) ev.preventDefault();
       else if (!ev.repeat && !frozen() && kind.key(k.toLowerCase(), ev)) ev.preventDefault();
     }
@@ -666,7 +723,6 @@ export const reviews = function reviews(K, P, env) {
       reveal(el.strip.querySelector('.rthumb[aria-current="true"]'));
     });
     ro.observe(el.pic);
-
     // ------------------------------------------------------------------------------------------ data
     /** The first data of the review: the kit's parts are made with it. */
     function start(D) {
@@ -684,11 +740,12 @@ export const reviews = function reviews(K, P, env) {
       });
       N = P.noteKit(K, {
         ink: D.ink, tags: D.tags, limits: D.limits, mod: MOD, token: env.token, toast: { show: (o) => toast.show(o) }, autoName: P.autoName,
-        post: (body) => { body.delete('token'); return post(body); },
+        post: (body) => { body.delete('token'); return save(body); },
         notes: () => S.notes,
         frameUrl: (note, clean) => `f/${D.base.note + 2 * (note.n - 1) + (clean ? 1 : 0)}?r=${note.rev}`,
         title: (snap) => {
           const im = itemOfNote({ subject: snap.subject });
+          if (D.kind === 'round' && im && snap.edit) return `${caption(im)} · Note ${snap.edit}`;
           return im ? `Note on ${caption(im).toLowerCase()}` : 'Note';
         },
         sub: (snap) => {
@@ -696,20 +753,41 @@ export const reviews = function reviews(K, P, env) {
           const where = im && snap.subject.at ? anchorText(snap.subject.at, im) : '';
           return im ? `${imageName(im)} · round ${im.round}${where ? ` · ${where}` : ''}` : snap.subject ? snap.subject.file : '';
         },
-        hint: () => 'Draw on what to keep or change',
+        hint: () => D.kind === 'round' ? 'Next mark' : 'Draw on what to keep or change',
         nameExample: 'e.g. "Warmer light on the path"',
         saves: true,
         crisp: true,
+        round: D.kind === 'round' ? {
+          locked,
+          setModal(open) {
+            capture++;
+            for (const part of [top, el.strip, tools, stage, el.act, panel]) part.inert = open;
+          },
+          refresh() { if (!S.over) poll(true); },
+          sent(n, rev) {
+            const version = S.data.lastSend?.notes?.[String(n)];
+            return version !== undefined && (rev === undefined || version === rev);
+          },
+          afterDelete(n) {
+            // The note card may have been replaced since the sheet opened. Never interrupt a newer action.
+            if (S.over || document.activeElement !== document.body) return;
+            const action = el.panel.querySelector(`[data-n="${n}"] [aria-label="Delete"]`);
+            if (action instanceof HTMLButtonElement) action.focus();
+            if (document.activeElement === document.body) focusStage();
+          },
+        } : undefined,
         isFresh: (n) => S.fresh.has(n),
         subjectChip,
-        onClose: () => focusStage(),
+        onClose: () => S.gone ? env.home() : focusStage(),
         onSaved: (note, edited) => {
           if (note) {
             S.notes = S.notes.filter((x) => x.n !== note.n).concat([note]).sort((a, b) => a.n - b.n);
             S.fresh.add(note.n);
           }
           draw();
-          toast.show(edited ? { text: `Note ${edited} updated`, sub: 'The new version goes to your agent with the round.', icon: 'check' } : { text: `Note ${note ? note.n : ''} saved`, sub: 'It goes to your agent when you send the round.', icon: 'check' });
+          const text = edited ? `Note ${edited} updated` : `Note ${note?.n ?? ''} saved`;
+          if (S.data.kind === 'round') say(text + '. Send the round to share it.');
+          else toast.show({ text, sub: edited ? 'The new version goes to your agent with the round.' : 'It goes to your agent when you send the round.', icon: 'check' });
         },
         onDeleted: (n) => {
           S.notes = S.notes.filter((x) => x.n !== n);
@@ -719,10 +797,11 @@ export const reviews = function reviews(K, P, env) {
       el.shell.append(N.el, ...N.sheets);
       K.modals([el.help, ...N.sheets]);
       kind = P.kinds[D.kind]({
-        K, S, el, id, toast, say, post, send, draw, show, images, imageAt, curImage, notesOn, caption, imageName, isPicture, frozen, locked, focusStage,
+        K, S, el, id, toast, say, post: save, send, draw, show, images, imageAt, curImage, notesOn, caption, imageName, isPicture, frozen, locked, focusStage, off: env.off,
         addSheet(d) { el.shell.append(d); K.modals([d]); return d; },
         noteOpen: () => N.snap.open,
         modelAt: (src) => media.modelAt(src),
+        soundAt: (src) => media.soundAt(src),
         clipMost: media.clipMost,
       });
       /** @param {KitHelpRow} row */
@@ -736,42 +815,62 @@ export const reviews = function reviews(K, P, env) {
         h('div', { class: 'sheet-body' }, groups.map(([title, rows]) => [h('h3', { class: 'eyebrow keys-head', text: title }), h('dl', { class: 'keys' }, rows.map(keyRow))])));
       const mode = store.get('pixelriver-review:view');
       if (VIEW_MODES.some((m) => m[0] === mode)) S.mode = mode;
-      // the item shown last in this browser, else the first of the newest round
+      // the item shown last in this browser while nothing newer came, else the first of the newest round
       const saved = store.get('pixelriver-review:item');
       const first = kind.first() || images()[0] || null;
-      S.cur = saved && saved.id === id && imageAt(saved.n) ? saved.n : first ? first.n : 0;
+      S.cur = saved && saved.id === id && imageAt(saved.n) && saved.last === lastItem() ? saved.n : first ? first.n : 0;
       drawStrip();
       draw();
       focusStage();
     }
+    // A route can disappear, or be reused with the same image and note numbers. Keep a live draft available to copy.
+    function replaced(hasNewReview = false) {
+      if (S.gone) return;
+      S.gone = true;
+      S.data = { ...S.data, locked: hasNewReview ? 'A new review has started. Reopen it from Studio.' : 'This review ended. Reopen it from Studio.' };
+      if (N?.snap.open) N.fail('This review ended. Copy your edits before closing.');
+      draw();
+    }
     /** A poll's view of the review: the items (a new round's are shown at once), the notes, what the kind keeps. */
     function apply(D) {
       const prev = S.data;
+      // The target-images address can be reused. Its first item and note numbers then refer to different files.
+      if (prev.kind === 'round' && prev.session && prev.session !== D.session) return replaced(Boolean(D.session));
       const fresh = D.images.filter((im) => !prev.images.some((x) => x.n === im.n));
       S.data = D;
-      if (!(N && N.snap.sending)) S.notes = D.notes || [];
+      if (D.kind === 'round' && D.locked && N?.snap.open) N.fail('This review is locked. Copy your edits before closing.');
+      if (!N?.snap.sending) S.notes = D.notes || [];
       kind.apply(prev, D, fresh);
       drawStrip();
-      if (fresh.length) show(fresh[0].n);
+      if (fresh.length && !(S.data.kind === 'round' && N?.snap.open)) show(fresh[0].n);
       else if (!curImage() && images().length) show(images()[0].n);
       draw();
     }
-    async function poll() {
+    let pollSeq = 0;
+    async function poll(full = false) {
+      const seq = ++pollSeq;
+      const before = editRevision;
       clearTimeout(timer);
-      if (S.over) return;
+      if (S.over || S.gone) return;
       let res = null;
       let body = null;
       try {
-        res = await fetch(`api/review?id=${encodeURIComponent(id)}&v=${encodeURIComponent(S.data ? S.data.version : '')}`, { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
+        const version = S.data && !full ? S.data.version : '';
+        res = await fetch(`api/review?id=${encodeURIComponent(id)}&v=${encodeURIComponent(version)}`, { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
         body = await res.json();
       } catch {
         body = null;
       }
-      if (S.over) return;
+      if (S.over || seq !== pollSeq) return;
+      if (S.saving || before !== editRevision) {
+        timer = setTimeout(poll, POLL_MS);
+        return;
+      }
       if (res && res.ok && body && body.review) {
         if (!S.data) start(body.review);
         else apply(body.review);
       } else if (res && res.ok && body && body.none) {
+        if (S.data?.kind === 'round' && N?.snap.open) return replaced();
         // no such review (it was never made, or this address is an old one): Home says what waits
         S.over = true;
         env.home();

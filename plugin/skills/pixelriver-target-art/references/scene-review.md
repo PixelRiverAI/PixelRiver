@@ -2,7 +2,11 @@
 
 A scene reaches its target when every discipline that shipped the target would sign it off. Review one scene (one
 locked target image and the game's capture of the same framing) through each discipline's lens, score each lens, and
-turn each gap into a concrete change. Run it at the art trial, after each pass on a scene, and before Finishing 3.
+turn each gap into a concrete change. Run it when a scene is worth more than a quick look: after a pass on a main scene,
+and before Finishing 3.
+
+**Your eye comes first:** open the target and the capture, each full size, write the five most visible things the target
+has and the game lacks, and fix those before you walk any lens.
 
 Each lens is its own page: what the discipline owns, its critical areas of focus, the techniques unique to it, how
 its lead works, the failure tells, how to judge it against the target, and how to make it in a PixelRiver game.
@@ -30,7 +34,9 @@ its lead works, the failure tells, how to judge it against the target, and how t
   and a score 0-10 (10: a lead of that discipline would sign it off beside the target; 7: right with visible gaps; 4:
   present but wrong in a deciding way; 0: missing).
 - **Fresh eyes judge.** The agent that built the scene does not score it: hand the target, the capture and the lens
-  pages to one fresh reviewer per 2-4 lenses (in parallel), and merge their lists.
+  pages to one fresh reviewer per 2-4 lenses (in parallel), and merge their lists. For every pass,
+  fill and retest use a new isolated session (Codex `fork_turns="none"`). Keep `previous.md`,
+  `since.md` and other reviewers' files with the host for comparison after submission.
 - **Name the technique.** Every gap names the technique that closes it ("a rim light from the floodlight on the
   player's shoulders", not "better lighting") and how PixelRiver makes it (a light in code, a shader, a texture, a Meshy
   model, a particle system, an ElevenLabs sound).
@@ -94,7 +100,8 @@ Add `--crop region` when the close-up state shows the whole scene: it keeps only
 framing, so leave it out for a state that frames the hero up close). Two heroes on one state, or one on a framing
 state, crop to their regions by default; the packet warns when two strips match.
 Judge each technique present, partial or absent in the close-up strip: a hero scores at most 4 while one is absent and
-at most 7 while one is partial, so render fidelity is a gap for a hero element even where it is not for the rest.
+at most 7 while one is partial. For the rest of the scene, matching an offline render pixel for pixel is not the goal,
+but bare surfaces, flat light, missing contact shadows, repeated textures, an empty distance and still scenery are gaps.
 The cap needs a judgement (a scene round, or the statuses a target check gives): a score with none is recorded as
 given, marked "techniques unjudged", and the target stays open until a check judges them.
 A scene opened as a scoped pass ([scene-pass.md](scene-pass.md)) has its own targets per region: `pixelriver scene regions`
@@ -108,8 +115,8 @@ another method; review loop: fresh lenses or close-ups; noise: more rounds will 
 Writing the rule down is not the answer: "stop when …" or "move on once …" sets it; only a decision recorded after
 the round that met it stops the scene.
 Record each technique that helped in `learnings.md` (`pixelriver wiki learn`) and each that failed with `pixelriver wiki tried`,
-so the next scene starts from what worked. A lens stays open until its fresh reviewer scores it at the aim
-(game-targets.md §1).
+so the next scene starts from what worked. A round meets the aim (game-targets.md §1) with its lens mean at it and no
+lens below 7.0.
 
 ## 4. Variants and short waves
 

@@ -24,8 +24,8 @@ A, B, C…), and the winner becomes that aspect's standing source. Read this whe
   methods can credibly reach its look, stating the extra cost. Unattended runs use `decide`.
 - **Candidates are the methods likely to reach the target look** (art: the aspect's
   `art/direction.md` `## Look breakdown`, `pixelriver-target-art` references/matching-the-look.md; audio:
-  the sound in `audio/direction.md`), usually 2-3, never one entered to fill a slot, and never once
-  the aspect's sourcing is settled (matching-the-look.md section 4). They come from
+  the sound in `audio/direction.md`), usually 2-3, never one entered to fill a slot, and none once
+  the aspect's sourcing is settled, unless two checks reopened it (matching-the-look.md section 4). They come from
   `pixelriver services suggest --need <kind>`, which lists every source with its state: enter only
   `ready`, `free` and `unverified` ones, plus your own code-made work (`agent.code-2d`,
   `agent.procedural-3d`, `agent.procedural-sfx`, `agent.procedural-music`) when it can reach the
@@ -152,7 +152,8 @@ stops `review` with `project-invalid` naming the key: fix it with
   (section 4) under `agent` and `both`, like images. With none ready it goes to the user under
   `auto`, `human` or `both` (a session judge cannot listen); under `agent` (and unattended), or when
   every audio judge fails, there is no judge (`bakeoff-no-judge`), never a pick for the user: decide by rule with
-  `pixelriver bakeoff pick <aspect> <label> --by agent --why "…"`.
+  `pixelriver bakeoff pick <aspect> <label> --by agent --why "…"`. **For music a model's score is weak evidence:** with
+  the user there, use `--reviewer human`; hands-off, choose by the audio direction and say so in the `--why`.
 
 ## 4. Agent judges
 
@@ -221,8 +222,7 @@ with an approved sandbox escalation, or use `--reviewer human`.
 - **How a tie went** is on the decision page and in bakeoff.json `decision.settled`: `re-judge`
   (the third run settled it) or `higher-mean` (the re-judge's outcome, where the rule came from,
   and the candidates it chose among).
-- **The target** is chosen by aspect when `--target` is not given: title, logo, UI, HUD, menu and
-  icon aspects (and `splash-screen`, `cover-art`, or an aspect named just `splash` or `cover`; a
+- **The target** is chosen by aspect when `--target` is not given: a matching screen first (including a dedicated HUD), then a gameplay frame for HUD and UI icons. Title, logo and menu aspects (and `splash-screen`, `cover-art`, or an aspect named just `splash` or `cover`; a
   `water-splash` or `ground-cover` is gameplay art) use the `title-*` frame (any case, `_` or `-`:
   `Title.png`, `title_screen.png`), else a logo, menu or splash frame; the others use the
   `core-gameplay-*` frame, else `gameplay-*`, else the first frame that is not a title, logo, menu
@@ -231,7 +231,8 @@ with an approved sandbox escalation, or use `--reviewer human`.
   the USER told you (recorded as `human`, via `cli`: relayed by you). Agreeing with or overriding
   the agent judge is recorded only from the pick in Home. The label is a candidate label or a blind
   label (A, B…). A pick replaces an earlier decision (not one that wrote to recipe runs: below) and decides a pick
-  that still waits in Home. With a recipe run among the candidates, whichever wins, the user's pick needs both
+  that still waits in Home. In an ordered or hands-off build a relayed pick lets its service be paid only with `--by human`
+  and their words in `--why`; in an unattended run it never does. With a recipe run among the candidates, whichever wins, the user's pick needs both
   flags, `--by human --why "<their words>"` (else a usage error).
 - **`--by agent`** is your own pick in `decide` mode (`agent:decide`). While a pick waits for the
   user in Home it is refused (`bakeoff-review-pending`) unless the run is unattended or hands-off,
@@ -265,7 +266,7 @@ with an approved sandbox escalation, or use `--reviewer human`.
   scores and the reasons (the index and log are updated), and the asset page `assets/<aspect>.md`
   (a draft: the winner's files, source, prompt from the provenance records, license, and an
   Integration section you fill from the running game; a later decision rewrites only its managed
-  block). `pixelriver wiki lint` requires an asset page for every aspect (an error at Finishing).
+  block). `pixelriver wiki lint` warns of an aspect with no asset page.
   Overrides are kept as evidence of how well agent judges match the user.
 - **After:** later assets for that aspect use the winner unless the user changes it: with a recipe, runs of that
   recipe with that preset and variants, `--aspect <aspect>` (asset planning reads `aspects.<aspect>.recipe` first; a

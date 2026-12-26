@@ -4,6 +4,24 @@
 // address or a comment: a page that may show neither can inline `UI_CSS` whole.
 import { readFileSync } from 'node:fs';
 
+// The creator preview reproduces both screens of the handheld app. Its colours stay fixed
+// in light and dark mode. Keep the surrounding desktop page on its normal theme.
+export const HANDHELD_PREVIEW = Object.freeze({
+  sea: '#071729',
+  base: '#080a10',
+  fade: '#080a10f7',
+  panel: '#0d121c',
+  sky: '#123354',
+  raised: '#192231',
+  scroll: '#677188',
+  mint: '#7de4c3',
+  blue: '#82d7ff',
+  soft: '#acbbce',
+  link: '#b5e8ff',
+  ink: '#e8edf5',
+  gold: '#ffd08d',
+});
+
 /**
  * The tokens, name (without `--`) to value: `shared` holds in both themes, `dark` is the default theme and `light`
  * the one for `prefers-color-scheme: light`. The surfaces are four steps (`bg`, `surface-1` to `surface-3`); the app

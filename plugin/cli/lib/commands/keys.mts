@@ -43,6 +43,7 @@ import {
   startedByAgent,
 } from '../services/pages.mts';
 import type { PageKindCtx, PagePrepareCtx } from '../services/pages.mts';
+import { keyAddCommand } from '../services/pathutil.mts';
 import { runCheck } from '../services/card-requests.mts';
 import type { CheckResult } from '../services/card-requests.mts';
 import { RELAY_WHERE, assertRelayablePaths, keysAddRelay, relayOr } from '../services/relay.mts';
@@ -73,7 +74,8 @@ type KeyPageState = { providerId: string; pin: string; plan: string | null; os: 
 
 const REFUSE_MESSAGE = 'never pass a key on the command line; use the page or --stdin';
 /** How a key page is opened again under Codex (in hints): the gateway's keys_add, which opens it itself on Windows for an approved card. */
-const CODEX_KEYS_ADD = "under Codex call the gateway's keys_add: on Windows, for an approved card, it opens the page itself, else relay the absolute command it gives";
+const CODEX_KEYS_ADD = "under Codex call the gateway's keys_add with the same name and provider. On Windows, for an approved card, it opens the page itself, else relay the absolute command it gives";
+const CHECK_ACCOUNT = 'Check the account with pixelriver services status before opening another key page';
 /** Flags that would carry a value on argv: refused for every keys subcommand. */
 const VALUE_FLAGS = ['key', 'value', 'secret', 'token', 'password', 'api-key', 'apikey'];
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -112,7 +114,7 @@ function argvHolds(argv: unknown, value: unknown) {
 }
 
 function requireName(value: unknown, usageLine: string) {
-  if (value === undefined) usage(`missing the credential name: pixelriver ${usageLine}`);
+  if (value === undefined) usage(`missing the credential name: pixelriver ${usageLine}. Use an account alias such as openai-work. Enter the key only on the protected setup page. Keep keys out of chat and command arguments.`);
   if (typeof value !== 'string' || !NAME_RE.test(value)) {
     throw new CliError('a credential name is lowercase letters, digits and dashes (up to 63 characters), like a provider id', 2, {
       error: { code: 'credentials-invalid-name', fix: 'for example `openai` or `openai-work`' },
@@ -174,7 +176,7 @@ function assertSameProvider(home: string, name: string, providerId: string) {
   const owner = meta && typeof meta.provider === 'string' && meta.provider ? meta.provider : meta ? name : null;
   if (owner && owner !== providerId) {
     throw new CliError(`credential "${name}" belongs to provider "${owner}", not "${providerId}"`, 1, {
-      error: { code: 'provider-mismatch', fix: `pick another name (for example ${providerId}-2), or remove it first: pixelriver keys rm ${name}` },
+      error: { code: 'provider-mismatch', fix: `choose a unique account name for ${providerId} (pixelriver/project.json services.${providerId}.credential)` },
     });
   }
 }
@@ -187,7 +189,7 @@ function assertSameProvider(home: string, name: string, providerId: string) {
 function assertNotOtherCard(cards: { providers: Map<string, LoadedCard> } | undefined, name: string, providerId: string) {
   if (name !== providerId && cards?.providers instanceof Map && cards.providers.has(name)) {
     throw new CliError(`"${name}" is the id of another provider card, so it cannot name a ${providerId} credential`, 1, {
-      error: { code: 'provider-mismatch', fix: `pick a name that is not a card id, for example ${providerId}-2 or ${providerId}-work (pixelriver keys add ${providerId}-2 --provider ${providerId})` },
+      error: { code: 'provider-mismatch', fix: `choose a unique account name for ${providerId} (pixelriver/project.json services.${providerId}.credential)` },
     });
   }
 }
@@ -272,7 +274,7 @@ export async function checkAndStore({ home, card, name, values, plan = null, all
 }> {
   // `pin` (a page's pinned securityHash): the card must still be the one the page was opened for, before the key is
   // sent to its check; an approval then records exactly that hash.
-  if (pin !== undefined && securityHash(card) !== pin) throw new CliError(cardChanged(card?.id), 1, { error: { code: 'card-changed', fix: `open the key page again: pixelriver keys add ${name} (${CODEX_KEYS_ADD})` } });
+  if (pin !== undefined && securityHash(card) !== pin) throw new CliError(cardChanged(card?.id), 1, { error: { code: 'card-changed', fix: CHECK_ACCOUNT } });
   const check = await safeCheck(card, values, fetchImpl, timeoutMs);
   const base = { state: check.state, status: check.status, negativeStatus: check.negativeStatus, error: check.error, extract: check.extract ?? {}, plan };
   if (check.state === 'invalid') return { stored: false, ...base };
@@ -405,7 +407,7 @@ function currentView(ctx: PageKindCtx<KeyPageState>) {
   try {
     // a key page's deps are the keys command's own KeysDeps (runPage at keys.mts:770) or none (page-server.mts:73)
     const { card, cards } = loadKeyCard({ home: ctx.home, cwd: ctx.cwd, providerId: ctx.state.providerId, pluginRoot: (ctx.deps as KeysDeps | undefined)?.pluginRoot });
-    return { card, replaces: replacementContext({ home: ctx.home, card, seeds: cards.seeds }), stale: staleMarkFor(readStale(ctx.home), card) };
+    return { card, cards, replaces: replacementContext({ home: ctx.home, card, seeds: cards.seeds }), stale: staleMarkFor(readStale(ctx.home), card) };
   } catch {
     return null;
   }
@@ -493,12 +495,12 @@ export const keyPageKind = Object.freeze({
     const pin = ctx.flags?.card;
     if (typeof pin !== 'string' || !CARD_PIN_RE.test(pin)) {
       throw new CliError('this key page was started without the card it is for (--card=<securityHash>)', 1, {
-        error: { code: 'card-pin-missing', fix: `open the key page again: pixelriver keys add ${name} (${CODEX_KEYS_ADD})` },
+        error: { code: 'card-pin-missing', fix: CHECK_ACCOUNT },
       });
     }
     // a key page's deps are the keys command's own KeysDeps (runPage at keys.mts:770) or none (page-server.mts:73)
     const { card, cards } = loadKeyCard({ home: ctx.home, cwd: ctx.cwd, providerId, pluginRoot: (ctx.deps as KeysDeps | undefined)?.pluginRoot });
-    if (securityHash(card) !== pin) throw new CliError(cardChanged(card.id), 1, { error: { code: 'card-changed', fix: `open the key page again: pixelriver keys add ${name} (${CODEX_KEYS_ADD})` } });
+    if (securityHash(card) !== pin) throw new CliError(cardChanged(card.id), 1, { error: { code: 'card-changed', fix: CHECK_ACCOUNT } });
     ctx.state.approvedOnly = approvedOnly(ctx.flags);
     if (ctx.state.approvedOnly && card.review !== 'approved') throw new CliError(notApproved(card.id), 1, { error: { code: 'unreviewed-card', fix: NOT_APPROVED_FIX } });
     assertNotOtherCard(cards, name, card.id);
@@ -534,15 +536,23 @@ export const keyPageKind = Object.freeze({
     }
     // saving a key here approves the card: one that is out of date needs its tick, before anything is checked or sent
     if (card.review !== 'approved' && typeof stale?.reason === 'string' && stale.reason && form.get('acceptStale') !== '1') {
-      return { html: view({ error: STALE_TICK_ERROR }), done: false };
+      const plan = form.get('plan');
+      return { html: view({ error: STALE_TICK_ERROR, plan }), done: false };
     }
     let plan = null;
     let values;
     try {
+      // Another provider may have claimed the account name without changing this page's pinned card.
+      assertNotOtherCard(current.cards, ctx.name, card.id);
+      assertSameProvider(ctx.home, ctx.name, card.id);
       plan = pickPlan(card, form.get('plan'));
       values = formValues(form, card);
-      assertSameProvider(ctx.home, ctx.name, card.id);
     } catch (err) {
+      if (err instanceof CliError && err.details?.error?.code === 'provider-mismatch') {
+        const lead = `Choose a different account in Agent Chat for ${card.id}. Nothing was sent or saved.`;
+        const html = stoppedPage({ commands: [], warning: null }, { title: 'This account name is already in use', lead, tone: 'error' });
+        return { html, fail: `provider-mismatch: ${lead}` };
+      }
       return { html: view({ error: errorText(err), plan }), done: false };
     }
     let r;
@@ -791,7 +801,7 @@ async function addFromInput({ flags, home, env, cwd, name, card, os, plan, sourc
     throw new CliError(`provider card "${card.id}" is not reviewed yet: --stdin and --from-clipboard do not send keys to an unreviewed card's hosts`, 1, {
       error: {
         code: 'unreviewed-card',
-        fix: `run \`pixelriver keys add ${name}${card.id !== name ? ` --provider ${card.id}` : ''}\` without --stdin/--from-clipboard: the page shows what the card may do, and pasting there approves it`,
+        fix: `run \`${keyAddCommand(name, card.id)}\` without --stdin/--from-clipboard: the page shows what the card may do, and pasting there approves it`,
       },
     });
   }
@@ -827,8 +837,10 @@ function waitResult({ name, card, state, result, error, url, ticket }: { name: s
     return { data: { ...data, declined: true, credential: null }, text: `${name}: declined. ${DECLINED_TEXT}${note}`, exitCode: 0 };
   }
   if (state === 'done') return { data, text: `${storedLine(name, card, credential ?? {})}${note}`, exitCode: 0 };
+  // Only keys add --wait still has the card that passed preflight for this page.
+  const again = state === 'timeout' && card ? `Open it again with ${keyAddCommand(name, card.id)} (${CODEX_KEYS_ADD})` : CHECK_ACCOUNT;
   const texts: Record<string, string> = {
-    timeout: `${name}: the key page timed out; nothing was stored. Open it again with pixelriver keys add ${name} (${CODEX_KEYS_ADD}).`,
+    timeout: `${name}: the key page timed out; nothing was stored. ${again}.`,
     superseded: `${name}: this key page was replaced by a newer one. Run pixelriver keys wait ${name} to wait for that one.`,
     failed: `${name}: the key page failed: ${plain(error ?? 'unknown error')}`,
     pending: `${name}: still waiting for the key to be pasted${url ? ` at ${url}` : ' on the page in the browser'}. Run pixelriver keys wait ${name} again.`,
@@ -872,7 +884,14 @@ export async function waitForKeyPage({ home, cwd, name, timeoutMs = DEFAULT_WAIT
     throw new CliError(`the key page for "${name}" could not be read (${plain(firstRead.error)})`, 1, { error: { code: 'keys-page-unreadable', fix: `run pixelriver keys wait ${name} again in a moment` } });
   }
   const first = firstRead.ticket;
-  if (!first) throw new CliError(`no key page for "${name}"`, 1, { error: { code: 'keys-no-page', fix: `pixelriver keys add ${name}` } });
+  if (!first) throw new CliError(`no key page for "${name}"`, 1, { error: { code: 'keys-no-page', fix: CHECK_ACCOUNT } });
+  // Aliases are account-wide. A wait resumed in another project cannot inherit
+  // the first project's answer or invite the owner to open its pending page.
+  const game = cwd && ticketGame(cwd).game;
+  const from = isRecord(first.payload) && first.payload.game;
+  if (game && typeof from === 'string' && from !== game && !from.endsWith('-' + game)) {
+    throw new CliError(`the key page for "${name}" belongs to another project`, 1, { error: { code: 'keys-page-project', fix: 'return to the original project and check the account with pixelriver services status' } });
+  }
   const id = first.id as string; // the ticket's id: createTicket writes it (pages.mts); readTicketResult does not check it
   const deadline = Date.now() + timeoutMs;
   let last = first;
@@ -886,7 +905,7 @@ export async function waitForKeyPage({ home, cwd, name, timeoutMs = DEFAULT_WAIT
     // r.error: still unreadable after the short retries; the state is unknown, so keep waiting
     if (t && t.id === id) last = t;
     // a ticket's result and url: the page server writes them (pages.mts); not checked here (waitResult checks result's declined)
-    if (state) return waitResult({ name, card: cardForTicket(home, cwd, t ?? first, name), state, result: t?.id === id ? t.result as KeyResult | null | undefined : undefined, error: t?.id === id ? t.error : undefined, ticket: last });
+    if (state) return waitResult({ name, card: state === 'done' ? cardForTicket(home, cwd, last, name) : null, state, result: t?.id === id ? t.result as KeyResult | null | undefined : undefined, error: t?.id === id ? t.error : undefined, ticket: last });
     const left = deadline - Date.now();
     if (left <= 0 || signal?.aborted) return waitResult({ name, state: 'pending', url: includeUrl ? (last.url as string | undefined) ?? null : null, ticket: last });
     await sleep(Math.min(WAIT_POLL_MS, left));
@@ -1042,7 +1061,7 @@ async function runTest({ argv, env, home, cwd, deps }: SubCtx) {
   const res = await resolveCredentialWithReason({ name, cards, home, env, backends: deps?.backends ?? sourceBackends(env, home, cwd), expectProvider: card.id });
   if (!res.resolved) {
     throw new CliError(plain(`credential "${name}" could not be read (${res.reason})${res.message ? `: ${res.message}` : ''}`), 1, {
-      error: { code: res.reason ?? 'not-found', fix: res.fix ?? `pixelriver keys add ${name}` },
+      error: { code: res.reason ?? 'not-found', fix: res.fix ?? (name !== card.id && cards.providers.has(name) ? CHECK_ACCOUNT : keyAddCommand(name, card.id)) },
     });
   }
   const values = res.resolved.values;

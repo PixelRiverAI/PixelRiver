@@ -15,7 +15,7 @@
 //     word that only qualifies a play mode, "same-keyboard versus", cuts no device);
 //   - menu-focus-only (warning, never an error): a game with a gamepad whose src/ picks the menu row from
 //     document.activeElement (after a blur, pad A presses the primary button instead of the highlighted row). The fix
-//     is the starters' logical selection (templates/games/<engine>/src/ui/menu.ts).
+//     is a focus kept in the game's own state, as the starters' toolkit does (templates/toolkit/src/ui/menu.ts).
 //   - input-taken (warning, never an error): a game with in-game editor UI (openMenu, toggleMenu, startEditing,
 //     shipEditor, or a knob or panel shown in the game) reads a gamepad but never asks the kit's inputTaken(): a pad
 //     cannot be taken from the game, so a menu's A or B would also act in play.
@@ -331,7 +331,7 @@ export function lintRules(ctx: InputLintContext): InputFinding[] {
       line: focusOnly.line,
       rule: 'menu-focus-only',
       severity: 'warning',
-      message: `${focusOnly.path}:${focusOnly.line} picks the menu row from document.activeElement: after a blur (a click outside the menu, an alt-tab, a pad reconnecting) pad A or Enter acts on the primary button instead of the highlighted row (Settings highlighted, A starts the game). Keep the highlighted row per screen in game state: copy src/ui/menu.ts (MenuSelection) from your engine's starter in the PixelRiver plugin (templates/games/<engine>/src/ui/menu.ts), route moveFocus, activate and stepSlider through it (a confirm activates that row; restore the focus on it), then add the pad-menu-*.json scenarios (blur then A, held directions, reconnect; the plugin's templates/scenarios/<engine>/) to pixelriver/scenarios`,
+      message: `${focusOnly.path}:${focusOnly.line} picks the menu row from document.activeElement: after a blur (a click outside the menu, an alt-tab, a pad reconnecting) pad A or Enter acts on the primary button instead of the highlighted row (Settings highlighted, A starts the game). Keep the focused thing of each screen in game state, as the starters' toolkit does (the PixelRiver plugin's templates/toolkit/src/ui/menu.ts, current()), route every move, press and step through it (a confirm presses that one; put the browser's focus back on it), then prove it with scenarios in pixelriver/scenarios: a blur then pad A, a held direction, a pad that reconnects`,
     });
   }
   // In-game editor UI: its menus and Edit mode take keys and the pointer, but a gamepad is read by the game itself.
@@ -342,7 +342,7 @@ export function lintRules(ctx: InputLintContext): InputFinding[] {
       line: padRead.line,
       rule: 'input-taken',
       severity: 'warning',
-      message: `${padRead.path}:${padRead.line} reads the gamepad, and the game has in-game editor UI (menus, settings or Edit mode), but nothing asks the kit's inputTaken(): while a menu is open, its A and B also act in play. While inputTaken() is true keep reading the pad but act on nothing, and treat buttons still held when it turns false as needing a release first (the B that closed the menu must not also act); skip polled keys too. The kit's inputTaken() export answers it, and so does globalThis[Symbol.for('game-editor.input-taken')]?.() without an import, as the starters' src/core/input.ts does in pollPad (the plugin's templates/games/<engine>/)`,
+      message: `${padRead.path}:${padRead.line} reads the gamepad, and the game has in-game editor UI (menus, settings or Edit mode), but nothing asks the kit's inputTaken(): while a menu is open, its A and B also act in play. While inputTaken() is true keep reading the pad but act on nothing, and treat buttons still held when it turns false as needing a release first (the B that closed the menu must not also act); skip polled keys too. The kit's inputTaken() export answers it, and so does globalThis[Symbol.for('game-editor.input-taken')]?.() without an import, as the starters' src/core/input.ts does in pollPad (the plugin's templates/toolkit/)`,
     });
   }
   return out;

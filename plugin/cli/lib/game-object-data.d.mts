@@ -54,7 +54,12 @@ export type GameUse = {
 export type GameImpact = { id: string; via: string[]; depth: number; steps: number[]; unmapped: boolean };
 
 export type GameScope = { scope: 'all' | 'instance' | 'consumer'; target?: string };
-export type ObjectScope = GameScope & { object: string; revision: string };
+export type ObjectScope = GameScope & {
+  object: string;
+  revision: string;
+  /** The selected sprite or image as reviewed. Older briefs and requests without a picture omit this. */
+  reviewed?: { view: string; digest: string };
+};
 
 export type GameObject = {
   id: string;

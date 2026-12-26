@@ -4,7 +4,7 @@
 // A starter `pixelriver scaffold` wrote before init, every file of it still as written, is left out of the scan as
 // `pixelriver init` leaves it out (scaffold.mts untouchedStarter): such a folder is a new game, and `starter` says so.
 import path from 'node:path';
-import { detect } from '../detect.mts';
+import { detect, playtestLines, webPlaytest } from '../detect.mts';
 import type { DetectResult } from '../detect.mts';
 import { count, fail } from '../output.mts';
 import { PLUGIN_ROOT, getVersion } from '../paths.mts';
@@ -39,9 +39,11 @@ export async function run(ctx: CommandContext) {
   // a folder whose only files are the untouched starter is not empty: it is a new game with its starter in place
   if (kept && result.kind === 'blank') result = { ...result, reason: `a new game: the folder holds only PixelRiver's ${kept.stack} starter, every file as pixelriver scaffold wrote it (ignoring dot-files and dot-folders)` };
   const cli = cliCopy();
-  const text = `${formatDetect(result)}${kept ? `\nstarter: PixelRiver's ${kept.stack} starter as pixelriver scaffold wrote it (${count(kept.leftOut, 'unchanged file')}), left out of the scan` : ''}\n${cliCopyLine(cli)}`;
+  const playtest = webPlaytest(result.signals);
+  const next = playtest ? '\n\n' + playtestLines(playtest).join('\n') : '';
+  const text = `${formatDetect(result)}${kept ? `\nstarter: PixelRiver's ${kept.stack} starter as pixelriver scaffold wrote it (${count(kept.leftOut, 'unchanged file')}), left out of the scan` : ''}\n${cliCopyLine(cli)}${next}`;
   return {
-    data: { dir: root, ...(above ? { from: ctx.cwd } : {}), ...result, starter: kept, cli },
+    data: { dir: root, ...(above ? { from: ctx.cwd } : {}), ...result, starter: kept, ...(playtest ? { playtest } : {}), cli },
     text: above ? `project: ${root} (the PixelRiver project this folder is inside; run pixelriver there)\n${text}` : text,
   };
 }

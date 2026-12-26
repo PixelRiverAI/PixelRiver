@@ -44,8 +44,8 @@ const one = (ctx: CommandContext, sub: string, form: string) => {
 
 /** The control words for the interview's lead line. */
 const CONTROL_TEXT = {
-  close: 'ask the user every question (the prefill is your proposal)',
-  normal: 'ask the user what the wiki does not answer, record the rest as your assumptions (--by agent) and keep building',
+  close: 'ask the user about each of these topics, in a question you write for this scene (the prefill is your proposal)',
+  normal: 'ask the user what the wiki does not answer, in questions you write for this scene, record the rest as your assumptions (--by agent) and keep building',
   'hands-off': 'ask nothing: record each answer yourself as an assumption (--by agent) from the prefill',
 };
 

@@ -137,7 +137,7 @@ ul.wk-files>li{margin:0;padding:0}
 .wk-trkask{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-md);color:var(--faint);opacity:0;transition:opacity var(--t-fast) var(--ease),color var(--t-fast) var(--ease),background var(--t-fast) var(--ease)}
 .wk-track:hover .wk-trkask,.wk-trkask:focus-visible{opacity:1}
 .wk-trkask:hover{background:var(--hover);color:var(--text)}
-.wk-trklook{cursor:zoom-in}
+.wk-trklook{cursor:zoom-in;opacity:1;color:var(--muted)}
 .wk-sound{margin:var(--sp-5) 0}
 .wk-track.is-solo{padding:var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-2);border:1px solid var(--line-soft);border-radius:var(--r-lg);background:var(--surface-1)}
 .wk-track.is-solo .wk-wave{height:40px}
@@ -148,18 +148,18 @@ p.wk-plmore{margin:var(--sp-2) var(--sp-2) var(--sp-1);color:var(--muted);font-s
 .wk-board{margin:var(--sp-5) 0;padding:var(--sp-3);border:1px solid var(--line-soft);border-radius:var(--r-lg);background:var(--surface-1)}
 .wk-bhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-1) var(--sp-3);margin:0 0 var(--sp-3)}
 .wk-bnote{color:var(--muted);font-size:var(--fs-small)}
-.wk-pads{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:var(--sp-2)}
+/* Leave room on the waveform for a numbered pin and a "+N" beside the corner control. */
+.wk-pads{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,144px),1fr));gap:var(--sp-2)}
 .wk-padcell{position:relative;min-width:0}
 .wk-pad{position:relative;display:flex;flex-direction:column;justify-content:space-between;gap:4px;width:100%;height:64px;padding:8px 10px;overflow:hidden;border-radius:var(--r-md);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line);text-align:left;transition:box-shadow var(--t-fast) var(--ease),transform var(--t-press) var(--ease)}
-.wk-padlook{position:absolute;right:4px;bottom:4px;z-index:1;display:grid;place-items:center;width:28px;height:28px;margin:0;padding:0;border:1px solid var(--line);border-radius:var(--r-md);background:var(--glass);color:var(--text);font:inherit;cursor:zoom-in;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);opacity:0;transition:opacity var(--t-fast) var(--ease)}
-.wk-padcell:hover>.wk-padlook,.wk-padcell:focus-within>.wk-padlook{opacity:1}
+.wk-padlook{position:absolute;right:4px;bottom:4px;z-index:1;display:grid;place-items:center;width:28px;height:28px;margin:0;padding:0;border:1px solid var(--line);border-radius:var(--r-md);background:var(--glass);color:var(--text);font:inherit;cursor:zoom-in;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .wk-padlook:hover{border-color:var(--line-field)}
 .wk-pad:hover{box-shadow:inset 0 0 0 1px var(--line-field)}
 .wk-pad:active{transform:scale(.97)}
 .wk-pad.is-hit{animation:wk-hit .6s var(--ease)}
 @keyframes wk-hit{from{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-line)}}
 .wk-padname{padding-right:1.6rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-small);font-weight:600}
-.wk-padwave{display:block;height:22px}
+.wk-padwave{display:block;height:22px;margin-right:26px}
 .wk-pad .kbd{position:absolute;top:6px;right:6px}
 .wk-dock{position:relative;display:flex;flex-direction:column;justify-content:center;min-width:0;color:var(--text);animation:wk-dockin var(--t-base) var(--ease-pop)}
 @keyframes wk-dockin{from{opacity:0;transform:translateY(12px)}}

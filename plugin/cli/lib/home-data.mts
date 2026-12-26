@@ -3,8 +3,12 @@
 // demand from what exists (the project file, the wiki's plan and log, the locked look, the scene rounds, the play
 // sessions, the bake-offs, the agent's activity record, the rows of turns.mts) and stores nothing.
 //
-//   { title, pitch, stage: { id, label }, clock, style, agent, nothing, turns, built,
+//   { title, pitch, stage: { id, label }, clock, style, agent, nothing, turns, steer, again, built,
 //     game: { target, capture, look, plan, lanes, play }, trail, version }
+//
+// `steer`: the owner's steering of the build (steering.mts), whatever Play window is open; `again`: their approval of the
+// design no longer counts (`takenBack`: they took their order to build back). `heard` in both: the agent learns of it by
+// itself; else the owner says "continue" in its chat.
 //
 // Every sentence here is one a person reads: a milestone is "milestone 2 of 3" (never "M2"), a scene is named by its
 // words, and nothing names a lens, a command or a file. File paths (`game.target.file`, `game.capture.file`) are for
@@ -12,22 +16,29 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { durationText, ownerActivity, readActivity } from './activity.mts';
+import { durationText, ownerActivity, reachOf, readActivity } from './activity.mts';
 import { fmtClock } from './budget.mts';
 import { field, isRecord } from './guards.mts';
-import { listensFor } from './listening.mts';
+import { beforeBuild } from './game-start.mts';
+import { listensFor, watchAlive, watchEnded } from './listening.mts';
 import { memoText } from './file-memo.mts';
 import { isViteProject } from './kit-driver.mts';
 import { isInsideRel } from './paths.mts';
-import { isReviewSession, newestReview } from './play-review.mts';
-import { buildCards, listNotes, noteStatus, readSession, sessionIds, steeringMode } from './play.mts';
+import { legacyPending, newestReview, readSends } from './play-review.mts';
+import { byShape, leadCapture } from './compare.mts';
+import { pictureFileInfo } from './picture-info.mts';
+import { buildCards, latestSession, listNotes, noteStatus } from './play.mts';
+import { isPlayable, readVersions, versionLabel } from './play-versions.mts';
+import type { PlayVersion } from './play-versions.mts';
 import { clip, computeProgress, planOutline } from './progress.mts';
 import { readProject } from './project.mts';
 import { grantedProject } from './machine-record.mts';
 import { readGameStyle } from './game-style.mts';
 import { lockedLeads, readScenes } from './scene-store.mts';
+import { readShown } from './shown-pictures.mts';
 import type { SceneRound } from './scene-store.mts';
 import { readTargets } from './game-targets.mts';
+import { newestPlay, steeringOf } from './steering.mts';
 import { ownerTurns } from './turns.mts';
 import { unattendedReason } from './unattended.mts';
 import { BRIEF_FILE, BRIEF_STUB_MARK, gitCall, readWikiPage, wikiRootFor } from './wiki.mts';
@@ -60,6 +71,27 @@ const lowerFirst = (s: string) => (s && !/^[A-Z]{2}/.test(s) ? s[0].toLowerCase(
 const noStop = (s: unknown) => String(s ?? '').replace(/[.\s]+$/, '');
 const one = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
 
+/** A last bracket that is for the agent: Game Target ids alone, or a PixelRiver command. */
+const AGENT_BRACKET_RE = /\s*\((?:(?:\s*[,;·+&]?\s*(?:and\s+)?GT-[a-z0-9]+(?:-[a-z0-9]+)*)+\s*|[^()]*\bpixelriver\s+[a-z][^()]*)\)(?=[.:\s]*$)/i;
+/** Two Finishing tasks as older plans hold them, a command inside the sentence, and as a new plan words them (templates.mts FINISHING_TASKS). */
+const REWORDED_TASKS: readonly (readonly [RegExp, string])[] = Object.freeze([
+  [/^Asset pass, target match and pixelriver playtest --sizes \w+/, 'Asset pass and target match at every screen size'],
+  [/^Critic rounds, as many as pixelriver budget allows/, 'Critic rounds, as many as the time allows'],
+]);
+/**
+ * A plan's task as the owner reads it: without its accept part and without the brackets at its end that hold a
+ * PixelRiver command or only Game Target ids. The plan, and what agents read of it, keeps them.
+ */
+export function ownerTask(text: unknown): string {
+  let s = oneLine(text).replace(/\s*[,;]?\s*[—–-]*\s*\baccept:\s.*$/i, '');
+  for (const [was, now] of REWORDED_TASKS) s = s.replace(was, now);
+  for (let was = ''; was !== s;) {
+    was = s;
+    s = s.replace(AGENT_BRACKET_RE, '').trimEnd();
+  }
+  return s;
+}
+
 /** "2 Nov" for a time (an ISO time, or a `YYYY-MM-DD` day read as a day on this computer's calendar). */
 export function dayText(when: string | number | Date) {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(when ?? ''));
@@ -90,30 +122,9 @@ function pitchOf(root: string) {
   return said.length > MAX_PITCH ? `${said.slice(0, MAX_PITCH - 1).trimEnd()}…` : said;
 }
 
-/** The newest play session that is no look review, or null. */
-export function newestPlay(root: string) {
-  for (const id of sessionIds(root)) {
-    const s = safe(() => readSession(root, id));
-    if (s && !isReviewSession(s)) return s;
-  }
-  return null;
-}
-
 /** A different Play session can start again at build one. Bind actions to the displayed session and build. */
 export function historyKey(session: NonNullable<ReturnType<typeof newestPlay>>) {
   return createHash('sha256').update(JSON.stringify([session.id, session.build?.n, session.build?.builtAt])).digest('hex');
-}
-
-export function directionLog(notes: ReturnType<typeof listNotes>) {
-  const log = notes.filter(steeringMode).reverse();
-  const last = log.find((note) => steeringMode(note) !== 'direction' && noteStatus(note) !== 'wontfix');
-  return {
-    pauseRequested: !!last && steeringMode(last) === 'pause',
-    directions: log.slice(0, 3).map((note) => ({
-      mode: steeringMode(note), status: noteStatus(note),
-      text: typeof note.items[0]?.text === 'string' ? note.items[0].text.slice(0, 240) : '',
-    })),
-  };
 }
 
 /** A picture inside the game's folder that exists, by its project-relative path, with when it was written; else null. */
@@ -146,9 +157,63 @@ export function newestRunShot(root: string) {
   return null;
 }
 
+/** A screen that is no play, by the words of its shot's name: a title, a menu, a settings or an end screen. */
+const NOT_PLAY_RE = /(?:^|[^a-z])(?:titles?|menus?|paused?|settings?|options?|sounds?|audio|volume|controls|help|credits|loading|boot|splash|intro|lost|lose|loss|game-?over|over|won|win|victory|end|ending|results?|scores?|summary|completed?|dead|death|died|failed)(?:[^a-z]|$)/i;
+/** A shot named after play itself: play, playing, gameplay, also with a suffix. */
+const PLAY_RE = /^(?:game[-_ ]?)?play(?:ing)?(?:[^a-z]|$)/i;
+/** How a playtest's own shots are named: shot-<n>, shot-<n>-<size>; the first is taken as the game loads. */
+const OWN_SHOT_RE = /^shot-(\d+)(?:-.+)?$/i;
+
+/**
+ * The playtest picture that shows what a picked frame shows, or null: the newest run with one. A shot named after the
+ * frame's state is it (a title frame: the title, which a plain run takes as the game loads); else the last shot of play,
+ * at the size nearest to the frame in shape, as the critic packet and the target check choose theirs (compare.mts byShape,
+ * leadCapture). Play is known by a shot's name, or as a plain run's own shot. A name that says nothing ("market") may be
+ * the game's own word for its end screen: such a shot counts only when no recent run holds a known one, and then the
+ * run's first, as a script comes to the screens after play last.
+ */
+export function newestPlayShot(root: string, lead: { state: string; file: string }) {
+  const sizeOf = (file: string) => {
+    const info = safe(() => pictureFileInfo(path.join(root, file)));
+    return info?.width && info.height ? { width: info.width, height: info.height } : null;
+  };
+  const frame = sizeOf(lead.file);
+  const base = path.join(root, '.pixelriver', 'playtest');
+  const runs = safe(() => readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort().reverse(), []);
+  let unknown: { file: string } | null = null;
+  for (const run of runs.slice(0, 12)) {
+    const shots = runShots(root, path.join(base, run)).map((file) => {
+      const name = path.basename(file, path.extname(file));
+      const own = OWN_SHOT_RE.exec(name);
+      return { file, name, kind: own ? (own[1] === '1' ? 'title' : 'play') : NOT_PLAY_RE.test(name) ? 'other' : PLAY_RE.test(name) ? 'play' : 'unknown' };
+    });
+    const states = shots.filter((s) => !OWN_SHOT_RE.test(s.name)).reverse().map((s): [string, typeof s] => [s.name.toLowerCase(), s]);
+    // the first of the shots at the nearest size: the sort keeps the order of equal shapes
+    const nearest = (list: typeof shots) => {
+      const sized = list.flatMap((s) => { const size = sizeOf(s.file); return size ? [{ ...s, ...size }] : []; });
+      return (frame ? byShape(frame, sized, (s) => s)[0] : undefined) ?? list[0] ?? null;
+    };
+    const title = shots.find((s) => s.kind === 'title') ?? states.find(([name]) => /^title/.test(name))?.[1] ?? null;
+    const pick = leadCapture(lead.state.toLowerCase(), { title, play: nearest(shots.filter((s) => s.kind === 'play').reverse()), states });
+    if (pick) return picture(root, pick.file);
+    unknown ??= leadCapture(lead.state.toLowerCase(), { play: nearest(shots.filter((s) => s.kind === 'unknown')) });
+  }
+  return unknown && picture(root, unknown.file);
+}
+
+/** The pictures of one playtest run, by project path, in the order they were taken: those its report lists, else its PNGs. */
+function runShots(root: string, dir: string): string[] {
+  const report = safe(() => JSON.parse(readFileSync(path.join(dir, 'report.json'), 'utf8')));
+  const pngs = safe<string[], string[]>(() => readdirSync(dir).filter((n) => /\.png$/i.test(n) && !/^sheet\b/i.test(n)), []);
+  // the report is PixelRiver's own; the filters check each name it lists
+  const listed = (Array.isArray(report?.screenshots) ? (report.screenshots as unknown[]) : []).filter((s): s is string => typeof s === 'string').map((s) => s.split(/[\\/]/).at(-1) ?? '').filter((n) => pngs.includes(n));
+  return (listed.length ? listed : pngs.sort()).map((n) => path.relative(root, path.join(dir, n)));
+}
+
 /**
  * The look the owner picked beside the game as it is now: the scene with the newest scored round (its locked image,
- * that round's capture and how close it scored), else the first locked image beside the newest playtest screenshot.
+ * that round's capture and how close it scored), else the first locked image beside the playtest picture that shows the
+ * same (newestPlayShot); `noPlay`: the game was captured, and no capture shows play.
  * `taken` is when the capture was made and what made it (the round, or a playtest), for its label and its age.
  */
 function lookOf(root: string) {
@@ -170,17 +235,20 @@ function lookOf(root: string) {
     const name = upperFirst(words(best.id));
     const moved = !prev || gain === 0 ? '' : `, ${gain > 0 ? 'up' : 'down'} ${one(Math.abs(gain))} since round ${prev.n}`;
     const own = picture(root, best.last.capture);
-    const capture = own ?? newestRunShot(root);
+    const from = String(best.scene.fromState);
+    const capture = own ?? newestPlayShot(root, { state: from, file: leads.get(from)! }); // the loop above kept only a scene whose lead is locked
     return {
-      target: picture(root, leads.get(best.scene.fromState)),
+      target: picture(root, leads.get(from)),
+      noPlay: !capture && newestRunShot(root) !== null,
       capture,
       taken: own ? { round: best.last.n, at: best.at || Date.parse(own.at), ...codeOf(best.last) } : capture ? { round: null, at: Date.parse(capture.at), commit: null, dirty: false } : null,
       look: { scene: name, score: Math.round(best.last.mean * 10) / 10, gain, round: best.last.n, text: `${name} is ${one(best.last.mean)} of 10 close${moved}.`, was: `${name} was ${one(best.last.mean)} of 10 close at round ${best.last.n}${moved}.` },
     };
   }
-  const lead = leads.get('play') ?? [...leads.values()][0] ?? null;
-  const capture = newestRunShot(root);
-  return { target: lead ? picture(root, lead) : null, capture, taken: capture ? { round: null, at: Date.parse(capture.at), commit: null as string | null, dirty: false } : null, look: null };
+  // the look of play is locked as `play`, or as `gameplay` from Studio's interview
+  const [state, lead] = [...leads].find(([id]) => id === 'play') ?? [...leads].find(([id]) => id === 'gameplay') ?? [...leads][0] ?? [null, null];
+  const capture = lead ? newestPlayShot(root, { state, file: lead }) : newestRunShot(root);
+  return { target: lead ? picture(root, lead) : null, noPlay: !capture && newestRunShot(root) !== null, capture, taken: capture ? { round: null, at: Date.parse(capture.at), commit: null as string | null, dirty: false } : null, look: null };
 }
 
 /** The code a round's capture shows: the commit scene record saw, and whether the game had changes not in it. */
@@ -229,7 +297,7 @@ function captureShown(shown: ReturnType<typeof lookOf>, built: unknown, build: n
   const builtAt = field(built, 'builtAt');
   const after = typeof builtAt === 'string' ? Date.parse(builtAt) : NaN;
   const rebuilt = build !== null && Number.isFinite(after) && Number.isFinite(taken.at) && after > taken.at && field(built, 'reused') !== true && !field(built, 'restored');
-  const ask = `${taken.round !== null ? 'Ask your agent for a new scene round' : 'Ask your agent for a new playtest'} to update it.`;
+  const ask = `${taken.round !== null ? 'Request a new scene round in Agent Chat' : 'Request a new playtest in Agent Chat'} to update it.`;
   const since = `The game has changed since this picture${day ? ` from ${day}` : ''}`;
   const behind = codeChanged === true ? `${since}. ${ask}` : codeChanged === null && rebuilt ? `${since}: build ${build} is newer. ${ask}` : null;
   const { was, ...said } = look ?? { was: '' };
@@ -237,7 +305,7 @@ function captureShown(shown: ReturnType<typeof lookOf>, built: unknown, build: n
 }
 
 /** The plan as the owner reads it: the milestone in work with its tasks, and one line each for the one before and after. */
-function planOf(outline: ReturnType<typeof planOutline>) {
+function planOf(outline: ReturnType<typeof planOutline>, proposed: boolean) {
   const all: readonly ((typeof outline.milestones)[number] | NonNullable<typeof outline.finishing>)[] = outline.milestones;
   const cur = outline.current ? all.find((m) => m.id === outline.current!.id) ?? (outline.finishing?.id === outline.current.id ? outline.finishing : null) : null;
   if (!cur) return null;
@@ -245,15 +313,15 @@ function planOf(outline: ReturnType<typeof planOutline>) {
   const finishing = at < 0;
   let seenNow = false;
   const tasks = cur.items.map((it) => {
-    const state = it.closed ? 'done' : seenNow ? 'todo' : 'now';
+    const state = it.closed ? 'done' : proposed || seenNow ? 'todo' : 'now';
     if (state === 'now') seenNow = true;
-    return { state, text: clip(oneLine(it.claim), MAX_TASK) };
+    return { state, text: clip(ownerTask(it.claim), MAX_TASK) };
   });
-  const line = (m: { title: string } | null | undefined, n: number) => (m ? { n, title: noStop(lowerFirst(oneLine(m.title))) } : null);
+  const line = (m: { title: string } | null | undefined, n: number) => (m ? { n, title: noStop(lowerFirst(ownerTask(m.title))) } : null);
   return {
     n: finishing ? null : at + 1,
     of: all.length,
-    title: finishing ? 'Finishing' : noStop(oneLine(cur.title)),
+    title: finishing ? 'Finishing' : noStop(ownerTask(cur.title)),
     done: cur.done,
     total: cur.total,
     tasks,
@@ -290,29 +358,74 @@ function lanesOf(p: ReturnType<typeof computeProgress> | null | undefined) {
   ];
 }
 
-/** Whether Play can start from the page, and what its button or the line in its place says. */
+/** A version as Home's Play card shows it. */
+const versionItem = (v: PlayVersion) => ({ id: v.id, label: versionLabel(v), at: v.at });
+
+/**
+ * Play latest on the Play card (play-versions.mts): the newest playable version and up to four earlier ones, a newer
+ * one on its way or one that failed to build (with the first line of why), and where the owner's notes from it stand:
+ * waiting for the agent (no wait handed them over), read with no reply yet, replied. Null with no version recorded.
+ */
+function latestOf(root: string) {
+  const all = safe(() => readVersions(root), []);
+  if (!all.length) return null;
+  const playable = all.filter((v) => safe(() => isPlayable(root, v), false));
+  const newest = playable[0] ?? null;
+  const newer = (v: PlayVersion) => !newest || Date.parse(v.at) > Date.parse(newest.at);
+  const coming = all.find((v) => (v.state === 'waiting' || v.state === 'building') && newer(v)) ?? null;
+  const failed = coming ? null : all.find((v) => v.state === 'failed' && newer(v)) ?? null;
+  return {
+    version: newest ? versionItem(newest) : null,
+    earlier: playable.slice(1, 5).map(versionItem),
+    coming: coming ? versionItem(coming) : null,
+    failed: failed ? { ...versionItem(failed), why: clip(String(failed.error ?? '').split('\n').find((l) => l.trim()) ?? '', 160) } : null,
+    notes: safe(() => latestNotes(root), null),
+  };
+}
+
+/** Where the owner's notes from Play latest stand, or null with none sent. */
+function latestNotes(root: string) {
+  const kept = latestSession(root);
+  const all = kept ? listNotes(root, kept.id) : [];
+  if (!all.length) return null;
+  const states = all.map((n) => noteStatus(n));
+  return { waiting: states.filter((s) => s === 'sent').length, read: states.filter((s) => s === 'seen').length, replied: states.filter((s) => s !== 'sent' && s !== 'seen').length };
+}
+
+/**
+ * Whether Play can start from the page, and what its button or the line in its place says. `latest`: Play latest
+ * (kept versions), in a hands-off build too, never in an unattended run or for a game that is no Vite game.
+ */
 function playOf(root: string, project: Record<string, unknown> | null, env: Record<string, string | undefined>, { session, milestoneDone }: { session: ReturnType<typeof newestPlay>; milestoneDone: boolean }): {
   can: boolean; build: number | null; text: string | null; label?: string; state?: 'ready' | 'building' | 'failed';
   versions?: ReturnType<typeof buildCards>;
   historyKey?: string;
-  steering?: ReturnType<typeof directionLog>;
+  latest?: NonNullable<ReturnType<typeof latestOf>>;
 } {
-  if (project?.handsOff === true) return { can: false, build: null, text: 'Play is off in a hands-off build.' };
-  if (unattendedReason(env)) return { can: false, build: null, text: 'Play is off: nobody is here to play in an unattended run.' };
+  const nobody = unattendedReason(env);
+  const vite = safe(() => isViteProject(root), false);
+  const latest = !nobody && vite ? latestOf(root) : null;
+  const withLatest = latest ? { latest } : {};
+  // a hands-off build: no Play of the working copy, but the kept versions play while the agent works
+  if (project?.handsOff === true) return { can: false, build: null, text: latest ? null : 'Play is off in a hands-off build.', ...withLatest };
+  if (nobody) return { can: false, build: null, text: 'Play is off: nobody is here to play in an unattended run.' };
   const n = Number.isSafeInteger(field(session?.build, 'n')) ? (session!.build as { n: number }).n : null;
-  if (n === null && !milestoneDone) return { can: false, build: null, text: 'Nothing to play yet. The first build arrives when milestone 1 is done.' };
-  if (!safe(() => isViteProject(root), false)) return { can: false, build: null, text: 'This game does not run in the Play window. Your agent has its address.' };
+  // before milestone 1 the working copy has no build to play; a kept version (one that passed the playtests) may
+  if (n === null && !milestoneDone) return { can: false, build: null, text: latest?.version ? null : 'Nothing to play yet. The first build arrives when milestone 1 is done.', ...withLatest };
+  if (!vite) return { can: false, build: null, text: 'This game does not run in the Play window. Your agent has its address.' };
   const build = n ?? 1;
-  const versions = session && !session.ended ? buildCards(root, session) : [];
+  const versions = session ? buildCards(root, session) : [];
   const notes = session ? safe(() => listNotes(root, session.id), []) : [];
   const fixed = notes.filter((note) => noteStatus(note) === 'fixed').length;
   return {
     can: true,
     build,
-    label: `Play build ${build}`,
-    ...(versions.length && session ? { versions, historyKey: historyKey(session), steering: directionLog(notes) } : {}),
+    // a window the owner ended is not gone on with: Play makes the first build of a new one
+    label: field(session?.ended, 'by') === 'player' ? 'Play' : `Play build ${build}`,
+    ...(versions.length && session ? { versions, historyKey: historyKey(session) } : {}),
     state: session?.buildError ? 'failed' : session?.building ? 'building' : 'ready',
     text: fixed ? `${fixed} of your notes ${fixed === 1 ? 'is' : 'are'} fixed in this build.` : null,
+    ...withLatest,
   };
 }
 
@@ -326,14 +439,37 @@ const ROUND_PLACE = '/review/target-images';
 function lookRows(root: string) {
   const read = safe(() => readTargets(root));
   const locks = read?.ok && Array.isArray(read.data?.locks) ? read.data.locks : [];
-  const round = safe(() => newestReview(root, { open: true }) ?? newestReview(root))?.review?.rounds?.at(-1);
+  const review = safe(() => newestReview(root, { open: true }) ?? newestReview(root));
+  const round = review?.review.rounds?.at(-1);
   // a lock's time has whole seconds: one in the round's second counts as after it
   const since = round ? Math.floor(Date.parse(round.at) / 1000) * 1000 : NaN;
-  return locks.map((lock, i) => {
+  const rows = locks.map((lock, i) => {
     const subject = /^subject:(.+)$/.exec(String(lock.scope ?? ''));
     const states = [...new Set((lock.images ?? []).map((im) => words(im?.state)).filter(Boolean))];
     const what = subject ? `the look of the ${words(subject[1])}` : states.length ? `the look for ${states.slice(0, 3).join(', ')}` : 'the look';
     return { at: lock.at, kind: 'Look', text: `You picked ${what}`, to: i === locks.length - 1 && Date.parse(lock.at) >= since ? ROUND_PLACE : null };
+  });
+  // Keep one route back after Send. A new round has its own action, a locked review its own row.
+  if (review && round && !review.ended && !rows.some((row) => row.to)) {
+    const sends = safe(() => readSends(root, review.id), []);
+    const last = sends.at(-1);
+    if (last && !legacyPending(sends) && (last.round === undefined ? Date.parse(last.at) >= Date.parse(round.at) : last.round === round.r)) {
+      const again = sends.at(-2)?.round === round.r;
+      rows.push({ at: last.at, kind: 'Review', text: `Round ${round.r}${again ? ' changes' : ''} sent`, to: ROUND_PLACE });
+    }
+  }
+  return rows;
+}
+
+/**
+ * The trail's rows from the pictures the agent showed the owner (pixelriver home --show, ./shown-pictures.mts): one row
+ * a picture, with what the agent said it shows, else its name and folder, opening its page in Home (#/picture/<path>).
+ */
+function shownRows(root: string) {
+  return readShown(root).map((p) => {
+    const at = p.rel.lastIndexOf('/');
+    const name = p.rel.slice(at + 1);
+    return { at: p.at, kind: 'Shown', text: clip(p.note ?? (at < 0 ? name : `${name} in ${p.rel.slice(0, at)}`), 140), to: `/picture/${p.rel.split('/').map(encodeURIComponent).join('/')}` };
   });
 }
 
@@ -387,16 +523,38 @@ function stageOf(stage: string | null, plan: ReturnType<typeof planOf> | null) {
  * while the hooks see it at work (coding or running), false while it only waits or is quiet (then: listening, when a
  * `turn wait` listens, else nothing), null with no record (the stage alone). The design is named only while the project
  * says the interview runs (`stage: interviewing`): an unset stage with no plan says no build began, not that a design is
- * being written.
+ * being written. While the build is on hold (`held`) it says that; `answer` is what they told the design review.
  */
-function nothingText(stage: ReturnType<typeof stageOf>, plan: ReturnType<typeof planOf> | null, { atWork = null, listening = false, interviewing = false }: { atWork?: boolean | null; listening?: boolean; interviewing?: boolean } = {}) {
+function nothingText(stage: ReturnType<typeof stageOf>, plan: ReturnType<typeof planOf> | null, { atWork = null, listening = false, interviewing = false, held = false, answer = null }: { atWork?: boolean | null; listening?: boolean; interviewing?: boolean; held?: boolean; answer?: 'lapsed' | 'build' | 'reply' | 'revise' | null } = {}) {
   if (stage.id === 'done') return 'Nothing needs you. The game is done.';
+  if (answer === 'lapsed') return 'Your approval no longer counts. The build waits for your yes to the plan.';
+  if (held) return 'Your build is on hold.';
   if (atWork === false) return listening ? 'Nothing needs you. Your agent is listening for you.' : 'Nothing needs you.';
   if (stage.id === 'finishing') return 'Nothing needs you. Your agent is finishing the game.';
   if (stage.id === 'building' && plan?.n) return `Nothing needs you. Your agent is building milestone ${plan.n}${plan.now ? `: ${noStop(plan.now)}` : ''}.`;
   if (stage.id === 'building') return 'Nothing needs you. Your agent is building the game.';
+  if (answer === 'build') return 'Nothing needs you. Your agent starts the build next.';
+  if (answer === 'reply') return 'Nothing needs you. Your agent reads your reply first.';
+  if (answer === 'revise') return 'Nothing needs you. Your agent is working on your changes.';
   if (interviewing) return 'Nothing needs you. Your agent is working on the design.';
   return atWork ? 'Nothing needs you. Your agent is at work.' : 'Nothing needs you.';
+}
+
+/** The main picture of the brief the owner sent from the interview, by its project path, or undefined. */
+async function briefTarget(root: string) {
+  const { briefDetails, gameBrief } = await import('./game-brief.mts');
+  const brief = safe(() => gameBrief(root));
+  return brief?.editable && brief.fields ? briefDetails(brief.fields, false)?.targets.find((t) => t.kind === 'gameplay' && !t.label)?.file : undefined;
+}
+
+/** Does what waits on the agent reach it by itself: a wait or the monitor hears it, or the hook of the step it is on tells it? */
+export function agentHears(root: string | null, kind: 'interview' | 'play', now = new Date()): boolean {
+  if (!root) return false;
+  const activity = safe(() => readActivity(root, { now }));
+  // a session that closed in the middle of a step hears nothing at its end
+  if ((activity?.state === 'coding' || activity?.state === 'running') && !watchEnded(root, Date.parse(activity.at), now.getTime())) return true;
+  // the monitor tells it of what they send the build, never of the interview
+  return reachOf({ listening: safe(() => listensFor(root, kind, now), false), watch: kind === 'play' && safe(() => watchAlive(root, now), false), activity }).how !== 'away';
 }
 
 /**
@@ -406,38 +564,57 @@ function nothingText(stage: ReturnType<typeof stageOf>, plan: ReturnType<typeof 
  */
 export async function homeData(root: string, { home, env = process.env, now = new Date() }: { home?: string; env?: Record<string, string | undefined>; now?: Date } = {}) {
   const project = readProject(root);
+  // A draft can contain checked tasks and even a complete plan before a start.
+  // Use the same boundary as scaffold, including its legacy-project exceptions.
+  const proposed = beforeBuild(root, project);
+  // Interview loads its style browser. Leave registration of review kinds to Home.
+  const round = proposed ? (await import('./interview.mts')).ownerRound(root, { home, env }) : null;
+  const review = round?.plan.review ? round : null;
+  const lapsed = review?.lapsed === true;
   const title = oneLine(typeof project.title === 'string' && project.title ? project.title : path.basename(root)).slice(0, 80);
   const progress = safe(() => computeProgress(root, { now, env }));
   const wikiRoot = safe(() => wikiRootFor(root, project));
   const outline = wikiRoot ? safe(() => planOutline(readWikiPage(wikiRoot, 'plan.md'))) : null;
-  const plan = outline ? safe(() => planOf(outline)) : null;
+  const plan = outline ? safe(() => planOf(outline, proposed)) : null;
   // Home's server asks on every poll: log.md (long in an old game) is read again only once it changed
   const logText = wikiRoot ? memoText(path.join(wikiRoot, 'log.md')) : '';
   const milestones = milestoneRows(logText);
   const session = safe(() => newestPlay(root));
   // Play is off in a hands-off build the user gave their yes to on this machine (machine-record.mts)
   const play = playOf(root, grantedProject(root, project, { env, ...(home ? { home } : {}) }), env, { session, milestoneDone: milestones.length > 0 });
-  const shown = safe(() => lookOf(root), { target: null, capture: null, taken: null, look: null });
+  const shown = safe(() => lookOf(root), { target: null, noPlay: false, capture: null, taken: null, look: null });
+  // until the look is locked, the picture they chose in the interview is it
+  if (proposed && !shown.target) shown.target = picture(root, await briefTarget(root));
   const built = Boolean(play.can || shown.capture);
-  const stage = stageOf(typeof project.stage === 'string' ? project.stage : null, plan);
+  const stage = proposed
+    ? { id: 'design', label: !review ? 'Design round' : lapsed ? (review.takenBack ? 'Order taken back' : 'Plan changed') : review.state === 'pending' ? 'Awaiting plan review' : review.decision === 'build' || review.decision === 'accept' ? 'Plan accepted' : 'Changes requested' }
+    : stageOf(typeof project.stage === 'string' ? project.stage : null, plan);
+  // the owner steers the build from its start on; nobody does in an unattended run
+  const steering = proposed || unattendedReason(env) ? null : safe(() => steeringOf(root, now));
+  const held = steering?.state === 'held' || steering?.state === 'resuming';
+  if (held && stage.id !== 'done') stage.label = stage.label.replace(/^\w+/, 'On hold');
   const turns = await ownerTurns(root, { home, env, now });
   const activity = stage.id === 'done' ? null : safe(() => readActivity(root, { now }));
   // a turn that ended while a pixelriver turn wait listens (listening.mts) is no silence: the agent waits for the owner;
   // and a turn still at work while one listens says both (its tool calls are no coding of the game by themselves)
-  const heard = ownerActivity(activity);
-  const listening = Boolean(heard) && safe(() => listensFor(root, 'all', now), false);
-  const listensQuietly = Boolean(heard && listening && (heard.state === 'quiet' || (heard.state === 'waiting' && !activity?.wait)));
-  const said = heard && listensQuietly
+  const shows = ownerActivity(activity);
+  const listening = Boolean(shows) && safe(() => listensFor(root, 'all', now), false);
+  const listensQuietly = Boolean(shows && listening && (shows.state === 'quiet' || (shows.state === 'waiting' && !activity?.wait)));
+  const said = shows && listensQuietly
     ? { state: 'waiting' as const, text: 'Your agent is listening for you', quiet: false }
-    : heard && listening && heard.state === 'coding' && !activity?.helpers
-      ? { ...heard, text: 'Your agent is at work and listening for you' }
-      : heard;
-  // ownerActivity gives null for a null activity, so `said` proves the activity is there
+    : shows && listening && shows.state === 'coding' && !activity?.helpers
+      ? { ...shows, text: 'Your agent is at work and listening for you' }
+      : shows;
+  const atWork = said ? said.state === 'coding' || said.state === 'running' : null;
+  const heard = agentHears(root, proposed ? 'interview' : 'play', now);
+  // ownerActivity gives null for a null activity, so `said` proves the activity is there; on hold a quiet agent is as
+  // asked, and Your turn says what to tell it once their approval lapsed
   const agent = said
     ? {
       ...said,
-      ...(said.state === 'running' && activity!.command ? { command: activity!.command } : {}),
-      ...(said.quiet ? { notice: `No sign of your agent for ${durationText(activity!.elapsedSec)}. If the chat is idle, say "continue" there.` } : {}),
+      // nothing of the game is coded before the build, nor on hold
+      ...(proposed || held ? { text: said.text.replace('is coding', 'is at work') } : {}),
+      ...(said.quiet && !held && !lapsed ? { notice: `No sign of your agent for ${durationText(activity!.elapsedSec)}. If the chat is idle, say "continue" there.` } : {}),
     }
     : null;
   const b = progress?.budget;
@@ -447,11 +624,12 @@ export async function homeData(root: string, { home, env = process.env, now = ne
   const style = read.state === 'ok' ? { id: read.style.id, name: oneLine(read.style.name).slice(0, 80) } : null;
   // a recipe answer of the owner the fold ignored (recipe-home.mts): one line each, with the reason
   const ignored = existsSync(path.join(root, '.pixelriver', 'recipes', 'runs')) ? await (async () => { try { return (await import('./recipe-home.mts')).ignoredTrail(root, env); } catch { return []; } })() : [];
-  const trail = [...safe(() => lookRows(root), []), ...safe(() => pickRows(root), []), ...ignored, ...milestones]
+  const trail = [...safe(() => lookRows(root), []), ...safe(() => pickRows(root), []), ...safe(() => shownRows(root), []), ...ignored, ...milestones]
     .sort((x, y) => sortTime(y.at) - sortTime(x.at))
     .map((r) => ({ date: dayText(r.at), kind: r.kind, text: r.text, to: r.to ?? null }));
   const data = {
     title,
+    interviewOpen: proposed,
     // the owner's own first sentence leads the page until there is a game to look at
     pitch: built ? null : pitchOf(root),
     stage,
@@ -459,11 +637,15 @@ export async function homeData(root: string, { home, env = process.env, now = ne
     style,
     agent,
     // a prompt at a terminal is no work either: the owner answers it, and Your turn says nothing of the agent then
-    nothing: nothingText(stage, plan, { atWork: said ? said.state === 'coding' || said.state === 'running' : null, listening: listensQuietly, interviewing: project.stage === 'interviewing' }),
+    nothing: review?.state === 'pending' ? 'Your game plan is ready for review.' :
+      nothingText(stage, plan, { atWork, listening: listensQuietly, interviewing: project.stage === 'interviewing', held, answer: lapsed ? 'lapsed' : review?.state !== 'sent' || review.decision === 'accept' ? null : review.decision === 'build' && review.feedback?.trim() ? 'reply' : review.decision }),
     turns,
+    steer: steering && { ...steering, heard },
+    again: lapsed ? { heard, ...(review?.takenBack ? { takenBack: true } : {}) } : null,
     built,
     game: {
       target: shown.target,
+      ...(shown.noPlay ? { noPlay: true } : {}),
       ...captureShown(shown, session?.build, play.can ? play.build : null, codeChangedSince(root, shown.taken)),
       plan,
       lanes: lanesOf(progress),

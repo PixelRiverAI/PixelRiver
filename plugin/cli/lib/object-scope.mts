@@ -10,37 +10,54 @@ import type { ArtReference } from './art-references.mts';
 export type { ObjectScope } from './game-object-data.d.mts';
 
 const id = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+const digest = /^[a-f0-9]{64}$/;
 
 /** Validate a saved selection independently of later changes to the game. */
 export function readObjectScope(value: unknown): ObjectScope | null {
   if (!isRecord(value)) return null;
   const { object, scope, target, revision } = value;
-  if (typeof object !== 'string' || !id.test(object) || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) return null;
-  if (scope === 'all') return Object.keys(value).length === 3 ? { object, scope, revision } : null;
-  if (Object.keys(value).length !== 4 || typeof target !== 'string') return null;
-  if (scope === 'consumer' && id.test(target)) return { object, scope, target, revision };
+  if (typeof object !== 'string' || !id.test(object) || typeof revision !== 'string' || !digest.test(revision)) return null;
+  const extra: Pick<ObjectScope, 'reviewed'> = {};
+  if ('reviewed' in value) {
+    const picture = value.reviewed;
+    if (!isRecord(picture) || Object.keys(picture).length !== 2 ||
+      typeof picture.view !== 'string' || !id.test(picture.view) ||
+      typeof picture.digest !== 'string' || !digest.test(picture.digest)) return null;
+    extra.reviewed = { view: picture.view, digest: picture.digest };
+  }
+  const fields = Object.keys(value).length - (extra.reviewed ? 1 : 0);
+  if (scope === 'all') return fields === 3 ? { object, scope, revision, ...extra } : null;
+  if (fields !== 4 || typeof target !== 'string') return null;
+  if (scope === 'consumer' && id.test(target)) return { object, scope, target, revision, ...extra };
   if (scope === 'instance' && target && target === target.trim() && target.length <= 120 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(target)) {
-    return { object, scope, target, revision };
+    return { object, scope, target, revision, ...extra };
   }
   return null;
+}
+
+function scopeCatalog(root: string, { object, reviewed }: ObjectScope): GameCatalog {
+  return gameCatalog(root, { media: reviewed ? { object, view: reviewed.view } : false });
 }
 
 function problem(catalog: GameCatalog, selection: ObjectScope): string | null {
   if (catalog.revision !== selection.revision) return 'The object catalog changed. Reopen the object and review its connections before sending.';
   const source = catalog.objects.find((o) => o.id === selection.object);
   if (!source) return 'The selected object is unavailable.';
-  const { scope, target } = selection;
+  const { scope, target, reviewed } = selection;
   if (scope === 'instance' && (!target || ((source.entity ?? source.id) !== target && !source.instances?.includes(target)))) {
     return 'Choose a placement of this object.';
   }
   if (scope === 'consumer' && !catalog.objects.some((o) => o.id === target && o.uses?.some((use) => use.object === source.id))) {
     return 'Choose an object that directly uses this one.';
   }
+  if (reviewed && !source.views.some((v) => v.id === reviewed.view && v.digest === reviewed.digest)) {
+    return 'The reviewed picture changed or is unavailable. Review this view before sending.';
+  }
   return null;
 }
 
 export function checkObjectScope(root: string, selection: ObjectScope): string | null {
-  return problem(gameCatalog(root, { media: false }), selection);
+  return problem(scopeCatalog(root, selection), selection);
 }
 
 /** Recheck both the choice and its bytes, including when an old request reaches the agent. */
@@ -60,11 +77,15 @@ export function describeArt(root: string, refs: ArtReference[]): string {
 
 /** Give the agent the same dependency walk as Workshop, even for a level reached by several routes. */
 export function describeObjectScope(root: string, selection: ObjectScope): string {
-  const catalog = gameCatalog(root, { media: false });
+  const catalog = scopeCatalog(root, selection);
   const { object, scope, target } = selection;
   const where = scope === 'all' ? 'for all uses' : (scope === 'consumer' ? 'only in ' : 'only at placement ') + quoted(target, 120);
   const start = 'Change ' + quoted(object) + ' ' + where + '.';
-  if (problem(catalog, selection)) return start + ' The catalog or selection changed. Recheck the affected objects and confirm scope before editing.';
+  if (problem(catalog, selection)) {
+    if (selection.reviewed) return 'The catalog, selection or picture changed for ' + quoted(object + '/' + selection.reviewed.view) +
+      '. Confirm the current picture and affected uses with the owner before editing.';
+    return start + ' The catalog or selection changed. Recheck the affected objects and confirm scope before editing.';
+  }
   const affected = objectImpact(catalog.objects, object, selection);
   const byId = new Map(catalog.objects.map((o) => [o.id, o]));
   const lines = [start];

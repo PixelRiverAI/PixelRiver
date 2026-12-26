@@ -158,9 +158,11 @@ export const notesPanel = function notesPanel(K) {
   /**
    * The banner over the notes while no session of the agent listens: one line, its help (why) under it, opened from the
    * line and closed at first; then, always open, what to type in the agent's chat (`say`) with a Copy button (where the
-   * browser refuses the clipboard, the words are selected for a copy by hand).
+   * browser refuses the clipboard, the words are selected for a copy by hand), after `lead` (by default "Tell your agent
+   * in its chat:"). `tone` 'info' is a banner with nothing wrong in it (the agent is busy and the notes reach it).
    */
-  function banner({ words, help, say }) {
+  function banner({ words, help, say, lead, tone }) {
+    const cls = tone === 'info' ? 'callout c-info nunheard' : 'callout c-warn nunheard';
     const id = `np-help-${++uid}`;
     const more = h('p', { class: 'nunheard-help', id, hidden: !helpOpen }, help);
     const line = h('button', {
@@ -170,8 +172,8 @@ export const notesPanel = function notesPanel(K) {
         line.setAttribute('aria-expanded', String(helpOpen));
         more.hidden = !helpOpen;
       } },
-    }, ic('alert', 15), h('b', { text: words }), ic('chev', 14, 'chev'));
-    if (!say) return h('div', { class: 'callout c-warn nunheard', role: 'status' }, line, more);
+    }, ic(tone === 'info' ? 'clock' : 'alert', 15), h('b', { text: words }), ic('chev', 14, 'chev'));
+    if (!say) return h('div', { class: cls, role: 'status' }, line, more);
     const phrase = h('span', { text: say });
     const copy = h('button', {
       class: 'btn btn-sm nunheard-copy', type: 'button', 'data-fk': 'unheard-copy', title: 'Copy these words, then paste them in your agent\'s chat',
@@ -179,7 +181,7 @@ export const notesPanel = function notesPanel(K) {
         try {
           await navigator.clipboard.writeText(say);
           copy.textContent = 'Copied';
-          setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
+          setTimeout(() => { copy.textContent = 'Copy message'; }, 2000);
         } catch {
           const pick = document.createRange();
           pick.selectNodeContents(phrase);
@@ -187,9 +189,9 @@ export const notesPanel = function notesPanel(K) {
           getSelection()?.addRange(pick);
         }
       } },
-    }, 'Copy');
-    const tell = h('p', { class: 'nunheard-say' }, h('span', { text: 'Tell your agent in its chat:' }), h('b', { class: 'nunheard-phrase' }, '“', phrase, '”'), copy);
-    return h('div', { class: 'callout c-warn nunheard', role: 'status' }, line, more, tell);
+    }, 'Copy message');
+    const tell = h('p', { class: 'nunheard-say' }, h('span', { text: lead || 'Tell your agent in its chat:' }), h('b', { class: 'nunheard-phrase' }, '“', phrase, '”'), copy);
+    return h('div', { class: cls, role: 'status' }, line, more, tell);
   }
   /** Before the first note: a picture mark, what a note is (when the page says it) and the keys. */
   function empty({ say, keys }) {
@@ -264,8 +266,8 @@ export const notesPanel = function notesPanel(K) {
   }
 
   // ------------------------------------------------------------------------------------------- deleting a note
-  /** What deleting a note does, said for its state: one the agent has not read is never seen; one it has is stopped. */
-  const deleteWords = (unread) => (unread ? 'Your agent has not read it yet, so it never will.' : 'Your agent is told you deleted it and stops working on it.');
+  /** The last poll can predate pickup. Deleting a note cannot undo work. */
+  const deleteWords = (unread) => (unread ? 'Delete this note before your agent picks it up? Work may already have started.' : 'Your agent will see the deletion. This won’t undo work already done.');
   /**
    * The ask before a note is deleted or taken back, one for every screen with notes: "Delete note N?", its name, what
    * that does, Keep it (the default: Enter never deletes) and Delete. `sheet` is the dialog the page puts in its tree

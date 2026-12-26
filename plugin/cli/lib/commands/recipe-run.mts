@@ -27,9 +27,10 @@
 //   provider jobs (until when each is kept, when the provider last answered) and, for a create whose answer was lost, the
 //   provider's recent jobs where its card names a task listing (a GET, which spends nothing); --stand-ins lists the picks
 //   and approvals a stand-in made for the person (what the person's rule would have sent to them).
-// `recipe approve <run> [--result <name>] --by person | --by agent (--rule "<part>" | --why "<reason>") [--out
+// `recipe approve <run> [--result <name> | --all] --by person | --by agent (--rule "<part>" | --why "<reason>") [--out
 //   <result>=<path>] [--replace]` and `recipe set-aside <run> [--result <name>] --why "<reason>" --by person | --by
-//   agent`: choices as a pick is; --by agent on an approval is refused unless the game's art approval rule lets the
+//   agent`: choices as a pick is (--all: one for each result that waits and passed its checks; the others are left, and
+//   said); --by agent on an approval is refused unless the game's art approval rule lets the
 //   agent approve this result (recipes/approval.mts), and is a stand-in's in a hands-off or unattended build. Once an
 //   approval is folded the result ships (recipes/shipping.mts) by whoever holds the lock: copied into the game, the run sealed, its record
 //   written and its receipt committed. A path is refused outside the project, through a link, under .pixelriver/, and
@@ -82,7 +83,7 @@ import { executorTable, SERVICE_EXECUTOR, STEP_EXECUTORS } from '../recipes/exec
 import type { ExecutorTable } from '../recipes/executors.mts';
 import { CUSTOM_RECIPE, loadRecipe, personalRecipesDir } from '../recipes/recipe-file.mts';
 import { toolSource } from '../services/tool-source.mts';
-import type { ListOf, Preset, Recipe, RecipeStep } from '../recipes/recipe-file.mts';
+import type { AgentOutput, ListOf, Preset, Recipe, RecipeStep } from '../recipes/recipe-file.mts';
 import { appendEvent, clearStaged, createRecipeRun, listRuns, readRun, RUNS_DIR } from '../recipes/receipts.mts';
 import type { RecipeRunSpec } from '../recipes/receipts.mts';
 import { isRefusalMeasure, JOB_ID_RE, RUN_ID_RE, refusalWords } from '../recipes/run-events.mts';
@@ -100,7 +101,7 @@ import type { TakeArt } from '../recipes/take-art.mts';
 import type { StepView } from '../recipes/run-state.mts';
 import { agentWork, billedWords, lateResults, nextAction, plainPromise, settleOrphans, waitsOnWords } from '../recipes/stepper.mts';
 import type { AgentWork, Stop } from '../recipes/stepper.mts';
-import { finishShipped, partPathProblem, pathHolds, shipBlock, projectRel, replacedResults, resultFormat, resultGenerated, shipAll, shipPathProblem, shippedTake, shippingOwed } from '../recipes/shipping.mts';
+import { finishShipped, heldByRuns, partPathProblem, pathHolds, shipBlock, projectRel, replacedResults, resultFormat, resultGenerated, shipAll, shipPathProblem, shippedTake, shippingOwed } from '../recipes/shipping.mts';
 import type { ShipResult } from '../recipes/shipping.mts';
 import { stepType } from '../recipes/step-types.mts';
 import { cardOperations, contractOf, opOptionOf } from '../recipes/contracts.mts';
@@ -110,11 +111,13 @@ import { takeWordFor } from '../recipes/take-files.mts';
 import { checkEntry, lostDoor, skipNeedsOwner } from '../recipes/entry.mts';
 import { askedSkip, candidatesOf, checkName, chooseSource, forkBase, madeBy, MAX_SUBMISSIONS, readGraph, submissionsLeft, takesOf, throughRef } from '../recipes/takes.mts';
 import { DEFAULT_WAIT_S, runningStep, secondsWords, startWorker, wantsWorker, watchRun, workerWords } from '../recipes/worker.mts';
-import { cardsOf, firstModel, paidSteps, priceSteps, refResolves, spendData, spendDoor, spendLines, spendRefusal, toolSteps, unnamedImage } from '../recipes/spend.mts';
+import { cardsOf, firstModel, handInNeeds, paidRefusal, paidSteps, paintLookup, priceSteps, refResolves, spendData, spendDoor, spendLines, spendRefusal, toolSteps } from '../recipes/spend.mts';
 import { balanceReader, readBalances } from '../recipes/pricing.mts';
 import type { BalanceReader } from '../recipes/pricing.mts';
 import type { PaidStep } from '../recipes/spend.mts';
-import { forkLostResults, forksOf, makeFork, planFork } from '../recipes/forks.mts';
+import { forkLostResults, forksOf, groupsOf, makeFork, planFork } from '../recipes/forks.mts';
+import { handInWords } from '../recipes/hand-in-words.mts';
+import { partFiles, partsFolder } from '../recipes/hand-in.mts';
 import { checkInputs, DECIMAL_RE, inputFromText, numberMisfit, optionFromText, tableMisfit, writeOut } from '../recipes/input-values.mts';
 import { pinnedRecipe } from '../recipes/run-header.mts';
 import { answerFrom, chooseVariants, choiceWords, chosenWords, crossLines, forkRefused, gatherFacts, notReadyError, optionElsewhere, reachOf, readyInstead, writeReadyFacts } from '../recipes/variants.mts';
@@ -314,13 +317,20 @@ function stateWords(s: StepView, cur: RunNow, worker: LockState, running: Runnin
 
 /** The strip: one line per step, its stage, its title, what it runs, its state in words. */
 function stripLines(cur: RunNow, worker: LockState, running: Running | null, executors: ExecutorTable | null): string[] {
-  return cur.view.steps.map((s) => {
+  // steps that stand together and say the same (the parts of one piece of work) are one line, naming each
+  const lines: Array<{ head: string; ids: string[]; tail: string }> = [];
+  for (const s of cur.view.steps) {
     const m = cur.model.steps.get(s.id);
     const what = s.kind === 'choose' ? 'a pick among takes' : s.kind === 'agent' ? 'agent work' : s.stepType ? (stepType(s.stepType)?.command ?? s.stepType) : (m?.contract?.command ?? 'a step');
     // what a done step says of its own picture (a placed sprite: the ground it was placed on)
     const note = s.state === 'done' ? field(m?.attempts.filter((a) => !a.stale).at(-1)?.finished?.details, 'note') : undefined;
-    return `  ${e(s.stage)} · ${e(s.title || s.id)} (${s.id}, ${e(what)}${m?.contract?.paid ? ', can spend' : ''}): ${stateWords(s, cur, worker, running, executors)}${typeof note === 'string' ? ` (${e(note)})` : ''}`;
-  });
+    const head = `  ${e(s.stage)} · ${e(s.title || s.id)} (`;
+    const tail = `, ${e(what)}${m?.contract?.paid ? ', can spend' : ''}): ${stateWords(s, cur, worker, running, executors)}${typeof note === 'string' ? ` (${e(note)})` : ''}`;
+    const last = lines.at(-1);
+    if (last && last.head === head && last.tail === tail) last.ids.push(s.id);
+    else lines.push({ head, ids: [s.id], tail });
+  }
+  return lines.map((l) => `${l.head}${l.ids.join(', ')}${l.tail}`);
 }
 
 /** Why the step a run waits on failed or is unclear: its latest attempt's error, on one line; null for any other wait. */
@@ -520,6 +530,27 @@ function answerLine(cur: RunNow, run: string, root: string, env: Env): string {
         }
       }
       const a = approverOf(root, cur, w.result, env);
+      const waiting = waitingResults(cur);
+      // a path that holds another file nothing records (drawn again since, or from before PixelRiver): no approval replaces it as it is
+      const bare = waiting.flatMap((n) => {
+        const x = cur.view.results.find((y) => y.name === n);
+        const there = x?.out ? pathHolds(root, x.out) : null;
+        return x?.out && there?.at === 'file' && there.hash !== x.take?.hash && !readAssetMeta(root, x.out) ? [{ result: n, path: x.out }] : [];
+      });
+      if (bare.length) return `next: ${unrecordedThere(root, cur, bare, env)}; then pixelriver recipe status ${run} says how to approve`;
+      // several wait and one word answers them all: the same person or agent approves each
+      const sameWho = waiting.length > 1 && !('unreadable' in a) && !('invalid' in a) && !(a.who === 'person' && a.unset) && waiting.every((n) => {
+        const b = approverOf(root, cur, n, env);
+        return 'who' in b && b.who === a.who && aloneWhy(cur, n) === null;
+      });
+      if (sameWho) {
+        const holds = waiting.some((n) => {
+          const x = cur.view.results.find((y) => y.name === n);
+          const there = x?.out ? pathHolds(root, x.out) : null;
+          return there?.at === 'file' && there.hash !== x?.take?.hash;
+        });
+        return `next: ${approveWords(a, run, w.result, holds ? ' --replace' : '', waiting.length)}${holds ? ' (--replace retires the files they take the place of)' : ''}; their files: ${toPosix(RUNS_DIR)}/${run}/steps/<step>/; one alone: --result <name> in place of --all, or pixelriver recipe set-aside ${run} --result <name> --why "<reason>" --by person|agent`;
+      }
       const aside = `pixelriver recipe set-aside ${run} --result ${w.result} --why "<reason>" --by person|agent sets it aside`;
       if ('unreadable' in a || 'invalid' in a) return `next: fix pixelriver/project.json (${e('unreadable' in a ? a.unreadable : a.invalid)}), then pixelriver recipe status ${run} says who approves result ${w.result}${file}`;
       // how its take was made, where it is approved (a resample on purpose says so)
@@ -565,9 +596,37 @@ function sameRunFlags(h: RecipeRunHeader, run: string): string {
   return flags.length ? ` ${flags.join(' ')}` : '';
 }
 
+/**
+ * The ways on where results would ship over other files nothing records, which no approval replaces. Which is the newer
+ * one is not known here: a file made again since is handed in as a run of its own, and this run lets its result go; one
+ * that was there before gets its record, and the approval then retires it.
+ */
+function unrecordedThere(root: string, cur: RunNow, there: ReadonlyArray<{ result: string; path: string }>, env: Env): string {
+  const run = cur.header.id;
+  const paths = there.map((x) => x.path);
+  const one = there.length === 1;
+  const said = cur.header.inputs.tool;
+  const tool = typeof said === 'string' ? (toolSource(root, said, env)?.capability ?? null) : null;
+  // one handed in already waits in a run of its own
+  const held = heldByRuns(root, paths);
+  const left = paths.filter((p) => !held.has(p));
+  const again = left.length ? `, ${handInWords(left, { tool, needs: handInNeeds(root, tool, env), name: cur.header.subject })}, then` : ` (run ${[...new Set(held.values())].join(', ')} holds ${one ? 'it' : 'them'} now),`;
+  // the run ends where nothing else of it is open, else these results alone are let go
+  const open = cur.view.results.some((r) => !r.shipped && !r.setAside && !there.some((x) => x.result === r.name));
+  const letGo = open ? `pixelriver recipe set-aside ${run} --result ${there[0].result} --why "made again" --by agent${one ? '' : `, and the same for ${there.slice(1).map((x) => x.result).join(', ')}`}` : `pixelriver recipe cancel ${run} --why "made again"`;
+  return `${paths.map(e).join(', ')} ${one ? 'holds another file than this run\'s, and nothing records it' : 'hold other files than this run\'s, and nothing records them'}, so ${one ? 'it is' : 'they are'} not replaced. If ${one ? 'it was' : 'they were'} made again since this run${again} ${letGo}. If ${one ? 'it was' : 'they were'} there before this run, record ${one ? 'it' : 'them'} first: pixelriver made ${paths.map(argWord).join(' ')} --brought (your own work: --tool <name> --what "<words>")`;
+}
+
 /** What answers an approval, by who approves it: the person's answer relayed, the agent's own, or a stand-in's. */
-function approveWords(a: Approver, run: string, result: string, out: string): string {
-  const cmd = `pixelriver recipe approve ${run} --result ${result}`;
+function approveWords(a: Approver, run: string, result: string, out: string, all = 1): string {
+  const cmd = `pixelriver recipe approve ${run} ${all > 1 ? '--all' : `--result ${result}`}`;
+  // the parts of one piece of work, on one word: each may still be approved or set aside alone
+  if (all > 1) {
+    const them = `the ${all} results that wait`;
+    if (a.who === 'agent') return `look at each of ${them}, then approve them yourself (${e(a.why)}): ${cmd} --by agent --why "<what you checked>"${out}`;
+    if (a.who === 'stand-in') return `look at each of ${them}, then approve them as a stand-in for the person (${e(a.reason)}): ${cmd} --by agent --why "<what you checked>"${out}`;
+    return `show the person ${them} and ask whether they go into the game (${e(a.why)}); then record their answer: ${cmd} --by person --why "<their words>"${out}`;
+  }
   if (a.who === 'agent') return `look at result ${result}, then approve it yourself (${e(a.why)}): ${cmd} --by agent --why "<what you checked>"${out}`;
   if (a.who === 'stand-in') return `look at result ${result}, then approve it as a stand-in for the person (${e(a.reason)}): ${cmd} --by agent --why "<what you checked>"${out}${a.byRule ? `, or under a part of the person's words: --rule "<the part>"` : ''}`;
   if (a.unset) return `ask the person how much of the art they want to approve (all of it, the early art, none of it, or in their own words), record it with pixelriver project set art.approval.mode=…, and ask them about this result; then record their answer: ${cmd} --by person --why "<their words>"${out}`;
@@ -613,6 +672,11 @@ function nowAndNext(cur: RunNow, run: string, root: string, env: Env, worker: Lo
   // an approval written and not folded yet (a bake-off's pick writes one): the advance that folds it ships the result
   const given = givenApproval(root, cur);
   if (given !== null) return { now: `result ${given.result} approved by ${approverWords(given.by)}, not folded yet`, next: `next: pixelriver recipe advance ${run}${given.out === null ? ` --out ${given.result}=<path in the game>` : ''} folds the approval and ships it` };
+  // a trial run of an aspect whose bake-off is undecided: no approval is asked of it, the pick decides its results
+  const bakeoff = v.status === 'waiting' && w?.kind === 'approval' ? bakeoffOf(root, cur) : null;
+  if (bakeoff) return bakeoff.candidate
+    ? { now: `waiting for the pick of the ${bakeoff.aspect} bake-off`, next: `next: the pick decides: ${pickWords(bakeoff.aspect)}` }
+    : { now: `waiting to be added to the ${bakeoff.aspect} bake-off`, next: `next: ${bakeoff.add} adds it to the bake-off, whose pick then decides its result (Home asks no approval of a trial run of ${bakeoff.aspect} while its bake-off is undecided)` };
   if (v.status === 'waiting') return { now: `waiting for ${waitsOnWords(v.waitsOn)}`, next: answerLine(cur, run, root, env) };
   // every step done and a result approved or shipped, the run not sealed yet: a stopped process left its shipping
   if (v.status === 'finished' && cur.header.stopAt === null && (v.ship.length || (v.results.length && v.results.every((x) => x.shipped || x.setAside)))) {
@@ -756,6 +820,7 @@ const remakeWords = (m: Remake) => (m.state === 'open' ? `run ${m.run} makes it 
 function report(cur: RunNow, run: string, root: string, env: Env, worker: LockState, executors: ExecutorTable | null, stopped: Stop | null): string[] {
   const running = runningStep(root, run);
   const { now, next } = nowAndNext(cur, run, root, env, worker, executors, stopped);
+  const bakeoff = bakeoffOf(root, cur);
   const given = givenApproval(root, cur);
   const lines = [titleLine(cur, run, root), `now: ${now}`, ...entryLines(cur), ...takenUpLines(remakeTakesUp(root, run)), ...stripLines(cur, worker, running, executors)];
   const w = cur.view.waitsOn;
@@ -782,6 +847,11 @@ function report(cur: RunNow, run: string, root: string, env: Env, worker: LockSt
       if (worker.held || given === null) nextLine = worker.held ? `next: pixelriver recipe advance ${run} watches the worker fold ${them}, then says what comes next` : `next: pixelriver recipe advance ${run} folds ${them}, then says what comes next`;
     }
   }
+  // the results that wait for approval and say the same are one line, naming each
+  const waits = new Map<string, string[]>();
+  const waitWords = (r: RunNow['view']['results'][number]) => `${!bakeoff ? 'for approval' : bakeoff.candidate ? 'for the pick' : 'to be added'}${r.failedChecks.length ? ` (${r.failedChecks.map(checkName).join(', ')} failed on it: only the person may approve it)` : ''}${r.skippedChecks.length ? `; not checked: ${r.skippedChecks.map(checkName).join(', ')} ${e(skipWho(skipAsker(cur.header)))}, never run` : ''}`;
+  const isWaiting = (r: RunNow['view']['results'][number]) => cur.view.sealed === null && !r.setAside && !r.approved && r.take !== null && r.ready;
+  for (const r of cur.view.results) if (given?.result !== r.name && isWaiting(r)) waits.set(waitWords(r), [...(waits.get(waitWords(r)) ?? []), r.name]);
   for (const r of cur.view.results) {
     // a shipped file that provenance move or retire moved since: where it is now
     const moved = shippedNow(root, cur).find((x) => x.result === r.name) ?? null;
@@ -792,7 +862,10 @@ function report(cur: RunNow, run: string, root: string, env: Env, worker: LockSt
     else if (r.approved && parts.length) lines.push(`  result ${r.name}: approved by ${approverWords(r.approved.by)}, ${parts.join(', ')} shipped, the result itself not yet`);
     else if (given?.result === r.name) lines.push(`  result ${r.name}: approved by ${approverWords(given.by)}, not folded yet`);
     // every result that waits for approval once the steps are done, by name (the next line answers the first)
-    else if (cur.view.sealed === null && !r.setAside && !r.approved && r.take !== null && r.ready) lines.push(`  result ${r.name}: waits for approval${r.failedChecks.length ? ` (${r.failedChecks.map(checkName).join(', ')} failed on it: only the person may approve it)` : ''}${r.skippedChecks.length ? `; not checked: ${r.skippedChecks.map(checkName).join(', ')} ${e(skipWho(skipAsker(cur.header)))}, never run` : ''}`);
+    else if (isWaiting(r)) {
+      const same = waits.get(waitWords(r)) ?? [r.name];
+      if (same[0] === r.name) lines.push(`  ${same.length === 1 ? 'result' : `${same.length} results`} ${same.join(', ')}: ${same.length === 1 ? 'waits' : 'wait'} ${waitWords(r)}`);
+    }
     // a part whose step failed or was skipped: nothing to approve until that step makes it
     else if (cur.view.sealed === null && !r.setAside && !r.approved && r.take !== null && r.parts.some((p) => p.take === null && ['failed', 'skipped'].includes(cur.view.steps.find((s) => s.id === p.step)?.state ?? ''))) {
       const p = r.parts.find((x) => x.take === null);
@@ -825,18 +898,21 @@ async function attemptSpend(root: string, cur: RunNow, step: string, pictures: n
   if (!base.length) return [];
   const one = base.map((p) => (p.step !== step ? p : { ...p, takes: pictures, tries: 1, pictures, calls: own(cur.header.contracts, p.stepType)?.count !== undefined ? 1 : pictures }));
   const home = pixelriverHome(env);
-  const unnamed = await unnamedImage(root, cur.model.recipe, { variants, options, env, home });
-  return priceSteps(root, one, cur.model.recipe, { variants, options, cards: cardsOf(root, home), refs: (s) => refResolves(cur.model, s, 'ref'), unnamed, contracts: { header: cur.header }, inputs: cur.header.inputs });
+  const painting = await paintLookup(root, cur.model.recipe, { variants, options, env, home, aspect: cur.header.aspect });
+  return priceSteps(root, one, cur.model.recipe, { variants, options, cards: cardsOf(root, home), refs: (s) => refResolves(cur.model, s, 'ref'), ...painting, contracts: { header: cur.header }, inputs: cur.header.inputs });
 }
 
 /**
- * The door one more attempt that can spend passes (a re-roll, a resend), as a new run's: it says what it is, --trial or
+ * The door one more attempt that can spend passes (a re-roll, a resend), as a new run's: the owner's words let it be paid
+ * (spend.mts paidRefusal), it says what it is, --trial or
  * --production (the purpose the run was started as is no consent for a later attempt), and a production attempt is
  * refused while the core-loop gate is not open, and for a recipe that makes a mesh while the run's aspect has no accepted
  * art trial. Its spend is said before this, on stderr.
  */
 function attemptDoor(root: string, cur: RunNow, paid: readonly PaidStep[], flags: Ctx['flags'], env: Env, what: string, command: string): 'trial' | 'production' | null {
   if (!paid.length) return null;
+  const unsaid = paidRefusal(root, paid, { env, home: pixelriverHome(env), aspect: cur.header.aspect });
+  if (unsaid) throw unsaid;
   if (flags.trial === true && flags.production === true) usage(`${what} is a --trial or a --production attempt, not both`);
   const purpose = flags.trial === true ? 'trial' : flags.production === true ? 'production' : null;
   if (purpose === null) throw refuse(`${what} can spend money (${paid.map((p) => p.step).join(', ')}), so it says what it is: --trial or --production`, 'recipe-purpose', `${command} --trial (a trial piece, a bake-off candidate or an aspect's first representative) or --production (once the core-loop gate is open), after the owner's yes to the spend above`);
@@ -925,12 +1001,7 @@ function watchReport(watch: WatchResult, root: string, env: Env, executors: Exec
     lines.push(`still going${r ? `: step ${r.step}, attempt ${r.attempt}, ${r.state === 'calling' ? 'its paid call out' : 'running'}, ${againstUsual(r)}` : ''}; ${workerWords(watch.worker)}`);
   }
   const body = report(cur, watch.run, root, env, watch.worker, executors, watch.stopped);
-  // a trial run of an aspect whose bake-off is undecided is approved by the bake-off's pick, as status says
-  const bakeoff = watch.stillGoing ? null : bakeoffOf(root, cur);
-  if (bakeoff) blindWords(body, bakeoff, cur);
-  const blind = bakeoffNext(bakeoff, cur, unfoldedChoices(root, watch.run, cur.events).length);
   if (watch.stillGoing) body[body.length - 1] = `next: pixelriver recipe advance ${watch.run} keeps watching (the worker goes on whether or not anything watches it)`;
-  else if (blind !== null) body[body.length - 1] = blind;
   return [...lines, ...body];
 }
 
@@ -969,8 +1040,9 @@ const approverWords = (by: string) => (by === 'person' ? 'the person' : by === '
 function shipLines(ship: ShipResult | null, run: string): string[] {
   if (!ship) return [];
   const lines = ship.shipped.map((x) => `${x.part !== undefined ? `part ${x.part} of result ${x.result}` : `result ${x.result}`} shipped to ${e(x.path)}`);
+  if (lines.length > 4) lines.splice(3, lines.length, `and ${lines.length - 3} more: ${ship.shipped.slice(3).map((x) => e(x.path)).join(', ')}`);
   if (ship.sealed) lines.push(`the run is sealed ${ship.sealed}`);
-  if (ship.records.length) lines.push(`provenance record${ship.records.length === 1 ? '' : 's'} written for ${ship.records.map(e).join(', ')}; the receipt is committed in pixelriver/receipts/${run}/`);
+  if (ship.records.length) lines.push(`provenance record${ship.records.length === 1 ? '' : 's'} written for ${ship.records.length > 4 ? `these ${ship.records.length} files` : ship.records.map(e).join(', ')}; the receipt is committed in pixelriver/receipts/${run}/`);
   for (const n of ship.notes) lines.push(`note: ${e(n)}`);
   if (ship.blocked) lines.push(`waiting: ${e(ship.blocked)}`);
   return lines;
@@ -1105,6 +1177,12 @@ async function runForm(ctx: Ctx, root: string, env: Env, plan?: (p: PlannedRun) 
     if (!input) throw refuse(`recipe ${id} has no input ${e(name.slice(0, 40))}`, 'recipe-input', `its inputs: ${written.inputs.map((i) => i.name).join(', ') || 'none'}`);
     inputs[name] = inputValue(input.type, value, cwd, name, input.values, input.of);
   }
+  // files made already (--file): a folder's names are the parts of the step that runs for each of a list
+  const fileFlags = pairs(collectRepeated(raw, 'file'), 'file', '<output>').map(([output, p]) => ({ output, path: p }));
+  const how = howFlag(raw);
+  if (how.length && !fileFlags.length) usage('--how says how the files handed in were made: give them with --file <output>=<path>');
+  const group = fileFlags.some((g) => partsFolder(cwd, g.path) !== null) ? partStep(written, fileFlags, inputs, cwd) : null;
+  const given: Given[] = group?.given ?? fileFlags.map((g) => ({ ...g, parts: null }));
   // the recipe the run pins: written out for these inputs and checked as the run reads it (a plain recipe as it is)
   const plain = writeOut(folder, checked, inputs, writtenPreset, operations);
   const { recipe, files, expansion } = plain;
@@ -1212,6 +1290,7 @@ async function runForm(ctx: Ctx, root: string, env: Env, plan?: (p: PlannedRun) 
   // what each missing input is, in the recipe's own words, quoted as the recipe's (a game's recipe is not the owner's word)
   if (missing.length) throw refuse(`recipe ${id} needs ${missing.map((i) => `--input ${i.name}=<${i.type}>`).join(' ')}`, 'recipe-input-missing', `give ${missing.map((i) => `--input ${i.name}=<${i.type}> (the recipe's words for it: "${e(i.summary)}")`).join(' ')}`);
   checkInputs(recipe, variants, options, inputs, entry.runs, contracts, files);
+  const handed = given.length ? handedAtStart(recipe, variants, group === null ? null : (expansion.groups.get(group.step) ?? []), given, cwd) : [];
   const label = (name: string) => {
     const v = textFlag(flags, name);
     if (v !== null && !LABEL_RE.test(v)) usage(`--${name} takes one short line of letters, digits, space, dot, dash and underscore`);
@@ -1276,7 +1355,7 @@ async function runForm(ctx: Ctx, root: string, env: Env, plan?: (p: PlannedRun) 
   // what the run can spend at worst (with the provider a painting that names none would use now), and the gate a run
   // that spends passes: before anything is made
   const home = pixelriverHome(env);
-  const door = spendDoor(root, spec, { env, home, unnamed: await unnamedImage(root, recipe, { variants, options, env, home }), operations });
+  const door = spendDoor(root, spec, { env, home, handed: handed.length > 0, ...await paintLookup(root, recipe, { variants, options, env, home, aspect }), operations });
   // who approves its result: an attended build needs the person's answer first (a run that stops at a step asks none)
   if (entry.stopAt === null) ruleDoor(root, env);
   notYetDoor(spec, []);
@@ -1288,11 +1367,49 @@ async function runForm(ctx: Ctx, root: string, env: Env, plan?: (p: PlannedRun) 
   ctx.stderr.write(`run ${made.id}\n`);
   // the person's set-aside after approval of a result whose path this run ships to: the run is its answer from now on
   const takenUp = takeUpSetAsides(root, made.id, { outside });
+  const done = handed.length ? await handIn(ctx, root, made.id, env, handed, how) : null;
   const { watch, started } = await goAndWatch(ctx, root, made.id, waitS, env, executors);
   const link = await homeLink(ctx, root, made.id, env);
   const chosen = { steps: choice.steps.map((s) => ({ step: s.step, variant: s.variant, why: s.why })), crosses: choice.crosses };
   // the set-asides it takes up, with the person's words, are in its report (takenUpLines)
-  return { data: { recipe: recipe.id, spend: spendData(paid), variants: chosen, takesUp: takenUp, ...watchData(watch, started, root), home: link && { to: link.to, url: link.url } }, text: linked(watchReport(watch, root, env, executors, null), link).join('\n') };
+  const text = [...(done ? [...handedLines(handed.length, done.refused), ...unnamedTool(root, openRun(root, made.id).header, env)] : []), ...linked(watchReport(watch, root, env, executors, null), link)].join('\n');
+  return { data: { recipe: recipe.id, spend: spendData(paid), variants: chosen, takesUp: takenUp, ...(done ? { handedIn: handed.map((h) => h.step), refused: done.refused } : {}), ...watchData(watch, started, root), home: link && { to: link.to, url: link.url } }, text, exitCode: done?.refused.length ? 1 : 0 };
+}
+
+/** A file or a folder of them given to a run as it starts: the output it is, and each part's file where it is a folder. */
+type Given = { output: string; path: string; parts: Map<string, string> | null };
+/**
+ * The step of a recipe as written that makes each part of a folder handed in (agent work that runs for each item of a
+ * list of words and makes every output given), and each part's files. Its list is taken from the folder's file names
+ * where the run was given none (`inputs` gets it), and else every item needs its file and the folder's others are left.
+ */
+function partStep(written: Recipe, asGiven: ReadonlyArray<{ output: string; path: string }>, inputs: Record<string, unknown>, cwd: string): { step: string; given: Given[] } {
+  const single = asGiven.find((g) => partsFolder(cwd, g.path) === null);
+  const of = (id: string | undefined) => written.inputs.find((i) => i.name === id);
+  const step = written.steps.find((s) => of(s.each)?.of === 'word' && [s.body, ...(s.variants ?? [])].some((b) => b?.kind === 'agent' && asGiven.every((g) => b.outputs?.some((o) => o.name === g.output))));
+  if (!step?.each || single) throw refuse(single ? `--file ${single.output}=${e(single.path.slice(0, 80))} is one file, and another --file is a folder of parts` : `recipe ${written.id} has no agent work that makes several parts, so it takes one file, not a folder`, 'recipe-file', single ? 'give one folder for each file a part has, or each part its own run' : '--file <output>=<path of the file>');
+  const list = step.each;
+  const asked = inputs[list];
+  const only = Array.isArray(asked) ? asked.map(String) : null;
+  const given = asGiven.map((g) => ({ ...g, parts: partFiles(cwd, g.path, only) }));
+  const names = only ?? [...(given[0].parts?.keys() ?? [])];
+  if (only === null) inputs[list] = names;
+  const lacking = names.filter((x) => !given.every((g) => g.parts?.has(x)));
+  if (lacking.length) throw refuse(`${e(given[0].path.slice(0, 80))} has no file for ${lacking.join(', ')}`, 'recipe-file', `name each file for its part (${lacking[0]}.png), or leave --input ${list} out: the folder's file names are the parts`);
+  return { step: step.id, given };
+}
+/** The files given as the run starts, at the agent step that makes them (each part's, for a group): agent work that reads no step, so the run waits on it first. */
+function handedAtStart(recipe: Recipe, variants: Readonly<Record<string, string>>, parts: ReadonlyArray<{ item: string; id: string }> | null, given: readonly Given[], cwd: string): Handed {
+  const missing = parts === null ? given.find((g) => !statSync(path.resolve(cwd, g.path), { throwIfNoEntry: false })?.isFile()) : undefined;
+  if (missing) throw refuse(`--file ${missing.output}=${e(missing.path.slice(0, 80))}: there is no file there`, 'recipe-file', 'give the path of the file, from the folder you run the command in');
+  const bodyIn = (s: RecipeStep | undefined) => (s ? bodyOf(s, variants)?.body : undefined);
+  const found = parts ? parts.map((x) => ({ ...x, step: recipe.steps.find((s) => s.id === x.id) })) : recipe.steps.filter((s) => bodyIn(s)?.kind === 'agent' && bodyIn(s)?.outputs?.some((o) => o.name === given[0].output)).slice(0, 1).map((s) => ({ item: null, id: s.id, step: s }));
+  if (!found.length) throw refuse(`recipe ${recipe.id} has no agent work that makes ${given.map((g) => e(g.output)).join(', ')}, so nothing is handed in`, 'recipe-file', 'leave --file out: recipe run says what the run waits on');
+  return found.map(({ item, id, step }) => {
+    const body = bodyIn(step);
+    if (Object.values(body?.needs ?? {}).flat().some((ref) => parseRef(ref)?.kind === 'step')) throw refuse(`step ${id} is made from what an earlier step makes, so its files are not handed in as the run starts`, 'recipe-file', `start the run without --file, then hand them in when it waits: pixelriver recipe submit <run> ${id} --file ${given[0].output}=<path>`);
+    return { step: id, files: stepFiles(id, body?.outputs ?? [], given.map((g) => [g.output, item === null ? g.path : (g.parts?.get(item) ?? '')] as const), cwd) };
+  });
 }
 
 // ------------------------------------------------------------------------------------------------- fork
@@ -1311,6 +1428,8 @@ async function forkForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult
   const at = textFlag(flags, 'at');
   if (at === null) usage('pixelriver recipe fork needs --at <step>: the step that runs again, with every step after it');
   const waitS = waitArg(flags.wait);
+  const given = pairs(collectRepeated(raw, 'file'), 'file', '<output>');
+  const how = howFlag(raw);
   // --resend names the step it sends again, as recipe advance --resend does: the fork step
   const resendAt = flags.resend === undefined ? null : textFlag(flags, 'resend');
   if (resendAt !== null && resendAt !== at) usage(`--resend ${resendAt.slice(0, 40)} names the step whose paid call is sent again, which is the step the fork is at: --at ${resendAt.slice(0, 40)} --resend ${resendAt.slice(0, 40)}`);
@@ -1361,6 +1480,12 @@ async function forkForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult
   if (plan.outsideResults.length) ctx.stderr.write(`recipe fork ${parent}: ${outsideWords(plan.outsideResults)}\n`);
   const home = pixelriverHome(env);
   const forked = firstModel(plan.spec)?.recipe ?? null;
+  // the work of the step it is at, made already (--file)
+  const work = forked && given.length ? bodyOf(forked.steps.find((x) => x.id === plan.at) ?? forked.steps[0], plan.spec.variants ?? {})?.body : null;
+  if (given.length && work?.kind !== 'agent') throw refuse(`step ${plan.at} is no agent work, so no file is handed in there`, 'recipe-file', 'leave --file out, or fork at the agent step that makes it');
+  const files = given.length ? stepFiles(plan.at, work?.outputs ?? [], given, cwd) : [];
+  const gone = files.find((f) => !statSync(f.file, { throwIfNoEntry: false })?.isFile());
+  if (gone) throw refuse(`--file ${gone.name}: there is no file at ${e(toPosix(path.relative(root, gone.file)))}`, 'recipe-file', 'give the path of the file, from the folder you run the command in');
   // the variant of each step the fork runs, answered for this machine now as a run's are: one that is not ready refuses
   // the fork as it refuses a run, before anything is made; then the variants line
   if (forked) {
@@ -1376,8 +1501,8 @@ async function forkForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult
     if (chose !== null) ctx.stderr.write(`recipe fork ${parent}: variants: ${chose}\n`);
   }
   // the door every run passes: what it can spend at worst (only what the fork runs), its purpose, the gate, the approval rule
-  const unnamed = forked ? await unnamedImage(root, forked, { variants: plan.spec.variants ?? {}, options: plan.spec.options ?? {}, env, home }) : undefined;
-  const door = spendDoor(root, plan.spec, { env, home, reused: plan.outside, reuse: plan.events, unnamed });
+  const painting = forked ? await paintLookup(root, forked, { variants: plan.spec.variants ?? {}, options: plan.spec.options ?? {}, env, home, aspect: plan.spec.aspect ?? null }) : {};
+  const door = spendDoor(root, plan.spec, { env, home, handed: files.length > 0, reused: plan.outside, reuse: plan.events, ...painting });
   if (plan.spec.stopAt === null) ruleDoor(root, env);
   notYetDoor(plan.spec, plan.outside);
   // the balance of each priced service step's provider, read once each: said, never a refusal
@@ -1388,6 +1513,7 @@ async function forkForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult
   ctx.stderr.write(`run ${id}\n`);
   // the person's set-aside after approval of a result the fork makes again: the fork is its answer from now on
   const takenUp = takeUpSetAsides(root, id, { outside: plan.outsideResults });
+  const done = files.length ? await handIn(ctx, root, id, env, [{ step: plan.at, files }], how) : null;
   const { watch, started } = await goAndWatch(ctx, root, id, waitS, env, executors);
   const link = await homeLink(ctx, root, id, env);
   const head = [
@@ -1400,15 +1526,17 @@ async function forkForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult
     ...(plan.cut ? [`run ${parent}'s log is damaged (${e(plan.cut.why)}): it was read up to line ${plan.cut.kept}`] : []),
     ...(plan.notHere.length ? [`${count(plan.notHere.length, 'reused take')} ${plan.notHere.length === 1 ? 'is' : 'are'} not on this machine (step ${[...new Set(plan.notHere.map((x) => x.step))].join(', ')}); nothing the fork runs reads ${plan.notHere.length === 1 ? 'it' : 'them'}`] : []),
     ...plan.notes.map((n) => `note: ${e(n)}`),
+    ...(done ? handedLines(1, done.refused) : []),
   ].join('\n');
   return {
     data: { parent, at: plan.at, reused: plan.reused, rerun: plan.rerun, pending: plan.pending, notHere: plan.notHere, cut: plan.cut, resend: plan.resend, preset: plan.preset, skip: plan.skip, unskipped: plan.unskipped, spend: spendData(paid), takesUp: takenUp, ...watchData(watch, started, root), home: link && { to: link.to, url: link.url } },
     text: linked(watchReport(watch, root, env, executors, head), link).join('\n'),
+    exitCode: done?.refused.length ? 1 : 0,
   };
 }
 
 /** The four answers to the art approval question and the command that records each, in one line. */
-const APPROVAL_ANSWERS = 'all of it (pixelriver project set art.approval.mode=all), the early art: they approve the first result of each recipe, preset and aspect and you the rest (art.approval.mode=early), none of it (art.approval.mode=none), or in their own words (art.approval.mode=words art.approval.words="<their words>"; say the rule back, and set art.approval.confirmed=true only once they confirm it)';
+const APPROVAL_ANSWERS = 'all of it (pixelriver project set art.approval.mode=all), the early art: they approve the first result per recipe, preset, variant, options and aspect and you review matches (art.approval.mode=early), none of it (art.approval.mode=none), or in their own words (art.approval.mode=words art.approval.words="<their words>"; say the rule back, and set art.approval.confirmed=true only once they confirm it)';
 
 /**
  * Refuse a run in an attended build when the game has no art approval rule (or one that does not read): the person is
@@ -1424,7 +1552,7 @@ function ruleDoor(root: string, env: Env) {
 }
 
 /** The results a run does not work on, in words. */
-const outsideWords = (outside: readonly string[]) => `${outside.map((r) => `result ${r}`).join(', ')} ${outside.length === 1 ? 'is' : 'are'} not this run's: it runs none of the steps ${outside.length === 1 ? 'it comes' : 'they come'} from or that read ${outside.length === 1 ? 'it' : 'them'}, so nothing of ${outside.length === 1 ? 'it' : 'them'} waits for approval or ships here`;
+const outsideWords = (outside: readonly string[]) => `${outside.length === 1 ? 'result' : 'results'} ${outside.join(', ')} ${outside.length === 1 ? 'is' : 'are'} not this run's: it runs none of the steps ${outside.length === 1 ? 'it comes' : 'they come'} from or that read ${outside.length === 1 ? 'it' : 'them'}, so nothing of ${outside.length === 1 ? 'it' : 'them'} waits for approval or ships here`;
 
 /**
  * The results a run made of `spec` could never have (`lost`): every step each comes from is skipped in the run's first
@@ -1642,11 +1770,8 @@ async function statusForm(ctx: Ctx, root: string, env: Env): Promise<CommandResu
         return [{ run: id, recipe: cur.header.recipe.id, title: cur.model.recipe.title, subject: cur.header.subject, status: cur.view.status, waitsOn: cur.view.waitsOn, damaged: cur.damaged, worker: lockState(root, id), now }];
       }
       const worker = lockState(root, id);
-      // a trial run of an undecided bake-off's aspect in the words of its own status
-      const said = [`now: ${nowAndNext(cur, id, root, env, worker, executors, null).now}`];
-      const bakeoff = bakeoffOf(root, cur);
-      if (bakeoff) blindWords(said, bakeoff, cur);
-      return [{ run: id, recipe: cur.header.recipe.id, title: cur.model.recipe.title, subject: cur.header.subject, status: cur.view.status, waitsOn: cur.view.waitsOn, damaged: cur.damaged, worker, now: said[0].slice('now: '.length) }];
+      const { now } = nowAndNext(cur, id, root, env, worker, executors, null);
+      return [{ run: id, recipe: cur.header.recipe.id, title: cur.model.recipe.title, subject: cur.header.subject, status: cur.view.status, waitsOn: cur.view.waitsOn, damaged: cur.damaged, worker, now }];
     });
     const lines = rows.map((r) => `${r.subject !== null ? `${e(r.subject)}: ` : ''}${e(r.title)} (recipe ${r.recipe}) · run ${r.run} · ${r.now}`);
     lines.push(rows.length ? 'next: pixelriver recipe status <run> shows one run step by step' : 'no open recipe runs; next: pixelriver recipe run <id> --input <name>=<value>… starts one (pixelriver recipe list names the recipes)');
@@ -1681,18 +1806,12 @@ async function statusForm(ctx: Ctx, root: string, env: Env): Promise<CommandResu
     if (kept?.job == null) recent.push(await recentTasks(root, cur, j.step, j.lost, { cards, home, env }));
   }
   body.splice(body.length - 1, 0, ...jobLines(cur, data.jobs, recent, answered));
-  // an open run a fork of which shipped its result: the fork replaced it, and a cancel closes it; a choice not folded
-  // yet keeps its next line: the advance that folds it comes first
-  if (data.replacedBy !== null && !data.unfolded.length) body[body.length - 1] = `next: run ${data.replacedBy}, forked from this one, shipped its result, so nothing here is needed: pixelriver recipe cancel ${run} --why "replaced by run ${data.replacedBy}" closes this run`;
-  // a trial run of an aspect whose bake-off is undecided: a candidate waits on the pick (its approval is refused), and
-  // one not added yet names the command that adds it
+  // a trial run of an aspect whose bake-off is undecided: a candidate, or not one yet and the command that adds it
   const bakeoff = bakeoffOf(root, cur);
-  if (bakeoff) {
-    blindWords(body, bakeoff, cur);
-    body.splice(body.length - 1, 0, bakeoff.line);
-    const next = bakeoffNext(bakeoff, cur, data.unfolded.length);
-    if (next !== null) body[body.length - 1] = next;
-  }
+  if (bakeoff) body.splice(body.length - 1, 0, bakeoff.line);
+  // an open run a fork of which shipped its result: the fork replaced it, and a cancel closes it (a candidate's is
+  // refused: its pick decides); a choice not folded yet keeps its next line: the advance that folds it comes first
+  if (data.replacedBy !== null && !data.unfolded.length && !bakeoff?.candidate) body[body.length - 1] = `next: run ${data.replacedBy}, forked from this one, shipped its result, so nothing here is needed: pixelriver recipe cancel ${run} --why "replaced by run ${data.replacedBy}" closes this run`;
   // the set-asides it makes again, with the person's words (its report says them too)
   const takesUp = remakeTakesUp(root, run);
   return { data: { ...data, variants, recentTasks: recent, answered, bakeoff, takesUp, home: link && { to: link.to, url: link.url } }, text: linked(body, link).join('\n') };
@@ -1752,9 +1871,19 @@ function outCheck(root: string, cur: RunNow, result: string, abs: string, replac
   if (there.at === 'other') throw refuse(`--out ${e(result)}: ${e(rel)} is there and is not a file`, 'recipe-out', 'give the path of the file to write');
   if (there.at === 'file' && there.hash !== r.take?.hash) {
     if (!replace) throw refuse(`--out ${e(result)}: ${e(rel)} holds another file`, 'recipe-path-taken', `give another path, or add --replace to retire that file (as pixelriver provenance retire does) when the result ships`);
-    if (!readAssetMeta(root, rel)) throw refuse(`--out ${e(result)}: ${e(rel)} holds a file with no provenance record, and --replace replaces only an asset`, 'recipe-path-taken', 'give another path: a file PixelRiver has no record of is not replaced');
+    if (!readAssetMeta(root, rel)) throw refuse(`--out ${e(result)}: ${e(rel)} holds a file with no provenance record, and --replace replaces only an asset`, 'recipe-path-taken', `${unrecordedThere(root, cur, [{ result, path: rel }], env)}; then run this again. Or give another path`);
   }
   return rel;
+}
+
+/** The results that wait for an approval now, by name. */
+const waitingResults = (cur: RunNow) => cur.view.results.filter((r) => r.ready && r.take !== null && !r.approved && !r.setAside).map((r) => r.name);
+
+/** Why a result is approved by its name alone, never with the others on one word (as Home keeps it apart): a check of it failed or never ran; null when each passed. */
+function aloneWhy(cur: RunNow, result: string): string | null {
+  const r = cur.view.results.find((x) => x.name === result);
+  if (r?.failedChecks.length) return `${r.failedChecks.map(checkName).join(', ')} failed on it`;
+  return r?.skippedChecks.length ? `${r.skippedChecks.map(checkName).join(', ')} never ran on it` : null;
 }
 
 /** The result a verdict names: --result, else the one the run waits to have approved, else its only result. */
@@ -1765,9 +1894,9 @@ function resultArg(cur: RunNow, flag: string | boolean | undefined, form: string
   }
   if (flag !== undefined) usage(`--result takes a result's name`);
   // the command never chooses among results: with one waiting it is that one, with several the person names it
-  const waiting = cur.view.results.filter((r) => r.ready && r.take !== null && !r.approved && !r.setAside).map((r) => r.name);
+  const waiting = waitingResults(cur);
   if (waiting.length === 1) return waiting[0];
-  if (waiting.length > 1) throw refuse(`${waiting.length} results of run ${cur.header.id} wait (${waiting.join(', ')}), and recipe ${form} names none of them`, 'recipe-result', `name the one the person judged: --result <name> (one of ${waiting.join(', ')})`);
+  if (waiting.length > 1) throw refuse(`${waiting.length} results of run ${cur.header.id} wait (${waiting.join(', ')}), and recipe ${form} names none of them`, 'recipe-result', `name the one the person judged: --result <name> (one of ${waiting.join(', ')})${form === 'approve' ? '; every one that passed its checks: --all' : ''}`);
   if (cur.view.results.length === 1) return cur.view.results[0].name;
   return usage(`pixelriver recipe ${form} needs --result <name>: the run has ${cur.view.results.length} results (${cur.view.results.map((r) => r.name).join(', ')})`);
 }
@@ -1804,30 +1933,8 @@ function bakeoffOf(root: string, cur: RunNow): { aspect: string; candidate: bool
   return { aspect, candidate: false, add, line: `  bake-off ${aspect}: not a candidate yet (Home asks no approval of a trial run of ${aspect} while its bake-off is undecided): ${add} adds it` };
 }
 
-/**
- * The report's lines of such a run (bakeoffOf), as `recipe status` and the end of `recipe advance` say them: no approval
- * is asked of it, so its results wait for the pick, or for the run to be added first.
- */
-function blindWords(body: string[], bakeoff: NonNullable<ReturnType<typeof bakeoffOf>>, cur: RunNow): void {
-  const waits = bakeoff.candidate ? 'waits for the pick' : 'waits to be added';
-  for (const [i, l] of body.entries()) {
-    if (l.startsWith('now: ') && cur.view.waitsOn?.kind === 'approval') body[i] = `now: ${bakeoff.candidate ? `waiting for the pick of the ${bakeoff.aspect} bake-off` : `waiting to be added to the ${bakeoff.aspect} bake-off`}`;
-    else if (/^ {2}result \S+: waits for approval/.test(l)) body[i] = l.replace(': waits for approval', `: ${waits}`);
-  }
-}
-
-/**
- * The next line, for `recipe status` and the end of `recipe advance`, of such a run (bakeoffOf) that waits on a result's
- * approval with no choice to fold first: for a candidate, the pick; for a run not added yet, the command that adds it
- * (Home asks no approval of it). Null otherwise: the run's own next line stands.
- */
-function bakeoffNext(bakeoff: ReturnType<typeof bakeoffOf>, cur: RunNow, unfolded: number): string | null {
-  if (!bakeoff || cur.view.waitsOn?.kind !== 'approval' || unfolded > 0) return null;
-  return bakeoff.candidate ? `next: the pick decides: ${pickWords(bakeoff.aspect)}` : `next: ${bakeoff.add} adds it to the bake-off, whose pick then decides its result (Home asks no approval of a trial run of ${bakeoff.aspect} while its bake-off is undecided)`;
-}
-
 async function approveForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult> {
-  const form = 'pixelriver recipe approve <run> [--result <name>] --by person [--why "<their words>"] | --by agent (--rule "<the part of their words>" | --why "<what you checked>") [--out <result>=<path>] [--replace]';
+  const form = 'pixelriver recipe approve <run> [--result <name> | --all] --by person [--why "<their words>"] | --by agent (--rule "<the part of their words>" | --why "<what you checked>") [--out <result>=<path>] [--replace]';
   if (ctx.argv.length !== 2) usage(`pixelriver recipe approve takes one run id: ${form}`);
   const run = runArg(ctx.argv[1], 'approve');
   await settleFirst(ctx, root, run);
@@ -1839,44 +1946,85 @@ async function approveForm(ctx: Ctx, root: string, env: Env): Promise<CommandRes
   if (by === 'person' && ruleText !== null) usage('--rule goes with --by agent: it names the part of the person\'s words that lets you approve');
   candidateDoor(root, run, 'approval', 'recipe-candidate-approve');
   const cur = openRun(root, run, { sound: true });
-  const result = resultArg(cur, ctx.flags.result, 'approve');
-  const r = cur.view.results.find((x) => x.name === result);
-  const misfit = verdictMisfit(cur, result, null);
-  if (misfit || !r?.take) throw refuse(`the approval is not taken: ${misfit ?? `result ${result} has no take yet`}`, 'recipe-approve', cur.view.sealed !== null ? sealedFix(cur, run) : `pixelriver recipe status ${run} shows what the run waits on`);
-  let approver: 'person' | 'agent' | 'stand-in' = 'person';
-  let reason = why;
-  let rule: string | null = null;
-  if (by === 'agent') {
-    const a = approverOf(root, cur, result, env);
-    if ('unreadable' in a) throw refuse(`pixelriver/project.json cannot be read (${e(a.unreadable)}), so who approves is not known`, 'project-unreadable', 'fix pixelriver/project.json');
-    if ('invalid' in a) throw refuse(`pixelriver/project.json ${e(a.invalid)}`, 'project-invalid', 'pixelriver project set art.approval.mode=<all|early|none|words>');
-    if (a.who === 'agent') {
-      approver = 'agent';
-      rule = a.rule;
-    } else if (a.byRule && ruleText !== null) {
-      const misfit = ruleMisfit(root, env, ruleText);
-      if (misfit) throw refuse(`the agent does not approve result ${result} under --rule: ${e(misfit.message)}`, 'recipe-rule', `quote the part of the person's words that lets you approve it (pixelriver project show has them), or show the person result ${result} and record their answer: pixelriver recipe approve ${run} --result ${result} --by person --why "<their words>"`);
-      approver = 'agent';
-      rule = ruleText;
-    } else if (a.who === 'stand-in') {
-      approver = 'stand-in';
-      reason = `${why ?? ruleText ?? ''} (a stand-in for the person: ${a.reason})`.trim();
-    } else {
-      const fix = a.unset ? `ask the person how much of the art they want to approve, with its four answers: ${APPROVAL_ANSWERS}` : `show the person result ${result} (pixelriver recipe status ${run} names its file), ask whether it goes into the game, and record their answer: pixelriver recipe approve ${run} --result ${result} --by person --why "<their words>"${a.byRule ? `; or, where a part of their words lets you approve it, --by agent --rule "<that part>"` : ''}`;
-      throw refuse(`the agent does not approve result ${result}: ${e(a.why)}`, a.unset ? 'art-approval-unset' : 'recipe-person-approves', fix);
-    }
-  }
+  // --all: every result that waits and passed its checks, on one word (the parts of one piece of work); each is held to
+  // the rule on its own, and one whose check failed or never ran is left, and said
+  const all = ctx.flags.all === true;
+  if (all && ctx.flags.result !== undefined) usage('recipe approve takes --result <name> or --all, not both');
+  const waiting = waitingResults(cur);
+  if (all && !waiting.length) throw refuse(`no result of run ${run} waits for approval`, 'recipe-approve', `pixelriver recipe status ${run} shows what the run waits on`);
+  const left: Array<{ result: string; why: string }> = all ? waiting.flatMap((result) => {
+    const why = aloneWhy(cur, result);
+    return why === null ? [] : [{ result, why }];
+  }) : [];
+  const passed = waiting.filter((n) => !left.some((x) => x.result === n));
+  if (all && !passed.length) throw refuse(`--all takes the results that passed their checks, and none that waits did (${left.map((x) => `${x.result}: ${x.why}`).join('; ')})`, 'recipe-approve', `each on its own, once the person says so: pixelriver recipe approve ${run} --result ${left[0].result} --by person --why "<their words>"`);
   const outs = pairs(collectRepeated(Array.isArray(ctx.rawArgv) ? ctx.rawArgv : [], 'out'), 'out', '<result>');
-  if (outs.some(([n]) => n !== result) || outs.length > 1) usage(`--out names the result approved: --out ${result}=<path>`);
-  const replace = ctx.flags.replace === true;
-  const out = outs.length ? outCheck(root, cur, result, path.resolve(ctx.cwd, outs[0][1]), replace, env) : null;
-  // the path in force, when one was given before, is checked the same way
-  if (out === null && r.out !== null) outCheck(root, cur, result, path.join(root, ...r.out.split('/')), replace, env);
-  // the parts' takes as they are now, which the approval is given with: one made again before the fold is not approved
-  const parts = partRefs(r);
-  const name = writeChoice(root, run, { kind: 'approve', result, take: takeRefOf(r.take), ...(parts.length ? { parts } : {}), by: approver,...(reason !== null ? { why: reason } : {}), ...(rule !== null ? { rule } : {}), ...(out !== null ? { out } : {}), ...(replace ? { replace: true } : {}), via: 'cli' });
-  const who = approver === 'stand-in' ? ' (a stand-in for the person)' : approver === 'person' ? ' (the person\'s, relayed)' : '';
-  return choiceResult(root, run, name, await foldNow(ctx, root, run, env), env, `approval of result ${result}${who}`, result);
+  const given = all ? passed : [resultArg(cur, ctx.flags.result, 'approve')];
+  if (outs.length && (given.length > 1 || outs.length > 1 || outs[0][0] !== given[0])) usage(given.length > 1 ? `--out names one result's path; with --all give each its own first: pixelriver recipe advance ${run} --out <result>=<path>…` : `--out names the result approved: --out ${given[0]}=<path>`);
+  const judge = (result: string) => {
+    const r = cur.view.results.find((x) => x.name === result);
+    const misfit = verdictMisfit(cur, result, null);
+    if (misfit || !r?.take) throw refuse(`the approval is not taken: ${misfit ?? `result ${result} has no take yet`}`, 'recipe-approve', cur.view.sealed !== null ? sealedFix(cur, run) : `pixelriver recipe status ${run} shows what the run waits on`);
+    let approver: 'person' | 'agent' | 'stand-in' = 'person';
+    let reason = why;
+    let rule: string | null = null;
+    if (by === 'agent') {
+      const a = approverOf(root, cur, result, env);
+      if ('unreadable' in a) throw refuse(`pixelriver/project.json cannot be read (${e(a.unreadable)}), so who approves is not known`, 'project-unreadable', 'fix pixelriver/project.json');
+      if ('invalid' in a) throw refuse(`pixelriver/project.json ${e(a.invalid)}`, 'project-invalid', 'pixelriver project set art.approval.mode=<all|early|none|words>');
+      if (a.who === 'agent') {
+        approver = 'agent';
+        rule = a.rule;
+      } else if (a.byRule && ruleText !== null) {
+        const misfit = ruleMisfit(root, env, ruleText);
+        if (misfit) throw refuse(`the agent does not approve result ${result} under --rule: ${e(misfit.message)}`, 'recipe-rule', `quote the part of the person's words that lets you approve it (pixelriver project show has them), or show the person result ${result} and record their answer: pixelriver recipe approve ${run} --result ${result} --by person --why "<their words>"`);
+        approver = 'agent';
+        rule = ruleText;
+      } else if (a.who === 'stand-in') {
+        approver = 'stand-in';
+        reason = `${why ?? ruleText ?? ''} (a stand-in for the person: ${a.reason})`.trim();
+      } else {
+        const fix = a.unset ? `ask the person how much of the art they want to approve, with its four answers: ${APPROVAL_ANSWERS}` : `show the person result ${result} (pixelriver recipe status ${run} names its file), ask whether it goes into the game, and record their answer: pixelriver recipe approve ${run} --result ${result} --by person --why "<their words>"${a.byRule ? `; or, where a part of their words lets you approve it, --by agent --rule "<that part>"` : ''}`;
+        throw refuse(`the agent does not approve result ${result}: ${e(a.why)}`, a.unset ? 'art-approval-unset' : 'recipe-person-approves', fix);
+      }
+    }
+    const replace = ctx.flags.replace === true;
+    const out = outs.length ? outCheck(root, cur, result, path.resolve(ctx.cwd, outs[0][1]), replace, env) : null;
+    // the path in force, when one was given before, is checked the same way
+    if (out === null && r.out !== null) outCheck(root, cur, result, path.join(root, ...r.out.split('/')), replace, env);
+    // the parts' takes as they are now, which the approval is given with: one made again before the fold is not approved
+    const parts = partRefs(r);
+    const choice: Parameters<typeof writeChoice>[2] = { kind: 'approve', result, take: takeRefOf(r.take), ...(parts.length ? { parts } : {}), by: approver, ...(reason !== null ? { why: reason } : {}), ...(rule !== null ? { rule } : {}), ...(out !== null ? { out } : {}), ...(replace ? { replace: true } : {}), via: 'cli' };
+    return { result, choice, who: approver === 'stand-in' ? ' (a stand-in for the person)' : approver === 'person' ? ' (the person\'s, relayed)' : '' };
+  };
+  // with --all, a result the rule keeps for the person is left to them, and said; every other refusal refuses them all
+  const judged = given.flatMap((result) => {
+    try {
+      return [judge(result)];
+    } catch (err) {
+      if (given.length < 2 || !(err instanceof CliError) || field(field(err.details, 'error'), 'code') !== 'recipe-person-approves') throw err;
+      left.push({ result, why: err.message });
+      return [];
+    }
+  });
+  if (!judged.length) throw refuse(`the agent approves none of these ${given.length} results: ${e(left.at(-1)?.why ?? '')}`, 'recipe-person-approves', `show the person the results (pixelriver recipe status ${run} names their files), ask whether they go into the game, and record their answer: pixelriver recipe approve ${run} --all --by person --why "<their words>"`);
+  // written once every one of them may be
+  const written = judged.map((x) => ({ ...x, name: writeChoice(root, run, x.choice) }));
+  const fold = await foldNow(ctx, root, run, env);
+  if (!all) return choiceResult(root, run, written[0].name, fold, env, `approval of result ${written[0].result}${written[0].who}`, written[0].result);
+  const ignored = written.flatMap((x) => {
+    const f = fold.folded.find((y) => y.choice === x.name);
+    return f?.as === 'ignored' ? [{ result: x.result, why: f.why ?? '' }] : [];
+  });
+  const after = runNow(root, run);
+  const taken = written.filter((x) => !ignored.some((y) => y.result === x.result));
+  const lines = [`approval of ${count(taken.length, 'result')}${written[0].who} ${fold.byWorker ? 'written' : 'done'}: ${taken.map((x) => x.result).join(', ') || 'none'}`, ...ignored.map((x) => `not taken: result ${x.result}: ${e(x.why)}`), ...left.map((x) => `left: result ${x.result} (${e(x.why)})`), ...shipLines(fold.ship, run)];
+  if (fold.byWorker) lines.push(`next: pixelriver recipe advance ${run} watches the run's worker fold them`);
+  else if (after) lines.push(nowAndNext(after, run, root, env, lockState(root, run), null, null).next);
+  return {
+    data: { run, results: written.map((x) => x.result), left, choices: written.map((x) => x.name), ignored, byWorker: fold.byWorker, status: after?.view.status ?? null, waitsOn: after?.view.waitsOn ?? null, sealed: after?.view.sealed ?? null, shipped: fold.ship?.shipped ?? [], records: fold.ship?.records ?? [], notes: fold.ship?.notes ?? [], blocked: fold.ship?.blocked ?? null },
+    text: lines.join('\n'), exitCode: ignored.length ? 1 : 0,
+  };
 }
 
 async function setAsideForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult> {
@@ -2031,47 +2179,89 @@ async function rerollForm(ctx: Ctx, root: string, env: Env): Promise<CommandResu
   return { data: { choice: name, folded: folded && !ignored, ignored: ignored ? String(ignored.why ?? '') : null, byWorker: held, spend: spendData(paid), ...watchData(watch, started, root) }, text: watchReport(watch, root, env, executors, head).join('\n'), exitCode: ignored ? 1 : 0 };
 }
 
+/** The files given for an agent step (`--file <output>=<path>`), each for an output it makes and every one it must make among them; else the refusal. */
+function stepFiles(step: string, outputs: readonly AgentOutput[], given: ReadonlyArray<readonly [string, string]>, cwd: string): Array<{ name: string; list: boolean; file: string }> {
+  const files = given.map(([name, p]) => {
+    const o = outputs.find((x) => x.name === name);
+    if (!o) throw refuse(`step ${step} makes no ${e(name.slice(0, 40))}`, 'recipe-submit', `its files: ${outputs.map((x) => x.name).join(', ')}`);
+    if (!o.list && given.filter(([n]) => n === name).length > 1) throw refuse(`step ${step} makes one ${name}, and ${given.filter(([n]) => n === name).length} were given`, 'recipe-submit', `give one --file ${name}=<path>`);
+    return { name, list: o.list, file: path.resolve(cwd, p) };
+  });
+  const lacking = outputs.filter((o) => !o.optional && !given.some(([n]) => n === o.name));
+  if (lacking.length) throw refuse(`step ${step} also makes ${lacking.map((o) => o.name).join(', ')}`, 'recipe-submit', lacking.map((o) => `--file ${o.name}=<path>`).join(' '));
+  return files;
+}
+
+/** The steps the agent says it took, one --how each, in order: kept with the attempt for recipe capture. */
+function howFlag(raw: string[]): string[] {
+  const how = collectRepeated(raw, 'how').map((h) => h.trim());
+  if (how.some((h) => !h || h.length > MAX_HOW_LINE || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(h)) || how.length > MAX_HOW) usage(`each --how is one line of at most ${MAX_HOW_LINE} characters, one step you took (the tool and what you did), at most ${MAX_HOW} of them`);
+  return how;
+}
+
+/** Files handed in at one or more agent steps of a run. */
+type Handed = Array<{ step: string; files: Array<{ name: string; list: boolean; file: string }> }>;
+/** Hand the files in, a choice for each step, folded together: what the store refused, by step, and whether the run's worker folds them instead. */
+async function handIn(ctx: Ctx, root: string, run: string, env: Env, handed: Handed, how: string[]): Promise<{ choices: string[]; refused: Array<{ step: string; why: string }>; byWorker: boolean }> {
+  const choices = handed.map(({ step, files }) => ({ step, name: writeChoice(root, run, { kind: 'submit', step, files: writeSubmission(root, run, files), ...(how.length ? { how } : {}), by: 'agent', via: 'cli' }) }));
+  const { folded, byWorker } = await foldNow(ctx, root, run, env);
+  const refused = choices.flatMap(({ step, name }) => {
+    const f = folded.find((x) => x.choice === name);
+    return f && (f.as === 'ignored' || (f.as === 'submitted' && f.outcome === 'failed')) ? [{ step, why: f.why ?? '' }] : [];
+  });
+  return { choices: choices.map((c) => c.name), refused, byWorker };
+}
+/** What handing in several parts came to, in lines. */
+const handedLines = (n: number, refused: ReadonlyArray<{ step: string; why: string }>) => [`${count(n - refused.length, 'part')} handed in`, ...refused.map((r) => `not kept at step ${r.step}: ${e(r.why)}`)];
+
 async function submitForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult> {
   const fix = 'pixelriver recipe submit <run> <step> --file <output>=<path>… (pixelriver recipe status <run> names the files to make)';
   if (ctx.argv.length !== 3) usage(`pixelriver recipe submit takes a run id and an agent step: ${fix}`);
   const run = runArg(ctx.argv[1], 'submit');
   await settleFirst(ctx, root, run);
   const step = ctx.argv[2];
-  const given = pairs(collectRepeated(Array.isArray(ctx.rawArgv) ? ctx.rawArgv : [], 'file'), 'file', '<output>');
+  const raw = Array.isArray(ctx.rawArgv) ? ctx.rawArgv : [];
+  const given = pairs(collectRepeated(raw, 'file'), 'file', '<output>');
   if (!given.length) usage(`pixelriver recipe submit needs a --file for each file the step makes: ${fix}`);
   const cur = openRun(root, run, { sound: true });
+  // a step that runs for each part, by its own id: a folder hands in every part that waits, each by its file's name
+  const parts = cur.model.steps.has(step) ? undefined : groupsOf(cur.header.recipe.files, cur.header.inputs, cur.header.recipe.id, cur.header.contracts).get(step);
+  if (parts?.length) {
+    const waiting = parts.filter((x) => submitMisfit(cur.model, cur.view, x.id) === null);
+    if (!waiting.length) throw refuse(`the submission is not taken: no part of step ${step} waits on agent work`, 'recipe-submit', `pixelriver recipe status ${run} shows what the run waits on`);
+    const folders = given.map(([name, p]) => ({ name, files: partFiles(ctx.cwd, p, waiting.map((x) => x.item)) }));
+    const one = folders.find((f) => f.files === null);
+    if (one) throw refuse(`step ${step} makes ${count(parts.length, 'part')}, so --file ${one.name}= names the folder they are in`, 'recipe-submit', `--file ${one.name}=<folder>, each file named for its part (${parts.slice(0, 3).map((x) => x.item).join(', ')}); one part alone: pixelriver recipe submit ${run} ${waiting[0].id} --file ${one.name}=<path>`);
+    const there = waiting.filter((x) => folders.every((f) => f.files?.has(x.item)));
+    if (!there.length) throw refuse(`no file is named for a part that waits (${waiting.map((x) => x.item).join(', ')})`, 'recipe-submit', `name each file for its part: ${waiting[0].item}.png`);
+    const handed = there.map((x) => ({ step: x.id, files: stepFiles(x.id, cur.model.steps.get(x.id)?.body?.outputs ?? [], folders.flatMap((f) => [[f.name, f.files?.get(x.item) ?? ''] as const]), ctx.cwd) }));
+    const done = await handIn(ctx, root, run, env, handed, howFlag(raw));
+    const after = runNow(root, run);
+    const missing = waiting.filter((x) => !there.includes(x)).map((x) => x.item);
+    const lines = [...handedLines(there.length, done.refused), ...unnamedTool(root, cur.header, env), ...(missing.length ? [`no file for ${missing.join(', ')}: ${missing.length === 1 ? 'it still waits' : 'they still wait'}`] : []), ...(done.byWorker ? [`next: pixelriver recipe advance ${run} watches the run's worker fold them`] : after ? [nowAndNext(after, run, root, env, lockState(root, run), null, null).next] : [])];
+    return { data: { run, choices: done.choices, parts: there.map((x) => x.item), missing, refused: done.refused, byWorker: done.byWorker, status: after?.view.status ?? null, waitsOn: after?.view.waitsOn ?? null }, text: lines.join('\n'), exitCode: done.refused.length ? 1 : 0 };
+  }
   const misfit = submitMisfit(cur.model, cur.view, step);
   if (misfit) throw refuse(`the submission is not taken: ${misfit}`, 'recipe-submit', `pixelriver recipe status ${run} shows what the run waits on`);
-  const body = cur.model.steps.get(step)?.body;
-  const outputs = body?.outputs ?? [];
-  const files = given.map(([name, p]) => {
-    const o = outputs.find((x) => x.name === name);
-    if (!o) throw refuse(`step ${step} makes no ${e(name.slice(0, 40))}`, 'recipe-submit', `its files: ${outputs.map((x) => x.name).join(', ')}`);
-    if (!o.list && given.filter(([n]) => n === name).length > 1) throw refuse(`step ${step} makes one ${name}, and ${given.filter(([n]) => n === name).length} were given`, 'recipe-submit', `give one --file ${name}=<path>`);
-    return { name, list: o.list, file: path.resolve(ctx.cwd, p) };
-  });
-  const lacking = outputs.filter((o) => !o.optional && !given.some(([n]) => n === o.name));
-  if (lacking.length) throw refuse(`step ${step} also makes ${lacking.map((o) => o.name).join(', ')}`, 'recipe-submit', lacking.map((o) => `--file ${o.name}=<path>`).join(' '));
-  // the steps the agent says it took, one --how each, in order: kept with the attempt for recipe capture
-  const how = collectRepeated(Array.isArray(ctx.rawArgv) ? ctx.rawArgv : [], 'how').map((h) => h.trim());
-  if (how.some((h) => !h || h.length > MAX_HOW_LINE || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(h)) || how.length > MAX_HOW) usage(`each --how is one line of at most ${MAX_HOW_LINE} characters, one step you took (the tool and what you did), at most ${MAX_HOW} of them`);
+  const files = stepFiles(step, cur.model.steps.get(step)?.body?.outputs ?? [], given, ctx.cwd);
+  const how = howFlag(raw);
   const name = writeChoice(root, run, { kind: 'submit', step, files: writeSubmission(root, run, files), ...(how.length ? { how } : {}), by: 'agent', via: 'cli' });
   const done = await choiceResult(root, run, name, await foldNow(ctx, root, run, env), env, `submission of step ${step}`);
-  const unnamed = unnamedTool(root, cur.header, step, env);
-  return unnamed === null ? done : { ...done, text: [done.text, unnamed].filter(Boolean).join('\n') };
+  return { ...done, text: [...unnamedTool(root, cur.header, env), done.text].filter(Boolean).join('\n') };
 }
 
 /**
  * For a run of the `custom` recipe whose `tool` input names no capability on a card (read as `pixelriver made --tool`
- * reads it): the next line that says the record will hold no licence, and how a fork that names one makes it again.
- * Null for any other run, or a tool that names a capability.
+ * reads it): the line that says its files' records will hold no licence, and how to give them one. The files go in again,
+ * all of them, before this run is cancelled: a fork works on one part alone, and a cancel drops what is not approved.
+ * None for any other run, or a tool that names a capability.
  */
-function unnamedTool(root: string, header: RecipeRunHeader, step: string, env: Env): string | null {
-  if (header.recipe.id !== CUSTOM_RECIPE) return null;
+function unnamedTool(root: string, header: RecipeRunHeader, env: Env): string[] {
+  if (header.recipe.id !== CUSTOM_RECIPE) return [];
   const tool = typeof header.inputs.tool === 'string' ? header.inputs.tool : null;
-  if (tool !== null && toolSource(root, tool, env) !== null) return null;
-  const said = tool !== null ? `the tool "${escapeLine(tool.slice(0, 80))}" names no capability on a card` : 'the run names no tool';
-  return `next: ${said}, so the file's record will say its licence is not known; to record one, pixelriver recipe fork ${header.id} --at ${step} --input tool=<capability id> (pixelriver services list names them) and submit the file there, then cancel this run`;
+  if (tool !== null && toolSource(root, tool, env) !== null) return [];
+  const said = tool !== null ? `the tool "${escapeLine(tool.slice(0, 80))}" is no capability on a card` : 'the run names no tool';
+  return [`licence not known: ${said}. Where one made this (pixelriver services list), hand it all in again as a new run with --input tool=<capability id>, then pixelriver recipe cancel ${header.id} --why "handed in again"`];
 }
 
 async function cancelForm(ctx: Ctx, root: string, env: Env): Promise<CommandResult> {

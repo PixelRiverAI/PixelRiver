@@ -10,9 +10,13 @@
 //   - Out of credits (402, or OpenAI's 429 insufficient_quota) is `no-credits` and starts the same hold `pixelriver http`
 //     uses (credit-hold.mts); a refused key (401/403) is `invalid-key`, as there. Under
 //     `services.onOutOfCredits: "stop"` (`services.openai.onOutOfCredits` wins when set) both fixes say stop the
-//     build. With a provider policy (--provider, `services.imageProvider`, or "stop") there is no automatic switch to
-//     Codex; `pixelriver capabilities` mirrors it. With neither named, an OpenAI key and Codex both usable, and a build
-//     that is not hands-off, nothing is sent: the user chooses once (image-provider-unset, imageChoiceOwed).
+//     build. With a provider policy (--provider, `services.imageProvider`, or "stop") a key that cannot be used never
+//     becomes Codex by itself; `pixelriver capabilities` mirrors it.
+//   - A paid picture needs the owner's words on record (paidPicture). Without them, a usable key and a usable Codex wait
+//     for the owner's choice (image-provider-unset); where nobody is there to choose, Codex makes the picture and the
+//     output says so, or it is refused (paid-picture-unapproved). pictureMaker is that rule for every caller. --model is
+//     no choice of a provider: an agent can name one. A Codex signed in with an API key (codexBillsKey) bills that key for
+//     each picture, so it is held to the same words.
 //   - --transparent is checked on each file delivered, never taken from the request (a model may ignore or refuse it):
 //     the sidecar's outputs and each provenance record say deliveredBackground (transparent, opaque or not checked; in
 //     the record beside its request, so a file derived from it never inherits it), and an opaque file is a
@@ -35,8 +39,9 @@ import { isoDateTime } from './dates.mts';
 import { decodeGif } from './gif.mts';
 import { decodePng, encodePng } from './png.mts';
 import { isInsideRel, toPosix } from './paths.mts';
-import { PROJECT_FILE, controlOf, readProject } from './project.mts';
-import { grantedProject } from './machine-record.mts';
+import { PROJECT_FILE, readProject } from './project.mts';
+import { accountImageProvider } from './image-choice.mts';
+import type { Account } from './image-choice.mts';
 import type { ChildProcess } from 'node:child_process';
 import { runProcess } from './proc.mts';
 import { findCapability, hostAllowed, loadCards } from './services/cards.mts';
@@ -47,6 +52,8 @@ import { pixelriverHome } from './services/home.mts';
 import { allowanceFailure, allowanceUncounted, credentialFailure, heldNoCredits, invalidKeyFailure, licenseFor, noCreditsFailure, pathGuard } from './services/http.mts';
 import { commandBackend, envBackend, osBackend } from './services/keystore.mts';
 import { allowanceOver, appendSpend, readState, redactDeep, updateState } from './services/ledger.mts';
+import { CODEX, paidWordsFor, recordYes, unpaidWhy, whenSaid } from './services/paid-words.mts';
+import type { PaidWords } from './services/paid-words.mts';
 import { estimateCost, noteRates } from './services/pricing.mts';
 import type { SpendUnit } from './services/pricing.mts';
 import { scrubUrl, writeAssetMeta } from './services/provenance.mts';
@@ -97,11 +104,15 @@ export type ImageRequest = {
   svgModel?: string; refs?: string | string[];
   /** The options the person gave (the receipt's `asked`): the command says which; absent, the receipt says nothing of it. */
   asked?: string[];
+  /** The owner asked for this picture with their own click in Studio: their yes to it. No command or recipe sets it. */
+  ownerClicked?: true;
+  /** The aspect the picture is for (null: none), where the caller knows it: the owner may have chosen its provider. */
+  aspect?: string | null;
   /** Aborted to stop the work: a request in flight is cancelled, a Codex run is ended through its own handle. */
   signal?: AbortSignal;
 };
 /** What generateImage hands back; `meta` (the sidecar) is null for a step recorded into a recipe run. */
-export type ImageRun<Meta extends string | null> = { files: string[]; provider: string; model: string; meta: Meta; provenance: string[]; receipt: string | null; notes: string[]; warnings: ImageWarning[]; delivered?: Array<{ file: string; background: DeliveredBackground }> };
+export type ImageRun<Meta extends string | null> = { files: string[]; provider: string; capability: string; model: string; meta: Meta; provenance: string[]; receipt: string | null; notes: string[]; warnings: ImageWarning[]; delivered?: Array<{ file: string; background: DeliveredBackground }> };
 
 /**
  * The last-resort model, asked for only when model discovery (GET /v1/models) fails (a note says so, and a refusal of
@@ -255,6 +266,8 @@ async function generate({
   svgModel,
   signal,
   asked,
+  ownerClicked,
+  aspect,
 }: ImageRequest, recorder?: StepRecorder): Promise<ImageRun<string | null>> {
   // the receipt's clock: the injected `now` when this generation's work starts, plus the real time elapsed since
   const begun = Date.now();
@@ -286,30 +299,47 @@ async function generate({
   const references = refList.map((r) => readReference(root, r, { home: homeDir, env }));
   const markupRef = markup ? readMarkup(root, markup, references[0], { home: homeDir, env }) : null;
 
-  // --provider wins over the project's services.imageProvider; either one means no automatic switch, and so does
+  // --provider wins over the project's services.imageProvider, which wins over the user's choice for every game
+  // (image-choice.mts). Any of them means no automatic switch, and so does
   // an OpenAI policy of "stop" (services.openai.onOutOfCredits, else services.onOutOfCredits: the project stops rather
   // than falling back). Reference images, and the Images API options (GIF, SVG, quality, complexity, markup), need OpenAI.
-  const preferred = provider ?? projectImageProvider(root);
-  if ((references.length || opts26.flags.length) && preferred === 'codex') {
+  const account: Account = { env, ...(home ? { home } : {}) };
+  const ofGame = provider ?? gameImageProvider(root, account);
+  const needsKey = references.length > 0 || opts26.flags.length > 0;
+  const preferred = ofGame ?? chosenImageProvider(root, account);
+  if (needsKey && preferred === 'codex') {
     const what = references.length ? '--ref' : opts26.flags.join(', ');
-    throw new CliError(`${what} need${references.length || opts26.flags.length === 1 ? 's' : ''} the OpenAI Images API${references.length ? ' (its edits endpoint)' : ''}, but pixelriver/project.json services.imageProvider is codex`, 2, {
-      error: { code: 'ref-needs-openai', fix: `generate without ${what}, or ask the user before switching services.imageProvider to openai` },
+    throw new CliError(`${what} need${references.length || opts26.flags.length === 1 ? 's' : ''} the OpenAI Images API${references.length ? ' (its edits endpoint)' : ''}, but ${ofGame === undefined ? 'the user chose their ChatGPT plan (Codex) for pictures in every game' : 'pixelriver/project.json services.imageProvider is codex'}`, 2, {
+      error: { code: 'ref-needs-openai', fix: `generate without ${what}, or ask the user before ${ofGame === undefined ? 'paying for this picture with their OpenAI key (--provider openai)' : 'switching services.imageProvider to openai'}` },
     });
   }
-  const named = references.length || opts26.flags.length ? 'openai' : preferred;
+  const named = needsKey ? 'openai' : preferred;
   // the OpenAI policy: services.openai.onOutOfCredits wins over services.onOutOfCredits; `key` is the one that decided
   const policy = outOfCreditsPolicy(root, 'openai');
   const policyKey = outOfCreditsSetting(root, 'openai').key;
   const vault = named === 'codex' ? null : await resolveOpenAIKey({ root, home: homeDir, env, cards, backends });
-  // neither --provider nor the game names one, and both could make it: the user chooses once (a reference image or an
-  // Images API option needs OpenAI, so the choice is whether to pay for it)
-  if (preferred === undefined && vault?.cred && imageChoiceOwed(root, { env, home: homeDir }) && codexUsable({ env, which: lookup, cwd: root })) throw imageChoiceError();
-  let chosen = named;
   const notes: string[] = [];
-  // vault is null only when named is 'codex': chosen starts as named, and is undefined here only when named was
+  let chosen = named;
+  // whether a Codex picture would be billed to an API key: asked only where Codex could make it (their click is their yes)
+  const billsKey = async () => !ownerClicked && !needsKey && await codexBillsKey({ env, cwd: root, which });
+  let codexKey = false;
+  // a usable key is paid with only on the owner's words; else they choose, Codex makes it, or it is refused
+  if (vault?.cred) {
+    const codex = codexUsable({ env, which: lookup, cwd: root });
+    const words = paidPicture(root, account, { aspect });
+    codexKey = codex && provider === undefined && words.words !== 'yes' && await billsKey();
+    const maker = ownerClicked ? 'openai' : pictureMaker(root, { openai: true, codex, codexKey }, account, { provider, needsKey, aspect });
+    if (maker === 'ask') throw imageChoiceError(codexKey);
+    if (maker === 'unpaid') throw paidPictureError(root, account, { codexKey, aspect, without: codex && !codexKey && !await codexBillsKey({ env, cwd: root, which }) ? [...(references.length ? ['--ref'] : []), ...opts26.flags, ...(provider === 'openai' ? ['--provider openai'] : [])].join(', ') : null });
+    if (maker === 'codex') notes.push(`the owner's OpenAI key was not used: ${unpaidWhy(words, 'picture')}. Codex made this${codexKey ? '' : ' on their ChatGPT plan'}${model ? '; it picks its own model, so --model was not used' : ''}.`);
+    chosen = maker ?? named;
+  } else if ((named === 'codex' || (named === undefined && policy !== 'stop')) && codexUsable({ env, which: lookup, cwd: root })) {
+    codexKey = await billsKey();
+    if (codexKey && pictureMaker(root, { openai: false, codex: true, codexKey }, account, { provider, needsKey, aspect }) === 'unpaid') throw paidPictureError(root, account, { codexKey, aspect });
+  }
+  // nothing named, and no usable key (one was settled above): vault is null only when named is 'codex'
   if (chosen === undefined) {
-    if (vault!.cred) chosen = 'openai';
-    else if (policy === 'stop') throw noFallbackError(vault!, policyKey);
+    if (policy === 'stop') throw noFallbackError(vault!, policyKey);
     else if (!resolveCodex({ env, which: lookup, cwd: root })) throw noProviderError(vault!);
     else if (!codexSandboxReady(env)) throw noProviderError(vault!, CODEX_SANDBOX_OFF); // code-made art, never an unsandboxed Codex
     else {
@@ -317,7 +347,9 @@ async function generate({
       if (vault!.recorded) notes.push(`the OpenAI key could not be used (${keyProblem(vault!)}), so Codex was used.`);
     }
   }
+  if (chosen === 'codex' && codexKey) notes.push('Codex is signed in with an API key, so this picture is billed to that key, not to a ChatGPT plan.');
   // below, chosen is 'openai' only when named was (so vault was resolved) or was undefined (resolved too)
+  const paidBy = chosen === 'openai' ? (vault?.cred ?? null) : null;
   // options only the Images API has, and no key: say which, and that Codex makes PNGs only (it was never asked)
   if (chosen === 'openai' && !vault!.cred && opts26.flags.length && !references.length) {
     const base = keyUnavailable(vault!);
@@ -383,7 +415,7 @@ async function generate({
     ...(markupRef ? [{ name: 'markup', file: path.resolve(root, markupRef.shown), hash: hashBytes(markupRef.bytes, markupRef.name), bytes: markupRef.bytes.length }] : []),
   ];
   const capabilityId = openai ? (references.length ? 'openai.image-edit' : 'openai.image-gen') : 'codex-native-image.cli';
-  const providerRef = { id: openai ? 'openai' : 'codex-native-image', capability: capabilityId, model: openai ? result.model : null, credential: vault?.cred?.name ?? null, plan: vault?.cred?.plan ?? null };
+  const providerRef = { id: openai ? 'openai' : 'codex-native-image', capability: capabilityId, model: openai ? result.model : null, credential: paidBy?.name ?? null, plan: paidBy?.plan ?? null };
   const receipt = recordStep(root, {
     type: 'image',
     ...(asked ? { asked } : {}),
@@ -397,7 +429,7 @@ async function generate({
     // the bytes written: a file another command wrote meanwhile is never receipted as this one's
     outputs: result.made.map((m) => ({ name: 'image', file: m.file, hash: hashBytes(m.bytes, m.file), bytes: m.bytes.length })),
     // in a recipe run the provider carries the licence record a provenance record would, so shipping has it
-    provider: recorder ? { ...providerRef, license: licenseRecord(vault?.cards ?? cards ?? safeCards(homeDir, root), capabilityId, vault?.cred?.plan ?? null) } : providerRef,
+    provider: recorder ? { ...providerRef, license: licenseRecord(vault?.cards ?? cards ?? safeCards(homeDir, root), capabilityId, paidBy?.plan ?? null) } : providerRef,
     cost: result.cost ?? null,
     details: {
       // how the call was made: its timeout, and an API base other than OpenAI's own (host and path only)
@@ -415,16 +447,16 @@ async function generate({
   }, { redact, now: clockNow() }, recorder);
   if (receipt.note) notes.push(receipt.note);
   // a recipe run holds the whole record: no provenance record and no sidecar of the step's own
-  if (recorder) return { files, provider: chosen, model: result.model, meta: null, provenance: [], receipt: null, notes, warnings, ...(delivered ? { delivered: delivered.map((d) => ({ file: d.file, background: d.background })) } : {}) };
+  if (recorder) return { files, provider: chosen, capability: capabilityId, model: result.model, meta: null, provenance: [], receipt: null, notes, warnings, ...(delivered ? { delivered: delivered.map((d) => ({ file: d.file, background: d.background })) } : {}) };
   const provenance = writeProvenance({
-    root, files, chosen, cards: vault?.cards ?? cards, cred: vault?.cred ?? null, model: chosen === 'openai' ? result.model : undefined,
+    root, files, chosen, cards: vault?.cards ?? cards, cred: paidBy, model: chosen === 'openai' ? result.model : undefined,
     base: result.base, prompt: text, size: sent, n, purpose, transparent, now, redact, notes, home: homeDir, refs: refSummary, extra,
     delivered: delivered ? delivered.map((d) => d.background) : [], receiptFor: receipt.linkFor,
   });
   const meta = writeSidecar(root, outAbs, redactDeep({
     prompt: text,
     provider: chosen,
-    capability: chosen === 'openai' ? (references.length ? 'openai.image-edit' : 'openai.image-gen') : 'codex-native-image.cli',
+    capability: capabilityId,
     model: result.model,
     requestedModel: result.requestedModel,
     modelSource: result.modelSource,
@@ -444,7 +476,7 @@ async function generate({
     created: isoDateTime(now),
     notes,
   }, redact));
-  return { files, provider: chosen, model: result.model, meta, provenance, receipt: receipt.run, notes, warnings, ...(delivered ? { delivered: delivered.map((d) => ({ file: d.file, background: d.background })) } : {}) };
+  return { files, provider: chosen, capability: capabilityId, model: result.model, meta, provenance, receipt: receipt.run, notes, warnings, ...(delivered ? { delivered: delivered.map((d) => ({ file: d.file, background: d.background })) } : {}) };
 }
 
 /**
@@ -761,7 +793,7 @@ function keyProblem(vault: OpenAIVault) {
   return f.message;
 }
 
-const openaiCard = (vault: OpenAIVault) => vault.cards?.providers?.get?.('openai') ?? { id: 'openai', name: 'OpenAI', auth: { fields: [{ name: 'key', env: 'OPENAI_API_KEY' }] } };
+const openaiCard = (vault: OpenAIVault) => vault.cards?.providers?.get?.('openai') ?? { id: 'openai', name: 'OpenAI', layer: 'seed' as const, file: '', capabilities: [], auth: { fields: [{ name: 'key', env: 'OPENAI_API_KEY' }] } };
 
 /** The message and fix of a credential failure, in one text (the fix is always the user's absolute keys add openai command or its variant). */
 function failureText(vault: OpenAIVault) {
@@ -794,22 +826,47 @@ function noFallbackError(vault: OpenAIVault, key = 'services.onOutOfCredits') {
   return new CliError(message, 1, { error: { code, message } });
 }
 
+/** Whether the owner's words let a picture be paid here, with their OpenAI key or (`codex`) the API key Codex is signed in with: the one rule (services/paid-words.mts). */
+export const paidPicture = (root: string, account: Account = {}, { codex = false, aspect }: { codex?: boolean; aspect?: string | null | undefined } = {}): PaidWords =>
+  paidWordsFor(root, codex ? CODEX : 'openai', account, { kind: 'image-gen', aspect });
+
 /**
- * The provider a generation that names none (no --provider, no services.imageProvider) would use if it were made now,
- * by the rule generateImageStep follows at the call: `openai` with a usable OpenAI key, else `codex` when Codex is
- * usable and the project's OpenAI policy is not "stop", else null (the call would be refused now, or the key could not
- * be looked up: nothing is said that is not known); `ask` when both can make it and the user has not chosen
- * (imageChoiceOwed: the call is refused until they do). A reference image or an Images API option makes it OpenAI
- * whatever this says. Sends nothing; reads the key store as `pixelriver capabilities` does.
+ * What makes a picture here, by what is usable: the one rule `pixelriver image`, `pixelriver capabilities` and a recipe
+ * run's spend door follow. `usable.codexKey`: Codex is signed in with an API key, so it is paid too. `provider` is the
+ * call's own --provider; `needsKey` a call only the OpenAI API can make (a reference image, an Images API option);
+ * `aspect` the aspect it is for. `ask`: a key and Codex are both usable and the owner has not chosen
+ * (image-provider-unset). `unpaid`: what can make it may not be paid (paid-picture-unapproved). null: the
+ * provider that would make it cannot be used. In an attended build with no words on record, --provider openai and a
+ * machine where only the key works go on: the agent asked in chat.
  */
-export async function unnamedImageProvider({ root, home, env }: { root: string; home: string; env: Env }): Promise<'openai' | 'codex' | 'ask' | null> {
+export function pictureMaker(root: string, usable: { openai: boolean; codex: boolean; codexKey?: boolean }, account: Account, { provider, needsKey = false, aspect }: { provider?: string | undefined; needsKey?: boolean; aspect?: string | null | undefined } = {}): 'openai' | 'codex' | 'ask' | 'unpaid' | null {
+  const chosen = provider ?? chosenImageProvider(root, account);
+  const codex = !usable.codex || needsKey ? null : usable.codexKey && paidPicture(root, account, { codex: true, aspect }).words === 'no' ? 'unpaid' : 'codex';
+  if (chosen === 'codex') return codex;
+  if (!usable.openai) return chosen === undefined && outOfCreditsPolicy(root, 'openai') !== 'stop' ? codex : null;
+  const { words } = paidPicture(root, account, { aspect });
+  if (words === 'yes') return 'openai';
+  // a folder with no game has nowhere to keep an answer: nothing waits for one there
+  if (words === 'ask') return usable.codex && chosen === undefined && existsSync(path.join(root, PROJECT_FILE)) ? 'ask' : 'openai';
+  return provider === undefined && codex === 'codex' ? 'codex' : 'unpaid';
+}
+
+/**
+ * pictureMaker for a generation that names no provider in a game that names none, looked up as the call would: a
+ * recipe run's spend door asks it before the run. `account`: the user chose Codex for every game, which stands as if the
+ * game named it. `codex-unpaid`: Codex, though a key is usable, since the key may not pay: a step only the key can make
+ * is refused. null: neither can be told. `codexKey`: codexBillsKey's answer. Sends nothing; reads the key store as
+ * `pixelriver capabilities` does.
+ */
+export async function unnamedImageProvider({ root, home, env, codexKey, aspect }: { root: string; home: string; env: Env; codexKey: boolean; aspect?: string | null }): Promise<'openai' | 'codex' | 'account' | 'ask' | 'codex-unpaid' | 'unpaid' | null> {
   try {
-    if ((await resolveOpenAIKey({ root, home, env })).cred) return imageChoiceOwed(root, { env, home }) && codexStatus({ env, cwd: root }).usable ? 'ask' : 'openai';
-    if (outOfCreditsPolicy(root, 'openai') === 'stop') return null;
+    if (accountImageProvider({ env, home }) === 'codex') return 'account';
+    const openai = (await resolveOpenAIKey({ root, home, env })).cred !== null;
+    const maker = pictureMaker(root, { openai, codex: codexStatus({ env, cwd: root }).usable, codexKey }, { env, home }, { aspect });
+    return maker === 'codex' && openai ? 'codex-unpaid' : maker;
   } catch {
     return null;
   }
-  return codexStatus({ env, cwd: root }).usable ? 'codex' : null;
 }
 
 /** Whether pixelriver image could use Codex here (found, and on Windows with its sandbox on); a bad CODEX_BIN is not. */
@@ -821,35 +878,38 @@ function codexUsable({ env, which, cwd }: { env: Env; which: (name: string) => s
   }
 }
 
+/** The assignments that record the owner's yes to a paid picture, by what stands in its way (paid-words.mts recordYes). `codexKey`: Codex would make it and bill its API key. */
+export const pictureYes = (said: PaidWords, codexKey = false): string =>
+  recordYes(said, codexKey ? { id: CODEX, name: 'Codex on its API key', unit: 'usd', pick: 'codex' } : { id: 'openai', name: 'OpenAI', unit: 'usd', pick: 'openai' });
+
 /**
- * Whether a picture that names no provider waits for the user's choice of one, when an OpenAI key (paid per picture)
- * and Codex (on the user's ChatGPT plan, nothing spent here) can both make it: the game names none
- * (`services.imageProvider`) and is not a hands-off build (no one is asked there: the key is used, as before). A
- * hands-off build counts only as confirmed on this machine (machine-record.mts grantedProject, in the PixelRiver home
- * `home` or the one `env` names): a cloned or copied project.json's handsOff asks, as an attended build does. A folder
- * with no readable pixelriver/project.json has nowhere to keep the answer, so nothing waits there either.
+ * The refusal of a picture that may not be paid (pictureMaker `unpaid`): nothing was sent. `without`: what the call can
+ * leave out so that Codex, usable here on their plan, makes it. `codexKey`: Codex would make it and bill its API key.
  */
-export function imageChoiceOwed(root: string, { env, home }: { env: Env; home?: string }): boolean {
-  if (!existsSync(path.join(root, PROJECT_FILE))) return false;
-  let project: unknown;
-  try {
-    project = readProject(root);
-  } catch {
-    return false;
-  }
-  if (!isRecord(project)) return false;
-  const named = field(field(project, 'services'), 'imageProvider');
-  return (named === undefined || named === null) && controlOf(grantedProject(root, project, { env, ...(home ? { home } : {}) })) !== 'hands-off';
+export function paidPictureError(root: string, account: Account, { without = null, codexKey = false, aspect }: { without?: string | null; codexKey?: boolean; aspect?: string | null | undefined } = {}): CliError {
+  const said = paidPicture(root, account, { codex: codexKey, aspect });
+  const message = codexKey
+    ? `nothing was sent: Codex is signed in with an API key, so this picture would be billed to a key of the owner's, and ${unpaidWhy(said, 'picture')}`
+    : `nothing was sent: this picture would be paid with the owner's OpenAI key, and ${unpaidWhy(said, 'picture')}`;
+  const free = codexKey ? 'ask them to run codex login and choose ChatGPT (Codex then makes pictures on their plan), or '
+    : without ? `leave out ${without} (Codex then makes it on their ChatGPT plan), or ` : '';
+  return new CliError(message, 1, {
+    error: {
+      code: 'paid-picture-unapproved',
+      message,
+      fix: `${whenSaid(said, codexKey ? 'Codex on its API key by name' : 'OpenAI with a sum, or OpenAI or one of its image models by name for the pictures')} record it and run the same command again: pixelriver project set with ${pictureYes(said, codexKey)}. Never record words they did not say. Else ${free}make it in code`,
+    },
+  });
 }
 
-/** The refusal of a picture whose provider is the user's to choose (imageChoiceOwed): nothing was sent. */
-export function imageChoiceError(): CliError {
-  const message = 'an OpenAI key (paid per picture) and Codex (on the user\'s ChatGPT plan, nothing spent here) can both make this picture, and this game has not said which to use, so nothing was sent';
+/** The refusal of a picture whose provider is the user's to choose (pictureMaker `ask`): nothing was sent. `codexKey`: Codex bills an API key too. */
+export function imageChoiceError(codexKey = false): CliError {
+  const message = `an OpenAI key (paid per picture) and Codex (${codexKey ? 'signed in with an API key, which pays per picture too' : 'on the user\'s ChatGPT plan, nothing spent here'}) can both make this picture, and this game has not said which to use, so nothing was sent`;
   return new CliError(message, 1, {
     error: {
       code: 'image-provider-unset',
       message,
-      fix: 'ask the user once which makes this game\'s pictures, never pick for them: the OpenAI key (each picture is paid; reference images, GIF, SVG and the other Images API options) or Codex (no charge here; PNG only, no reference images). Record the answer: pixelriver project set services.imageProvider=openai (or codex). Then run the same command again',
+      fix: `if the user's request already names one of them, or an OpenAI image model, that is their choice: record it and go on without asking. Else ask the user once which makes this game's pictures, never pick for them: the OpenAI key (each picture is paid; reference images, GIF, SVG and the other Images API options) or Codex (${codexKey ? 'billed to its API key until they run codex login and choose ChatGPT' : 'no charge here'}; PNG only, no reference images). Record the answer: pixelriver project set services.imageProvider=openai (or codex). To answer once for every game, the user picks either one under OpenAI in Studio > Settings (pixelriver home) instead. Then run the same command again`,
     },
   });
 }
@@ -875,6 +935,23 @@ export function projectImageProvider(root: string) {
     });
   }
   return value as string;
+}
+
+/** The game's own choice (projectImageProvider) as it stands: their OpenAI key gives way where their words do not let it pay. */
+export function gameImageProvider(root: string, account: Account) {
+  const game = projectImageProvider(root);
+  return game === 'openai' && paidPicture(root, account).words === 'no' ? undefined : game;
+}
+
+/**
+ * What makes this game's pictures when a call names nothing: the game's own choice, else the user's for every game (their
+ * key, named by either, gives way where their words do not let it pay, as in a game they said is free only).
+ */
+export function chosenImageProvider(root: string, account: Account) {
+  const game = gameImageProvider(root, account);
+  if (game !== undefined) return game;
+  const everywhere = accountImageProvider(account);
+  return everywhere === 'openai' && paidPicture(root, account).words === 'no' ? undefined : everywhere;
 }
 
 /** Every secret this call can hold: the resolved credential's values and the env key (codex never gets it, but its output is redacted all the same). */
@@ -1650,6 +1727,53 @@ function codexStatusNow({ env, cwd, lookup, platform }: { env: Record<string, st
     problem = { code: 'codex-windows-sandbox-missing', why: "Codex's Windows sandbox is off", fix: CODEX_SANDBOX_FIX };
   }
   return { found, usable: found && !problem, problem };
+}
+
+/**
+ * How the Codex a picture call starts is signed in, as `codex login status` says it in that call's environment (no API
+ * key is in it): a ChatGPT plan, an API key kept by Codex (billed apart from the plan), signed out, or not known. Its
+ * output is never passed on: it can show part of a key.
+ */
+export async function codexSignIn({ env, cwd, which, timeoutMs = 10_000 }: { env: Env; cwd: string; which?: ((name: string) => string | null) | undefined; timeoutMs?: number }): Promise<'chatgpt' | 'api-key' | 'signed-out' | 'unknown'> {
+  try {
+    const exclude = untrustedRoots(cwd);
+    const codex = resolveCodex({ env, which: which ?? pathLookup({ env, exclude }), cwd });
+    if (!codex) return 'unknown';
+    const r = await runProcess({ cmd: codex.cmd, args: [...codex.args, 'login', 'status'], cwd: os.tmpdir(), env: codexImageEnv(env, { exclude }), timeoutMs });
+    const said = `${r.stdout}\n${r.stderr}`;
+    return /not logged in/i.test(said) ? 'signed-out' : /using ChatGPT/i.test(said) ? 'chatgpt' : /using an? (?:API|access) (?:key|token)/i.test(said) ? 'api-key' : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** codexBillsKey's answers in this process, by what they follow. */
+const billsKept = new Map<string, Promise<boolean>>();
+
+/**
+ * Whether each picture Codex makes here is billed to an API key: it is signed in with one, not with a ChatGPT plan. A
+ * sign-in that cannot be told is not taken for one. Codex is asked once in this process, and again once its login file
+ * changed; every time where a caller looks programs up its own way (`which`).
+ */
+export function codexBillsKey({ env, cwd, which }: { env: Env; cwd: string; which?: ((name: string) => string | null) | undefined }): Promise<boolean> {
+  const ask = async () => await codexSignIn({ env, cwd, which }) === 'api-key';
+  if (which) return ask();
+  const home = String(env.CODEX_HOME ?? '').trim() || path.join(String(env.USERPROFILE ?? env.HOME ?? '').trim() || os.homedir(), '.codex');
+  let login = '-';
+  try {
+    const st = statSync(path.join(home, 'auth.json'), { bigint: true });
+    login = `${st.size}:${st.mtimeNs}`;
+  } catch {
+    // no login file: the operating system's key store may hold it
+  }
+  const key = `${codexStatusKey(env, cwd, process.platform)}\nlogin:${login}`;
+  let kept = billsKept.get(key);
+  if (!kept) {
+    if (billsKept.size >= 32) billsKept.clear();
+    kept = ask();
+    billsKept.set(key, kept);
+  }
+  return kept;
 }
 
 /** The name Codex is asked to save the image under, in its temp folder. */

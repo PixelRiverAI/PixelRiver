@@ -10,6 +10,16 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   `[plugins."pixelriver@pixelriver".mcp_servers.pixelriver.tools.service_http]` with `approval_mode = "approve"` in
   `~/.codex/config.toml`, then a Codex restart. Offer it only once each paid service has a `budget` allowance, since the
   budget is then the only limit before the vendor's balance. It is the user's config: change it only with their yes.
+- **`studio_open` opens the browser itself on Windows only,** for the reason `keys_add` does (below): the page
+  address travels on the browser launch's command line. Elsewhere it answers `needs-user`: run `pixelriver home`
+  with the user's approval. Keys that live only in an environment variable are missing from a Studio it started.
+  Codex stops what its gateway started when the session ends, so that Studio closes too; call it again to reopen.
+- **No gateway tool for `pixelriver play` or `playtest`:** they build the game with its own Vite config, which would
+  run the game's code outside the sandbox. Codex asks for those.
+- **PixelRiver's own folder (`$PIXELRIVER_HOME`) stays closed to Codex's commands.** It holds the user's approvals and the
+  launcher that runs outside the sandbox. A command that needs it says `home-closed` with what to do. When Codex's
+  `writable_roots` opens it, session start and `pixelriver capabilities` say so: tell the user and suggest removing
+  that entry. Only `config.toml`'s `sandbox_workspace_write` is read, not a permission profile or a command-line setting.
 - **URL gate scope.** Only `http(s)://` URLs are checked in a request. Other schemes (`ftp:`,
   `file:`, `mailto:`) and bare host names are not candidates, and **headers are not scanned**.
   Never put an outside address in a header or a non-http URL to get around the gate.
@@ -43,7 +53,7 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   PowerShell or with the long form (`"<node>" "<PIXELRIVER_HOME>/bin/pixelriver.mjs" …`). Relayed commands
   never use the shim.
 - A key that lives only in an environment variable does not reach the gateway (its config
-  forwards only `PIXELRIVER_HOME`).
+  forwards only `PIXELRIVER_HOME` and, for an unattended run, `PIXELRIVER_UNATTENDED` and `CI`).
 
 ## Keys and the vault
 
@@ -68,12 +78,13 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   load of the address shows "This page was opened somewhere else" instead of the form (the
   ticket counts it as `reopened`; every wait says so). The owner's pages (a game's Home page, with its look reviews and bake-off picks, and the playtest window) are no consent gate: their address opens in more than one browser (up to 8 sessions, the
   one used least recently giving way), so the same link works again, and only a request without a
-  session counts as `reopened`. The page's last answer removes the cookie. A review round's send is
-  answered once it is saved, which on a busy computer can take a minute: after 15 s the page says
-  "Received." or "Waiting for PixelRiver…" (never a failure for a send the server has) and offers Send again
-  only when its server cannot be reached; `pixelriver bakeoff wait` / `pixelriver targets wait` have the answer
-  either way.
-  So the copies of the address that remain while the page is open (the browser launch's command
+  session counts as `reopened`. The page's last answer removes the cookie. The next server of a playtest session goes on
+  with its open windows: for that its ticket also holds SHA-256 hashes of their addresses, links and game cookies. An
+  open window sends nothing until that server has proved itself, and then gets a new session, so a program that held the
+  port in between has seen nothing that opens the window. A link does open it for as long as the session goes on: one
+  followed while another user's program holds the port hands that program the window. So does a game that loads one of
+  its own files at that moment: the game goes on in the window while its server is away, and its loads ask for no proof.
+  Copies of a single-use address that remain while the page is open (the browser launch's command
   line, which a browser that launch started keeps for as long as it runs, and the history) open
   nothing once the user's browser has loaded the page. A process that loads a copy first wins the
   page; the user then sees "This page was opened somewhere else" and starts a new one. A browser that blocks cookies for 127.0.0.1
@@ -81,6 +92,10 @@ somewhere the card does not allow; most are messages, edge cases or things you m
   runs as the user (Claude Code), the page is a consent gate, not a security boundary: such an agent
   can read the terminal output, drive the browser or write the key store itself. The page keeps an
   honest agent from handling keys; it does not stop a hostile one.
+- **Review feedback.** If a page says “Received.” or “Waiting for PixelRiver…”, keep the tab open.
+  Use `pixelriver bakeoff wait` for picks. For look reviews, check Studio before retrying a lost
+  response. Use `pixelriver targets wait` for sent feedback. Only the owner decides whether to
+  replace older sends.
 - **The test keystore** (`PIXELRIVER_TEST=1` plus `PIXELRIVER_TEST_KEYSTORE=memory:<file>`) is a plain JSON
   file, for tests only. Concurrent processes can lose each other's writes (no lock), and a
   hard-killed test run leaves its file behind (keep real keys out of it: give them an env source).
@@ -98,12 +113,14 @@ somewhere the card does not allow; most are messages, edge cases or things you m
 - A project's `pixelriver/project.json` (`services.<id>.credential`) picks which of your credentials for
   that provider is billed (for example `openai-work` over `openai`). Check it in a cloned project.
 - **A cloned or copied project brings no yes.** `handsOff` / `control=hands-off`, `hooks.keepGoing`,
-  `services.paid=approved`, a `services.<id>.allowance`, `orchestration.consent` and `orchestration.size=large` in its
-  `project.json` are the team's intent only: until `pixelriver project set` records the user's yes on this machine
+  `services.paid=approved`, a `services.<id>.allowance` budget, `orchestration.consent` and `orchestration.size=large` in
+  its `project.json` are the team's intent only, and so is a pick (`aspects`, `services.imageProvider`) where it lets a
+  service be paid: until `pixelriver project set`, or a pick made here, records the user's yes on this machine
   (`$PIXELRIVER_HOME/projects.json`, by the folder's real path) the Stop hook does not keep going, services setup
   approves no paid call, bake-off picks are not the agent's, workflows need the opt-in, and session start names what is
-  not confirmed. The record follows the folder: a moved folder asks again, and a project put in a folder that had one keeps
-  the yes for each value that stayed the same. `sourcing.reviewer=agent` and `services.<id>.credential` still count as
+  not confirmed. The record follows the folder: a moved folder asks again, a project put in a folder that had one keeps
+  the yes for each value that stayed the same, and a linked git worktree of the game has the game's yes and shares its
+  spend ledger. `sourcing.reviewer=agent` and `services.<id>.credential` still count as
   written. A game `pixelriver init` did not make here has its learnings harvested only with the user's yes
   (`pixelriver learnings harvest --user-approved "<their words>"`).
 - With an unreviewed project `openai` card, an `OPENAI_API_KEY` in the environment is not used
@@ -111,6 +128,19 @@ somewhere the card does not allow; most are messages, edge cases or things you m
 
 ## Calls and output
 
+- **The owner's words for a paid call.** In an ordered, hands-off or unattended build and in a free-only game, a call
+  that can be charged is refused before it is sent (`paid-call-unapproved`) without their approval, a budget with a sum
+  for the service, or their pick of it, which covers that aspect and that kind of thing alone. Free only, for the game or
+  the service, wins over all of these; an allowance on `ask`, or one with no mode or no sum, lets nothing be paid, also
+  where paid services are approved. PixelRiver sees only its own calls: a vendor's MCP server, a vendor CLI
+  with its own login and your host's image tool spend unseen, so hold them to the same rule yourself. A key handed to a
+  program (`pixelriver run --with`) is held whole, since what the program sends is not seen, and no pick covers it. A paid
+  call run from a folder outside the game (one beside it, say) follows no game's rule, budget or ledger: run it in the
+  game's folder. A price of nothing counts here only from PixelRiver's own card. A free tier counts as free
+  only on an account the user marked as on the free plan (the key page asks where the card lists plans); any other
+  account may be billed, so it is held too, Gemini's and Groq's included: a budget lets it go. A request that names
+  no aspect goes for a service they picked for that kind of thing, whatever the aspect. A Codex whose sign-in cannot be read is taken to be on a
+  plan, and pictures it bills to an API key are not in the spend ledger.
 - **Budget allowances.** A paid call (as below) is refused before it is sent (`allowance-used`) once the
   game's `services.<id>.allowance` budget is used up, or when the call's estimate, known before it is sent (a
   price table row, a per-call rate, the seconds or characters asked for), is more than what is left. What is

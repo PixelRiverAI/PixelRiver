@@ -278,9 +278,10 @@ export function isSameProcess(pid: number, startedAt: unknown, deps?: ReadDeps) 
  * process (no tree kill: taskkill /T would also take any process naming the pid as its parent, with no start-time
  * check), last in the list first, so a tree from processTree (root first) goes children before parents. Elsewhere each
  * start time is checked and its process group (the dev server is spawned detached) is killed. Returns the pids it
- * stopped.
+ * stopped. `seen`: a `startedAt` is a moment the process was seen running at, not its start: it started no later, and one
+ * that has its pid since started after.
  */
-export function killAllIfSame(list: Array<{ pid: number; startedAt: number }>, { platform = process.platform, env = process.env, run = spawnSync }: ProcessDeps = {}) {
+export function killAllIfSame(list: Array<{ pid: number; startedAt: number }>, { platform = process.platform, env = process.env, run = spawnSync, exact = false, seen = false }: ProcessDeps & { exact?: boolean; seen?: boolean } = {}) {
   const want = (list ?? []).filter((p) => Number.isInteger(p?.pid) && p.pid > 0 && p.pid !== process.pid && Number.isFinite(p.startedAt)).map((p) => ({ pid: p.pid, t: Math.round(p.startedAt) }));
   if (!want.length) return [];
   if (platform === 'win32') {
@@ -290,8 +291,8 @@ export function killAllIfSame(list: Array<{ pid: number; startedAt: number }>, {
       '  $p = Get-Process -Id ([int]$w.pid) -ErrorAction SilentlyContinue',
       '  if (-not $p) { continue }',
       // a process that exited meanwhile (a parent whose child was just killed) has no readable start time: skipped
-      '  try { $t = [DateTimeOffset]::new($p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } catch { continue }',
-      `  if ([Math]::Abs($t - [int64]$w.t) -le ${SAME_PROCESS_SLACK_MS}) { try { $p.Kill(); Write-Output ([int]$w.pid) } catch { } }`,
+      '  try { $null = $p.Handle; $t = [DateTimeOffset]::new($p.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() } catch { continue }',
+      `  if (${seen ? '$t -le [int64]$w.t' : `[Math]::Abs($t - [int64]$w.t) -le ${exact ? 0 : SAME_PROCESS_SLACK_MS}`}) { try { $p.Kill(); if ($p.WaitForExit(5000)) { Write-Output ([int]$w.pid) } } catch { } }`,
       '}',
       // a pid that is gone leaves $? false, which would end powershell.exe with exit code 1 and lose the list
       'exit 0',
@@ -301,7 +302,8 @@ export function killAllIfSame(list: Array<{ pid: number; startedAt: number }>, {
   }
   const stopped = [];
   for (const w of want) {
-    if (!isSameProcess(w.pid, w.t, { platform, env, run })) continue;
+    const started = seen ? processStartMs(w.pid, { platform, env, run }) : null;
+    if (seen ? started === null || started > w.t : !isSameProcess(w.pid, w.t, { platform, env, run })) continue;
     killTree(w.pid, { platform, env });
     stopped.push(w.pid);
   }
@@ -431,12 +433,12 @@ export function claimDevServer(projectRoot: string, { port, cmd }: { port: numbe
       writeFileSync(file, `${JSON.stringify({ port, starting: true, cmd: String(cmd).slice(0, 300), owner: selfIdentity(), at: new Date(now()).toISOString() }, null, 2)}\n`, { flag: 'wx' });
       return { file };
     } catch (err) {
-      if (errorCode(err) !== 'EEXIST') return { file: null };
+      if (!file || errorCode(err) !== 'EEXIST') return { file: null };
       const r = readRecord(file);
       if (r) return { file: null, taken: { ...r, file } };
       // being written by its run (looked at again by the caller), or what a run killed mid-write left: removed once old
       if (attempt > 0 || !unreadableSince(file, now() - UNREADABLE_STALE_MS)) return { file: null, taken: { file } };
-      rmSync(file!, { force: true }); // file: a path, as unreadableSince's statSync on the line above succeeded
+      rmSync(file, { force: true });
     }
   }
 }
@@ -511,15 +513,37 @@ export function liveDevServerUsers(projectRoot: string | null | undefined, port:
   return live;
 }
 
-/** Make `owner` the run a dev-server record belongs to (the starting run is ending while `owner` still uses it). */
+/** Make `owner` the run a dev-server record belongs to (the run that had it is ending while `owner` still uses it). */
 export function handOverDevServer(recordPath: string, owner: ReturnType<typeof selfIdentity>) {
   try {
-    const r = JSON.parse(readFileSync(recordPath, 'utf8'));
+    const { closing: _, ...r } = JSON.parse(readFileSync(recordPath, 'utf8'));
     writeFileSync(recordPath, `${JSON.stringify({ ...r, owner: { pid: owner.pid, startedAt: owner.startedAt } }, null, 2)}\n`);
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * Say in its record that this run is about to stop the dev server `pid`. Written before the last look for its users
+ * (liveDevServerUsers), as a run that comes records itself as one before it reads this: whichever came first, the server
+ * is handed over, or the other run waits for its port and starts its own (devServerState).
+ */
+export function closeDevServerRecord(recordPath: string | null, pid: number | undefined) {
+  if (!recordPath) return;
+  const r = readRecord(recordPath);
+  if (!r || r.pid !== pid) return;
+  try {
+    writeFileSync(recordPath, `${JSON.stringify({ ...r, closing: true }, null, 2)}\n`);
+  } catch {
+    // a run that takes the server now finds it gone, and starts its own
+  }
+}
+
+/** What the record of the dev server on `port` says: its run is stopping it ('closing'), it is there ('up'), or null for no record. */
+export function devServerState(projectRoot: string, port: number): 'closing' | 'up' | null {
+  const r = readRecord(recordFile(projectRoot, port));
+  return r && (r.closing === true ? 'closing' : 'up');
 }
 
 /**
@@ -610,6 +634,7 @@ export function reapDevServers(projectRoot: string, deps: { platform?: string; e
   for (const r of devServerRecords(projectRoot)) {
     if (mine(r.owner)) continue; // this run's own server
     if (going(r.owner)) continue;
+    closeDevServerRecord(r.file, r.pid);
     // what is left of its tree: on Windows the root cmd.exe exits with its run while npm and the server keep the port,
     // so the identities recorded when its port opened are what is found and stopped
     const stopped = killAllIfSame(processTree(r.pid, r.spawnedAt, { ...deps, known: r.tree }), deps).length > 0;

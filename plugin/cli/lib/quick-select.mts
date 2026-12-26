@@ -32,7 +32,8 @@
 // and the scenario's own shaped files.
 //
 // Order: the affected scenarios whose name or `proves` shares a word with the changed keys, then the other affected,
-// then those known to be relevant without the function data (it failed last time, its scenario file changed), then
+// then those known to be relevant without the function data (it failed or ran out of time last time, its scenario file
+// changed), then
 // the smoke set, then the rest at file level (no green run on record, an owed GPU check, unclear data); fastest first
 // within each tier. The first scenario and the smoke set always run; the rest join while the estimate (estimateRun,
 // at one size) stays within the budget, and one with no timing yet never joins on a guess.
@@ -41,7 +42,8 @@ import path from 'node:path';
 import { FN_SCAN_VERSION, isSourceFile } from './fn-scan.mts';
 import type { SourceShape } from './fn-scan.mts';
 import type { ChangeClass } from './change-kind.mts';
-import { affectedScenarios, asShape, CODE_EXT, estimateRun, fnNamesHash, readRuns, scanFile, smokeSet } from './scenario-runs.mts';
+import { affectedScenarios, asShape, CODE_EXT, estimateRun, fnNamesHash, OUT_OF_TIME, readRuns, scanFile, smokeSet } from './scenario-runs.mts';
+import type { GpuLook } from './scenario-runs.mts';
 import type { ScenarioShape } from './scenario-runs.mts';
 
 type Runs = ReturnType<typeof readRuns>;
@@ -53,7 +55,7 @@ const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** A runs record's files: those it ran a function of (`touched`), then the modules it only loaded (`loaded`). */
 const exercisedOf = (rec: Record<string, unknown>): unknown[] => [...(Array.isArray(rec.touched) ? rec.touched : []), ...(isFields(rec.loaded) ? Object.keys(rec.loaded) : [])];
 /** affectedScenarios' reasons that make a scenario relevant to any change: they rank before the smoke set. */
-const KNOWN_RELEVANT = new Set(['it failed last time', 'its scenario file changed']);
+const KNOWN_RELEVANT = new Set(['it failed last time', OUT_OF_TIME, 'its scenario file changed']);
 /**
  * A word fn-scan's mentions can hold (an identifier, `#private` too): a value key's last segment that is not one
  * (`air-drag`, an index `1`) is read by a string or a number, which no mention matches.
@@ -231,7 +233,7 @@ export function reach(key: string, files: Array<{ rel: string; now: SourceShape 
  */
 export function quickSelect({ root, specs, runs, inputs, project, budgetMs, jobs, change, prefix = '', gpu = false }: {
     root: string; specs: Array<{ file: string; spec: { name: string; proves?: unknown } }>; runs: Runs; inputs: Record<string, string | null>;
-    project: object | null; budgetMs: number; jobs: number; change: ChangeClass; prefix?: string; gpu?: boolean;
+    project: object | null; budgetMs: number; jobs: number; change: ChangeClass; prefix?: string; gpu?: GpuLook;
   }): { run: Choice[]; owed: string[]; fileLevel: Choice[]; estimateMs: number | null } {
   const fileSet = affectedScenarios({ root, specs, runs, inputs, project, prefix, gpu });
   const names = specs.map((s) => s.spec.name);

@@ -15,10 +15,12 @@
 // (Codex, Copilot and a lead's own close).
 import { appendFileSync, closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { AUDIT_NOTES_RE } from '../audit-checks.mts';
 import { addToInbox, reportLines } from '../wiki-learn.mts';
 import { inboxFrom, onSubagentStop } from '../agent-auto.mts';
 import { isIsoDateTime, isoDateTime } from '../dates.mts';
 import { isRecord } from '../guards.mts';
+import { holdTurnLine, readHold } from '../owner-hold.mts';
 import { linkBelowScratch, toPosix } from '../paths.mts';
 import type { AgentRun } from '../agent-ledger.mts';
 
@@ -79,8 +81,6 @@ export function transcriptTail(file: unknown) {
 const AUDIT_DIR = path.join('.pixelriver', 'audit');
 /** The done audit's notes as each auditor left them at its stop: one JSON line per notes file it started (keepAuditorNotes). */
 export const AUDIT_STOPS_FILE = path.join(AUDIT_DIR, 'at-stop.jsonl');
-/** The notes files an auditor writes (references/done-audit.md): notes.md, notes-2.md, reaudit-<commit>.md and its -2 file. */
-export const AUDIT_NOTES_RE = /^(?:notes(?:-\d+)?|reaudit-[\w-]+)\.md$/i;
 /** The largest notes file kept: an auditor writes a line per check, so a bigger file is no auditor's notes. */
 const AUDIT_NOTES_MAX_BYTES = 1024 * 1024;
 /**
@@ -198,9 +198,10 @@ export function agentCompleted(payload: { notification_type?: unknown; title?: u
 export async function handle(ctx: { event: string; host?: string; payload: any; root: string; now?: Date | number }): Promise<null | { context: string }> {
   const p = ctx?.payload ?? {};
   if (!ctx?.root) return null;
-  const done = ctx.host === 'copilot' ? agentCompleted(p) : null;
-  if (done) return { context: `PixelRiver: helper finished${done.what ? `: ${done.what}` : ''}. Read its result (read_agent) and its notes file, use what it wrote, then mark it done (pixelriver agent done <name>).` };
   const now = ctx.now instanceof Date ? ctx.now : typeof ctx.now === 'number' ? new Date(ctx.now) : new Date();
+  const done = ctx.host === 'copilot' ? agentCompleted(p) : null;
+  const hold = done ? readHold(ctx.root) : null;
+  if (done) return { context: `PixelRiver: helper finished${done.what ? `: ${done.what}` : ''}. Read its result (read_agent) and its notes file. Match the task and scope to the open assignment. Check the evidence and any missing work. Mark that assignment done once (pixelriver agent done <name>). Ignore duplicate completion notices. Owner decisions stay with the owner.${hold ? `\n${holdTurnLine(hold, now)}` : ''}` };
   let closed = null;
   try {
     closed = onSubagentStop(ctx.root, p, { now });

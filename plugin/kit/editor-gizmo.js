@@ -9,7 +9,10 @@
 
 /** Sizes in overlay px: arrow length and head, the plane square, the ring radius, the centre handle. */
 export const G = { len: 76, head: 11, plane0: 16, plane1: 32, ring: 62, box: 9 };
-export const AXIS = { x: '#ff4d5e', y: '#3ddc84', ring: '#4c8dff', hover: '#ffd60a', center: '#ffffff' };
+export const AXIS = { x: '#e5484d', y: '#30a46c', z: '#3e63dd', ring: '#4c8dff', hover: '#ffd60a', center: '#ffffff' };
+
+/** The second gameplay coordinate is stored as y even when it represents world Z. */
+export const secondAxis = (plane) => plane === 'xz' ? 'Z' : 'Y';
 
 const deg = (r) => (r * 180) / Math.PI;
 const rad = (d) => (d * Math.PI) / 180;
@@ -122,6 +125,27 @@ export function drawGizmo(g, { parts, o, b, tool, live = null, drag = null }, vi
   if (!parts.length) return;
   const { c, dx, dy } = b;
   const col = (part, base) => (live === part ? AXIS.hover : base);
+  const second = secondAxis(view.plane);
+  const secondColor = second === 'Z' ? AXIS.z : AXIS.y;
+  // Put the letter on the grab area. On the game's shortest handles show it only while pointing.
+  const letter = (part, d, base) => {
+    if (G.len < 44 && live !== part) return;
+    const at = add2(c, d, G.len < 44 ? G.len : G.len - 22);
+    g.save();
+    g.beginPath();
+    g.arc(at.x, at.y, 8, 0, 2 * Math.PI);
+    g.fillStyle = '#10121e';
+    g.fill();
+    g.strokeStyle = base;
+    g.lineWidth = 2;
+    g.stroke();
+    g.fillStyle = AXIS.center;
+    g.font = 'bold 11px system-ui';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(part.endsWith('x') ? 'X' : second, at.x, at.y);
+    g.restore();
+  };
   g.lineCap = 'round';
   g.lineJoin = 'round';
   const shadow = (fn) => {
@@ -143,7 +167,7 @@ export function drawGizmo(g, { parts, o, b, tool, live = null, drag = null }, vi
       g.lineWidth = 1.5;
       g.stroke();
     }
-    for (const [part, d, base] of [['x', dx, AXIS.x], ['y', dy, AXIS.y]]) {
+    for (const [part, d, base] of [['x', dx, AXIS.x], ['y', dy, secondColor]]) {
       if (!parts.includes(part)) continue;
       const end = add2(c, d, G.len);
       const color = col(part, base);
@@ -165,6 +189,7 @@ export function drawGizmo(g, { parts, o, b, tool, live = null, drag = null }, vi
         g.fillStyle = color;
         g.fill();
       });
+      letter(part, d, base);
     }
     if (parts.includes('xy')) {
       g.beginPath();
@@ -205,7 +230,7 @@ export function drawGizmo(g, { parts, o, b, tool, live = null, drag = null }, vi
     g.fillStyle = AXIS.center;
     g.fill();
   } else if (tool === 'scale') {
-    for (const [part, d, base] of [['sx', dx, AXIS.x], ['sy', dy, AXIS.y]]) {
+    for (const [part, d, base] of [['sx', dx, AXIS.x], ['sy', dy, secondColor]]) {
       if (!parts.includes(part)) continue;
       const end = add2(c, d, G.len);
       const color = col(part, base);
@@ -219,6 +244,7 @@ export function drawGizmo(g, { parts, o, b, tool, live = null, drag = null }, vi
         g.fillStyle = color;
         g.fillRect(end.x - 6, end.y - 6, 12, 12);
       });
+      letter(part, d, base);
     }
     if (parts.includes('s')) {
       shadow(() => {
@@ -294,7 +320,7 @@ export function dragPatch(d, w, opts) {
       if (tf.move !== 'y') x = Math.round(x / ms) * ms;
       if (tf.move !== 'x') y = Math.round(y / ms) * ms;
     }
-    d.measure = `x ${fmtN(x)}   y ${fmtN(y)}${snapMove ? ' · snap' : ''}`;
+    d.measure = `X ${fmtN(x)}   ${secondAxis(opts.plane)} ${fmtN(y)}${snapMove ? ' · snap' : ''}`;
     d.snapGrid = snapMove ? { x, y, step: ms } : null;
     return { x, y };
   }
@@ -315,7 +341,8 @@ export function dragPatch(d, w, opts) {
         y = rec.y + a.y * along;
       }
     }
-    d.measure = `${d.part} ${fmtN(d.part === 'x' && !d.basis.local ? x : d.part === 'y' && !d.basis.local ? y : along)}${d.basis.local ? ' (local)' : ''}${snapMove ? ' · snap' : ''}`;
+    const axis = d.part === 'x' ? 'X' : secondAxis(opts.plane);
+    d.measure = `${axis} ${fmtN(d.basis.local ? along : d.part === 'x' ? x : y)}${d.basis.local ? ' (local)' : ''}${snapMove ? ' · snap' : ''}`;
     d.snapGrid = snapMove ? { x, y, step: ms } : null;
     return { x, y };
   }
@@ -422,4 +449,4 @@ export function dragPatch(d, w, opts) {
 }
 
 /** The names this module exports (the window inlines the file and picks these up). */
-export const GIZMO_EXPORTS = ['G', 'AXIS', 'fmtN', 'gizmoParts', 'useLocal', 'gizmoBasis', 'ringPoints', 'gizmoHit', 'drawGizmo', 'boxHandles', 'handleCursor', 'dragPatch'];
+export const GIZMO_EXPORTS = ['G', 'AXIS', 'secondAxis', 'fmtN', 'gizmoParts', 'useLocal', 'gizmoBasis', 'ringPoints', 'gizmoHit', 'drawGizmo', 'boxHandles', 'handleCursor', 'dragPatch'];

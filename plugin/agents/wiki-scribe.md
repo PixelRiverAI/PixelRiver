@@ -31,17 +31,14 @@ You write PixelRiver wiki records from facts that already exist. You settle noth
 
 - **PixelRiver CLI:** bare `pixelriver` (on PATH in the Bash tool), else in bash
   `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs"` (in PowerShell
-  `node "$(if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { "$HOME/.pixelriver" })/bin/pixelriver.mjs"`). Never a versioned plugin path.
-- **The game:** work in the game's folder your prompt names (cd there first); never search for
-  another `.pixelriver` folder (one anywhere else is another game).
-- **Wiki first:** run `pixelriver wiki brief <the pages you write>` and read what it prints. Reread a page
-  right before you change it: another agent may have written it. If it says no page matched, run
-  `pixelriver wiki brief design` (an area instead of the pages) and read the pages your prompt names (never
-  `learnings.md` whole).
-- **Time box:** your prompt gives your minutes (`agentMinutes` in `pixelriver budget`). At the box end,
-  stop and report what you have.
+  `node "$(if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { "$HOME/.pixelriver" })/bin/pixelriver.mjs"`).
+- **The game:** your prompt names the game's absolute folder: cd there first; never search for another `.pixelriver` folder (one anywhere else is another game).
+- **Wiki first:** run `pixelriver wiki brief <the pages you write>` and read what it prints (if no page matched,
+  `pixelriver wiki brief design`; never `learnings.md` whole). Reread a page right before you change it: another agent may
+  have written it.
+- **Time box:** your prompt gives your minutes. When they run out, finish the item in hand, write what is left in your notes and report.
 - **Partial results:** write each finished record to the notes file your prompt names (else
   `.pixelriver/notes/wiki-scribe.md`).
-- **No waiting loops:** never sleep-poll and never run a foreground `until`/`while` ... `sleep` loop.
-- **Deleting:** delete only paths you name in full; never `rm -rf` a shell variable or a glob.
-- **No helpers of your own:** do not start subagents or workflows.
+- **Commands** run in the foreground; never sleep-poll and never run a foreground `until`/`while` ... `sleep` loop. Stop
+  no process you did not start. Delete only paths you name in full; never `rm -rf` a shell variable or a glob. You do the
+  work yourself: do not start subagents or workflows.

@@ -1,8 +1,8 @@
 // The approval's view of a recipe run's result, a function whose text ships into the page: review-result.mts registers
 // it as the result kind's render and review-page.mts sends each kind's render by its toString(). It stays JavaScript
 // (Node blanks a .mts file's types with spaces, so a typed function would ship the gaps), typed by
-// review-result.page.d.mts beside it and checked by tsconfig.page.json as page code. Its styles (RESULT_CSS) stay in
-// review-result.mts, after the pick's (RECIPE_CSS, review-take.mts).
+// review-result.page.d.mts beside it and checked by tsconfig.page.json as page code. Its styles (RESULT_CSS) are in
+// review-result-style.mts, after the pick's (RECIPE_CSS, review-take.mts).
 
 /* eslint-disable no-inner-declarations */
 
@@ -36,11 +36,12 @@ export const clipEnded = function clipEnded(durations, loop, t) {
 };
 
 /**
- * What a mesh result offers as its viewer stands: the Approve button's words ("Approve unseen" once the viewer could
- * not open the model) and the clips with a button (none then; else the first `most`, as the viewer's own list).
+ * What a mesh result offers as its viewer stands: the Approve button's words (those that say it is unseen once the
+ * viewer could not open the model) and the clips with a button (none then; else the first `most`, as the viewer's own
+ * list).
  */
-export const modelOffer = function modelOffer(approve, clips, failed, most) {
-  return failed ? { approve: 'Approve unseen', clips: [] } : { approve, clips: clips.slice(0, most) };
+export const modelOffer = function modelOffer(words, clips, failed, most) {
+  return failed ? { approve: words.unseen, clips: [] } : { approve: words.approve, clips: clips.slice(0, most) };
 };
 
 /** Where frame `i` of a clip sits in its sheet: left to right, `cols` frames a row, each frameWidth by frameHeight. */
@@ -141,7 +142,7 @@ export const clipPlayer = function clipPlayer(K, C, clip, src, draw, hold) {
  * size and at the game's scale (or a preview scale, said so), its placed picture at a whole-number zoom when it fits
  * (else fitted, said so, with a link to it at full size); the checks, how it was made, why it comes to the person; a
  * verdict bar with Approve, and Set aside with a reason (Enter sends it, Escape closes it). A failed check says first
- * that only the person can approve it; a result that is no picture says it cannot be shown here. A result with frame data
+ * that only the person can approve it; a sound plays, and a file the page cannot show says so. A result with frame data
  * (a sheet and its clip) also plays the clip beside the sheet: a canvas of one frame at a whole-number scale, pixelated,
  * each frame for its own duration (still, with a Play button, when the person asks for reduced motion). After a send
  * the page says it is recorded (focus goes there); a run that stopped waiting says what happened. `X` is the shell's
@@ -163,6 +164,7 @@ export const resultView = function resultView(X, C) {
   const AV = C.artViewer();
   const reason = h('input', { type: 'text', id: 'rk-aside', maxlength: '2000', placeholder: 'What is wrong with it, in your words', 'data-fk': 'aside-why' });
   reason.addEventListener('keydown', (ev) => {
+    if (ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
     if (ev.key === 'Enter') {
       ev.preventDefault();
       send('set-aside');
@@ -170,6 +172,7 @@ export const resultView = function resultView(X, C) {
       ev.preventDefault();
       aside = false;
       render();
+      col.querySelector('[data-fk="aside-open"]')?.focus();
     }
   });
   const stage = h('main', { class: 'shell-stage rk-stage', tabindex: '-1', 'aria-label': 'Approve the result' });
@@ -205,7 +208,10 @@ export const resultView = function resultView(X, C) {
     if (art && art.key === key) return art.stage;
     if (art) art.stage.stop();
     // Play and Pause stand beside the Clip view only
-    const stage = AV.mount(X.K, CK, { views: artViews(), first: 'art', game: D.sprite.scale > 1 ? { k: D.sprite.scale, long: D.sprite.long } : null, onView: (id) => { if (clip) clip.box.hidden = id !== 'art'; } });
+    const stage = AV.mount(X.K, CK, { views: artViews(), first: 'art', game: D.sprite.scale > 1 ? { k: D.sprite.scale, long: D.sprite.long } : null, onView: (id) => {
+      if (clip) clip.box.hidden = id !== 'art';
+      syncVerdict();
+    } });
     art = { key, stage };
     return stage;
   }
@@ -227,7 +233,7 @@ export const resultView = function resultView(X, C) {
   /** The result's model in the 3D viewer (made once, moved into each render), or null. */
   let live = null;
   /** What the model offers as its viewer stands (the Approve words, the clips' buttons); null for no model. */
-  const offer = () => (D.model ? C.modelOffer(D.approve, D.model.clips, Boolean(live && live.view.state().failed), X.clipMost) : null);
+  const offer = () => (D.model ? C.modelOffer(D, D.model.clips, Boolean(live && live.view.state().failed), X.clipMost) : null);
   /** A mesh result: turned in the 3D viewer, its height and faces as numbers, its clips by name (one plays at a time). */
   function modelLook(head) {
     const m = D.model;
@@ -282,13 +288,35 @@ export const resultView = function resultView(X, C) {
         return h('button', { class: `btn btn-sm${on ? ' is-on' : ''}`, type: 'button', 'data-clip': name, 'aria-pressed': String(on && st.playing), title: on ? (st.playing ? `Pause ${name}` : `Play ${name}`) : `Play ${name}`, on: { click: () => play(name) } }, ic(on && st.playing ? 'pause' : 'play', 12), name);
       }))
       : null;
-    return h('div', { class: 'rk-look' }, head, h('div', { class: 'rk-3d', 'data-fk': 'result-model' }, h('div', { class: 'rk-3d-in' }, v.el), v.ctl ? h('div', { class: 'rv-ctl' }, v.ctl) : null), nums.length ? h('div', { class: 'rk-nums' }, nums) : null, clips);
+    return h('div', { class: 'rk-look' }, head, h('div', { class: 'rk-3d', 'data-fk': 'result-model' }, h('div', { class: 'rk-3d-in' }, v.el), v.ctl ? h('div', { class: 'rv-ctl' }, v.ctl) : null), nums.length ? h('div', { class: 'rk-nums' }, nums) : null, clips, parts());
   }
 
+  /** The result's sound with its waveform and Play (made once, moved into each render, so it plays on), or null. */
+  let heard = null;
+  function soundLook(head) {
+    if (!heard || heard.src !== D.sound) {
+      if (heard) heard.view.stop();
+      heard = { src: D.sound, view: X.soundAt(D.sound) };
+    }
+    return h('div', { class: 'rk-look' }, head, h('div', { class: 'rk-sound', 'data-fk': 'result-sound' }, heard.view.el, h('div', { class: 'rv-ctl' }, heard.view.ctl)), parts());
+  }
+
+  /** What is on show, by name where it is one of several parts. */
+  const named = () => D.part || 'This result';
+  /** The parts that wait beside this one (it marked), each a way to its own look, by its picture or its name: one Approve takes them all. */
+  function parts() {
+    if (!D.together) return null;
+    return h('nav', { class: 'rk-sd-pics rk-parts', 'aria-label': D.together.parts.length + ' parts' }, D.together.parts.map((p) => {
+      const mine = p.review === D.id;
+      return h('a', { class: 'rk-sd-pic' + (p.picture ? '' : ' is-named') + (mine ? ' is-cur' : ''), href: '#/review/' + p.review, title: p.name, 'aria-label': p.name, 'aria-current': mine ? 'true' : null, 'data-part': p.name },
+        p.picture ? h('img', { src: p.picture.src, alt: '', draggable: 'false', decoding: 'async' }) : [ic({ model: 'cube', sound: 'sound' }[p.as] || 'file', 16), h('span', { text: p.name })]);
+    }));
+  }
   function look() {
-    const head = h('h3', null, 'This result', D.measured ? h('span', { class: 'rk-meas', text: D.measured }) : null);
+    const head = h('h3', null, h('span', { class: 'rk-subject', text: named() }), D.measured ? h('span', { class: 'rk-meas', text: D.measured }) : null);
     if (D.model) return modelLook(head);
-    if (!D.sprite || !D.sprite.src) return h('div', { class: 'rk-look' }, head, h('div', { class: 'rk-file', 'data-fk': 'not-picture', text: D.notPicture || 'no preview' }));
+    if (D.sound) return soundLook(head);
+    if (!D.sprite || !D.sprite.src) return h('div', { class: 'rk-look' }, head, h('div', { class: 'rk-file', 'data-fk': 'not-picture', text: D.notPicture || 'no preview' }), parts());
     // one stage the card's width: the result, its sheet beside a clip, the placed picture, what the game has there now
     const stage = artStage();
     if (D.clip) {
@@ -296,7 +324,7 @@ export const resultView = function resultView(X, C) {
       box.hidden = stage.state().view !== 'art';
       K.fill(stage.extra, box);
     } else K.fill(stage.extra);
-    return h('div', { class: 'rk-look' }, head, stage.el);
+    return h('div', { class: 'rk-look' }, head, stage.el, parts());
   }
 
   /** The stage of the strip whose details are open (its index), or null. */
@@ -354,8 +382,7 @@ export const resultView = function resultView(X, C) {
       h('span', { class: 'rk-sd-says t-' + st.tone, text: st.kept ? 'kept · ' + st.kept : st.says }),
       st.took ? h('span', { class: 'rk-sd-n', title: 'Its newest try took ' + st.took, text: st.took }) : null);
     const kv = st.rows.length ? h('dl', { class: 'rk-kv rk-sd-kv' }, st.rows.map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])) : null;
-    // a measure the run does not say passed or failed (a failed check that named none) is shown without a mark
-    const checks = st.checks.length ? h('ul', { class: 'rk-checks rk-sd-checks' }, st.checks.map((c) => h('li', { class: c.pass === null ? 'is' : c.pass ? 'ok' : 'no' }, h('span', { class: 'rk-tk', 'aria-label': c.pass === null ? 'measured' : c.pass ? 'passed' : 'failed' }, c.pass === null ? null : ic(c.pass ? 'check' : 'x', 11)), h('span', null, c.name + ' ', h('b', { class: 'rk-val', text: c.value }))))) : null;
+    const checks = st.checks.length ? checkList(st.checks) : null;
     const err = st.error ? h('p', { class: 'rk-sd-err' }, ic('alert', 13), st.error) : null;
     return h('div', { class: 'rk-sd-step', 'data-step': st.id }, head, h('div', { class: 'rk-sd-body' }, h('div', { class: 'rk-sd-facts' }, kv, checks, err), thumbs(st)));
   }
@@ -376,9 +403,29 @@ export const resultView = function resultView(X, C) {
       body);
   }
 
+  // A measurement with no verdict gets no tick. Use exactly the same rows here and under its stage.
+  function checkList(rows) {
+    return h('ul', { class: 'rk-checks rk-sd-checks' }, rows.map((c) => h('li', { class: c.pass === null ? 'is' : c.pass ? 'ok' : 'no' },
+      h('span', { class: 'rk-tk', 'aria-label': c.pass === null ? 'measured' : c.pass ? 'passed' : 'failed' }, c.pass === null ? null : ic(c.pass ? 'check' : 'x', 11)),
+      h('span', null, c.name + ' ', h('b', { class: 'rk-val', text: c.value })))));
+  }
+  const expanded = new Set();
+  function checkItem(c) {
+    const rows = D.model && D.details.flatMap((d) => d.steps).find((step) => step.id === c.step)?.checks;
+    const mark = h('span', { class: 'rk-tk', 'aria-label': c.pass ? 'passed' : 'failed' }, ic(c.pass ? 'check' : 'x', 11));
+    const label = h('span', null, h('b', { text: c.title }), ' ', h('span', { class: 'rk-val', text: c.words }));
+    if (!rows?.length) return h('li', { class: c.pass ? 'ok' : 'no', title: c.long, tabindex: '0' }, mark, label);
+    const names = rows.filter((r) => r.pass !== null).map((r) => r.name);
+    const scope = names.length ? names.join(' · ') : 'View measurements';
+    const details = h('details', { class: 'rk-measures', open: expanded.has(c.step), on: { toggle: () => {
+      if (details.open) expanded.add(c.step);
+      else expanded.delete(c.step);
+    } } }, h('summary', { title: c.long }, label, h('span', { text: scope })), checkList(rows));
+    return h('li', { class: c.pass ? 'ok' : 'no' }, mark, details);
+  }
   function record() {
     const checks = D.checks.length
-      ? h('ul', { class: 'rk-checks' }, D.checks.map((c) => h('li', { class: c.pass ? 'ok' : 'no', title: c.long, tabindex: '0' }, h('span', { class: 'rk-tk', 'aria-label': c.pass ? 'passed' : 'failed' }, ic(c.pass ? 'check' : 'x', 11)), h('span', null, h('b', { text: c.title }), ' ', h('span', { class: 'rk-val', text: c.words })))))
+      ? h('ul', { class: 'rk-checks' }, D.checks.map(checkItem))
       : h('p', { class: 'muted', text: 'No checks' });
     return h('div', { class: 'rk-rec' },
       h('section', null, h('h3', { text: 'Checks' }), checks),
@@ -386,19 +433,31 @@ export const resultView = function resultView(X, C) {
       h('section', null, h('h3', { text: D.state === 'wait' ? 'Why you' : 'Your answer' }), h('ul', { class: 'rk-checks' }, D.who.map((t) => h('li', { class: t.fail ? 'no' : 'ok', title: t.long, tabindex: '0' }, h('span', { class: 'rk-tk', 'aria-hidden': 'true' }, ic(t.fail ? 'x' : D.state === 'wait' ? 'flag' : 'check', 11)), t.say))), D.why ? h('p', { class: 'muted', text: `“${D.why}”` }) : null));
   }
 
+  const previewing = () => ['peek', 'now'].includes(art?.stage.state().view);
+  function syncVerdict() {
+    const preview = previewing();
+    const subject = col.querySelector('.rk-subject');
+    if (subject) subject.textContent = preview ? (art.stage.state().view === 'now' ? 'In game now' : 'Earlier step') : named();
+    const meas = col.querySelector('.rk-meas');
+    if (meas) meas.hidden = preview;
+    const reminder = col.querySelector('.rk-return');
+    if (reminder) reminder.hidden = !preview;
+    for (const control of col.querySelectorAll('.rk-verdict button, .rk-verdict input')) control.disabled = preview || sending || X.frozen();
+  }
   function verdictBar() {
     if (D.state !== 'wait') return null;
     const off = sending || X.frozen();
     const approve = h('button', { class: 'btn btn-primary btn-lg', type: 'button', 'data-fk': 'approve', on: { click: () => send('approve') } }, ic('check', 15), D.model ? offer().approve : D.approve);
-    const open = h('button', { class: 'btn btn-lg', type: 'button', 'data-fk': 'aside-open', 'aria-expanded': String(aside), on: { click: () => { aside = !aside; render(); if (aside) reason.focus(); } } }, 'Set aside…');
+    const open = h('button', { class: 'btn btn-lg', type: 'button', 'data-fk': 'aside-open', 'aria-expanded': String(aside), on: { click: () => { aside = !aside; render(); if (aside) reason.focus(); else col.querySelector('[data-fk=aside-open]')?.focus(); } } }, 'Set aside…');
     approve.disabled = off;
     open.disabled = off;
     reason.disabled = off;
     const go = h('button', { class: 'btn', type: 'button', 'data-fk': 'aside-send', on: { click: () => send('set-aside') } }, 'Set aside');
     go.disabled = off;
     return h('div', { class: 'rk-verdict' },
-      D.failed ? h('p', { class: 'rk-only', role: 'note', tabindex: '0', title: 'A check failed: only you can approve it, and approving says you looked and it is right for the game as it is' }, ic('alert', 16), h('b', { text: 'Only you can approve' }), h('span', { class: 'rk-dot', 'aria-hidden': 'true' }), h('span', { class: 'rk-fail', title: D.failed.long, text: D.failed.say })) : null,
-      h('div', { class: 'rk-row' }, approve, open, h('span', { class: 'rk-says', title: D.saysLong, tabindex: '0' }, ic('pin', 13), D.says)),
+      h('p', { class: 'rk-return', role: 'status', hidden: true, text: 'Return to the result to approve or set it aside.' }),
+      D.failed ? h('p', { class: 'rk-only', role: 'note', tabindex: '0', title: 'A check failed: only you can approve it, and approving says you looked and it is right for the game as it is' }, ic('alert', 16), h('b', { text: 'Only you can approve' }), h('span', { class: 'rk-dot', 'aria-hidden': 'true' }), h('span', { class: 'rk-fail', text: D.failed.long || D.failed.say })) : null,
+      h('div', { class: 'rk-row' }, approve, open, h('span', { class: 'rk-says' }, ic('pin', 13), D.saysLong)),
       aside ? h('div', { class: 'rk-aside' }, h('label', { for: 'rk-aside', title: 'Your agent reads it when it makes this again', text: 'Why?' }), reason, go) : null);
   }
 
@@ -421,23 +480,24 @@ export const resultView = function resultView(X, C) {
     const waiting = D.state === 'wait';
     const done = D.done ? h('div', { class: `notice ${D.verdict === 'approved' ? 'ok' : 'info'} has-ic rk-done`, role: 'status', tabindex: '-1', 'data-fk': 'result-recorded' }, ic(D.verdict === 'approved' ? 'check-circle' : 'info', 18), h('p', { text: D.done }), h('div', { class: 'rk-row' }, back())) : null;
     fill(col,
-      h('div', { class: 'rk-eyebrow' }, waiting ? h('span', { class: 'rk-flag', title: 'Waiting for your approval' }, ic('flag', 11), 'Your approval') : h('span', { class: 'pill k-acc' }, ic('check', 12), D.state === 'sent' ? 'Recorded' : 'Answered'), h('span', { class: 'eyebrow', text: D.eyebrow })),
+      h('div', { class: 'rk-eyebrow' }, waiting ? h('span', { class: 'rk-flag', title: 'Waiting for your approval' }, ic('flag', 11), 'Your approval') : null, h('span', { class: 'eyebrow', text: D.eyebrow })),
       h('h1', { text: D.title, title: D.lede }),
       strip(),
       stageDetails(),
       done,
       D.ignored ? h('div', { class: 'notice warn has-ic', role: 'status', 'data-fk': 'result-ignored' }, ic('alert', 18), h('p', { text: D.ignored })) : null,
       error ? h('div', { class: 'notice err has-ic', role: 'alert' }, ic('alert-circle', 18), h('p', { text: error })) : null,
-      h('div', { class: 'rk-appr' }, look(), record()),
-      verdictBar());
+      h('div', { class: 'rk-appr' }, look(),
+        h('div', { class: 'rk-decision' }, verdictBar(), record())));
+    syncVerdict();
     if (focused && aside) reason.focus({ preventScroll: true });
     layout();
     if (focusDone && done) done.focus();
   }
 
   async function send(action) {
-    if (sending || D.state !== 'wait' || X.frozen()) return;
-    const why = reason.value.trim();
+    if (sending || D.state !== 'wait' || X.frozen() || previewing()) return;
+    const why = action === 'set-aside' ? reason.value.trim() : '';
     if (action === 'set-aside' && !why) {
       aside = true;
       error = 'Say why you set it aside, so the next try can be better.';
@@ -448,8 +508,11 @@ export const resultView = function resultView(X, C) {
     sending = true;
     error = '';
     render();
-    const r = await X.post({ action, stamp: D.review, ...(action === 'set-aside' || why ? { why } : {}), ...(action === 'approve' && D.replaces ? { replaces: D.replaces } : {}) });
+    const stamp = D.review;
+    const r = await X.post({ action, stamp, ...(action === 'set-aside' ? { why } : {}), ...(action === 'approve' && D.together ? { all: D.together.stamp } : action === 'approve' && D.replaces ? { replaces: D.replaces } : {}) });
     sending = false;
+    if (X.S.over) return;
+    if (stamp !== D.review || D.state !== 'wait') { render(true); return; }
     const json = r.ok && r.json && typeof r.json === 'object' ? r.json : null;
     const next = json && json.review && typeof json.review === 'object' ? json.review : null;
     if (!r.ok) {
@@ -465,7 +528,25 @@ export const resultView = function resultView(X, C) {
     X.draw();
   }
 
-  const ro = new ResizeObserver(() => layout());
+  // The inline picker moves the toolbar below the art. Keep its swatches and fields together.
+  function revealFocus() {
+    const field = document.activeElement;
+    if (!field || !stage.contains(field)) return;
+    const group = field.closest('.cp')?.closest('.av-grounds');
+    if (!group && !field.matches('input, textarea, select')) return;
+    const target = group && group.clientHeight < stage.clientHeight ? group : field;
+    const box = target.getBoundingClientRect();
+    const bounds = stage.getBoundingClientRect();
+    const top = Math.max(bounds.top, X.el.line.getBoundingClientRect().bottom, 0);
+    if (box.height && (box.bottom > Math.min(innerHeight, bounds.bottom) || box.top < top)) {
+      target.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+  }
+  stage.addEventListener('focusin', revealFocus);
+  const ro = new ResizeObserver(() => {
+    layout();
+    revealFocus();
+  });
   ro.observe(stage);
   const leave = new MutationObserver(() => {
     if (shell.isConnected) return;
@@ -473,6 +554,7 @@ export const resultView = function resultView(X, C) {
     ro.disconnect();
     stopClip();
     if (live) live.view.stop();
+    if (heard) heard.view.stop();
     if (art) art.stage.stop();
   });
   if (shell.parentNode) leave.observe(shell.parentNode, { childList: true });
@@ -481,13 +563,28 @@ export const resultView = function resultView(X, C) {
   return {
     mark: () => null,
     first: () => null,
-    pills: () => (D.state === 'wait' ? (D.failed ? [['Only you', 'approve']] : D.checks.length ? [[D.checks.length === 1 ? 'Check' : 'Checks', 'passed']] : [['No', 'check']]) : D.state === 'blind' ? [['Blind', 'pick']] : [[D.state === 'sent' ? 'Recorded' : D.state === 'ended' ? 'No longer' : 'Answered', D.state === 'ended' ? 'waiting' : '']]),
+    pills: () => [],
     main: () => null,
     act() {},
     panel: () => null,
-    key: () => false,
+    // Space plays or pauses what the page plays, as its Play says
+    key(k) {
+      const plays = live || heard;
+      if (k !== ' ' || !(clip || plays)) return false;
+      if (!clip) return plays.view.key(' ');
+      clip.box.querySelector('[data-fk="clip-play"]').click();
+      return true;
+    },
     keys: [],
     apply(prev, next) {
+      if (D.review !== next.review) {
+        aside = false;
+        reason.value = '';
+        error = '';
+        openAt = null;
+        if (art) art.stage.stop();
+        art = null;
+      }
       D = next;
       render();
     },

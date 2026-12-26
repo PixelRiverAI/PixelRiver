@@ -4,8 +4,8 @@
 // and opens from the main or pause menu. A game with no such screen adds one; only a project with no screens of its own
 // gives the credit on its store or download page. It is asked for nowhere else (a title screen is not the place). It
 // links to https://pixelriver.ai where links work, and the words alone serve where no image can be shown. The official
-// files are plugin/brand/ (BRAND.md); the starters' Credits screen shows a badge the scaffolder copies from there
-// unaltered (GAME_BRAND_DIR).
+// files are plugin/brand/ (BRAND.md); the scaffold copies its badges into a game unaltered
+// (GAME_BRAND_DIR), and creditBadge() of the starters' toolkit puts one on the credits page the game makes.
 // The files PixelRiver writes or copies into a game (the starters' source, the playtest kit, scenarios, wiki pages) are
 // Game Code: used inside the game, never on their own. Each starter source file opens with SOURCE_NOTICE_LINE (an ordinary
 // comment, so a bundler drops it), the kit's kit.json carries KIT_NOTICE_FIELDS, and NOTICE_FILE beside the kit says it in
@@ -32,8 +32,8 @@ export const BRAND_ROOT = path.join(PLUGIN_ROOT, 'brand');
 /** Where `pixelriver scaffold` copies the badges in a game: Vite serves public/ at the site root and copies it into the build. */
 export const GAME_BRAND_DIR = 'public/pixelriver';
 /**
- * The badges a starter's Credits screen shows: the dark one on a dark background, the light one on a light one (ui.ts
- * picks by the page colour). The PNGs hold no font, so no font licence travels with them; shown at 256 x 48.
+ * The badges a starter holds for the game's credits page: the dark one for a dark background, the light one for a light one
+ * (creditBadge() of the toolkit's credit.ts takes which). The PNGs hold no font, so no font licence travels with them; shown at 256 x 48.
  */
 export const STARTER_BADGES = Object.freeze({ dark: 'made-with-pixelriver-dark@2x.png', light: 'made-with-pixelriver-light@2x.png' });
 /** The notice file beside the playtest kit (or in src/ of a starter with no kit). */
@@ -62,7 +62,7 @@ export type LicenseRecord = { name: string; version: string; noticeShown: string
 export function licenseNoteLines(): string[] {
   return [
     `PixelRiver is free to use under the ${LICENSE_TITLE}.`,
-    `A released game shows the PixelRiver logo and "${CREDIT_TEXT}" on its credits page (the starters' Credits screen has the badge).`,
+    `A released game shows the PixelRiver logo and "${CREDIT_TEXT}" on its credits page (a starter holds the badge for it).`,
     `Full terms: the LICENSE file that comes with PixelRiver, and ${CREDIT_URL}`,
   ];
 }
@@ -107,7 +107,7 @@ export function noticeText(place: 'kit' | 'starter'): string {
     `- Where you publish the source, say in its README that it holds PixelRiver Game Code, for example: "${README_GAME_CODE_LINE}"`,
     `- Every public release of the game shows the PixelRiver credit on its credits page: the PixelRiver logo and the words`,
     `  "${CREDIT_TEXT}", linked to ${CREDIT_URL} where links work (the words alone where no image can be shown).`,
-    `  The starters' Credits screen shows the badge ${GAME_BRAND_DIR}/${STARTER_BADGES.dark} (${STARTER_BADGES.light} on a`,
+    `  A starter brings the badge for it, ${GAME_BRAND_DIR}/${STARTER_BADGES.dark} (${STARTER_BADGES.light} on a`,
     '  light background), copied unaltered from PixelRiver.',
     `- Full terms: the LICENSE file that comes with PixelRiver, and ${CREDIT_URL}.`,
     '',

@@ -8,6 +8,9 @@ import { PLUGIN_ROOT } from './paths.mts';
 import { PROJECT_FILE, findProjectRoot } from './project.mts';
 import { USABLE_STATES, untrustedRoots } from './services/detect.mts';
 import { pixelriverHome } from './services/home.mts';
+import type { StyleUI } from './style-ui.mts';
+export type { StyleUI } from './style-ui.mts';
+export { styleUiSheet } from './style-ui.mts';
 
 /** How PixelRiver makes a style: in code (pixel art, vector, 3D), with an image generator, from 3D models, or a mix. */
 export type StyleRoute = 'code-pixel' | 'code-vector' | 'code-3d' | 'mixed' | 'imagegen' | '3d-models';
@@ -64,7 +67,8 @@ export function keyLevel(v: StyleValue): KeyLevel {
 
 /**
  * One style. `genres` are its one or two game-type tags, and `scene` and `hud` say what its example pictures show
- * (`hud` is "none" for a scene without one); those three come from gallery.json, the rest from the atlas markdown.
+ * (`hud` is "none" for a scene without one). `ui` is the matching interface direction and specimen, kept with the
+ * gallery entry so it always travels with the art style. The rest comes from the atlas markdown.
  * `tells` are what sets it apart in a picture, `prompt` is the style block for an image prompt and `avoid` its avoid
  * words, `method` is how PixelRiver builds it, `refs` are reference games (for a person to look up, never for a prompt).
  * `value` is its value key, absent for a style that names none. A version of `examples` that was not made is absent.
@@ -74,7 +78,7 @@ export function keyLevel(v: StyleValue): KeyLevel {
 export type StyleEntry = {
   id: string; name: string; family: string; tier: StyleTier; parent: string | null;
   route: StyleRoute; needs: StyleNeed[]; description: string; tells: string[]; cameras: string[]; genres: string[];
-  scene: string; hud: string; prompt: string; avoid: string; method: string; defaults: Record<string, unknown>;
+  scene: string; hud: string; ui: StyleUI; prompt: string; avoid: string; method: string; defaults: Record<string, unknown>;
   confidence: string; examples: { imagegen?: StyleExample; agent?: StyleExample }; value?: StyleValue;
   subs: string[]; dimension: string; optional: string; aka: string[]; adjectives: string[]; genresAll: string[];
   tones: string[]; axes: Record<string, string>; refs: string[]; neighbours: string; cookoff: string[]; search?: string[];
@@ -121,6 +125,32 @@ const isRoute = (v: unknown): v is StyleRoute => STYLE_ROUTES.some((r) => r === 
 const isNeed = (v: unknown): v is StyleNeed => STYLE_NEEDS.some((n) => n === v);
 const isTier = (v: unknown): v is StyleTier => STYLE_TIERS.some((t) => t === v);
 const isTextMap = (v: unknown): v is Record<string, string> => isObj(v) && Object.values(v).every((x) => typeof x === 'string');
+
+/** Materials, drawings and compositions the UI specimen can show. Every style chooses its own combination. */
+export const UI_FRAMES = [
+  'bit', 'console', 'crt', 'relic', 'etched', 'scroll', 'lacquer', 'gummy', 'slap', 'edge', 'cutout', 'stitch',
+  'wash', 'grid', 'quiet', 'glow', 'window', 'tactical', 'slate', 'wood', 'iron',
+] as const;
+const UI_LAYOUTS = ['pips', 'counter', 'timer', 'party', 'meters', 'duel', 'bag', 'dialogue', 'command', 'bare',
+  'needle', 'dots', 'gauge', 'speed', 'dial', 'compass', 'reticle', 'line', 'clock'];
+const UI_MOTIFS = ['heart', 'star', 'bolt', 'leaf', 'shell', 'flame', 'jar', 'letter', 'shield', 'eye', 'gem',
+  'gear', 'moon', 'key', 'flower', 'drop', 'sun', 'feather', 'clock', 'pin', 'cube', 'sword', 'wing', 'parcel',
+  'mask', 'seed', 'crown', 'note', 'beacon', 'compass', 'fish', 'book', 'ticket', 'skull'];
+
+/** The browser draws only named compositions, shapes and six-digit colours. */
+export function uiProblem(v: unknown): string | null {
+  if (!isObj(v)) return 'missing interface direction';
+  for (const k of ['name', 'direction', 'type', 'title']) {
+    if (!isText(v[k])) return `missing ${k}`;
+  }
+  if (!UI_FRAMES.some((f) => f === v.frame)) return 'unknown frame';
+  if (!UI_LAYOUTS.some((l) => l === v.layout)) return 'unknown layout';
+  if (!UI_MOTIFS.some((m) => m === v.motif)) return 'unknown motif';
+  for (const k of ['plate', 'ink', 'accent', 'signal']) {
+    if (!isText(v[k]) || !/^#[\da-f]{6}$/i.test(v[k])) return `${k} must be #RRGGBB`;
+  }
+  return null;
+}
 
 /**
  * What is wrong with `v` as an example picture of style `id`, or null when it is one: a `file` inside that style's
@@ -277,6 +307,8 @@ function entryProblem(v: unknown): string | null {
   if (typeof id !== 'string' || !ID_RE.test(id)) return 'an entry has no id';
   for (const k of ['name', 'family', 'description', 'prompt', 'avoid', 'method', 'confidence', 'dimension', 'neighbours']) if (!isText(v[k])) return `${id}: ${k}`;
   for (const k of ['scene', 'hud', 'optional']) if (typeof v[k] !== 'string') return `${id}: ${k}`;
+  const problem = uiProblem(v.ui);
+  if (problem) return `${id}: ui: ${problem}`;
   for (const k of ['tells', 'cameras', 'genres', 'refs']) {
     const list = v[k];
     if (!isTextList(list) || list.length < 1) return `${id}: ${k}`;

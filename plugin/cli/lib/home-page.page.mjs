@@ -25,7 +25,8 @@ export const homeFirstTheme = function homeFirstTheme() {
  * wrote, asks `api/home` for news (every 2 s while the tab shows, once a minute while it is hidden) and redraws only the
  * parts whose data changed. Every text goes in with textContent. `#/review/<id>` shows a review in place of the page,
  * `#/wiki/<page>` the wiki (`#/wiki/` its front page, `#/wiki/<folder>/` a folder), `#/workshop` the Workshop (its
- * Library, `#/workshop/thing/<id>` a thing, `#/workshop/recipes` the shelf); `#/` is the page.
+ * Library, `#/workshop/thing/<id>` a thing, `#/workshop/recipes` the shelf), `#/picture/<path>` one picture of the
+ * game in place of the page's column; `#/` is the page.
  */
 export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, workshopParts, parts) {
   'use strict';
@@ -39,11 +40,11 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
   const workshopBox = document.getElementById('workshop');
   const objectBox = document.getElementById('objects');
   const token = /** @type {Partial<HTMLInputElement>} */ (document.querySelector('#send input[name="token"]') || {}).value || '';
-  const ICONS = { mark: 'image', pick: 'scale', styles: 'grid', take: 'side', result: 'check-circle', play: 'play', key: 'key', approve: 'shield', decide: 'target', answer: 'message' };
+  const ICONS = { interview: 'pen', mark: 'image', pick: 'scale', styles: 'grid', take: 'side', result: 'check-circle', play: 'play', key: 'key', approve: 'shield', decide: 'target', answer: 'message' };
   const IN_CHAT = 'Answer your agent in chat.';
-  const KEEP_OPEN = 'Keep this tab open while you make the game. If it stops, ask your agent for Home.';
+  const KEEP_OPEN = 'Keep this tab open while you make the game. If it stops, request a new Home link in Agent Chat.';
   /** home: the data; off: 'stopped' or 'newer' once the server is gone; closed: no answer will come any more. */
-  const S = { home: boot.home || null, title: boot.title || '', trouble: boot.trouble || null, launch: boot.launch || null, off: null, offAt: null, closed: false, all: false, sending: false, fails: 0 };
+  const S = { home: boot.home || null, title: boot.title || '', trouble: boot.trouble || null, launch: boot.launch || null, off: null, offAt: null, closed: false, retired: false, all: false, sending: false, steering: false, used: false, fails: 0 };
   // the server's clock: "asked 14 min ago" then agrees with what the agent is told
   let clock = { server: Date.parse(boot.now) || Date.now(), local: performance.now() };
   const now = () => clock.server + (performance.now() - clock.local);
@@ -81,15 +82,17 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     });
     let planner = null;
     const getPlanner = () => planner ??= parts.newGame(K, parts.gameBriefKit, token, () => {
-      if (route.current() === '/new-game' || route.current() === '/new-game/style') route.go('/');
+      if (route.current()?.startsWith('/new-game')) route.go('/');
     }, () => S.home?.title || S.title, () => S.home?.turns?.find((r) =>
       r.state === 'waiting' && typeof r.to === 'string' && r.to.startsWith('/review/')),
     () => S.home?.game?.target ? 'f/0?v=' + encodeURIComponent(S.home.game.target.at) : '',
     { kit: reviewParts.noteKit, autoName: reviewParts.autoName, shell: boot.noteShell || null });
-    const planGame = () => { if (!S.off) route.go('/new-game'); };
+    const planGame = () => { if (!S.off) route.go(S.home?.interviewOpen ? '/new-game' : '/new-game/export'); };
     const preferences = h('div', { hidden: true });
-    const settings = h('a', { class: 'home-wiki', href: '#/settings', 'aria-label': 'Settings', title: 'Settings' },
-      ic('more', 16), h('span', { class: 'home-wiki-l' }, 'Settings'));
+    // one picture of the game (`#/picture/<path>`, the link pixelriver home --show prints), in place of the page's column
+    const pictureBox = h('section', { class: 'home-pic', hidden: true, 'aria-labelledby': 'home-pic-h' });
+    const settings = h('a', { class: 'home-wiki', href: '#/settings', 'aria-label': 'Project settings', title: 'Project settings' },
+      ic('key', 16), h('span', { class: 'home-wiki-l' }, 'Settings'));
     const newGame = h('button', { type: 'button', class: 'home-wiki', 'aria-label': 'New game', title: 'New game', on: { click: planGame } },
       ic('plus', 16), h('span', { class: 'home-wiki-l', text: 'New game' }));
     // the page's own scroll is Home's: back from the wiki, it returns to where the owner was
@@ -97,6 +100,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     fill(app,
       h('header', { class: 'home-bar' }, h('div', { class: 'home-bar-in' }, h('div', { class: 'home-id' }, el.title), el.pills, el.agent, wikiLink, wsLink, newGame, settings)),
       preferences,
+      pictureBox,
       h('div', { class: 'home-col' }, el.notices, el.said, h('div', { class: 'st-grid' }, el.turn, el.game), el.studio, el.recent, el.sofar, el.keep),
       h('footer', { class: 'home-foot' }, h('b', { text: 'PixelRiver' }), h('span', { text: 'Local page on this computer' })),
       el.toasts, el.say);
@@ -104,7 +108,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     const say = K.announcer(el.say);
     let route = null;
     /** What a review says while Home is off (the words of the notice at the top of the page), else ''. */
-    const offText = () => (S.off === 'stopped' ? 'Home stopped at ' + timeOfDay(S.offAt) + '. Ask your agent for Home to bring it back.' : S.off === 'newer' ? "Home restarted. Open its newest link from your agent's chat: this tab follows." : '');
+    const offText = () => (S.off === 'stopped' ? 'Home stopped at ' + timeOfDay(S.offAt) + '. Request a new Home link in Agent Chat.' : S.off === 'newer' ? "Home restarted. Open the latest link from your agent." : '');
     /**
      * A copy of the mark with ids of its own (`suffix`): the page's copy is not drawn while a review or the wiki
      * shows, and a gradient, clip or shape inside an element that is not drawn paints nothing.
@@ -146,16 +150,17 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
      */
     const wsModels = reviewParts.modelKit(K, NONCE, (f) => f.url || '');
     let wsMedia = null;
-    const wsModelAt = (src) => {
+    const media = () => {
       wsMedia = wsMedia || reviewParts.reviewMedia(K, wsModels, { url: () => '', frameUrl: () => '', name: () => '', word: () => '', strip: () => null, grounds: boot.grounds });
-      return wsMedia.modelAt(src);
+      return wsMedia;
     };
+    const wsModelAt = (src) => media().modelAt(src);
     const space = parts.studio(K, parts, {
       planGame,
       title, token, mark: markCopy('-studio'), go: (to) => route.go(to), recent: el.recent, studio: el.studio, turn: el.turn, root: objectBox,
       play: openPlay, off: offText, media: { models: wsModels, modelAt: wsModelAt, artViewer: workshopParts.artViewer, colourKit: workshopParts.colourKit, clip: workshopParts.clip },
     });
-    const workshop = workshopParts.view(K, workshopParts, { root: workshopBox, token, title, mark: (suffix) => markCopy(suffix || '-ws'), off: offText, go: (to) => route.go(to), onLibrary: space.library, cover: space.cover, artGuide: space.artGuide, pollMs: boot.pollMs || 2000, modelAt: wsModelAt, note: { kit: reviewParts.noteKit, autoName: reviewParts.autoName, shell: boot.noteShell || null } });
+    const workshop = workshopParts.view(K, workshopParts, { root: workshopBox, token, title, mark: (suffix) => markCopy(suffix || '-ws'), off: offText, go: (to) => route.go(to), onLibrary: space.library, cover: space.cover, artGuide: space.artGuide, pollMs: boot.pollMs || 2000, modelAt: wsModelAt, soundAt: (src) => media().soundAt(src), note: { kit: reviewParts.noteKit, autoName: reviewParts.autoName, shell: boot.noteShell || null } });
     const historyButton = h('button', { class: 'st-build', type: 'button', hidden: true, 'aria-haspopup': 'dialog', on: { click: () => openHistory() } });
     document.querySelector('.pr-bar .pr-brand')?.append(historyButton);
     let refreshHistory;
@@ -225,17 +230,28 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     /** Some of `node` shows in the window. */
     const inWindow = (node) => {
       const r = node.getBoundingClientRect();
-      return node.getClientRects().length > 0 && r.bottom > 0 && r.top < window.innerHeight;
+      return node.getClientRects().length > 0 && r.bottom > (document.querySelector('.pr-bar')?.getBoundingClientRect().bottom || 0) && r.top < window.innerHeight;
     };
+    /** `node` has the focus and the keyboard moves it (its ring shows): only then may the page scroll to it by itself. */
+    const byKeys = (node) => node.matches(':focus-visible');
+    const keyed = (root, key) => key && root.querySelector('[data-fk="' + CSS.escape(key) + '"]');
+    const firstTurn = () => el.turn.querySelector('button:not(:disabled), a:not([aria-disabled])') || el.turn.querySelector('h2');
+    const jump = h('a', { href: '#home-turn', class: 'btn home-jump', text: 'Skip to Your turn',
+      on: { click: (ev) => { ev.preventDefault(); firstTurn()?.focus(); } } });
+    document.body.prepend(jump);
     /** Show one of the page's places: the page itself (`app`), a review or the wiki; leaving one closes it. The place it was before when it is Home again after another, else ''. */
     function showPlace(place, path = '') {
       const prefs = path === '/settings';
+      const pic = path.startsWith('/picture/');
       preferences.hidden = !prefs;
-      app.querySelector('.home-col').toggleAttribute('hidden', prefs);
+      if (!pic) closePicture();
+      app.querySelector('.home-col').toggleAttribute('hidden', prefs || pic);
       if (!prefs) planner?.hideSettings();
       if (path !== '/new-game') planner?.close();
       const back = shownPlace !== 'app' && place === 'app' ? shownPlace : '';
       shownPlace = place;
+      jump.hidden = place !== 'app' || prefs || pic || path === '/new-game' || !S.home;
+      if (place !== 'app') aimedKey = null;
       app.hidden = place !== 'app';
       if (frame) frame.hidden = place === 'wiki' || place === 'workshop' || place === 'objects';
       // a review fills the window and scrolls inside itself; the wiki reads down the page (the document scrolls)
@@ -268,8 +284,96 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       }
       leaveHome();
       const folder = page !== '' && head.endsWith('/');
-      if (!wiki.open(folder ? page + '/' : page, anchor)) return false;
+      const question = !page && anchor && /^request-[1-9]\d*$/.test(anchor) ? Number(anchor.slice(8)) : 0;
+      if (!wiki.open(folder ? page + '/' : page, question ? null : anchor, question)) return false;
       showPlace('wiki');
+      return true;
+    }
+
+    // ------------------------------------------------------------------------------------------ one picture
+    /** The picture page's answers: one shown after a newer one was asked for is dropped. */
+    let pictureSeq = 0;
+    /** The picture page empty and hidden, a load still on its way dropped (a big picture is let go). */
+    function closePicture() {
+      pictureSeq++;
+      pictureBox.hidden = true;
+      fill(pictureBox);
+    }
+    /** The time of something today, else its day and time; '' for none. */
+    function stamped(iso) {
+      const t = Date.parse(iso || '');
+      if (!Number.isFinite(t)) return '';
+      const day = new Date(t).toDateString() === new Date(now()).toDateString() ? '' : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' ';
+      return day + timeOfDay(t);
+    }
+    /**
+     * Show the picture at `rel` (its path in the game's folder): the way back, its name and folder at once, then the
+     * picture as Home answers (api/picture: it serves only a picture inside the game), fitted to the window; a click
+     * shows it at full size. What the agent said it shows heads the page, the file's name then stands with its folder.
+     * Pixel art is drawn crisp. A picture Home will not show says so.
+     */
+    async function showPicture(rel) {
+      const seq = ++pictureSeq;
+      const name = rel.split('/').pop() || rel;
+      const folder = rel.includes('/') ? 'In ' + rel.slice(0, rel.lastIndexOf('/')) : 'In the game folder';
+      const meta = h('p', { class: 'home-pic-meta', text: folder });
+      const title = h('h1', { id: 'home-pic-h', text: name });
+      const body = h('div', { class: 'home-pic-body' }, h('p', { class: 'home-words', text: 'Loading the picture…' }));
+      pictureBox.hidden = false;
+      fill(pictureBox,
+        h('div', { class: 'home-pic-head' },
+          h('a', { class: 'btn', href: '#/' }, ic('left', 16), h('span', { text: 'Home' })),
+          h('div', { class: 'home-pic-id' }, title, meta)),
+        body);
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      const failed = () => fill(body, notice('err', 'Home could not load the picture. Reload the page to try again.'));
+      let out = null;
+      try {
+        const res = await fetch('api/picture?path=' + encodeURIComponent(rel), { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
+        out = res.ok ? await res.json() : null;
+      } catch {
+        out = null;
+      }
+      if (seq !== pictureSeq) return;
+      const pic = out && out.picture;
+      if (!pic) {
+        if (out && out.missing) fill(body, notice('err', 'This game has no picture at ' + rel + '. It may have been moved or deleted: ask your agent for a new link.'));
+        else failed();
+        return;
+      }
+      if (pic.note) {
+        title.textContent = pic.note;
+        title.classList.add('is-note');
+      }
+      meta.textContent = [pic.note && name, folder, stamped(pic.at) && 'saved ' + stamped(pic.at), pic.w && pic.h ? pic.w + ' × ' + pic.h : ''].filter(Boolean).join(' · ');
+      const img = h('img', { src: pic.url, alt: pic.note || pic.name, class: pic.pixel ? 'is-pixel' : null, width: pic.w || null, height: pic.h || null });
+      img.addEventListener('error', () => { if (seq === pictureSeq) failed(); });
+      const frame = h('button', { type: 'button', class: 'home-pic-frame', 'aria-pressed': 'false', 'aria-label': 'Show ' + pic.name + ' at full size' }, img);
+      frame.addEventListener('click', () => {
+        const full = frame.getAttribute('aria-pressed') !== 'true';
+        frame.setAttribute('aria-pressed', String(full));
+        frame.classList.toggle('is-full', full);
+      });
+      fill(body, frame);
+      fitPicture();
+    }
+    /**
+     * The fitted picture as tall as the window's room below the frame's top (the page is scrolled to its top while a
+     * picture shows), at least a third of the window: Home's header is as tall as its pills make it.
+     */
+    function fitPicture() {
+      const frame = pictureBox.querySelector('.home-pic-frame');
+      if (pictureBox.hidden || !(frame instanceof HTMLElement)) return;
+      const top = frame.getBoundingClientRect().top + window.scrollY;
+      frame.style.setProperty('--pic-room', Math.round(Math.max(window.innerHeight / 3, window.innerHeight - top - 24)) + 'px');
+    }
+    window.addEventListener('resize', fitPicture);
+    /** Open the picture page at a route's address (`/picture/<path>`); a stopped Home opens none. */
+    function openPicture(rel, path) {
+      if (S.off || !rel || rel.length > 300) return false;
+      leaveHome();
+      showPlace('app', path);
+      showPicture(rel);
       return true;
     }
 
@@ -296,15 +400,20 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       const d = new Date(ms);
       return two(d.getHours()) + ':' + two(d.getMinutes());
     };
-    /** "asked 14 min ago" for a row's time, in whole minutes (a page that counted seconds would never rest). */
-    function asked(since) {
+    /** "14 min" since a time, in whole minutes (a page that counted seconds would never rest); '' under one, or for none. */
+    function lasted(since) {
       const t = Date.parse(since || '');
-      if (!Number.isFinite(t)) return '';
-      const min = Math.floor(Math.max(0, now() - t) / 60000);
-      if (min < 1) return 'asked just now';
-      if (min < 60) return 'asked ' + min + ' min ago';
-      if (min >= 48 * 60) return 'asked ' + Math.floor(min / 1440) + ' days ago';
-      return 'asked ' + Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : '') + ' ago';
+      const min = Number.isFinite(t) ? Math.floor(Math.max(0, now() - t) / 60000) : 0;
+      if (min < 1) return '';
+      if (min < 60) return min + ' min';
+      if (min >= 48 * 60) return Math.floor(min / 1440) + ' days';
+      return Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : '');
+    }
+    /** "asked 14 min ago" for a row's time. */
+    function asked(since) {
+      if (!Number.isFinite(Date.parse(since || ''))) return '';
+      const age = lasted(since);
+      return age ? 'asked ' + age + ' ago' : 'asked just now';
     }
     const notice = (kind, text) => h('div', { class: 'notice has-ic ' + kind, role: kind === 'err' ? 'alert' : 'status' }, ic(kind === 'err' ? 'alert-circle' : 'alert', 16), h('p', { text }));
     const marksItem = (state, icon, kids) => h('li', { class: 'is-' + state }, ic(icon, 14), h('span', null, kids));
@@ -312,14 +421,19 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     // -------------------------------------------------------------------------------------------- Play
     /** Is a press that starts Play still on its way? */
     const opening = () => S.sending || (S.launch && S.launch.state === 'opening');
-    async function openPlay(object = '', version = '', historyKey = '') {
+    async function openPlay(object = '', version = '', historyKey = '', action = 'open-play') {
       if (opening() || S.off) return;
       S.sending = true;
+      const id = crypto.randomUUID().replaceAll('-', '');
+      // sent before the tab opens: a browser without tabs opens it in this page's place, and a page that ends sends nothing
+      const sent = fetch(window.location.pathname, { method: 'POST', body: new URLSearchParams({ token, action, tab: id, ...(object ? { object } : {}), ...(version ? { version } : {}), ...(historyKey ? { historyKey } : {}) }), credentials: 'same-origin', headers: { accept: 'application/json' } });
+      // the press opens the tab, where a browser allows it: it waits there for Play and goes to it (./play-launch.mts)
+      const tab = window.open(window.location.pathname + '?play=' + id, '_blank');
       draw();
       let out = null;
       try {
-        const res = await fetch(window.location.pathname, { method: 'POST', body: new URLSearchParams({ token, action: 'open-play', ...(object ? { object } : {}), ...(version ? { version } : {}), ...(historyKey ? { historyKey } : {}) }), credentials: 'same-origin', headers: { accept: 'application/json' } });
-        out = (res.headers.get('content-type') || '').includes('application/json') ? await res.json() : { ok: false, error: res.status === 410 ? 'Home has stopped. Ask your agent for Home to bring it back.' : 'Home could not start Play. Tell your agent: let me play.' };
+        const res = await sent;
+        out = (res.headers.get('content-type') || '').includes('application/json') ? await res.json() : { ok: false, error: res.status === 410 ? 'Home has stopped. Request a new Home link in Agent Chat.' : 'Home could not start Play. Tell your agent: let me play.' };
       } catch {
         out = { ok: false, error: 'Home could not be reached. Tell your agent: let me play.' };
       }
@@ -329,6 +443,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
         space.status('Opening Editor…');
         say('Opening Play.');
       } else {
+        tab?.close();
         if (shownPlace !== 'app') space.status(out?.error || 'Could not open Editor.');
         else toast.show({ text: 'Play did not open', sub: (out && out.error) || 'Tell your agent: let me play.', icon: 'alert', timeout: 8000 });
       }
@@ -338,19 +453,82 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     /** The button that starts Play: `label`, filled when it is the page's one filled button; "Opening" while a press is on its way. */
     function playButton(label, { filled, fk }) {
       const busy = opening();
-      return h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : '') + (busy ? ' is-busy' : ''), type: 'button', disabled: busy || Boolean(S.off), 'data-fk': fk, on: { click: () => openPlay() } }, busy ? null : ic('play', 14), busy ? 'Opening' : label);
+      const expected = S.home?.game.play.historyKey;
+      return h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : '') + (busy ? ' is-busy' : ''), type: 'button', disabled: busy || Boolean(S.off || S.trouble), 'data-fk': fk, on: { click: () => openPlay('', '', expected) } }, busy ? null : ic('play', 14), busy ? 'Opening' : label);
+    }
+
+    /**
+     * Play latest: the newest kept version (a finished milestone, the finished game, or one that passed your agent's
+     * playtests), the earlier ones, and one on its way or one that did not build. It plays apart from your agent's work.
+     */
+    function latestPlay(L, { filled }) {
+      const busy = opening();
+      const out = [];
+      // a version between two milestones is named by its time already
+      const timed = (v) => v.label.endsWith(timeOfDay(Date.parse(v.at)));
+      if (L.version) {
+        const v = L.version;
+        out.push(h('div', { class: 'home-play home-latest' },
+          h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : '') + (busy ? ' is-busy' : ''), type: 'button', disabled: busy || Boolean(S.off || S.trouble), 'data-fk': 'play-latest', 'data-version': v.id,
+            title: 'Plays a kept version while your agent keeps working', on: { click: () => openPlay('', v.id, '', 'open-latest') } }, busy ? null : ic('play', 14), busy ? 'Opening' : 'Play latest: ' + v.label),
+          timed(v) ? null : h('span', { class: 'muted', text: 'Saved ' + timeOfDay(Date.parse(v.at)) }),
+          L.earlier.length ? h('details', { class: 'home-earlier' }, h('summary', { text: 'Earlier versions' }),
+            h('ul', null, L.earlier.map((e) => h('li', null, h('button', { type: 'button', class: 'linkbtn', 'data-version': e.id, disabled: busy || Boolean(S.off || S.trouble),
+              on: { click: () => openPlay('', e.id, '', 'open-latest') } }, e.label + (timed(e) ? '' : ' · ' + timeOfDay(Date.parse(e.at)))))))) : null));
+      }
+      const ready = L.version ? ' ' + L.version.label + ' is ready to play.' : '';
+      if (L.coming) out.push(h('p', { class: 'home-words', text: L.coming.label + ' is on its way.' + ready }));
+      else if (L.failed) out.push(h('p', { class: 'home-words', text: L.failed.label + ' did not build' + (L.failed.why ? ': ' + L.failed.why : '.') + ready }));
+      const said = latestNotesText(L.notes);
+      if (said) out.push(h('p', { class: 'home-words', 'data-fk': 'latest-notes', text: said }));
+      return out;
+    }
+
+    /** Where the owner's notes from Play latest stand: nobody waits on that window, so the agent hears of them as it works. */
+    function latestNotesText(n) {
+      if (!n) return '';
+      const notes = (k) => (k === 1 ? 'your note' : 'your ' + k + ' notes');
+      const working = ['coding', 'running'].includes(S.home?.agent?.state || '');
+      if (n.waiting) return working ? 'Your agent reads ' + notes(n.waiting) + ' at its next step.' : 'Your agent reads ' + notes(n.waiting) + ' in its next task.';
+      return n.read ? 'Your agent has read ' + notes(n.read) + '.' : 'Your agent replied to your notes.';
     }
 
     // The same live session follows the owner between Studio and Workshop.
     function buildLabel(p) {
       if (p.state === 'building') return 'Building ' + (p.build + 1);
       if (p.state === 'failed') return 'Build failed';
-      if (p.steering?.pauseRequested) return 'Pause requested';
+      const steer = S.home.steer?.state;
+      if (steer) return { asked: 'Pausing', held: 'On hold', resuming: 'Resuming' }[steer];
       return S.home.agent?.state === 'coding' ? 'Next ' + (p.build + 1) : '';
     }
-    function openHistory() {
+    /** Send the build a direction, a pause or a resume; the answer, or undefined when delivery is not known. */
+    async function steerBuild(fields) {
+      try {
+        const res = await fetch(location.pathname, { method: 'POST', body: new URLSearchParams({ token, action: 'steer', ...fields }), credentials: 'same-origin', headers: { accept: 'application/json' } });
+        return await res.json();
+      } catch { return undefined; }
+    }
+    const UNSURE = 'Could not confirm delivery. Check Build history before retrying.';
+    /** Resume, from the card that says the build is on hold. */
+    async function resumeBuild() {
+      if (S.steering || S.off || S.trouble) return;
+      S.steering = true;
+      draw();
+      const out = await steerBuild({ mode: 'resume' });
+      if (out?.ok) say('Resume sent.');
+      else toast.show({ text: 'Not sent', sub: out?.error || UNSURE, icon: 'alert', timeout: 8000 });
+      await poll();
+      S.steering = false;
+      draw();
+    }
+    /**
+     * Build history and the owner's steering of the build, in one sheet: the kept builds of the newest Play session where
+     * there are any, and a direction, a pause or a resume for the project (S.home.steer) whatever Play window was open.
+     */
+    function openHistory(focusDirection = false) {
       const live = () => S.home?.game.play;
-      if (!live()?.historyKey || refreshHistory) return;
+      const steer = () => S.home?.steer;
+      if (refreshHistory || !live()?.historyKey && !steer()) return;
       const dialog = h('dialog', { class: 'sheet sheet-md st-history', 'aria-labelledby': 'st-history-title' });
       const close = () => dialog.close();
       const cards = h('div', { class: 'st-versions' });
@@ -362,104 +540,144 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
         keydown: (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && !ev.repeat) { ev.preventDefault(); send.click(); } },
       } });
       let target = live().historyKey, selected = live().build, compare = false, confirm = 0, busy = false, last = '';
-      const button = (text, click, disabled = false) => h('button', { class: 'btn', type: 'button', text, disabled, on: { click } });
+      let displayed = target;
+      const button = (text, click, disabled = false, key = null) => h('button', { class: 'btn', type: 'button', text, disabled, 'data-fk': key, on: { click } });
       const send = button('Send direction', () => submit('direction'));
       send.classList.add('btn-primary');
-      const state = button('', () => submit(live().steering.pauseRequested ? 'resume' : 'pause'));
-      const retarget = button('', () => { target = live().historyKey; ready(); });
+      const paused = () => ['asked', 'held'].includes(steer()?.state);
+      const state = button('', () => submit(paused() ? 'resume' : 'pause'));
+      const retarget = button('', () => { target = live().historyKey; ready(); draft.focus(); });
       function ready() {
         const p = live();
         const stale = p?.historyKey !== target;
-        const blocked = busy || !p?.historyKey || !!S.off;
+        const blocked = busy || !steer() || !!S.off || !!S.trouble;
         draft.readOnly = busy;
-        retarget.hidden = !stale || !p?.historyKey;
+        retarget.disabled = blocked;
+        retarget.hidden = !stale;
         retarget.textContent = 'Use draft on build ' + p?.build;
-        state.textContent = p?.steering?.pauseRequested ? 'Request resume' : 'Request pause';
-        state.disabled = blocked || stale;
-        send.disabled = state.disabled || !draft.value.trim();
+        state.textContent = paused() ? 'Request resume' : 'Request pause';
+        // a finished game has nothing to pause
+        state.hidden = S.home?.stage.id === 'done' && !paused();
+        state.disabled = blocked || steer().state === 'resuming';
+        send.disabled = blocked || stale || !draft.value.trim();
       }
       async function submit(mode, version = 0) {
-        if (busy || S.off || !live()?.historyKey || (!version && target !== live().historyKey)) return;
-        const body = new URLSearchParams({ token, action: version ? 'history-restore' : 'history-steer',
-          historyKey: live().historyKey, ...(version ? { version: String(version) } : { mode, text: draft.value.trim() }) });
+        const key = live()?.historyKey;
+        // a build is restored, and a draft sent, only while the build it was chosen for is the current one
+        if (busy || S.off || S.trouble || (version ? !key || displayed !== key : mode === 'direction' && target !== key)) return;
+        const sender = document.activeElement;
         busy = true;
         confirm = 0;
         result.hidden = true;
         refresh();
         let out;
-        try {
-          const res = await fetch(location.pathname, { method: 'POST', body, credentials: 'same-origin', headers: { accept: 'application/json' } });
+        if (!version) out = await steerBuild({ mode, ...(mode === 'direction' ? { text: draft.value.trim(), ...(key ? { historyKey: key } : {}) } : {}) });
+        else try {
+          const res = await fetch(location.pathname, { method: 'POST', body: new URLSearchParams({ token, action: 'history-restore', historyKey: key, version: String(version) }), credentials: 'same-origin', headers: { accept: 'application/json' } });
           out = await res.json();
-        } catch { /* Keep the draft when delivery is uncertain. */ }
-        if (out?.ok && !version) draft.value = '';
-        result.textContent = out?.ok ? (version ? 'Requested a playable copy of build ' + version + '.' : 'Saved in Editor notes.') : out?.error || 'Could not confirm delivery. Check the Editor before retrying.';
-        result.hidden = false;
+        } catch { /* said below: delivery is uncertain */ }
+        if (out?.ok && mode === 'direction') draft.value = '';
+        // Only the live directions list knows whether a note is still queued.
+        if (out?.ok && !version) {
+          say('Sent to your agent.');
+        } else {
+          result.textContent = out?.ok ? 'Requested a playable copy of build ' + version + '.' : out?.error || UNSURE;
+          result.hidden = false;
+        }
         await poll();
         busy = false;
         refresh();
+        if (dialog.open && (document.activeElement === document.body || document.activeElement === dialog)) {
+          (sender === state && !state.disabled ? state : version ? keyed(cards, 'version') : draft)?.focus();
+        }
       }
       function refresh() {
         const p = live();
         if (!draft.value) target = p?.historyKey;
         ready();
-        const key = JSON.stringify([p, busy, selected, compare, confirm, opening(), S.off]);
+        if (displayed !== p?.historyKey) {
+          if (confirm) {
+            result.hidden = false;
+            result.textContent = 'Build history changed. Check the current build before confirming a new copy.';
+          }
+          confirm = 0;
+          compare = false;
+          selected = p?.build;
+          displayed = p?.historyKey;
+        }
+        const key = JSON.stringify([p, steer(), busy, selected, compare, confirm, opening(), S.off, S.trouble]);
         if (key === last) return;
         last = key;
-        current.textContent = offText() || (!p?.historyKey ? 'No active Play session' : ['Build ' + p.build, buildLabel(p)].filter(Boolean).join(' · '));
-        if (!p?.historyKey) { fill(cards); fill(log); return; }
+        fill(log, (steer()?.directions || []).map((entry) => h('p', null,
+          h('b', null, entry.status === 'sent' ? 'Queued' : entry.status === 'question' ? 'Needs reply' : entry.status === 'wontfix' ? 'Declined' : entry.status === 'fixed' ? 'Fixed' : 'Received'),
+          ' · ', entry.mode === 'direction' ? '' : entry.mode === 'pause' ? 'Pause · ' : 'Resume · ', entry.text)));
+        cards.hidden = !p?.historyKey;
+        if (!p?.historyKey) {
+          fill(cards);
+          if (S.off) { result.hidden = false; result.textContent = offText(); }
+          return;
+        }
+        current.textContent = offText() || ['Build ' + p.build, buildLabel(p)].filter(Boolean).join(' · ');
         const versions = p.versions;
         const now = versions.find((v) => v.n === p.build);
         const pick = versions.find((v) => v.n === selected) || versions[0];
         const other = pick === now ? versions.find((v) => v.n !== pick.n) : now;
-        const locked = busy || !!S.off || opening() || p.state === 'building';
-        const picker = h('select', { class: 'btn', 'aria-label': 'Saved version', on: { change: () => {
+        const locked = busy || !!S.off || !!S.trouble || opening() || p.state === 'building';
+        const picker = h('select', { class: 'btn', 'aria-label': 'Saved version', 'data-fk': 'version', on: { change: () => {
           selected = Number(picker.value); confirm = 0; refresh();
         } } }, versions.map((v) => h('option', { value: v.n, selected: pick === v, text: 'Build ' + v.n + (v === now ? ' · Current' : '') })));
         function card(v) {
           const copy = v !== now && confirm === v.n;
           return h('article', null,
-            v.thumb ? h('img', { src: v.thumb, alt: 'Game capture for build ' + v.n }) : null,
+            v.picture ? h('img', { src: v.picture.src, alt: 'Game capture for build ' + v.n }) : null,
             h('strong', null, 'Build ' + v.n, v === now ? ' · Current' : ''),
             h('small', null, new Date(v.builtAt).toLocaleString(), v.restored ? ' · Copy of build ' + v.restored : ''),
             v.request ? h('p', null, h('b', null, 'Prior request '), v.request) : null,
             v.verification ? h('p', null, v.verification) : null,
-            v.changes?.length ? h('details', null, h('summary', null, 'Changed files (' + v.changes.length + ')'), v.changes.map((file) => h('code', { text: file }))) : null,
+            v.changes?.length ? h('details', { open: keyed(cards, 'changes-' + v.n)?.parentElement?.open }, h('summary', { 'data-fk': 'changes-' + v.n }, 'Changed files (' + v.changes.length + ')'), v.changes.map((file) => h('code', { text: file }))) : null,
             copy ? h('p', null, 'Create a new playable copy of build ' + v.n + '? Source files stay unchanged.') : null,
             h('div', { class: 'st-history-row' },
-              copy ? button('Cancel', () => { confirm = 0; refresh(); }) : button('Play', () => { close(); openPlay('', String(v.n), p.historyKey); }, locked),
+              copy ? button('Cancel', () => { confirm = 0; refresh(); keyed(cards, 'restore-' + v.n)?.focus(); }) : button('Play', () => { close(); openPlay('', String(v.n), p.historyKey); }, locked, 'play-' + v.n),
               v === now ? null : button(copy ? 'Confirm copy' : 'Restore as new', () => {
                 if (copy) submit('restore', v.n);
                 else { confirm = v.n; refresh(); }
-              }, locked)));
+              }, locked, 'restore-' + v.n)));
         }
-        fill(cards, h('div', { class: 'st-history-row' }, current, picker, other ? button(compare ? 'Single view' : 'Compare', () => { compare = !compare; confirm = 0; refresh(); }) : null),
-          h('div', { class: 'st-build-cards' }, card(pick), compare && other ? card(other) : null));
-        fill(log, p.steering.directions.map((entry) => h('p', null,
-          h('b', null, entry.status === 'sent' ? 'Queued' : entry.status === 'question' ? 'Needs reply' : entry.status === 'wontfix' ? 'Declined' : 'Received'),
-          ' · ', entry.mode === 'direction' ? '' : entry.mode === 'pause' ? 'Pause · ' : 'Resume · ', entry.text)));
+        const hadFocus = cards.contains(document.activeElement);
+        K.keepFocus(cards, () => fill(cards, h('div', { class: 'st-history-row' }, current, picker, other ? button(compare ? 'Single view' : 'Compare', () => { compare = !compare; confirm = 0; refresh(); }, false, 'compare') : null),
+          h('div', { class: 'st-build-cards' }, card(pick), compare && other ? card(other) : null)));
+        if (hadFocus && !cards.contains(document.activeElement)) picker.focus();
       }
-      fill(dialog, K.sheetHead({ title: 'Build history', id: 'st-history-title', close }),
+      state.title = 'Your agent pauses at its next safe point. Gameplay and running jobs go on, and spending limits stay.';
+      const history = !!live()?.historyKey;
+      fill(dialog, K.sheetHead({ title: history ? 'Build history' : 'Steer your agent', id: 'st-history-title', close }),
         h('div', { class: 'sheet-body' }, cards, result,
-          h('div', { class: 'st-steer' }, h('strong', null, 'Steer your agent'), draft,
-            h('div', { class: 'st-history-row' }, send, state, retarget),
-            h('small', null, 'Pause takes effect at the next safe checkpoint. Gameplay and running jobs continue. Spending limits stay in place.'), log)));
+          steer() ? h('div', { class: 'st-steer' }, history ? h('strong', null, 'Steer your agent') : null, draft,
+            h('div', { class: 'st-history-row' }, send, state, retarget), log) : null));
       document.body.append(dialog);
       refreshHistory = refresh;
+      cards.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' && ev.repeat && ev.target.closest('[data-fk^="restore-"]')) ev.preventDefault();
+      });
+      dialog.addEventListener('cancel', (ev) => {
+        if (confirm) { ev.preventDefault(); confirm = 0; refresh(); }
+      });
       dialog.addEventListener('close', () => { refreshHistory = null; dialog.remove(); }, { once: true });
       refresh();
       dialog.showModal();
+      if (focusDirection) draft.focus();
     }
 
     // -------------------------------------------------------------------------------------------- parts
     function drawHead(D) {
-      const n = D ? D.turns.length : 0;
+      const n = D ? D.turns.filter((r) => r.state === 'waiting').length + WK.questions.length : 0;
       const title = D ? D.title : S.title;
       // the wiki names the tab after what it shows
       if (shownPlace === 'app') document.title = (n ? '(' + n + ') ' : '') + title;
       space.update(n);
       const p = D?.game.play;
-      historyButton.hidden = !p?.historyKey;
-      if (p?.historyKey) {
+      historyButton.hidden = !p?.build || !(p.historyKey || D.steer);
+      if (!historyButton.hidden) {
         const phase = buildLabel(p);
         const label = ['Build ' + p.build, phase].filter(Boolean).join(' · ');
         historyButton.title = label + ' · Build history and agent controls';
@@ -470,27 +688,34 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       refreshHistory?.();
       part('title', title, () => { el.title.textContent = title; });
       part('pills', D && [D.stage.label, D.clock, D.style && D.style.name], () => fill(el.pills, D ? [h('span', { class: 'pill pill-lg', text: D.stage.label }), D.clock ? h('span', { class: 'pill pill-lg', title: 'Hours and minutes used of the time set for this build', text: D.clock }) : null, D.style ? h('span', { class: 'pill pill-lg', title: 'The art style this game is made in', text: 'Style: ' + D.style.name }) : null] : []));
-      part('agent', [D && D.agent, S.off], () => {
+      part('agent', [D && D.agent, S.off, S.trouble], () => {
         const a = D && D.agent;
         el.agent.hidden = !a;
         if (!a) return;
         // once Home is off the line is what the agent did last, not what it does now: no live dot
-        el.agent.className = 'agent home-agent' + (a.state === 'quiet' || S.off ? ' is-quiet' : '');
-        // one line in the header whatever it says, so a command starting or ending never moves the page: a long
-        // command (or a long line) is cut short on the screen, and the whole line is the tooltip
-        el.agent.title = a.text;
-        const at = a.command ? a.text.indexOf(a.command) : -1;
-        // a command the agent runs reads as code
-        fill(el.agent, at < 0 ? h('span', { class: 'agent-text', text: a.text }) : [h('span', { text: a.text.slice(0, at) }), h('code', { class: 'code', text: a.command }), h('span', { class: 'agent-tail', text: a.text.slice(at + a.command.length) })]);
+        const stale = S.off || S.trouble;
+        el.agent.className = 'agent home-agent' + (a.state === 'quiet' || stale ? ' is-quiet' : '');
+        // one line in the header whatever it says, so a step starting or ending never moves the page: a long step (or a
+        // long line) is cut short on the screen, and the whole line is the tooltip
+        const line = stale ? 'Last seen ' + timeOfDay(clock.server) + ' · ' + a.text : a.text;
+        el.agent.title = line;
+        const at = a.step ? line.indexOf(a.step) : -1;
+        // how long the step runs stays in sight beside its words
+        const tail = at < 0 ? '' : line.slice(at + a.step.length);
+        const estimate = tail.indexOf(' (');
+        fill(el.agent, at < 0 ? h('span', { class: 'agent-text', text: line }) : [
+          h('span', { class: 'agent-text agent-step', text: line.slice(0, at) + a.step }),
+          h('span', { class: 'agent-tail', text: estimate < 0 ? tail : tail.slice(0, estimate) }),
+          estimate < 0 ? null : h('span', { class: 'agent-estimate', text: tail.slice(estimate) })]);
       });
     }
 
     function drawNotices(D) {
       const list = [];
-      if (S.off === 'stopped') list.push(['warn', 'Home stopped at ' + timeOfDay(S.offAt) + '. This page shows what it knew then. Ask your agent for Home to bring it back.']);
-      if (S.off === 'newer') list.push(['warn', "Home restarted. Open its newest link from your agent's chat: this tab follows."]);
+      if (S.off === 'stopped') list.push(['warn', 'Home stopped at ' + timeOfDay(S.offAt) + '. This page shows what it knew then. Request a new Home link in Agent Chat.']);
+      if (S.off === 'newer') list.push(['warn', "Home restarted. Open the latest link from your agent."]);
       if (S.trouble === 'cannot-read') list.push(['err', boot.cannotRead]);
-      if (D && D.agent && D.agent.notice && !S.off) list.push(['warn', D.agent.notice]);
+      if (D && D.agent && D.agent.notice && !S.off && !S.trouble) list.push(['warn', D.agent.notice]);
       part('notices', list, () => fill(el.notices, list.map(([kind, text]) => notice(kind, text))));
     }
 
@@ -503,82 +728,167 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       else lines.push(row.detail + ' · ' + when);
       const canPlay = row.kind === 'play' && D.game.play.can;
       // a review in this page: the row's button opens it
-      const place = typeof row.to === 'string' && (row.to.indexOf('/review/') === 0 || row.to.indexOf('/workshop/') === 0) && row.state === 'waiting' ? row.to : null;
+      const place = typeof row.to === 'string' && (row.to.indexOf('/review/') === 0 || row.to.indexOf('/workshop/') === 0 ||
+        row.to === '/new-game') && row.state === 'waiting' ? row.to : null;
       // a question about how close a scene is has no window here: the agent asked it in chat
       if (row.kind === 'decide' && row.state === 'waiting') lines.push(IN_CHAT);
       // a row waiting over a day: the game may have moved past it
-      if (row.old) lines.push('Old: the game may have moved past this. Ask your agent whether it still needs it.');
+      if (row.old) lines.push('This request is over a day old. Check in Agent Chat before acting.');
       const button = place ? row.button || 'Open it' : canPlay && row.state === 'waiting' ? row.button || 'Play it' : canPlay && row.state === 'building' ? 'Building' : null;
       return { id: row.id, kind: row.kind, old: Boolean(row.old), title: row.title, long: typeof row.long === 'string' && row.long ? row.long : null, lines, button, place, disabled: row.state === 'building', quiet: row.state === 'closed' || row.state === 'failed' || Boolean(row.old) };
     }
     /** The button of a row whose review opens in this page. */
-    const placeButton = (r, filled) => h('button', { class: 'btn btn-lg' + (filled ? ' btn-primary' : ''), type: 'button', disabled: Boolean(S.off), 'data-fk': 'row-' + r.id, on: { click: () => route.go(r.place) } }, r.button);
+    const placeButton = (r, filled) => h('button', {
+      class: 'btn btn-lg' + (filled ? ' btn-primary' : ''), type: 'button', disabled: Boolean(S.off || S.trouble),
+      'aria-label': r.button + ' · ' + r.title, 'data-fk': 'row-' + r.id,
+      on: { click: () => {
+        if (!S.home.turns.some((row) => row.state === 'waiting' && row.id === r.id && row.to === r.place)) return poll();
+        route.go(r.place);
+      } },
+    }, r.button);
 
-    function drawTurn(D) {
-      const rows = D.turns.map((r) => rowView(r, D));
-      // the one filled button is the next thing to do: never an old row's (the game may have moved past it)
-      const first = rows.findIndex((r) => r.button && !r.disabled && !r.old);
-      part('turn', [rows, first, D.nothing, opening(), S.off], () => K.keepFocus(el.turn, () => {
-        el.turn.classList.toggle('is-wait', rows.length > 0);
-        const head = h('h2', { class: 'home-h', id: 'home-turn' }, 'Your turn', rows.length ? h('span', { class: 'home-count', 'aria-label': rows.length + ' waiting', text: String(rows.length) }) : null);
-        if (!rows.length) return fill(el.turn, head, h('p', { class: 'home-none', text: D.nothing }));
-        return fill(el.turn, head, h('ul', { class: 'rows turns' }, rows.map((r, i) => h('li', { class: 'row' + (r.quiet ? ' is-quiet' : ''), title: r.long },
+    /**
+     * What stands above the owner's rows, or null: the build on hold (or about to be, or to go on), with Resume, or their
+     * approval of the plan that no longer counts. No row and not counted: nobody asked them for it.
+     */
+    function standing(D) {
+      const s = D.steer;
+      const chat = 'Say "continue" in your agent’s chat.';
+      if (D.again) return { icon: 'alert', title: D.again.takenBack ? 'Build order taken back' : 'Your plan changed', lines: ['Your approval no longer counts.', D.again.heard ? 'Approve the plan again when it comes.' : chat] };
+      if (s?.state === 'held') return { icon: 'pause', title: 'On hold', lines: [['Since ' + stamped(s.since), lasted(s.since)].filter(Boolean).join(' · ')], resume: 'main' };
+      if (s?.state === 'asked') return { icon: 'pause', title: 'Pausing', lines: [s.heard ? 'At the next safe point' : 'Say "pause" in your agent’s chat.'], resume: 'plain' };
+      if (s?.state === 'resuming') return { icon: 'play', title: 'Resuming', lines: [s.heard ? 'Your agent goes on.' : chat] };
+      return null;
+    }
+
+    // Reorder between visits to the list, never between aiming at a review and
+    // activating it. Only the order is held. Every row uses the latest server data.
+    let shownOrder = [], heldOrder = false;
+    function drawTurn(D, aiming) {
+      let rows = D.turns.map((r) => rowView(r, D));
+      const next = rows.find((r) => r.button && !r.disabled && !r.old);
+      heldOrder = false;
+      if (aiming && shownOrder.length === rows.length && shownOrder.some((id, i) => id !== rows[i].id)) {
+        const latest = new Map(rows.map((r) => [r.id, r]));
+        if (shownOrder.every((id) => latest.has(id))) {
+          rows = shownOrder.map((id) => latest.get(id));
+          heldOrder = true;
+        }
+      }
+      shownOrder = rows.map((r) => r.id);
+      const waiting = D.turns.filter((r) => r.state === 'waiting').length + WK.questions.length;
+      const stand = standing(D);
+      // the one filled button is the next thing to do: never an old row's (the game may have moved past it), and Resume
+      // while the build is on hold
+      const first = stand?.resume === 'main' ? -1 : rows.indexOf(next);
+      part('turn', [rows, first, D.nothing, opening(), S.off, S.trouble, WK.questions, waiting, D.game.play.historyKey, stand, S.steering], () => K.keepFocus(el.turn, () => {
+        el.turn.classList.toggle('is-wait', waiting > 0 || Boolean(stand));
+        const head = h('h2', { class: 'home-h', id: 'home-turn', tabindex: '-1', 'data-fk': 'turn-head' }, 'Your turn', waiting ? h('span', { class: 'home-count', 'aria-label': waiting + ' waiting', text: String(waiting) }) : null);
+        const questions = WK.questions.map((q) => h('a', { class: 'linkbtn home-question', href: '#/wiki/#request-' + q.n, 'data-fk': 'question-' + q.n },
+          ic('message', 16), 'Answer Wiki question ' + q.n + (q.pageTitle ? ' · ' + q.pageTitle : '')));
+        if (!rows.length && !stand) return fill(el.turn, head, questions.length ? questions : h('p', { class: 'home-none', text: S.off || S.trouble ? 'No pending requests at the last update.' : D.nothing }));
+        return fill(el.turn, head, questions, h('ul', { class: 'rows turns' }, stand ? h('li', { class: 'row home-stand' },
+          h('span', { class: 'row-icon', 'aria-hidden': 'true' }, ic(stand.icon, 20)),
+          h('div', { class: 'row-text' }, h('p', { class: 'row-title', text: stand.title }), stand.lines.map((text) => h('p', { class: 'row-detail', text }))),
+          stand.resume ? h('button', { class: 'btn btn-lg' + (stand.resume === 'main' ? ' btn-primary' : ''), type: 'button', 'data-fk': 'resume', disabled: S.steering || Boolean(S.off || S.trouble), on: { click: resumeBuild } }, ic('play', 14), 'Resume') : null) : null, rows.map((r, i) => h('li', { class: 'row' + (r.quiet ? ' is-quiet' : ''), title: r.long },
           h('span', { class: 'row-icon', 'aria-hidden': 'true' }, ic(ICONS[r.kind] || 'info', 20)),
           h('div', { class: 'row-text' }, h('p', { class: 'row-title', text: r.title }), r.lines.map((text) => h('p', { class: 'row-detail', text }))),
           !r.button ? null : r.disabled ? h('button', { class: 'btn btn-lg', type: 'button', disabled: true, text: r.button }) : r.place ? placeButton(r, i === first) : playButton(r.button, { filled: i === first, fk: 'row-' + r.id })))));
       }));
-      return first >= 0;
+      return first >= 0 || stand?.resume === 'main';
     }
 
+    let comparing = false;
+    /** A build picture narrower than this is an older PixelRiver's thumbnail. */
+    const SMALL_PICTURE = 480;
+    let comparison;
+    // what the owner chose to see, the build's picture or the playtest's, for the build it was chosen for
+    let chosen = { key: undefined, build: false };
     function drawGame(D, rowHasButton) {
       const g = D.game;
-      const pictures = Boolean(g.target || g.capture);
-      const waitsOnMark = D.turns.some((r) => r.kind === 'mark');
-      part('game-shape', [pictures, Boolean(g.plan)], () => {
+      // Only a saved canvas from the version being played may carry its build number.
+      const build = g.play.versions?.find(v => v.n === g.play.build && v.picture);
+      // a moment of play stands beside the look; a first frame (a title) only where there is no capture of play
+      const lead = build && (!g.capture || (build.picture.play && build.picture.w >= SMALL_PICTURE));
+      const showBuild = build && (!g.capture || (chosen.key === g.play.historyKey ? chosen.build : lead));
+      const shot = showBuild ? { label: 'Build ' + build.n, at: build.picture.at, behind: null } : g.capture;
+      const pictures = Boolean(g.target || shot);
+      const heading = showBuild ? shot.label + ' · In game' : !shot && g.target ? 'Visual target · Concept art'
+        : shot?.behind ? 'Earlier capture' : 'The game now';
+      part('game-shape', [pictures, Boolean(g.plan), heading], () => {
         const cols = [pictures ? el.look : el.under, g.plan ? el.plan : null];
         if (pictures) fill(el.look, el.frame, el.under);
-        fill(el.game, h('h2', { class: 'home-h', id: 'home-game', text: 'The game now' }), h('div', { class: 'home-now' + (g.plan && pictures ? '' : ' is-single') }, cols));
+        fill(el.game, h('h2', { class: 'home-h', id: 'home-game', text: heading }), h('div', { class: 'home-now' + (g.plan && pictures ? '' : ' is-single') }, cols));
       });
       // the frame is made again only for another picture, so the handle stays where the owner left it; it is drawn
       // only while the page itself shows, so the wiki or a review in its place loads no picture of it (the browser
       // fetches a picture even in a hidden part of the page); back on the page, it is drawn then
-      if (shownPlace === 'app') part('frame', [g.target && g.target.at, g.capture && [g.capture.at, g.capture.label]], () => {
-        if (!pictures) return fill(el.frame);
+      if (shownPlace === 'app' && !comparing) part('frame', [g.target?.at, shot?.at, shot?.label, showBuild && g.play.historyKey], () => {
+        const focused = el.frame.contains(document.activeElement);
+        if (!pictures) { comparison = null; fill(el.frame); if (focused) el.game.querySelector('h2')?.focus(); return; }
         const src = (n, pic) => 'f/' + n + '?v=' + encodeURIComponent(pic.at);
-        const both = g.target && g.capture;
+        const both = g.target && shot;
+        const photo = showBuild ? build.picture.src : shot && src(1, shot);
         const made = K.compare(el.frame, {
-          a: g.target ? src(0, g.target) : src(1, g.capture),
-          b: both ? src(1, g.capture) : null,
-          labels: g.target ? ['The look you picked', both ? g.capture.label : null] : [g.capture.label],
-          label: both ? 'Compare the look you picked with ' + g.capture.label[0].toLowerCase() + g.capture.label.slice(1) : '',
+          at: showBuild ? 70 : comparison?.get() ?? 50,
+          a: showBuild ? photo : g.target ? src(0, g.target) : photo,
+          b: !both ? null : showBuild ? src(0, g.target) : photo,
+          labels: showBuild ? [shot.label, 'Concept art'] : g.target ? ['The look you picked', shot?.label] : [shot.label],
+          label: !both ? '' : showBuild ? 'Compare ' + shot.label + ' with the concept art'
+            : 'Compare the look you picked with ' + shot.label[0].toLowerCase() + shot.label.slice(1),
         });
         made.frame.classList.toggle('is-alone', !both);
+        // a picture of an older PixelRiver is shown at its own size, never blown up
+        made.frame.classList.toggle('is-small', Boolean(showBuild) && build.picture.w < SMALL_PICTURE);
+        comparison = both ? made : null;
+        const range = made.frame.querySelector('input');
+        if (range) {
+          range.setAttribute('aria-description', 'Use the arrow keys to compare the pictures.');
+          made.frame.addEventListener('pointerdown', (ev) => { if (!ev.button) comparing = true; });
+          for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) made.frame.addEventListener(name, () => {
+            if (comparing) { comparing = false; draw(); }
+          });
+        }
+        if (focused) (range || el.game.querySelector('h2'))?.focus({ preventScroll: true });
         return made;
       });
-      part('under', [g.target && 1, g.capture && 1, g.look && g.look.text, g.capture && g.capture.behind, g.play, waitsOnMark, rowHasButton, opening(), S.off], () => K.keepFocus(el.under, () => {
+      if (!comparing) part('under', [g.target && 1, g.capture?.label, showBuild, g.look && g.look.text, g.capture && g.capture.behind, g.play, Boolean(D.steer), rowHasButton, opening(), S.off, S.trouble], () => K.keepFocus(el.under, () => {
         const kids = [];
-        if (g.target && g.capture) kids.push(h('p', { class: 'home-score' }, g.look ? g.look.text + ' ' : null, h('span', { class: 'muted', text: 'Drag to compare.' })));
+        if (g.target && shot) kids.push(h('p', { class: 'home-score' }, !showBuild && g.look ? g.look.text + ' ' : null, h('span', { class: 'muted', text: 'Drag or use arrow keys to compare.' })));
+        if (build && g.capture) kids.push(h('button', { type: 'button', class: 'btn btn-sm', 'data-fk': 'home-capture',
+          text: showBuild ? 'Show ' + g.capture.label : 'Show build ' + build.n,
+          on: { click: () => { chosen = { key: g.play.historyKey, build: !showBuild }; comparison = null; draw(); } } }));
         // a picture older than the build Play runs says so, and what brings it up to date
-        if (g.capture && g.capture.behind) kids.push(h('p', { class: 'home-words home-behind', text: g.capture.behind }));
-        if (!g.target) kids.push(h('p', { class: 'home-words', text: waitsOnMark ? 'No look picked yet. It is the picture you choose above.' : 'No look picked yet.' }));
+        if (shot?.behind) kids.push(h('p', { class: 'home-words home-behind', text: shot.behind }));
+        if (!g.target) kids.push(h('p', { class: 'home-words', text: 'No target picture yet.' }));
+        else if (!shot && g.noPlay) kids.push(h('p', { class: 'home-words', text: 'No picture of play yet.' }));
+        // the owner's own, whatever Play window is open or was: the kept builds, and a word to the build
+        const tools = [
+          g.play.versions?.length ? h('button', { type: 'button', class: 'btn', 'data-fk': 'play-history', disabled: Boolean(S.off),
+            'aria-haspopup': 'dialog', on: { click: () => openHistory() } }, ic('history', 16), 'Build history') : null,
+          D.steer ? h('button', { type: 'button', class: 'btn', 'data-fk': 'game-change', disabled: Boolean(S.off),
+            'aria-haspopup': 'dialog', on: { click: () => openHistory(true) } }, ic('pen', 16), 'Request game change') : null,
+        ].filter(Boolean);
         if (g.play.can) {
           const failed = g.play.state === 'failed';
           // starting Play builds the game again, so a failed build leaves nothing to press until one succeeds
-          const note = failed ? 'The newest build failed. Your agent is on it. Play comes back when it builds.' : g.play.text;
-          const versions = g.play.versions || [];
+          const note = failed ? 'The newest build failed. Play returns after a successful build.' + (g.play.build ? ' Last good build ' + g.play.build + '.' : '') : g.play.text;
           kids.push(h('div', { class: 'home-play' },
             g.play.state === 'building' ? h('button', { class: 'btn btn-lg', type: 'button', disabled: true, text: 'Building' })
               : failed ? h('button', { class: 'btn btn-lg', type: 'button', disabled: true }, ic('play', 14), g.play.label)
                 : playButton(g.play.label, { filled: !rowHasButton, fk: 'play' }),
-            versions.length ? h('button', { type: 'button', class: 'btn', disabled: Boolean(S.off),
-              'aria-haspopup': 'dialog', on: { click: openHistory } }, ic('history', 16), 'Build history') : null,
+            tools,
             note ? h('p', { text: note }) : null));
+          if (g.play.latest) kids.push(...latestPlay(g.play.latest, { filled: false }));
         } else {
-          kids.push(h('p', { class: 'home-words', text: g.play.text }));
+          if (g.play.text) kids.push(h('p', { class: 'home-words', text: g.play.text }));
+          // a hands-off build plays its kept versions only: that button is the page's main one when nothing else waits
+          if (g.play.latest) kids.push(...latestPlay(g.play.latest, { filled: !rowHasButton }));
+          if (tools.length) kids.push(h('div', { class: 'home-play' }, tools));
         }
         fill(el.under, kids);
       }));
-      part('plan', [g.plan, g.lanes], () => {
+      part('plan', [g.plan, g.lanes], () => K.keepFocus(el.plan, () => {
         const p = g.plan;
         if (!p) return fill(el.plan);
         const stateIcon = { done: 'check', now: 'play', todo: 'circle' };
@@ -586,14 +896,14 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
         return fill(el.plan,
           // the dot ends the first part, so a long title that wraps starts its own line clean; the whole plan is in the wiki
           h('div', { class: 'home-plan-head' },
-            h('h3', { class: 'home-ms' }, h('span', { text: p.n === null ? 'Finishing' : 'Milestone ' + p.n + ' of ' + p.of + ' ·' }), p.n === null ? null : h('span', { class: 'home-ms-title', text: p.title }), h('span', { class: 'home-ms-count', text: p.done + ' of ' + p.total })),
-            h('a', { class: 'linkbtn home-plan-open', href: '#/wiki/plan' }, 'Open the plan', ic('right', 14))),
+            h('h3', { class: 'home-ms' }, h('span', { text: p.n === null ? 'Finishing' : 'Milestone ' + p.n + ' of ' + p.of }), p.n === null ? null : h('span', { class: 'home-ms-title', text: p.title }), h('span', { class: 'home-ms-count', text: p.done + ' of ' + p.total })),
+            h('a', { class: 'linkbtn home-plan-open', 'data-fk': 'open-plan', href: '#/wiki/plan' }, 'Open the plan', ic('right', 14))),
           h('ul', { class: 'marks tasks' }, p.tasks.map((t) => marksItem(t.state, stateIcon[t.state], [h('span', { class: 'sr', text: t.state === 'done' ? 'Done: ' : t.state === 'now' ? 'Now: ' : 'To do: ' }), t.text]))),
           p.before ? h('p', { class: 'home-line' }, h('b', { text: 'Done: ' }), beside(p.before)) : null,
           p.after ? h('p', { class: 'home-line' }, h('b', { text: 'Next: ' }), beside(p.after)) : null,
           g.lanes.length ? h('h3', { class: 'home-sub', text: 'Done means all three' }) : null,
           g.lanes.length ? h('ul', { class: 'marks lanes' }, g.lanes.map((l) => marksItem(l.met === true ? 'done' : 'todo', l.met === true ? 'check' : 'circle', [h('span', { class: 'sr', text: l.met === true ? 'Met: ' : 'Open: ' }), h('b', { text: l.label }), ' ', l.text]))) : null);
-      });
+      }));
     }
 
     function drawTrail(D) {
@@ -606,14 +916,45 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
           // a row with a place opens the review it came from, read-only
           h('div', { class: 'home-card home-trail' }, h('ol', { class: 'rows trail' }, rows.map((r) => {
             const cells = [h('span', { text: r.date }), h('span', { text: r.kind }), h('span', null, h('span', { class: 'home-kind', text: r.kind + ' ' }), r.text), h('span', { 'aria-hidden': 'true' }, r.to ? ic('right', 14) : null)];
-            return h('li', null, r.to ? h('a', { class: 'row', href: '#' + r.to }, cells) : h('div', { class: 'row' }, cells));
+            return h('li', { tabindex: '-1' }, r.to ? h('a', { class: 'row', 'data-fk': 'trail-' + r.to, 'aria-label': [r.kind, r.text, r.date].join(' · '), href: '#' + r.to }, cells) : h('div', { class: 'row' }, cells));
           }))),
-          D.trail.length > rows.length ? h('button', { class: 'linkbtn home-more', type: 'button', 'data-fk': 'trail-all', disabled: Boolean(S.off), on: { click: () => { S.all = true; draw(); } } }, 'Show all ' + D.trail.length) : null);
+          D.trail.length > rows.length ? h('button', { class: 'linkbtn home-more', type: 'button', 'data-fk': 'trail-all', disabled: Boolean(S.off), on: { click: () => {
+            S.all = true;
+            draw();
+            const added = el.sofar.querySelectorAll('li')[rows.length];
+            (added?.querySelector('a') || added)?.focus();
+          } } }, 'Show all ' + D.trail.length) : null);
       }));
     }
 
+    // A poll can change the order while a player is aiming at a review. Anchor that
+    // action by identity. If it disappeared, do not let a stationary click hit its neighbour.
+    let aimedKey = null;
+    document.addEventListener('pointermove', (ev) => {
+      aimedKey = null;
+      if (heldOrder && !el.turn.contains(ev.target)) draw();
+    });
+    el.turn.addEventListener('click', (ev) => {
+      const key = aimedKey;
+      aimedKey = null;
+      if (key && ev.detail && ev.target.closest('[data-fk]')?.getAttribute('data-fk') !== key) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        say('The queue changed. Choose a review again.');
+      }
+    }, true);
+    app.addEventListener('click', (ev) => {
+      if (S.off && ev.target instanceof Element && ev.target.closest('a[href^="#/"]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }, true);
     function draw() {
       const D = S.home;
+      const aimed = el.turn.querySelector('[data-fk]:is(button,a):hover');
+      const previousTop = aimed?.getBoundingClientRect().top;
+      const hadFocus = el.turn.contains(document.activeElement);
+      const inSight = hadFocus && inWindow(document.activeElement);
       drawHead(D);
       drawNotices(D);
       part('said', D && D.pitch, () => {
@@ -624,20 +965,44 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       el.keep.hidden = !D || D.built;
       drawWikiLink();
       newGame.disabled = Boolean(S.off);
-      if (S.off) wsLink.setAttribute('aria-disabled', 'true');
-      else wsLink.removeAttribute('aria-disabled');
+      jump.hidden = shownPlace !== 'app' || !preferences.hidden || !D;
       // an open review and the wiki follow the page's state (Home stopped, a newer link)
       review.refresh();
       wiki.refresh();
       planner?.refreshTarget();
-      if (!D) return;
-      drawGame(D, drawTurn(D));
-      drawTrail(D);
+      if (D) {
+        drawGame(D, drawTurn(D, Boolean(aimed)));
+        drawTrail(D);
+      }
+      for (const link of app.querySelectorAll('.home-col a[href^="#/"],.home-bar a[href^="#/"]')) {
+        if (S.off) {
+          link.setAttribute('aria-disabled', 'true');
+          link.setAttribute('tabindex', '-1');
+        } else if (link.getAttribute('tabindex') === '-1') {
+          link.removeAttribute('aria-disabled');
+          link.removeAttribute('tabindex');
+        }
+      }
+      // A poll can remove the action under a held key. Never arm its neighbour.
+      if (hadFocus && !el.turn.contains(document.activeElement)) el.turn.querySelector('h2')?.focus({ preventScroll: true });
+      if (aimed && !aimed.isConnected) {
+        // Hover state is still being recalculated. Compare the actual click target instead.
+        aimedKey ||= aimed.getAttribute('data-fk');
+        // An age warning can add a line above the same button. Compensate only
+        // for that small shift, never a move to another part of the list.
+        const target = keyed(el.turn, aimedKey);
+        if (target && heldOrder) {
+          const delta = target.getBoundingClientRect().top - previousTop;
+          if (Math.abs(delta) <= target.closest('li')?.offsetHeight) window.scrollBy({ top: delta, behavior: 'instant' });
+        }
+      } else if (inSight && document.activeElement && byKeys(document.activeElement) && !inWindow(document.activeElement)) {
+        document.activeElement.scrollIntoView({ block: 'nearest' });
+      }
     }
 
     // -------------------------------------------------------------------------------------------- the wiki's link
     /** What the Wiki link shows: the owner's open requests and whether the agent asks them something (the wiki's index). */
-    const WK = { version: '', open: 0, question: false, timer: 0 };
+    const WK = { version: '', open: 0, question: false, questions: [], timer: 0 };
     const OPEN_REQ = ['sent', 'seen', 'working', 'question'];
     function drawWikiLink() {
       part('wiki-link', [WK.open, WK.question, S.off], () => {
@@ -669,16 +1034,18 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
           if (body && body.wiki && Array.isArray(body.wiki.requests)) {
             WK.version = typeof body.wiki.version === 'string' ? body.wiki.version : '';
             WK.open = body.wiki.requests.filter((r) => r && OPEN_REQ.includes(r.status)).length;
-            WK.question = body.wiki.requests.some((r) => r && r.status === 'question');
+            WK.questions = body.wiki.requests.filter((r) => r && r.status === 'question' && Number.isSafeInteger(r.n));
+            WK.question = WK.questions.length > 0;
           } else if (body && body.trouble) {
             WK.version = '';
             WK.open = 0;
             WK.question = false;
+            WK.questions = [];
           }
         } catch {
           // the next ask tries again; Home's own poll tells a stopped Home
         }
-        drawWikiLink();
+        draw();
       }
       if (!S.closed) WK.timer = setTimeout(pollWiki, document.hidden ? 60000 : 10000);
     }
@@ -703,9 +1070,12 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       if (S.closed) return;
       let res = null;
       let body = null;
+      // a click or a key press since the last poll is the owner using Home (the server marks it: only a used tab holds a turn)
+      const used = S.used;
       try {
-        res = await fetch('api/home?v=' + encodeURIComponent(S.home ? S.home.version : ''), { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
+        res = await fetch('api/home?v=' + encodeURIComponent(S.home ? S.home.version : '') + (used ? '&used=1' : ''), { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
         body = await res.json();
+        if (used && res.ok) S.used = false;
       } catch {
         body = null;
       }
@@ -723,7 +1093,7 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       } else {
         S.fails = 0;
         S.off = null;
-        clock = { server: Date.parse(body.now) || clock.server, local: performance.now() };
+        if (!body.trouble) clock = { server: Date.parse(body.now) || clock.server, local: performance.now() };
         const was = S.launch && S.launch.state;
         S.launch = body.launch || null;
         if (was === 'opening' && S.launch && S.launch.state === 'failed') toast.show({ text: 'Play did not open', sub: 'Tell your agent: let me play.', icon: 'alert', timeout: 8000 });
@@ -749,8 +1119,11 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       try {
         const res = await fetch('/', { cache: 'no-store', credentials: 'same-origin' });
         const to = new URL(res.url);
+        // a newer tab took over while this look was on its way: this one stays aside
+        if (S.retired) return;
         if (res.ok && /^\/s\/[^/]+\/$/.test(to.pathname) && to.pathname !== location.pathname) {
-          location.replace(to.pathname + location.hash);
+          if (space.reconnect(to.pathname)) followT = 0;
+          else location.replace(to.pathname + location.hash);
           return;
         }
       } catch {
@@ -758,8 +1131,63 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
       }
       followT = setTimeout(follow, document.hidden ? 30000 : 5000);
     }
+    // -------------------------------------------------------------------------------------------- one tab
+    /**
+     * One Home tab per game (K.oneTab): a newer tab takes over, and this one stops asking for news and closes itself
+     * (Home moves in place, so the browser lets a tab close itself), unless it holds words not sent yet. A tab still
+     * open says so, with a way to use it again.
+     */
+    let tabs = K.oneTab('pixelriver-home', retireTab);
+    let retiredBox = null;
+    /** What the notice made inert (the whole page under it, the mode bar too), to give back with Use this tab. */
+    let stilled = [];
+    function retireTab() {
+      S.retired = true;
+      S.closed = true;
+      clearTimeout(timer);
+      clearTimeout(followT);
+      clearTimeout(WK.timer);
+      const words = [...document.querySelectorAll('textarea')].some((t) => t.value.trim() !== '' && t.value !== t.defaultValue);
+      if (!words) window.close();
+      // still here: it holds words, or the browser kept it open
+      setTimeout(() => showRetired(words), words ? 0 : 300);
+    }
+    function showRetired(words) {
+      if (!S.retired || retiredBox) return;
+      const key = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘W' : 'Ctrl+W';
+      const use = h('button', { class: 'btn btn-primary', type: 'button', 'data-fk': 'use-tab', text: 'Use this tab', on: { click: useTab } });
+      retiredBox = h('div', { class: 'home-retired', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'home-retired-h', 'aria-describedby': 'home-retired-p' },
+        h('div', { class: 'home-retired-in' },
+          h('h2', { id: 'home-retired-h', text: 'Home moved to a newer tab' }),
+          h('p', { id: 'home-retired-p', text: words ? "This tab has words you haven't sent, so it stayed open. Use it to send them, or close it." : 'This tab no longer updates. Press ' + key + ' to close it.' }),
+          h('div', { class: 'home-retired-acts' },
+            words ? h('button', { class: 'btn', type: 'button', 'data-fk': 'close-tab', text: 'Close this tab', on: { click: () => window.close() } }) : null,
+            use)));
+      stilled = [...document.body.children].filter((n) => !n.hasAttribute('inert'));
+      for (const n of stilled) n.setAttribute('inert', '');
+      document.body.append(retiredBox);
+      use.focus();
+    }
+    /** Back to work in this tab: it claims Home again (the other tab steps aside) and asks for news at once. */
+    function useTab() {
+      retiredBox?.remove();
+      retiredBox = null;
+      for (const n of stilled) n.removeAttribute('inert');
+      stilled = [];
+      S.retired = false;
+      S.closed = false;
+      tabs = K.oneTab('pixelriver-home', retireTab);
+      tabs.claim();
+      poll();
+      pollWiki();
+    }
+    const markUsed = () => { S.used = true; };
+    document.addEventListener('pointerdown', markUsed, true);
+    document.addEventListener('keydown', markUsed, true);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) return;
+      if (document.hidden || S.retired) return;
+      // the tab the owner looks at is the one Home keeps
+      tabs.claim();
       poll();
       pollWiki();
       if (S.off) follow();
@@ -768,14 +1196,17 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
     setInterval(draw, 20000);
 
     // the page's places: Home itself, a review in its place, and the wiki (an address that names none falls back to Home)
-    const showPlanner = () => {
-      if (S.off) return false;
+    const showPlanner = (exporting = false) => {
+      // Old interview links lead back to the project. Only an explicit New game opens the export form.
+      if (S.off || (!S.home?.interviewOpen && !exporting)) return false;
       showPlace('app', '/new-game');
       draw();
       getPlanner().open();
     };
+    K.inPlaceLinks();
     route = K.router({
       '/': () => {
+        const previous = route.current();
         const back = showPlace('app');
         draw();
         if (back) {
@@ -785,11 +1216,27 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
         }
         // back from the wiki: the focus goes to the link that leads there again (else to the one the owner pressed when
         // only that one shows), and the move is said
-        if (back === 'wiki' || back === 'workshop' || back === 'objects') {
+        if (back === 'review') {
+          const from = homeFrom;
+          homeFrom = null;
+          const action = from?.isConnected ? from : keyed(app, from?.getAttribute('data-fk'));
+          const next = action && !action.disabled ? action : firstTurn();
+          next?.focus({ preventScroll: true });
+          // the queue may have put it out of sight meanwhile: the keyboard's place is followed, a pointer's page stays
+          if (next && byKeys(next) && !inWindow(next)) {
+            unhold();
+            next.scrollIntoView({ block: 'center' });
+          }
+        } else if (previous?.startsWith('/picture/')) {
+          // back from a picture: the page where the owner left it
+          restoreHome(homeY);
+        } else if (previous === '/settings' || previous?.startsWith('/new-game')) {
+          (previous === '/settings' ? settings : newGame).focus();
+        } else if (back === 'wiki' || back === 'workshop' || back === 'objects') {
           const from = homeFrom;
           homeFrom = null;
           const link = back === 'wiki' ? wikiLink : wsLink;
-          (!inWindow(link) && from && from.isConnected && inWindow(from) ? from : link).focus({ preventScroll: true });
+          (from && from.isConnected && inWindow(from) ? from : link).focus({ preventScroll: true });
           say('Home');
         }
       },
@@ -798,8 +1245,9 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
         showPlace('app', '/settings');
         getPlanner().settings(preferences);
       },
-      '/new-game': showPlanner,
-      '/new-game/style': showPlanner,
+      '/new-game': () => showPlanner(),
+      '/new-game/export': () => showPlanner(true),
+      '/new-game/style': () => showPlanner(),
       '/review/:id': (p) => {
         // Stay on the bench for a review reached inside Workshop. A standalone
         // review link still opens Home's focused pick or approval page.
@@ -816,22 +1264,25 @@ export const homeApp = function homeApp(K, reviews, reviewParts, wikiParts, work
         showPlace('review');
         return true;
       },
+      '/picture/*rel': (p, path) => openPicture(p.rel, path),
       '/wiki': (p, path) => openWiki(path),
       '/wiki/*path': (p, path) => openWiki(path),
       '/workshop': (p, path) => openWorkshop(path),
       '/workshop/objects/*path': (p, path) => {
+        if (S.off && shownPlace !== 'objects') return false;
         leaveHome();
         showPlace('objects', path);
       },
       '/workshop/*path': (p, path) => openWorkshop(path),
     });
     route.start();
+    tabs.claim();
     // the theme the head set for the first frames (homeFirstTheme): the place shown now holds its own (Home sets no
     // theme of its own on the root element)
     document.documentElement.removeAttribute('data-theme');
     pollWiki();
     // for checks and tests: the open review's controls (null on the page itself), and the wiki's
-    window.__pixelriverHome = Object.freeze({ review: () => review.hooks(), wiki: () => wiki.hooks(), workshop: () => workshop.hooks(), go: (to) => route.go(to), poll: () => poll() });
+    window.__pixelriverHome = Object.freeze({ review: () => review.hooks(), wiki: () => wiki.hooks(), workshop: () => workshop.hooks(), go: (to) => route.go(to), poll: () => poll(), retired: () => S.retired });
     again();
   });
 };

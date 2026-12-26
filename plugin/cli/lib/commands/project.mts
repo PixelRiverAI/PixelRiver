@@ -2,8 +2,11 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { PROJECT_FILE, findProjectRoot, readProject, setProject } from '../project.mts';
-import { recordConfirmations } from '../machine-record.mts';
-import { criticLastAt } from '../wiki.mts';
+import { consentValues, grantedProject, grants, recordConfirmations, recordPick, touchesConsent } from '../machine-record.mts';
+import { modelChoices, modelPlan } from '../model-plan.mts';
+import { userApproval } from '../budget.mts';
+import { criticLastAt, doneAuditGapsAt } from '../wiki.mts';
+import { handsOffReason } from '../verdicts.mts';
 import { fail, usage } from '../output.mts';
 import { errorCode, errorMessage, field, isRecord } from '../guards.mts';
 import { toPosix } from '../paths.mts';
@@ -53,20 +56,33 @@ export async function run({ argv, cwd, flags = {}, env = process.env }: CommandC
     const review = setsStage ? await import('../review.mts') : null;
     const runsLib = setsStage ? await import('../scenario-runs.mts') : null;
     const hitchLib = setsStage ? await import('../hitch.mts') : null;
-    // the start of a new game: stage=building out of the interview is held to what the start still owes the owner
-    const gameStart = setsStage ? await import('../game-start.mts') : null;
-    const startCheckOf = gameStart ? (dir: string, before: Record<string, unknown>) => gameStart.startCheck(dir, before, { env }) : null;
+    // the start of a new game: stage=building out of the interview is held to what the start still owes the owner, and
+    // an order to build (build=ordered) needs a start that has not been made
+    const gameStart = setsStage || rest.some((a) => /^\s*build\s*=/.test(a)) ? await import('../game-start.mts') : null;
+    const studio = setsStage ? await import('../game-brief.mts') : null;
+    const rounds = setsStage ? await import('../interview.mts') : null;
+    const startCheckOf = gameStart ? (dir: string, before: Record<string, unknown>) => {
+      const check = gameStart.startCheck(dir, before, { env, round: rounds?.startRound(dir, { env }) ?? null });
+      if (!check || check.refusal || !studio) return check;
+      const brief = studio.gameBrief(dir);
+      const models = brief.editable && modelChoices(brief.fields);
+      const ui = brief.editable && studio.uiChoices(brief.fields);
+      return models || ui ? { ...check, record: { ...check.record, ...(models ? { modelChoices: models } : {}), ...(ui ? { uiChoices: ui } : {}) } } : check;
+    } : null;
     // playtest!, runsLib!, review!: each is loaded whenever setsStage is true, the only case that makes this closure
-    const doneCheckOf = setsStage ? (dir: string) => joinDoneChecks([playtestDoneCheck(dir, playtest!), scenarioGpuDoneCheck(dir, runsLib!), reviewDoneCheck(dir, review!, env), hitchDoneCheck(dir, hitchLib)]) : null;
+    const doneCheckOf = setsStage ? (dir: string) => {
+      const hit = joinDoneChecks([playtestDoneCheck(dir, playtest!), scenarioGpuDoneCheck(dir, runsLib!), scenarioPictureDoneCheck(dir, runsLib!), reviewDoneCheck(dir, review!, env), hitchDoneCheck(dir, hitchLib), auditDoneCheck(dir, env)]);
+      const open = uncomparedNote(dir, runsLib!);
+      return hit && open ? { ...hit, message: `${hit.message} Besides, ${open}` } : hit;
+    } : null;
     // a `style` set by hand is checked against the style atlas (loaded only then): its id a style's, its name that style's
     const styles = rest.some((a) => /^\s*style\s*[.=]/.test(a)) ? await import('../styles.mts') : null;
     const styleName = styles ? (id: string) => styles.styleById(id)?.name ?? null : null;
-    // under a time budget, stage=finishing|done before the quality floor, and a lower budget.floorAt or
-    // budget.caps.lastRoundAt, take the user's own words (--reason "user: …" or --user-approved "…"); --force alone
-    // sets no stage before the floor
+    // a running budget clock cut short, and a done gate's blocker, take the user's own words (--user-approved "…" or
+    // --reason "user: …"); --force alone overrides neither
     let result;
     try {
-      result = attempt(() => setProject(root, rest, { force: flags.force === true, reason, userApproved, criticLastOf: criticLastAt, doneCheckOf, styleName, startCheckOf }));
+      result = attempt(() => setProject(root, rest, { reason, userApproved, criticLastOf: criticLastAt, doneCheckOf, styleName, startCheckOf }));
     } catch (err) {
       // --force against a refusal (exit 1, "<what> refused: …") is the M gate's "--force use"; a usage error is not
       if (flags.force === true && isRefusal(err)) await forceSignal(root, rest);
@@ -75,19 +91,27 @@ export async function run({ argv, cwd, flags = {}, env = process.env }: CommandC
     const { project, changed, notes = [] } = result;
     // the user's yes to a hands-off build, keep-going, paid calls, an allowance or workflows, kept on this machine:
     // a project.json value of that kind counts only where this command recorded it (machine-record.mts)
-    notes.push(...confirmConsents(root, rest, project, env));
+    const said = userApproval({ reason, userApproved }).words;
+    notes.push(...confirmConsents(root, rest, project, env, said));
+    if (rest.some((a) => /^\s*services(\.imageProvider)?\s*=/.test(a))) notes.push(...(await keepPicturesPick(root, project, env, said)));
     // a dollar budget on a service that prices its calls in credits, with no dollar price of one on its card, counts
     // none of them (each is sent with a warning): said here too, where the budget is set
     const budgeted = rest.flatMap((a) => /^\s*services\.([^.=\s]+)[.=]/.exec(a)?.[1] ?? []);
     if (budgeted.length) notes.push(...(await uncountedBudgets(root, project, budgeted, env)));
-    if (changed.includes('stage') && project.stage === 'done') notes.push(...(await atDone(root, env)));
+    if (changed.includes('stage') && project.stage === 'done') notes.push(...[uncomparedNote(root, runsLib!)].flatMap((n) => n ?? []), ...(await atDone(root, env)));
     // the default for where object menus show: the owner's own choice in the Play window, if any, still wins there
     if (rest.some((a) => /^\s*play(\.objectMenu)?\s*=/.test(a))) {
       const { readPlayPrefs } = await import('../play.mts');
       const own = readPlayPrefs(root).objectMenu;
       if (own) notes.push(`the owner chose "${own.value}" in the Play window on this computer: theirs wins there; yours is the default`);
     }
-    if (changed.includes('stage') && project.stage === 'building') notes.push(BUILD_NEXT);
+    if (changed.includes('stage') && project.stage === 'building') {
+      const models = modelPlan(field(field(field(project, 'start'), 'build'), 'modelChoices'));
+      if (models) notes.push(`${models.quality} · ${models.costs}. ${models.guidance}`);
+      const ui = studio?.uiPlan(field(field(field(project, 'start'), 'build'), 'uiChoices'));
+      if (ui) notes.push([ui.mode, ui.visibility, ui.interface?.direction, ui.guide].filter(Boolean).join(' · '));
+      notes.push(BUILD_NEXT);
+    }
     if (changed.includes('stage') && project.stage === 'finishing' && !(await import('./milestone.mts')).closeNeedsPlaytest(project)) notes.push(FINISHING_PLAYTEST_NEXT);
     const text = [changed.length ? `updated pixelriver/project.json: ${changed.join(', ')}` : 'pixelriver/project.json unchanged', ...notes].join('\n');
     return { data: { root, project, changed, notes }, text };
@@ -110,7 +134,7 @@ async function uncountedBudgets(root: string, project: unknown, ids: string[], e
     if (!isRecord(allowance) || allowance.mode !== 'budget' || typeof allowance.usd !== 'number' || typeof allowance.credits === 'number') return [];
     const card = providers.get(id);
     if (!card || !pricesInCredits(card) || creditUsd(card) !== null) return [];
-    return [`warning: ${id} prices its calls in credits and its card states no dollar price of a credit, so the dollar budget counts none of them: each is sent with a warning, and the budget stops none. Set it in credits: pixelriver project set services.${id}.allowance.credits=<the amount>`];
+    return [`warning: ${id} prices its calls in credits and its card states no dollar price of a credit, so the dollar budget counts none of them: each is sent with a warning, and the budget stops none. Set it in credits: pixelriver project set services.${id}.allowance.credits=<the amount> --user-approved "<their words>"`];
   });
 }
 
@@ -119,22 +143,45 @@ async function uncountedBudgets(root: string, project: unknown, ids: string[], e
  * assignments set or clear, as the project now holds them: an assignment names a consent key when it is that key, a
  * key inside it (services.meshy.allowance.mode) or an object that holds it (services, orchestration). `control` and
  * `handsOff` move together (project.mts controlInStep), so either names both. Setting a value the project already has
- * records it too: that is how the user's yes to a value a cloned project carries is given. Never fails the command.
+ * records it too: that is how the user's yes to a value a cloned project carries is given. Only a value that grants
+ * something is said to be a yes. `words`: the user's own, kept with it. Never fails the command.
  * @returns notes
  */
-function confirmConsents(root: string, assignments: string[], project: Record<string, unknown>, env: Record<string, string | undefined>): string[] {
+function confirmConsents(root: string, assignments: string[], project: Record<string, unknown>, env: Record<string, string | undefined>, words: string | null): string[] {
   const keys = assignments.map((a) => a.slice(0, a.indexOf('=')).trim()).filter(Boolean);
   if (keys.some((k) => k === 'control' || k === 'handsOff')) keys.push('control', 'handsOff');
-  const touched = (consent: string) => keys.some((k) => consent === k || consent.startsWith(`${k}.`) || k.startsWith(`${consent}.`));
   try {
-    const r = recordConfirmations(root, project, touched, { env });
-    if (!r || (!r.recorded.length && !r.removed.length)) return [];
+    const r = recordConfirmations(root, project, (consent) => touchesConsent(keys, consent), { env, words });
+    if (!r) return [];
+    const values = consentValues(project);
+    const yes = r.recorded.filter((k) => grants(k, values.get(k)));
+    if (!yes.length && !r.removed.length) return [];
     const parts = [];
-    if (r.recorded.length) parts.push(`${r.recorded.join(', ')} recorded as the user's yes for this folder`);
+    if (yes.length) parts.push(`${yes.join(', ')} recorded as the user's yes for this folder`);
     if (r.removed.length) parts.push(`${r.removed.join(', ')} no longer recorded`);
     return [`on this machine: ${parts.join('; ')} (a copy of this project elsewhere asks again)`];
   } catch (err) {
     return [`warning: the user's yes was not recorded on this machine (${err instanceof Error ? err.message : String(err)}), so a hands-off build, keep-going, paid approval, allowance or workflow consent this command set grants nothing here yet: run the same pixelriver project set again where it can write the PixelRiver home (a sandboxed shell needs its approval for that one command)`];
+  }
+}
+
+/**
+ * Keep the user's choice of what makes this game's pictures on this machine (services.imageProvider), where it lets their
+ * OpenAI key, or a Codex that bills one, be paid for pictures (services/paid-words.mts). In a build that goes on without
+ * asking it is their choice only with their words. Never fails the command.
+ * @returns notes
+ */
+async function keepPicturesPick(root: string, project: Record<string, unknown>, env: Record<string, string | undefined>, words: string | null): Promise<string[]> {
+  const pick = field(project.services, 'imageProvider');
+  if (typeof pick !== 'string') return [];
+  const { PICTURES_KEY, goesUnasked } = await import('../services/paid-words.mts');
+  const why = words ? null : goesUnasked(project, env);
+  if (why) return pick === 'openai' ? [`${PICTURES_KEY}=openai is set, not said by the user: ${why === 'ordered' ? 'in a build they ordered' : why === 'unattended' ? 'in an unattended run' : 'in a hands-off build'} their key pays for a picture only once it is recorded with their words: pixelriver project set ${PICTURES_KEY}=openai --user-approved "<their words>"`] : [];
+  try {
+    recordPick(root, PICTURES_KEY, pick, { env });
+    return [];
+  } catch (err) {
+    return [`warning: the user's choice of what makes the pictures was not kept on this machine (${errorMessage(err)}), so by itself it lets no paid picture go: run the same pixelriver project set again where it can write the PixelRiver home`];
   }
 }
 
@@ -143,8 +190,8 @@ const isRefusal = (err: unknown) => errorCode(err) === 1 && /^\S+ refused:/.test
 
 /**
  * Record a `--force` use of `pixelriver project set` against a refusal: the next M gate commit prints it among the
- * milestone's signals ("1 --force use"). --force alone overrides no refusal (the quality floor, a moved window
- * or a cut clock needs the user's words, which write budget.forced or budget.approvals instead), so the refused attempt
+ * milestone's signals ("1 --force use"). --force alone overrides no refusal (a done gate's blocker or a cut clock
+ * needs the user's words, which write budget.approvals for the clock), so the refused attempt
  * is what is counted (`refused: true`). A --force on a set that needed no override, and a usage error, are not
  * signals. Only inside a PixelRiver project; best effort, never fails the command.
  */
@@ -215,6 +262,41 @@ export function scenarioGpuDoneCheck(dir: string, runsLib: Pick<typeof import('.
   };
 }
 
+type PendingLib = Pick<typeof import('../scenario-runs.mts'), 'pendingPictures' | 'pictureText' | 'meantCommand'>;
+
+/**
+ * What blocks stage=done among the scenarios whose pictures from the graphics card no software frame was compared with
+ * (runs.json, scenario-runs.mts pendingPictures: mostly scenes too slow for software): one whose picture looks blank by
+ * itself, until it is compared or somebody who looked at it recorded that it is meant (`pixelriver scenario meant`, an
+ * unattended run too). Null when none does.
+ */
+export function scenarioPictureDoneCheck(dir: string, runsLib: PendingLib): { message: string; what: string } | null {
+  const flat = pendingScenes(dir, runsLib).filter((x) => x.pictures.some((p) => p.flat));
+  if (!flat.length) return null;
+  const one = flat.length === 1;
+  const list = flat.slice(0, 6).map(runsLib.pictureText).join(', ') + (flat.length > 6 ? ` and ${flat.length - 6} more` : '');
+  return {
+    what: `${flat.length === 1 ? 'a picture that looks' : 'pictures that look'} blank on the graphics card and were never compared (${flat.map((x) => x.name).slice(0, 6).join(', ')})`,
+    message: `stage refused: the GPU check could not compare ${one ? 'this scene' : 'these scenes'} with software yet, and ${one ? 'its picture looks' : 'their pictures look'} blank: ${list}. Look at ${one ? 'it' : 'each'}: blank by mistake, fix the game; meant (a dark scene, a calm title), record what it shows: ${flat.slice(0, 6).map((x) => runsLib.meantCommand(x.name)).join('; ')}. Then pixelriver project set stage=done.`,
+  };
+}
+
+/** The other scenarios no GPU check has compared yet, each with its picture: said at stage=done, and never what blocks it. Null when none. */
+export function uncomparedNote(dir: string, runsLib: PendingLib): string | null {
+  const rest = pendingScenes(dir, runsLib).filter((x) => !x.pictures.some((p) => p.flat));
+  if (!rest.length) return null;
+  return `the GPU check could not compare with software yet (this does not block done): ${rest.slice(0, 12).map(runsLib.pictureText).join(', ')}${rest.length > 12 ? ` and ${rest.length - 12} more` : ''}: look at the pictures, or run pixelriver scenario run --changed`;
+}
+
+/** pendingPictures, or none when the record cannot be read. */
+function pendingScenes(dir: string, runsLib: PendingLib) {
+  try {
+    return runsLib.pendingPictures(dir);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * What to fix for done blockers (playtest.mts doneBlockers), by kind: "the missing frame, texture or file and the audio
  * that will not decode". A run its --max-seconds limit cut has nothing to fix for the cut itself: it needs more time, or
@@ -282,6 +364,32 @@ export function hitchDoneCheck(dir: string, hitchLib: { latestHitch: (root: stri
   };
 }
 
+/**
+ * What blocks stage=done in the done audit itself (wiki.mts doneAuditGaps, the rule lint and `pixelriver status` read): no
+ * audit that passed on the page, none recorded by `pixelriver critic record --audit` (it refused, or never ran), one that
+ * leaves out a check that blocks, holds a fail, or is older than the game's last change. With nobody to give the words
+ * (hands-off, unattended) the refusal says how such a run ends: at finishing, with what is missing named. Null when the
+ * recorded audit stands, or the project cannot be read.
+ * @param dir project root
+ */
+export function auditDoneCheck(dir: string, env: Record<string, string | undefined> = process.env): { message: string; what: string } | null {
+  let gaps;
+  let nobody;
+  try {
+    const project = readProject(dir);
+    gaps = doneAuditGapsAt(dir, project);
+    nobody = handsOffReason(grantedProject(dir, project, { env }), env);
+  } catch {
+    return null;
+  }
+  if (!gaps.length) return null;
+  const end = nobody ? `. With nobody to ask (${nobody}) and no way to pass it, end honestly instead: leave the stage at finishing, name what is missing on the Known gaps: line of tech/verification.md ## Done audit, and pixelriver wiki note final writes "Not done yet" with it` : '';
+  return {
+    what: gaps.map((g) => g.what).join(' and '),
+    message: `stage refused: ${gaps.map((g) => g.message).join('. Also: ')}. Then pixelriver project set stage=done. Only the user can accept it as it is: --reason "user: <the user's words>"${end}`,
+  };
+}
+
 /** Several done checks as one: null when none blocks, else one refusal (the error is printed on one line). */
 function joinDoneChecks(checks: ({ message: string; what: string } | null)[]) {
   const hit = checks.filter(Boolean);
@@ -326,7 +434,7 @@ export async function atDone(root: string, env: Record<string, string | undefine
 }
 
 /** Malformed input exits 2 (usage); a refusal ("<setting> refused: …") and anything else exit 1. */
-const USAGE_RE = /^(Expected key=value|Invalid key|mode must be|mode cannot|pixelriver_version cannot|traits must be|[\w.]+ must be\b|budget\b|--reason must)/;
+const USAGE_RE = /^(Expected key=value|Invalid key|mode must be|mode cannot|pixelriver_version cannot|traits must be|[\w.-]+ must be\b|budget\b|--reason must)/;
 
 function attempt<T>(fn: () => T): T {
   try {

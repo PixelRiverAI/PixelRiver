@@ -5,7 +5,7 @@ export { colourKit } from './colour-picker.page.mjs';
 export type { ColourKit, ColourPicker, ColourPickerOpts, Hsv, Rgb } from './colour-picker.page.mjs';
 
 /** The picker's styles (plain CSS, no `<style>` tag): the page that shows it puts them in its own sheet. */
-export const COLOUR_PICKER_CSS = `.cp{position:absolute;z-index:30;display:grid;gap:10px;width:232px;padding:12px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface-1);box-shadow:var(--shadow-lg),var(--glow-violet);animation:cp-in var(--t-base) var(--ease)}
+export const COLOUR_PICKER_CSS = `.cp{position:absolute;z-index:30;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;width:232px;padding:12px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface-1);box-shadow:var(--shadow-lg),var(--glow-violet);animation:cp-in var(--t-base) var(--ease)}
 @keyframes cp-in{from{opacity:0;transform:translateY(-4px) scale(.98)}}
 .cp-sv{--cp-hue:#f00;position:relative;height:144px;border-radius:var(--r-md);background:linear-gradient(to top,#000,transparent),linear-gradient(to right,#fff,var(--cp-hue));cursor:crosshair;touch-action:none;box-shadow:inset 0 0 0 1px var(--pane-line)}
 .cp-dot{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.45),var(--shadow-sm);pointer-events:none}

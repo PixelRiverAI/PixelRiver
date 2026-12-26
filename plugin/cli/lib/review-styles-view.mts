@@ -1,21 +1,13 @@
 // The Style Browser's part of the review page (./review-page.mts), for the kind ./review-styles.mts registers: browser
 // code, sent as source text, and its styles. Like the pick, it puts its own stage and action row in the review's shell,
 // under the shell's top bar (the game's name and Home), and hides the shell's strip, tools row and panel:
-//   - the top bar: one chip a service (Images, 3D models, Blender): a dot when it is ready, else one "Set up X" button
-//     that asks the agent (`action=setup`) and then reads "Asked your agent";
-//   - the stage: "Pick your look" with the picks counter and the Filter button, then a card a style, by family: its
-//     picture (image gen or agent-built, a toggle when both exist; a quiet placeholder with its name when there is
-//     none), its name, two genre tags and one control (Pick, Picked, or Set up X when it needs a missing service); a
-//     `suggested` style (matched to the creator's picture) is picked at first, always shown, marked "Looks like your picture";
-//   - the filter panel (a side panel; a full-width sheet on a narrow window), the detail sheet (the large picture, its
-//     model, effort and date, the description, three tells and the one control; swipe or arrows for the next style);
-//   - the action row: a slot a pick and "Use these styles", which sends the picks (`action=send`).
-// Everything it shows arrives as data and is drawn with textContent; its pictures come from the page's own origin by
-// index. The picks so far and the filters are kept in localStorage until the picks are sent.
+// The filter panel and style detail open as dialogs. The picks counter also walks through filtered-out picks.
+// Pictures and paired UI examples come from this page's own origin. Draft picks and filters stay in localStorage.
 //
 // The view's text is shipped, so its types stay outside it (Node blanks annotations with spaces): `stylesView` is
 // typed by `Kind`, the object it returns, and the view's state and helpers are that object's members, typed there.
 import { NIGHT } from './note-kit.mts';
+import type { styleUiButton } from './game-brief.page.mjs';
 import type { PageExample, PageStyle, StylesPageData } from './review-styles.mts';
 
 import type { ReviewShellParts } from './review-page.page.mjs';
@@ -63,7 +55,7 @@ type Kind = ShellView & {
   card(s: PageStyle, i: number): HTMLElement; build(): void; paintGrid(): void; paintControls(): void; paintTray(): void; paintChips(): void;
   setFilters(next: Filters): void; toggleIn(list: string[], v: string): string[];
   chip(label: string, n: number, on: boolean, fk: string, run: () => void, icon: string | null): HTMLButtonElement;
-  drawFilter(): void; openFilter(): void; walk(): string[]; step(d: number): void; drawDetail(): void; openDetail(id: string): void; paintAll(): void;
+  drawFilter(): void; openFilter(): void; walk(): string[]; step(d: number): void; drawDetail(): void; openDetail(id: string, picksOnly?: boolean): void; paintAll(): void;
 };
 
 /* eslint-disable no-inner-declarations */
@@ -72,7 +64,7 @@ type Kind = ShellView & {
  * review as ./review-styles.mts gives it), its elements `el`, `post`, `send`, `draw`, `say`, `frozen`, `addSheet`.
  * The shell calls `first()` once, before it first draws: the view starts there.
  */
-export const stylesView: (X: Parts) => Kind = function stylesView(X) {
+export const stylesView: (X: Parts, uses: { styleUiButton: typeof styleUiButton }) => Kind = function stylesView(X, uses) {
   'use strict';
   const K = X.K;
   const { h, ic, fill, plural, store } = K;
@@ -83,13 +75,14 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
   const toastBox = h('div', { class: 'toasts sty-toasts' });
   const toasts = K.toaster(toastBox);
   const chips = h('div', { class: 'sty-chips', role: 'group', 'aria-label': 'Services' });
-  const count = h('div', { class: 'sty-count', role: 'status' });
+  const count = h('button', { type: 'button', class: 'sty-count', 'data-fk': 'sty-picks', 'aria-haspopup': 'dialog' });
+  let reviewingPicks = false;
   const filterBtn = h('button', { class: 'btn sty-fbtn', type: 'button', 'data-fk': 'sty-filter', 'aria-haspopup': 'dialog' });
   const noteEl = h('p', { class: 'sty-note' });
   const head = h('header', { class: 'sty-head' }, h('div', { class: 'sty-head-in' },
     h('div', { class: 'sty-head-text' }, h('h1', { class: 'sty-h1', text: 'Pick your look' }), noteEl), count, filterBtn));
   const custom = h('a', { class: 'sty-custom', href: '#/new-game/style', hidden: true },
-    ic('sparkle', 18), h('span', null, 'Have something else in mind? Create a style with ImageGen in Studio.'), ic('right', 16));
+    ic('sparkle', 18), h('span', null, 'Create a custom style in Studio'), ic('right', 16));
   const sections = h('div', { class: 'sty-sections' });
   const clearEmpty = h('button', { class: 'btn', type: 'button', 'data-fk': 'sty-clear-empty' }, 'Clear filters');
   const empty = h('div', { class: 'sty-empty', hidden: true }, ic('search', 22), h('b', { text: 'No style fits these filters' }), clearEmpty);
@@ -164,7 +157,9 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       // a draft this browser has not seen (a setup request from another device keeps that device's picks) is the newer
       const newer = next.status === 'pending' && JSON.stringify(next.draft) !== this.seen;
       this.seen = JSON.stringify(next.draft);
+      const before = JSON.stringify(this.picks);
       this.picks = next.status === 'sent' ? [...next.picks] : (newer ? this.known(next.draft) : this.picks.filter((id) => this.BY.has(id))).slice(0, next.max);
+      if (before !== JSON.stringify(this.picks) || next.status === 'sent') this.showUnsent(null);
       if (newer) this.remember();
       for (const s of this.SERVICES) if (this.ready(s)) this.askedHere.delete(s);
       this.paintAll();
@@ -197,6 +192,7 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       if (X.el.unsent.parentElement) X.el.unsent.parentElement.insertBefore(chips, X.el.unsent);
       shell.append(stage, bar);
       filterBtn.addEventListener('click', () => this.openFilter());
+      count.addEventListener('click', () => { if (this.picks[0]) this.openDetail(this.picks[0], true); });
       clearEmpty.addEventListener('click', () => this.setFilters(this.blank()));
       useBtn.addEventListener('click', () => this.sendPicks());
       scroller.addEventListener('scroll', () => head.classList.toggle('stuck', scroller.scrollTop > 8), { passive: true });
@@ -205,6 +201,7 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
         const c = this.cards.get(this.shownId);
         this.shownId = '';
         this.dtBtn = null;
+        if (reviewingPicks) { (count.disabled ? filterBtn : count).focus(); return; }
         const open = c ? c.el.querySelector('.sty-open') : null;
         if (open instanceof HTMLElement && !open.closest('[hidden]')) open.focus({ preventScroll: true });
       });
@@ -282,7 +279,7 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       return v ? s.examples[v] || null : null;
     },
     frozen() {
-      return X.frozen() || this.D.status === 'sent';
+      return X.frozen() || X.S.sending || this.D.status === 'sent';
     },
     /** Whether a style passes the filters, leaving out one group (to count what its chips would show). */
     passes(s, skip) {
@@ -335,16 +332,17 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
     async sendPicks() {
       if (this.frozen() || X.S.sending || !this.picks.length) return;
       const n = this.picks.length;
+      const picks = JSON.stringify(this.picks);
       const key = this.draftKey();
       // Send again pressed from the keyboard: the focus goes to the new Send again when this send fails too
       const fromNotice = document.activeElement instanceof Element && unsent.contains(document.activeElement);
       this.showUnsent(null);
       // the shell says nothing of a failed send: the notice is an alert, which says it once, in the Style Browser's words
-      const sent = await X.send({ action: 'send', picks: JSON.stringify(this.picks) }, () => {
+      const sent = await X.send({ action: 'send', picks }, () => {
         store.set(key, null);
         return { text: `${n} ${plural(n, 'style')} sent`, sub: 'Your agent makes a target frame for each.', icon: 'check' };
-      }, '');
-      if (!sent && X.S.unsent) {
+      }, '', () => this.D.status === 'sent' && JSON.stringify(this.D.picks) === picks ? {} : null);
+      if (!sent && X.S.unsent && !this.frozen() && picks === JSON.stringify(this.picks)) {
         this.showUnsent(X.S.unsent.why || 'Home could not save it.');
         const again = unsent.querySelector('[data-fk="sty-send-again"]');
         if (fromNotice && again instanceof HTMLElement) again.focus();
@@ -370,12 +368,14 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
         this.toast({ text: `Up to ${this.D.max} ${plural(this.D.max, 'pick')}`, sub: 'Remove one first.', icon: 'info', timeout: 3000 });
         return;
       } else this.picks.push(id);
+      this.showUnsent(null);
       this.remember();
       X.say(at >= 0 ? `${s.name} removed.` : `${s.name} picked, ${this.picks.length} of ${this.D.max}.`);
       count.classList.remove('bump');
       void count.offsetWidth;
       count.classList.add('bump');
       this.paintControls();
+      if (dt.open && reviewingPicks) this.drawDetail();
     },
 
     // ---------------------------------------------------------------------------------------- the one control
@@ -383,16 +383,17 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       if (this.picks.includes(s.id)) return { kind: 'picked', label: 'Picked', short: 'Picked', icon: 'check', service: null };
       const gone = this.missing(s);
       const todo = gone.find((x) => !this.asked(x));
-      if (todo) return { kind: 'setup', label: `Set up ${this.SETUP_WORD[todo]}`, short: `Set up ${this.SETUP_WORD[todo]}`, icon: 'key', service: todo };
-      if (gone.length) return { kind: 'asked', label: 'Asked your agent', short: 'Asked', icon: 'clock', service: null };
+      if (todo) return { kind: 'setup', label: `Request ${this.SETUP_WORD[todo]} setup in Agent Chat`, short: `Request ${this.SETUP_WORD[todo]}`, icon: 'key', service: todo };
+      if (gone.length) return { kind: 'asked', label: 'Setup requested in Agent Chat', short: 'Setup requested', icon: 'clock', service: null };
       return { kind: 'pick', label: 'Pick', short: 'Pick', icon: 'plus', service: null };
     },
     paintControl(btn, s, big) {
       const c = this.controlOf(s);
       const busy = Boolean(this.busy && c.service === this.busy);
       btn.className = `btn sty-ctl is-${c.kind}${big ? ' btn-lg sty-ctl-big' : ''}${big && c.kind === 'pick' ? ' btn-primary' : ''}${busy ? ' is-busy' : ''}`;
-      btn.disabled = this.frozen() || c.kind === 'asked' || busy;
-      btn.setAttribute('aria-pressed', String(c.kind === 'picked'));
+      btn.disabled = this.frozen() || c.kind === 'asked' || (c.kind === 'setup' && Boolean(this.busy));
+      if (c.kind === 'pick' || c.kind === 'picked') btn.setAttribute('aria-pressed', String(c.kind === 'picked'));
+      else btn.removeAttribute('aria-pressed');
       btn.setAttribute('aria-label', c.kind === 'pick' || c.kind === 'picked' ? `${c.label}: ${s.name}` : `${s.name}: ${c.label}`);
       btn.setAttribute('data-kind', c.kind);
       fill(btn, ic(c.icon, 16), h('span', { text: big ? c.label : c.short }));
@@ -409,9 +410,9 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
     },
 
     // ---------------------------------------------------------------------------------------- pictures
-    /** The quiet placeholder of a style with no picture (or one that did not load): its family's icon and its name. */
+    /** The quiet placeholder of a style with no picture (or one that did not load): its family and the way to its details. */
     placeholder(s) {
-      return h('div', { class: 'sty-ph', 'aria-hidden': 'true' }, ic(this.FAMILY_ICON[s.family] || 'image', 22), h('span', { text: s.name }));
+      return h('div', { class: 'sty-ph', 'aria-hidden': 'true' }, ic(this.FAMILY_ICON[s.family] || 'image', 22), h('span', { text: 'No preview' }));
     },
     /** A picture layer of a style's example; on an error it gives way to the placeholder. */
     picture(s, v, ex, eager) {
@@ -446,8 +447,8 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       const vs = this.versions(s);
       if (vs.length < 2) return null;
       const cur = this.versionOf(s);
-      return h('div', { class: cls, role: 'group', 'aria-label': 'Which example' }, vs.map((v) => {
-        const b = h('button', { type: 'button', 'aria-pressed': String(v === cur), 'aria-label': this.VERSION_ICON[v][1], title: this.VERSION_ICON[v][1], 'data-fk': `${cls}-${s.id}-${v}`, 'data-v': v },
+      return h('div', { class: cls, role: 'group', 'aria-label': 'Preview only' }, h('span', { text: 'Preview' }), vs.map((v) => {
+        const b = h('button', { type: 'button', 'aria-pressed': String(v === cur), 'aria-label': `Preview ${this.VERSION_ICON[v][1]}`, title: `Preview ${this.VERSION_ICON[v][1]}`, 'data-fk': `${cls}-${s.id}-${v}`, 'data-v': v },
           ic(this.VERSION_ICON[v][0], 16), labels ? h('span', { text: this.VERSION_ICON[v][1] }) : null);
         b.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -476,7 +477,7 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       const btn = this.control(s, false);
       const like = this.D.suggested.includes(s.id);
       const el = h('article', { class: 'sty-card' + (like ? ' is-suggested' : ''), 'data-id': s.id, 'data-made': this.madeOf(s), 'aria-label': like ? `${s.name}, looks like your picture` : s.name },
-        h('div', { class: 'sty-art' }, pic, open, this.versionToggle(s, 'sty-vs', false), order),
+        h('div', { class: 'sty-art' }, pic, open, this.versionToggle(s, 'sty-vs', false), uses.styleUiButton(K, shell, s), order),
         h('div', { class: 'sty-body' },
           h('div', { class: 'sty-who' }, h('h3', { class: 'sty-name', text: s.name }), like ? h('p', { class: 'sty-like' }, ic('sparkle', 12), 'Looks like your picture') : null, h('div', { class: 'sty-tags' }, s.genres.map((g) => h('span', { class: 'sty-tag', text: g })))),
           btn));
@@ -539,9 +540,16 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       }
       const ds = this.BY.get(this.shownId);
       if (this.dtBtn && ds) this.paintControl(this.dtBtn, ds, true);
+      count.disabled = !this.picks.length;
+      count.setAttribute('aria-label', `Review picks, ${this.picks.length} of ${this.D.max} picked`);
       fill(count, h('b', { text: String(this.picks.length) }), ` of ${this.D.max} picked`, h('span', { class: 'sty-pips', 'aria-hidden': 'true' }, Array.from({ length: this.D.max }, (_, i) => h('i', { class: i < this.picks.length ? 'on' : '' }))));
       this.paintTray();
       this.paintChips();
+      const setup = this.SERVICES.filter((s) => !this.ready(s));
+      const waiting = setup.filter((s) => this.asked(s)).map((s) => this.SETUP_WORD[s]);
+      const hint = waiting.length ? `Setup requested in Agent Chat for ${waiting.join(', ')}.` : setup.length ? 'Setup requests go to Agent Chat.' : '';
+      noteEl.textContent = [this.D.note, hint].filter(Boolean).join(' ');
+      noteEl.hidden = !noteEl.textContent;
       const sending = X.S.sending;
       const n = this.picks.length;
       K.keepFocus(bar, () => {
@@ -559,20 +567,20 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
         const thumb = ex ? h('img', { src: ex.src, alt: '', class: ex.pixelated ? 'px' : null, decoding: 'async' }) : null;
         // a thumbnail that does not load gives way to the style's name
         if (thumb) thumb.addEventListener('error', () => thumb.replaceWith(name));
-        const b = h('button', { class: 'sty-slot full', type: 'button', role: 'listitem', 'aria-label': `Pick ${i + 1}: ${s.name}`, title: s.name, 'data-fk': `slot-${i}` },
+        const b = h('button', { class: 'sty-slot full', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': `Pick ${i + 1}: ${s.name}`, title: s.name, 'data-fk': `slot-${i}` },
           thumb || name, h('span', { class: 'sty-k', text: String(i + 1) }));
-        b.addEventListener('click', () => this.openDetail(s.id));
-        return b;
+        b.addEventListener('click', () => this.openDetail(s.id, true));
+        return h('span', { role: 'listitem' }, b);
       }));
     },
     paintChips() {
       K.keepFocus(chips, () => fill(chips, this.SERVICES.map((s) => {
         const [icon, label] = this.CHIP[s];
         if (this.ready(s)) return h('span', { class: 'sty-chip is-ready', title: `${label}: ready`, 'aria-label': `${label}: ready` }, ic(icon, 15), h('span', { class: 'sty-chip-l', text: label }), h('i', { class: 'sty-lamp' }));
-        if (this.asked(s)) return h('span', { class: 'sty-chip is-asked', title: `${label}: asked your agent`, 'aria-label': `${label}: asked your agent` }, ic(icon, 15), h('span', { class: 'sty-chip-l', text: 'Asked your agent' }), h('i', { class: 'sty-lamp' }));
-        // on a phone the words go: the key and the service's own icon tell the buttons apart
-        const b = h('button', { class: `sty-chip is-setup${this.busy === s ? ' is-busy' : ''}`, type: 'button', 'data-fk': `setup-${s}`, disabled: this.frozen() || Boolean(this.busy), title: `Set up ${this.SETUP_WORD[s]}`, 'aria-label': `Set up ${this.SETUP_WORD[s]}` },
-          ic('key', 15), ic(icon, 15, 'sty-chip-svc'), h('span', { class: 'sty-chip-l', text: `Set up ${this.SETUP_WORD[s]}` }));
+        if (this.asked(s)) return h('span', { class: 'sty-chip is-asked', title: `${label}: asked your agent`, 'aria-label': `${label}: asked your agent` }, ic(icon, 15), h('span', { class: 'sty-chip-l', text: 'Requested' }), ic('clock', 15));
+        // On small screens the service icons stay distinct.
+        const b = h('button', { class: `sty-chip is-setup${this.busy === s ? ' is-busy' : ''}`, type: 'button', 'data-fk': `setup-${s}`, disabled: this.frozen() || Boolean(this.busy), title: `Request ${this.SETUP_WORD[s]} setup`, 'aria-label': `Request ${this.SETUP_WORD[s]} setup` },
+          ic('key', 15), ic(icon, 15, 'sty-chip-svc'), h('span', { class: 'sty-chip-l', text: `Request ${this.SETUP_WORD[s]}` }));
         b.addEventListener('click', () => this.setup(s));
         return b;
       })));
@@ -615,16 +623,16 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       K.keepFocus(fp, () => fill(fp,
         h('div', { class: 'sty-fp-head' }, h('h2', { id: 'sty-fp-title', text: 'Filter' }), close),
         h('div', { class: 'sty-fp-body', tabindex: '-1', autofocus: true },
+          h('div', { class: 'sty-fg' }, h('h3', { class: 'eyebrow', text: 'Styles' }),
+            h('div', { class: 'seg sty-seg', role: 'group', 'aria-label': 'Styles' },
+              this.segBtn(`Core · ${this.countIn('core', (s) => s.tier === 'core')}`, F.core, 'sty-core', true), this.segBtn(`All · ${this.countIn('core', () => true)}`, !F.core, 'sty-all', false))),
           h('div', { class: 'sty-fg' }, nowSwitch),
           h('div', { class: 'sty-fg' }, h('h3', { class: 'eyebrow', text: 'How it is made' }),
             h('div', { class: 'sty-fchips' }, this.MADE.map(([m, icon, label]) => this.chip(label, this.countIn('made', (s) => this.madeOf(s) === m), F.made.includes(m), `made-${m}`, () => this.setFilters({ ...this.F, made: this.toggleIn(this.F.made, m) }), icon)))),
           h('div', { class: 'sty-fg' }, h('h3', { class: 'eyebrow', text: 'Family' }),
             h('div', { class: 'sty-fchips' }, D.families.map((f) => this.chip(f.title, this.countIn('family', (s) => s.family === f.id), F.family.includes(f.id), `family-${f.id}`, () => this.setFilters({ ...this.F, family: this.toggleIn(this.F.family, f.id) }), null)))),
           h('div', { class: 'sty-fg' }, h('h3', { class: 'eyebrow', text: 'Genre' }),
-            h('div', { class: 'sty-fchips' }, shownGenres.map((g) => this.chip(g.name, this.countIn('genre', (s) => s.genres.includes(g.name)), F.genre.includes(g.name), `genre-${g.name}`, () => this.setFilters({ ...this.F, genre: this.toggleIn(this.F.genre, g.name) }), null)), more)),
-          h('div', { class: 'sty-fg' }, h('h3', { class: 'eyebrow', text: 'Styles' }),
-            h('div', { class: 'seg sty-seg', role: 'group', 'aria-label': 'Styles' },
-              this.segBtn(`Core · ${this.countIn('core', (s) => s.tier === 'core')}`, F.core, 'sty-core', true), this.segBtn(`All · ${this.countIn('core', () => true)}`, !F.core, 'sty-all', false)))),
+            h('div', { class: 'sty-fchips' }, shownGenres.map((g) => this.chip(g.name, this.countIn('genre', (s) => s.genres.includes(g.name)), F.genre.includes(g.name), `genre-${g.name}`, () => this.setFilters({ ...this.F, genre: this.toggleIn(this.F.genre, g.name) }), null)), more))),
         h('div', { class: 'sty-fp-foot' }, clear, apply)));
     },
     /** How many styles pass the filters but `group`'s, and `test`. */
@@ -645,7 +653,7 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
     // ---------------------------------------------------------------------------------------- the detail
     /** The styles the detail walks through: the ones on show, and the one shown when the filters hide it. */
     walk() {
-      const list = this.visible().map((s) => s.id);
+      const list = reviewingPicks ? this.picks : this.visible().map((s) => s.id);
       return list.includes(this.shownId) || !this.shownId ? list : [this.shownId, ...list];
     },
     step(d) {
@@ -674,7 +682,7 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
         h('div', { class: 'sty-dt-head' }, h('h2', { id: 'sty-dt-title', text: s.name }), this.navBtn('left', 'Previous style', -1, many), this.navBtn('right', 'Next style', 1, many), close),
         h('div', { class: 'sty-dt-body', tabindex: '-1', autofocus: true },
           h('div', { class: 'sty-dart' }, box),
-          h('div', { class: 'sty-dmeta' }, this.versionToggle(s, 'sty-dvs', true), ex ? h('p', { class: 'sty-line', text: ex.line }) : null),
+          h('div', { class: 'sty-dmeta' }, this.versionToggle(s, 'sty-dvs', true), uses.styleUiButton(K, shell, s), ex ? h('p', { class: 'sty-line', text: ex.line }) : null),
           h('div', { class: 'sty-drow' },
             h('div', { class: 'sty-dtext' },
               this.D.suggested.includes(s.id) ? h('p', { class: 'sty-like' }, ic('sparkle', 12), 'Looks like your picture') : null,
@@ -688,8 +696,9 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
       b.addEventListener('click', () => this.step(d));
       return b;
     },
-    openDetail(id) {
+    openDetail(id, picksOnly = false) {
       if (!this.BY.has(id)) return;
+      reviewingPicks = picksOnly;
       this.shownId = id;
       this.drawDetail();
       if (!dt.open) dt.showModal();
@@ -698,8 +707,6 @@ export const stylesView: (X: Parts) => Kind = function stylesView(X) {
     // ---------------------------------------------------------------------------------------- drawing
     paintAll() {
       custom.hidden = !this.D.customStyle;
-      noteEl.textContent = this.D.note;
-      noteEl.hidden = !this.D.note;
       shell.classList.toggle('sty-sent', this.D.status === 'sent');
       this.build();
       this.paintGrid();
@@ -753,7 +760,7 @@ export const STYLES_CSS = `<style>
 .sty-note{margin:6px 0 0;color:var(--muted);font-size:var(--fs-read);overflow-wrap:anywhere}
 .sty-head.stuck .sty-note{display:none}
 .sty-count{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--surface-1);color:var(--text);font:700 var(--fs-read)/1 var(--font-brand);word-spacing:-.25em;font-variant-numeric:tabular-nums;white-space:nowrap}
-.sty-count b{color:var(--accent-text)}
+.sty-count:enabled{cursor:pointer}.sty-count:enabled:after{content:'›'}.sty-count b{color:var(--accent-text)}
 .sty-count.bump b{display:inline-block;animation:sty-bump .45s var(--ease-pop)}
 @keyframes sty-bump{40%{transform:scale(1.4)}}
 .sty-pips{display:flex;gap:4px}
@@ -764,7 +771,7 @@ export const STYLES_CSS = `<style>
 .sty-badge{display:grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:var(--r-pill);background:var(--accent);color:var(--accent-ink);font:700 var(--fs-small)/1 var(--font-ui);animation:sty-pop .35s var(--ease-pop)}
 @keyframes sty-pop{from{transform:scale(0)}}
 .sty-in{padding-top:var(--sp-2);padding-bottom:var(--sp-7)}
-.sty-custom:not([hidden]){display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);background:var(--accent-soft);color:var(--accent-text);border-radius:var(--r-lg);min-height:44px}
+.sty-custom:not([hidden]){display:flex;align-items:center;gap:var(--sp-3);color:var(--accent-text);min-height:44px}
 .sty-custom span{flex:1}
 .sty-sec{margin:0 0 var(--sp-6)}.sty-names{max-width:64ch;margin:var(--sp-6) auto 0;color:var(--faint);font-size:var(--fs-small);line-height:1.5;text-align:center}
 .sty-sec-h{display:flex;align-items:baseline;gap:var(--sp-2);margin:var(--sp-3) 0 var(--sp-4);color:var(--muted);font:700 var(--fs-title)/1.2 var(--font-brand);letter-spacing:-.02em;word-spacing:-.2em}
@@ -779,6 +786,8 @@ export const STYLES_CSS = `<style>
 @keyframes sty-nope{20%{transform:translateX(-6px) rotate(-.6deg)}40%{transform:translateX(5px) rotate(.4deg)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
 .sty-art{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:var(--r-lg) var(--r-lg) 0 0;background:var(--stage)}
 .sty-pic,.sty-dpic{position:absolute;inset:0}
+.sty-art:has(.sty-ph):not(:has(.sty-vs)){aspect-ratio:auto;min-height:120px}
+.sty-art .sty-ui-button{position:absolute;bottom:8px;right:8px;z-index:2;min-height:44px;color:white;background:var(--tag);border-radius:var(--r-pill);padding:0 12px;font-size:var(--fs-small)}
 .sty-img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;opacity:0;user-select:none;-webkit-user-drag:none;transition:opacity .28s var(--ease),transform .6s var(--ease)}
 .sty-img.in{opacity:1}.sty-img.off{opacity:0}
 .sty-img.px,.sty-slot img.px{image-rendering:pixelated}
@@ -787,7 +796,7 @@ export const STYLES_CSS = `<style>
 .sty-ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:var(--sp-4);text-align:center;color:var(--faint);background:radial-gradient(120% 90% at 30% 20%,var(--accent-soft),transparent 60%),radial-gradient(90% 80% at 85% 90%,var(--info-soft),transparent 60%),var(--stage)}
 .sty-ph span{color:var(--muted);font:700 var(--fs-read)/1.25 var(--font-brand);letter-spacing:-.01em;word-spacing:-.2em;overflow-wrap:anywhere}
 .sty-vs{position:absolute;left:8px;bottom:8px;z-index:2;display:inline-flex;gap:2px;padding:3px;border-radius:var(--r-pill);background:var(--tag);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
-.sty-vs button{display:grid;place-items:center;width:40px;height:34px;border:0;border-radius:var(--r-pill);background:transparent;color:rgba(255,255,255,.72);cursor:pointer;transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
+.sty-vs button{display:grid;place-items:center;width:42px;height:40px;border:0;border-radius:var(--r-pill);background:transparent;color:rgba(255,255,255,.72);cursor:pointer;transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
 .sty-vs button[aria-pressed="true"]{background:#fff;color:var(--bar-bg)}
 .sty-order{position:absolute;right:10px;top:10px;z-index:2;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font:700 var(--fs-read)/1 var(--font-brand);box-shadow:0 0 0 3px rgba(255,255,255,.2),var(--glow-violet);transform:scale(0) rotate(-30deg);transition:transform .38s var(--ease-pop);pointer-events:none}
 .sty-card.is-picked .sty-order{transform:none}
@@ -857,7 +866,8 @@ export const STYLES_CSS = `<style>
 .sty-dart{position:relative;aspect-ratio:16/9;max-height:56dvh;margin:0 auto;overflow:hidden;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--stage);touch-action:pan-y}
 .sty-dart .sty-img{object-fit:contain}
 .sty-dmeta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-4);margin:var(--sp-3) 0 0}
-.sty-dvs{display:inline-flex;gap:2px;padding:2px;border-radius:var(--r-md);background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
+.sty-vs>span,.sty-dvs>span{align-self:center;padding:0 6px;font-size:var(--fs-small)}.sty-vs>span{color:#fff}
+.sty-dvs{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border-radius:var(--r-md);background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
 .sty-dvs button{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:0;border-radius:var(--r-sm);background:none;color:var(--muted);font:600 var(--fs-ui)/1 var(--font-ui);cursor:pointer}
 .sty-dvs button[aria-pressed="true"]{background:linear-gradient(var(--accent-soft),var(--accent-soft)),var(--surface-1);color:var(--text);box-shadow:inset 0 0 0 1px var(--accent-line)}
 .sty-line{margin:0;color:var(--muted);font:400 var(--fs-small)/1.4 var(--font-code)}
@@ -866,7 +876,7 @@ export const STYLES_CSS = `<style>
 .sty-tells{margin:0 0 var(--sp-3);padding:0 0 0 18px;color:var(--muted);font-size:var(--fs-ui);line-height:1.5}
 .sty-tells li{margin:2px 0}
 .sty-dside{display:flex;flex-direction:column}
-.sty-ctl-big{width:100%;min-height:52px;font-size:var(--fs-read)}
+.sty-ctl-big{width:100%;white-space:normal;min-height:52px;font-size:var(--fs-read)}
 @media (max-width:1000px){.sty-hint{display:none}.sty-act-in{justify-content:space-between}.sty-drow{grid-template-columns:minmax(0,1fr);gap:var(--sp-4)}}
 @media (max-width:900px){.sty-chip-l{display:none}.sty-chip.is-setup .sty-chip-l{display:inline}.sheet.sty-fp,.sheet.sty-detail{width:100vw;height:100dvh;max-height:100dvh;margin:0;border:0}.sty-dart{max-height:none}}
 @media (max-width:640px){

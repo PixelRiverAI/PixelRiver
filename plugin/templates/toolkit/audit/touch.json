@@ -1,0 +1,22 @@
+{
+  "name": "touch",
+  "proves": "Done-audit touch path on the production build at the phone size of the recorded orientation: a tap starts a run and shows the touch controls, a drag on the stick (the d-pad's right, or the game itself in a direct layout) moves, a tap on the action's control acts, the pause control pauses and a tap goes on. It runs at phone sizes only (behaviour.json covers desktop). Run: pixelriver playtest script pixelriver/audit/touch.json --prod. Keep the selectors in step with the game's elements and add its other touch controls.",
+  "sizes": "phone-landscape,phone-portrait",
+  "steps": [
+    { "tap": "[data-action=\"play\"]" },
+    { "wait": 500 },
+    { "screenshot": "touch-controls" },
+    { "drag": { "from": "[data-touch=\"stick\"], [data-touch=\"right\"], html[data-touch-layout=\"direct\"] canvas", "to": "[data-touch=\"action\"]", "ms": 300 } },
+    { "wait": 200 },
+    { "screenshot": "touch-moved" },
+    { "tap": "[data-touch=\"action\"]" },
+    { "wait": 300 },
+    { "screenshot": "touch-action" },
+    { "tap": "[data-action=\"pause\"]" },
+    { "wait": 400 },
+    { "screenshot": "touch-paused" },
+    { "tap": "[data-action=\"resume\"]" },
+    { "wait": 400 },
+    { "screenshot": "touch-resumed" }
+  ]
+}

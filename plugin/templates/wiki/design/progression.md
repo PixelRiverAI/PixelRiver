@@ -13,21 +13,21 @@ Part of [{{title}}](/game.md). Scope limits are on [Scope](/design/scope.md).
 
 ## Content roster
 
-One row per content kind: threat, enemy or obstacle kinds; pickups and power-ups; authored stages; bosses or elites; goal systems (missions, medals); meta unlocks (cosmetic skins are never a roster kind). Counts are the user's own numbers wherever they gave one (as on `design/scope.md` `## Asked for`), otherwise the genre set in the `pixelriver-new-game` reference `genre-content.md`.
+One row per kind of content, whatever this game is made of: threats, obstacles, tools, pickups, places, puzzles, characters, bosses, goals, things to find (cosmetic skins are never a kind). Counts are the user's own numbers where they gave one, else at least the floor in `pixelriver guide genre-content`.
 
 | Kind | Count | Members and how each changes play |
 |---|---|---|
 | TODO(pixelriver): e.g. Obstacle kinds | 5 | log: jump · low branch: slide · gap: long jump · boulder: switch lane · crumbling bridge: keep moving |
 
-TODO(pixelriver): at least 3 kinds. Each member changes what the player does (a recolor or a faster copy is not a new kind). Each kind is an acceptance criterion in /plan.md, seen in play. A genre-standard kind left out needs a design reason in /design/scope.md (`- Power-ups — design reason: one-button purity`); "not asked" is not a reason. If the user asked for a minimal game, write the line `minimal-by-request: <their words>` here instead.
+TODO(pixelriver): at least 3 kinds. Each member changes what the player does (a recolor or a faster copy is not a new kind), and each kind is an acceptance criterion in /plan.md, seen in play. A kind this genre's players would miss that you leave out needs a design reason in /design/scope.md (`- Power-ups — design reason: one-button purity`); a quiet game needs no line for the threats, pickups or medals it does not have. If the user asked for a minimal game, write the line `minimal-by-request: <their words>` here instead.
 
 ## Content list
 
-TODO(pixelriver): the authored sequence: every level / wave / stage / arena in order with its name, what makes it different and which roster members it introduces (e.g. "Canyon (stage 2, from 45 s): adds gaps and boulders, dusk palette"), each linking its page once created (/world/levels/<slug>.md).
+TODO(pixelriver): the authored sequence: every level, wave, place or chapter in order with its name, what makes it different and what it introduces (e.g. "Canyon (stage 2, from 45 s): adds gaps and boulders, dusk palette"); a game with keys, tools or abilities adds the table of what is locked by what (pixelriver guide genre-content, The design method).
 
 ## Goals
 
-TODO(pixelriver): what the player is working toward minute by minute: a new goal or reward every 1-2 minutes (stage banner, medal, unlock, mission, upgrade), with the minute or score each lands at; for endless games the missions (how many active, pool size) or medal thresholds and where the next target is shown; what persists between runs.
+TODO(pixelriver): what the player is working toward minute by minute, with the minute or score each lands at (a stage, a medal, an unlock, a find, a scene), where the next one is shown, and what persists between runs.
 
 ## Difficulty curve
 

@@ -1,19 +1,14 @@
-// Lint rules on the time budget's records (a lint module: wiki.mts loads `lintRules`): a last critic round run before
-// its window (critic-round-early), a done audit with more agents than the `auditors` cap (audit-agents-over-cap), a
-// quality window moved earlier with no user approval recorded (budget-window-moved) and fewer budget hours than
-// design/scope.md records with none (budget-hours-lowered). All warnings. The stage set before the quality floor
-// (finish-before-floor) stays in wiki.mts's budget checks.
+// Lint rules on the time budget's records (a lint module: wiki.mts loads `lintRules`): a done audit with more agents
+// than the `auditors` cap (audit-agents-over-cap) and fewer budget hours than design/scope.md records with no user
+// approval (budget-hours-lowered). Both warnings.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { LAST_ROUND_AT, QUALITY_FLOOR_AT, approvalsOf, approvedWindowStart, budgetOf, deriveCaps, fmtClock, fmtHours, lastRoundStart } from './budget.mts';
+import { approvalsOf, budgetOf, capsOf, fmtHours } from './budget.mts';
 import { readAgentRuns } from './agent-ledger.mts';
 import type { AgentRun } from './agent-ledger.mts';
 import { isIsoDateTime } from './dates.mts';
 import { findProjectRoot, readProject } from './project.mts';
-import { budgetFactsAt, sectionOf, wikiRootFor } from './wiki.mts';
-
-/** Where `pixelriver critic packet --round <n>` writes. */
-const CRITIC_DIR = path.join('.pixelriver', 'critic');
+import { sectionOf, wikiRootFor } from './wiki.mts';
 
 export type Finding = { path: string, line?: number, rule: string, message: string, severity: 'error'|'warning'|'note' };
 
@@ -33,11 +28,8 @@ export function lintRules(ctx: {
   }
   const wikiRoot = ctx.wikiDir ?? wikiRootFor(projectRoot, project);
   const out = [];
-  const early = lastRoundEarly(projectRoot, project);
-  if (early) out.push(early);
   const audit = auditOverCap(projectRoot, project, { wikiRoot, readPage: ctx.readPage });
   if (audit) out.push(audit);
-  out.push(...windowMoved(project));
   const hours = hoursLowered(projectRoot, project, { wikiRoot, readPage: ctx.readPage });
   if (hours) out.push(hours);
   return out;
@@ -65,65 +57,6 @@ function projectRootOf(ctx: LintContext) {
     if (existsSync(path.join(root, 'pixelriver', 'project.json'))) return root;
   }
   return null;
-}
-
-// ---------------------------------------------------------------------------------------------
-// critic-round-early: the round cap's round ran before lastRoundAt's derived default
-
-/** `at` of `.pixelriver/critic/r<n>/packet.json` (when the round's packet was made), or null. */
-export function packetTime(projectRoot: string, n: number) {
-  try {
-    const p = JSON.parse(readFileSync(path.join(projectRoot, CRITIC_DIR, `r${n}`, 'packet.json'), 'utf8'));
-    return typeof p?.at === 'string' && Number.isFinite(Date.parse(p.at)) ? p.at : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Budget minutes at a wall-clock time: minutes since budget.startedAt less the recorded pauses (budget.pauses with an
- * `at`) up to then. A pause with no time is not taken off, so a round never reads earlier than it ran.
- */
-export function budgetMinutesAt(budget: { startedAt?: string | null; pauses?: unknown } | null | undefined, at: string | null | undefined) {
-  const start = Date.parse(budget?.startedAt ?? '');
-  const t = Date.parse(at ?? '');
-  if (!Number.isFinite(start) || !Number.isFinite(t)) return null;
-  const paused = (Array.isArray(budget!.pauses) ? budget!.pauses : [])
-    .filter((p) => p && typeof p.minutes === 'number' && isIsoDateTime(p.at) && Date.parse(p.at) <= t)
-    .reduce((n, p) => n + p.minutes, 0);
-  return Math.max(0, Math.floor((t - start) / 60000 - paused));
-}
-
-/**
- * The last allowed critic round (the round cap) made its packet before its window opened: the derived window (from
- * lastRoundAt, 60% of the budget), or the earlier one the user approved (budget.approvals, budget.mts
- * approvedWindowStart). The changes after it go unrated. Never for a single-round cap (round 1 is not held to it).
- */
-export function lastRoundEarly(projectRoot: string, project: Project): Finding | null {
-  const b = budgetOf(project);
-  if (!b || !b.startedAt) return null;
-  const caps = deriveCaps(b);
-  if (caps.criticMaxRounds < 2) return null;
-  let facts;
-  try {
-    facts = budgetFactsAt(projectRoot, project);
-  } catch {
-    return null;
-  }
-  if (!facts?.criticLast?.n || (facts.criticRounds ?? 0) < caps.criticMaxRounds) return null;
-  const allowed = approvedWindowStart(project);
-  if (!allowed) return null; // the user approved any time (lastRoundAt 0)
-  const n = caps.criticMaxRounds; // the cap's round, not a scoped extra round after it
-  const at = packetTime(projectRoot, n);
-  const ranAt = at ? budgetMinutesAt(project.budget, at) : null;
-  if (ranAt === null || ranAt >= allowed.at) return null;
-  const window = allowed.approved ? `the window the user approved opens (${fmtClock(allowed.at)}, budget.approvals)` : `its window opens (${fmtClock(allowed.at)}, lastRoundAt's derived default)`;
-  return {
-    path: 'polish/juice.md',
-    rule: 'critic-round-early',
-    severity: 'warning',
-    message: `the last critic round (${n}, the round cap) ran at ${fmtClock(ranAt)} budget time, ${allowed.at - ranAt} min before ${window}, so the changes after it are unrated: run the one scoped extra round when pixelriver budget says it fits, else name them as unrated in the final note; only the user moves the last round earlier (pixelriver-build references/budget-mode.md)`,
-  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -174,7 +107,7 @@ export function auditorsAtOnce(agents: ReadonlyArray<Pick<AgentRun, 'role' | 'st
  * tech/verification.md, against the `auditors` cap. Null when within it or unknown.
  */
 export function auditorOverrun(projectRoot: string, project: Project, { wikiRoot = null, readPage = null }: PageOpts = {}): { count: number; cap: number; source: string } | null {
-  const caps = deriveCaps(budgetOf(project));
+  const caps = capsOf(project);
   const ledger = auditorsAtOnce(readAgentRuns(projectRoot), { boxMinutes: caps.agentMinutes });
   let text = '';
   try {
@@ -200,46 +133,6 @@ function auditOverCap(projectRoot: string, project: Project, opts: PageOpts): Fi
     severity: 'warning',
     message: `the done audit ran ${o.count} auditors at once (${o.source}), and the cap is ${o.cap} (auditors in pixelriver budget): one fresh auditor in its box, behaviour checks first (pixelriver-build references/done-audit.md); a larger audit needs budget.caps.auditors raised with a logged reason first`,
   };
-}
-
-// ---------------------------------------------------------------------------------------------
-// budget-window-moved: floorAt or caps.lastRoundAt below its default, or caps.criticRoundMinLeft raised until the last
-// round's window opens sooner, with no user approval recorded
-
-/** @returns */
-export function windowMoved(project: Project): Finding[] {
-  const b = budgetOf(project);
-  if (!b) return [];
-  const total = Math.round(b.hours * 60);
-  const out: Finding[] = [];
-  const warn = (key: string, value: unknown, what: string) => out.push({
-    path: 'plan.md',
-    rule: 'budget-window-moved',
-    severity: 'warning',
-    message: `pixelriver/project.json budget.${key} is ${value}${what}, with no user approval recorded: only the user moves the quality window earlier; set it back (pixelriver project set budget.${key}=null), or, if the user asked for it, record their words (pixelriver project set budget.${key}=${value} --user-approved "<the user's words>")`,
-  });
-  // `what`: the default it moved before (lastRoundAt's is 60% of the budget, which `pixelriver budget` does not list as its
-  // value under 2 hours: one critic round has no window, so it lists 0)
-  const check = (key: string, value: unknown, def: number, what = 'its derived default') => {
-    if (typeof value !== 'number' || value >= def) return;
-    if (approvalsOf(project).some((a) => a.key === key && typeof a.value === 'number' && a.value <= value)) return;
-    warn(key, value, ` (${fmtClock(value)} budget time), before ${what} (${fmtClock(def)})`);
-  };
-  check('floorAt', b.floorAt, Math.round(total * QUALITY_FLOOR_AT));
-  const caps = deriveCaps(b);
-  const last = b.caps?.lastRoundAt;
-  if (typeof last === 'number' && last < total) check('caps.lastRoundAt', last, Math.round(total * LAST_ROUND_AT), '60% of the budget');
-  // a round that needs more time left must start sooner: past its default, criticRoundMinLeft opens the window earlier
-  const minLeft = b.caps?.criticRoundMinLeft;
-  if (caps.overridden.includes('criticRoundMinLeft')) {
-    const from = lastRoundStart(caps, { total });
-    const without = lastRoundStart({ ...caps, criticRoundMinLeft: deriveCaps({ ...b, caps: {} }).criticRoundMinLeft }, { total });
-    const allowed = approvedWindowStart(project);
-    if (from !== null && without !== null && from < without && allowed && from < allowed.at) {
-      warn('caps.criticRoundMinLeft', minLeft, `: a round that needs ${minLeft} min left must start by ${fmtClock(from)} budget time, which opens the last critic round's window before its derived start (${fmtClock(without)})`);
-    }
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -526,11 +526,10 @@ style) cut out of sprites; audits clean; the dither verdict of a full frame on t
 for moody-pixel the rim zone and the light dots on target; the loop free of hitches; the dither map beside the target's; the
 three-weakest-areas notes and the zoomed captures saved next to the art (the asset's `assets/<slug>.md` page links
 them); every PNG the script makes ships through a recipe run, never written into the game by the script: a sprite
-by the Sprite recipe's `drawn` preset, anything else (a layer, a sheet, a tile set) by a `custom` run with `--input
-tool=agent.code-2d`, the script writing into `.pixelriver/drafts/` and the step handing the file in with `--how
-"drawn in code with the pixel kit: tools/art-<name>.mts"` (`pixelriver guide asset-recipes`); a PNG already in the
-game that a script wrote outside a run: `pixelriver made <file…> --tool agent.code-2d --what "<the same>"`. `sprite
-check` still names kit sprites as recording
+by the Sprite recipe's `drawn` preset, anything else (a layer, a sheet, a tile set) written into `.pixelriver/drafts/`
+and handed in, the folder at once: `pixelriver recipe run custom --file file=<folder> --out "part=<folder in the
+game>/{item}.png" --input tool=agent.code-2d --how "drawn in code with the pixel kit: tools/art-<name>.mts" …`, again
+after each rebuild (`pixelriver guide asset-recipes`, In short). `sprite check` still names kit sprites as recording
 no palette snap: the kit draws on the palette, so its 0 off-palette pixels with `--palette` are the evidence.
 
 ## 8. The kit in brief

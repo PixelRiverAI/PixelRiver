@@ -295,7 +295,8 @@ const lufsText = (v: number | null) => (v === null ? 'n/a' : `${round1(v).toFixe
 export function levelsLines(r: ReturnType<typeof assessLevels>) {
   const t = r.targets;
   const s = r.summary;
-  const lines = [`audio levels: ${s.measured} of ${countOf(s.files, 'file')} measured (${KINDS.map((k) => `${s.byKind[k]} ${k}`).join(', ')}); targets: music ${t.musicLufs} ± ${t.musicTolerance} LUFS, true peak at most ${t.truePeakMax} dBTP, variants within ${t.variantSpreadMax} LU`];
+  const verdict = [s.flagged ? `${s.flagged} flagged` : null, s.failed ? `${s.failed} not measured` : null].filter((x) => x !== null).join(', ');
+  const lines = [`audio levels: ${verdict ? `${verdict}; ` : ''}${s.measured} of ${countOf(s.files, 'file')} measured (${KINDS.map((k) => `${s.byKind[k]} ${k}`).join(', ')}); targets: music ${t.musicLufs} ± ${t.musicTolerance} LUFS, true peak at most ${t.truePeakMax} dBTP, variants within ${t.variantSpreadMax} LU`];
   const ranges = KINDS.filter((k) => s.lufs[k]).map((k) => `${k} ${s.lufs[k]!.min} to ${s.lufs[k]!.max} LUFS`);
   if (ranges.length) lines.push(`range: ${ranges.join('; ')}`);
   const first = (f: AssessedFile) => Number(f.flags.length > 0 || Boolean(f.error));

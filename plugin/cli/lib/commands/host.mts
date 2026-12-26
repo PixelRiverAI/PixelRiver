@@ -2,6 +2,7 @@
 // `pixelriver host setup --ultracode [--yes]` (Ultracode and xhigh for this game, written only after the user's yes).
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
+import { FRESH_JUDGE } from '../generation-core.mts';
 import path from 'node:path';
 import { ULTRACODE_SETTINGS, claudeSettingsFiles, detectHost, mergeSettingsKeys, normalizeTools, overridingSettings, profileLine } from '../host.mts';
 import { hostWritesOff, noHostWritesNote, refuseHostWrites } from '../host-writes.mts';
@@ -33,7 +34,7 @@ export function hostProfileResult({ cwd, env, flags }: { cwd: string; env?: Reco
     ...(profile.cardErrors ?? []).map((e) => `host card skipped: ${e.file}: ${e.errors.join('; ')}`),
     ...(profile.settingsErrors ?? []).map((label) => `settings file skipped: ${label} is not valid JSON, so none of its keys (ultracode, effortLevel, workflows) were read: fix it`),
   ];
-  return { data: { line, ...profile }, text: [line, ...notes].join('\n') };
+  return { data: { line, ...profile, judging: FRESH_JUDGE }, text: [line, ...notes].join('\n') };
 }
 
 /**

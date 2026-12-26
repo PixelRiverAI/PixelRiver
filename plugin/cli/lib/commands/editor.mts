@@ -12,7 +12,7 @@ import { applyEditorKnobs, formatEditorKnobs, planEditorKnobs, tuningModules } f
 import { BABYLON_LITE_NA, KIT_NA_BABYLON, installedKit, isBabylonLiteGame, kitAddCommand } from '../kit.mts';
 import { EDITOR_GUIDE, plainFeelRows } from '../lint-editor.mts';
 import type { PlainFeelRow } from '../lint-editor.mts';
-import { count, usage } from '../output.mts';
+import { CliError, count, usage } from '../output.mts';
 import { findProjectRoot, readProject } from '../project.mts';
 import { lintContext, wikiRootFor } from '../wiki.mts';
 import type { CommandContext } from './index.mts';
@@ -172,7 +172,30 @@ function knobs({ argv, flags, cwd }: CommandContext) {
 export async function run(ctx: CommandContext) {
   const [sub, ...extra] = ctx.argv;
   if (sub === 'open') {
-    if (extra.length !== 1) usage('pixelriver editor open <file.river.json>');
+    if (extra.length !== 1) usage('pixelriver editor open <file.river|file.river.json>');
+    if (/\.river$/i.test(extra[0])) {
+      const { RiverSession } = await import('../river-editor.mts');
+      const { openRiver } = await import('../river-browser.mts');
+      const value = (key: string) => typeof ctx.flags[key] === 'string' ? ctx.flags[key] : undefined;
+      const path = (key: string) => {
+        const arg = value(key);
+        return arg && resolve(ctx.cwd, arg);
+      };
+      try {
+        const session = new RiverSession(resolve(ctx.cwd, extra[0]), {
+          cwd: ctx.cwd, own: ctx.flags.own === true, feed: path('feed'), url: value('url'),
+          assets: path('assets'), assetsUrl: value('assets-url'), out: path('out'),
+        });
+        await openRiver(session);
+        return { data: { id: session.base.release.id, editable: session.editable },
+          text: 'Opened the offline release editor. Close its window to end the session.' };
+      } catch (error) {
+        if (!(error instanceof Error) || error instanceof CliError) throw error;
+        throw new CliError(error.message, 1, { error: { code: 'release-open-failed' } });
+      }
+    }
+    if (['own', 'feed', 'url', 'assets', 'assets-url', 'out'].some(k => ctx.flags[k] !== undefined))
+      usage('Release options require a .river file.');
     const { serveStudio } = await import('../studio-transfer.mts');
     const { url } = await serveStudio(resolve(ctx.cwd,extra[0]));
     return { data:{url}, text:'Open Studio in your browser at ' + url + '\nPress Ctrl+C here to close the private preview.' };

@@ -373,7 +373,7 @@ export type LintFinding = { rule: string; level: 'error' | 'warning'; file: stri
  *   fills {{name}} itself at runtime, so braces in a string are no leftover
  *   `hint` (errors): how to record a finding the game means as it is
  */
-export function lintStrings(strings: Array<{ file: string; line: number; text: string; lineAt?: (offset: number) => number }>, { sheet = null, runtimeBraces = false }: { sheet?: WordSheet | null; runtimeBraces?: boolean } = {}): LintFinding[] {
+export function lintStrings(strings: Array<{ file: string; text: string } & ({ line: number; lineAt?: undefined } | { lineAt: (offset: number) => number })>, { sheet = null, runtimeBraces = false }: { sheet?: WordSheet | null; runtimeBraces?: boolean } = {}): LintFinding[] {
   const out: LintFinding[] = [];
   for (const s of strings) {
     for (const part of shownParts(s.text)) {

@@ -26,7 +26,7 @@ import { isServiceContract, pinnedOperations } from './contracts.mts';
 import type { OperationLookup } from './contracts.mts';
 import { needsExpansion } from './expand.mts';
 import { rawHash } from './hash.mts';
-import { inputValue, MAX_LIST_ITEMS, MAX_WORD, RECIPE_ID_RE, TOOL_INPUT, WORD_RE } from './recipe-file.mts';
+import { inputValue, maxItems, MAX_WORD, RECIPE_ID_RE, TOOL_INPUT, WORD_RE } from './recipe-file.mts';
 import type { PresetFile, Recipe, RecipeProblem, RecipeSource, RecipeStep, StepBody } from './recipe-file.mts';
 import { HASH_RE, isProjectPath, PLAIN_NAME_RE, RUN_ID_RE, STEP_ID_RE } from './run-events.mts';
 import type { FactValue, PortKind, PromiseValue, StepInput, StepOption, StepOutput, StepType } from './step-types.mts';
@@ -362,11 +362,11 @@ export const listItemFits = (of: string | undefined, v: unknown): v is string =>
 
 /**
  * Whether a value is one of an input type: an option type's literal (a text within MAX_TEXT_INPUT, no control character
- * but a line feed), (file) a kept file, or (list, of `of`) 1 to MAX_LIST_ITEMS items, none twice.
+ * but a line feed), (file) a kept file, or (list, of `of`) 1 to maxItems items, none twice.
  */
 export function inputValueFits(type: string, values: readonly string[] | null, v: unknown, of?: string): boolean {
   switch (type) {
-    case 'list': return Array.isArray(v) && v.length >= 1 && v.length <= MAX_LIST_ITEMS && v.every((x) => listItemFits(of, x)) && new Set(v).size === v.length;
+    case 'list': return Array.isArray(v) && v.length >= 1 && v.length <= maxItems(of) && v.every((x) => listItemFits(of, x)) && new Set(v).size === v.length;
     case 'text': return typeof v === 'string' && textInputProblem(v) === null;
     case 'url': case 'path': return typeof v === 'string';
     case 'number': return typeof v === 'number' && Number.isFinite(v);
@@ -377,6 +377,36 @@ export function inputValueFits(type: string, values: readonly string[] | null, v
     case 'file': return keptFileOf(v, false) !== null;
     default: return false;
   }
+}
+
+/** Each run's results that are one item of a result of its recipe as written, by the files it pinned (read once each). */
+const groupResults = new WeakMap<object, Map<string, string>>();
+/**
+ * The result of the recipe as written that a run's result is one item of (`part` for `part-crate`): the parts of one
+ * piece of work, which wait for one answer together; null for a result of its own.
+ */
+export function groupResultOf(h: Pick<RecipeRunHeader, 'recipe' | 'inputs'>, result: string): string | null {
+  let known = groupResults.get(h.recipe.files);
+  if (!known) {
+    known = new Map();
+    const text = own(h.recipe.files, 'written/recipe.json');
+    let v: unknown = null;
+    try {
+      if (text !== undefined) v = JSON.parse(text);
+    } catch {
+      // a pinned recipe that does not read groups nothing: the run's own problems say so
+    }
+    const steps = isRecord(v) && Array.isArray(v.steps) ? v.steps : [];
+    for (const r of isRecord(v) && Array.isArray(v.results) ? v.results : []) {
+      if (!isRecord(r) || typeof r.name !== 'string' || typeof r.from !== 'string') continue;
+      const from = /^\$step\.([a-z0-9-]+)/.exec(r.from)?.[1];
+      const step = steps.find((s) => isRecord(s) && s.id === from);
+      const items = isRecord(step) && typeof step.each === 'string' ? own(h.inputs, step.each.slice('$input.'.length)) : undefined;
+      for (const item of Array.isArray(items) ? items : []) known.set(`${r.name}-${String(item)}`, r.name);
+    }
+    groupResults.set(h.recipe.files, known);
+  }
+  return known.get(result) ?? null;
 }
 
 /** A kept file as read, or null; `brought` allows a take origin. */

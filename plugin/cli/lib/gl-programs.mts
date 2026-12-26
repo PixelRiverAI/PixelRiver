@@ -41,9 +41,10 @@ export const LOAD_STEP_KINDS = Object.freeze(['boot', 'inject', 'goto', 'reload'
 export const LOAD_EVENT = /^(?:(?:section|level|stage|chapter|area|map|room|scene|screen|load|world|floor|zone|dungeon|biome|realm|sector|planet)(?:[_:-]?(?:load|loaded|loading|start|started|enter|entered|change|changed|begin|ready|clear|cleared|complete|completed|transition))?|(?:game|run|match|race|round|hole|course|track|arena)[_:-]?(?:load|loaded|start|started|begin|ready|enter|entered)|start|new[_-]?game|restart|retry|descend|ascend|warp|teleport|next[_-]?(?:level|stage|floor|room|section|area|hole|round|track|map))$/i;
 /**
  * The selectors of a loading screen, read with loadingVisible. `data-loading="false"` is not one, and neither is a
- * bare `<progress>` (a health or XP bar is one too).
+ * bare `<progress>` (a health or XP bar is one too). `data-current` is the toolkit's #ui, which names the screen that is
+ * on (ui/menu.ts): a game whose loader is a thing of its own, drawn or marked in no other way, is known by its screen.
  */
-export const LOADING_SELECTOR = '[data-loading]:not([data-loading="false"]), #loading, .loading, #loader, .loader, [aria-busy="true"]';
+export const LOADING_SELECTOR = '[data-loading]:not([data-loading="false"]), #loading, .loading, #loader, .loader, [aria-busy="true"], [data-current="boot"], [data-current="loading"]';
 /**
  * In the page: does an element matching `sel` show? Any visible match counts (a hidden #loading earlier in the page
  * does not mask a visible .loader); only the first 8 matches are tested, as the hitch sampler asks in every animation

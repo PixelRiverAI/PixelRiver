@@ -27,9 +27,17 @@ export const noteKit = function noteKit(K, host) {
   const deleteSheet = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'del-title' });
   const discardSheet = h('dialog', { class: 'sheet sheet-sm', 'aria-labelledby': 'discard-title' });
 
-  const snap = { open: false, edit: null, image: null, iw: 0, ih: 0, name: '', items: [], hist: [], tool: 'box', kind: 'change', subject: null, context: null, pausedByUs: false, sending: false, error: null, draft: null, sel: null, why: null, recording: null };
+  const snap = { open: false, edit: null, image: null, iw: 0, ih: 0, name: '', items: [], hist: [], tool: 'box', kind: 'change', subject: null, context: null, pausedByUs: false, sending: false, error: null, tell: null, draft: null, sel: null, why: null, recording: null };
   let imgEl = null;
+  let imageFailed = false;
   let uid = 0;
+  let visit = 0;
+  let editRev = 0;
+  let createId = '';
+  let laterEdits = false;
+  let uncertain = false;
+  let blocked = false;
+  const saveStatus = host.round ? h('div', { class: 'sr', role: 'status' }) : null;
   const newItem = (over = {}) => ({ id: ++uid, tags: [], text: '', mark: null, ...over });
   const selItem = () => snap.items.find((it) => it.id === snap.sel) || null;
   /** The note as it would be sent: what "changed since it opened" compares (opening a note to edit changes nothing). */
@@ -39,20 +47,26 @@ export const noteKit = function noteKit(K, host) {
   /** Open the editor: a new note, or (`edit`: its number) a sent one with its name and points. */
   function openSnap({ image, iw, ih, context = null, pausedByUs = false, subject = null, why = null, edit = null, name = '', items = null, recording = null }) {
     const first = items ? items.map((it) => newItem({ tags: [...(it.tags || [])], text: it.text || '', mark: it.mark ? JSON.parse(JSON.stringify(it.mark)) : null })) : [newItem({ tags: host.firstTags ? host.firstTags(subject) : [] })];
-    Object.assign(snap, { open: true, edit, image, iw: iw || 0, ih: ih || 0, name, items: first, hist: [], subject, context, pausedByUs, sending: false, error: null, draft: null, sel: first.length ? first[0].id : null, why, recording });
+    Object.assign(snap, { open: true, edit, image, iw: iw || 0, ih: ih || 0, name, items: first, hist: [], subject, context, pausedByUs, sending: false, error: null, tell: null, draft: null, sel: first.length ? first[0].id : null, why, recording });
+    if (host.requestKind && !items) first[0].defaultTag = true;
     snap.origin = noteKey();
     const hint = host.hint ? host.hint(snap) : '';
     snapHint.textContent = hint || '';
     snapHint.title = (host.hintLong ? host.hintLong(snap) : '') || hint || '';
     snapHint.hidden = !hint;
+    const opened = ++visit;
+    createId = (host.round || host.repeats) && edit === null ? crypto.randomUUID() : '';
+    laterEdits = false;
+    uncertain = false;
+    blocked = false;
+    if (saveStatus) saveStatus.textContent = '';
+    host.round?.setModal(true);
     snapEl.hidden = false;
     renderSnap();
-    requestAnimationFrame(() => {
-      layoutSnapPic();
-      const ta = pointsBox.querySelector('textarea');
-      if (edit === null && ta) ta.focus();
-      else nameInput.focus();
-    });
+    // Decide once, while opening. A later layout must never redirect the user's next keystroke.
+    const point = pointsBox.querySelector('textarea');
+    (point && edit === null ? point : nameInput).focus();
+    requestAnimationFrame(() => { if (snap.open && opened === visit) layoutSnapPic(); });
   }
   /**
    * Close the editor. Cancelled with changes, it asks first, in a sheet of its own (a browser confirm box never shows
@@ -60,14 +74,18 @@ export const noteKit = function noteKit(K, host) {
    */
   function closeSnap(cancelled, sure = false) {
     if (!snap.open) return;
-    if (cancelled && !sure && dirty()) {
-      fill(discardSheet, K.sheetHead({ id: 'discard-title', title: snap.edit ? 'Discard your changes?' : 'Discard this note?', close: () => discardSheet.close(), fk: 'discard-x' }),
-        h('div', { class: 'sheet-body' }, h('p', { style: 'margin:10px 0', text: snap.edit ? `Note ${snap.edit} stays as you sent it.` : 'Nothing is sent to your agent.' })),
-        h('div', { class: 'sheet-foot' }, h('span', { class: 'grow' }), h('button', { class: 'btn', type: 'button', 'data-fk': 'discard-keep', on: { click: () => discardSheet.close() } }, 'Keep editing'), h('button', { class: 'btn btn-danger', type: 'button', on: { click: () => { discardSheet.close(); closeSnap(true, true); } } }, 'Discard')));
+    const pending = snap.sending || uncertain;
+    if (cancelled && !sure && (dirty() || pending)) {
+      fill(discardSheet, K.sheetHead({ id: 'discard-title', title: pending ? snap.sending ? 'Leave while saving?' : 'Leave this note?' : snap.edit ? 'Discard your changes?' : 'Discard this note?', close: () => discardSheet.close(), fk: 'discard-x' }),
+        h('div', { class: 'sheet-body' }, h('p', { style: 'margin:10px 0', text: pending ? 'The save may go through. Later edits will be lost.' : host.round ? 'Only your unsaved changes will be lost.' : snap.edit ? `Note ${snap.edit} stays as you sent it.` : 'Nothing is sent to your agent.' })),
+        h('div', { class: 'sheet-foot' }, h('span', { class: 'grow' }), h('button', { class: 'btn', type: 'button', 'data-fk': 'discard-keep', on: { click: () => discardSheet.close() } }, pending ? 'Stay' : 'Keep editing'), h('button', { class: 'btn btn-danger', type: 'button', on: { click: () => { discardSheet.close(); closeSnap(true, true); } } }, pending ? 'Leave' : 'Discard')));
       discardSheet.showModal();
       discardSheet.querySelector('[data-fk="discard-keep"]').focus();
       return;
     }
+    if (discardSheet.open) discardSheet.close();
+    snap.sending = false;
+    host.round?.setModal(false);
     snap.open = false;
     snapEl.hidden = true;
     host.onClose(snap, cancelled);
@@ -76,15 +94,25 @@ export const noteKit = function noteKit(K, host) {
     const r = svgEl.getBoundingClientRect();
     return [clamp((ev.clientX - r.left) / r.width, 0, 1), clamp((ev.clientY - r.top) / r.height, 0, 1)];
   };
-  const snapshotItems = () => JSON.stringify(snap.items.map(({ id, tags, text, mark }) => ({ id, tags, text, mark })));
+  // Undo a drawing or a change in point order without rolling back later typing or tag choices.
   function pushHist() {
-    snap.hist.push(snapshotItems());
+    snap.hist.push(snap.items.map((item) => ({ item, mark: item.mark && { ...item.mark } })));
     if (snap.hist.length > 80) snap.hist.shift();
   }
   function undoMark() {
-    if (!snap.hist.length) return;
-    snap.items = JSON.parse(snap.hist.pop());
-    if (!selItem()) snap.sel = snap.items.length ? snap.items[snap.items.length - 1].id : null;
+    if (snap.sending && !host.round) return;
+    const before = snap.hist.at(-1);
+    if (!before || snap.draft) return;
+    const extra = snap.items.filter((it) => (it.text || it.tags.length) && !before.some(({ item }) => item === it));
+    if (before.length + extra.length > L.items) {
+      toast.show({ text: `Undo would exceed ${L.items} points`, icon: 'alert' });
+      return;
+    }
+    snap.hist.pop();
+    snap.items = before.map(({ item, mark }) => { item.mark = mark; return item; });
+    for (const it of extra) { it.mark = null; snap.items.push(it); }
+    if (!selItem()) snap.sel = snap.items.at(-1)?.id ?? null;
+    namePreview();
     renderPoints();
   }
   function simplify(pts, eps) {
@@ -309,51 +337,88 @@ export const noteKit = function noteKit(K, host) {
     for (const [x, y] of [[3, 3], [7, 3], [3, 8], [7, 8], [3, 13], [7, 13]]) s.append(K.sv('circle', { cx: x, cy: y, r: 1.3, fill: 'currentColor' }));
     return s;
   }
+  function pointBody(it, i) {
+    const field = h('textarea', { class: 'ta pt-ta', rows: 2, maxlength: L.text, placeholder: it.mark ? (it.mark.kind === 'keep' ? 'What should stay as it is here?' : 'What should change here?') : 'What did you notice?', 'aria-label': `Point ${i + 1}`, 'data-fk': `text-${it.id}`, value: it.text, on: { input: (ev) => { it.text = ev.target.value; namePreview(); } } });
+    const choose = (tag) => {
+      // A wiki request's first tag determines whether the agent should act or answer.
+      if (it.tags.includes(tag)) it.tags = it.tags.filter((t) => t !== tag);
+      else if (host.requestKind) it.tags = [tag, ...it.tags.filter((t) => !it.defaultTag || t !== host.requestKind)];
+      else it.tags = [...it.tags, tag];
+      it.defaultTag = false;
+      renderPoints();
+    };
+    const tags = h('div', { class: 'chips sm', role: 'group', 'aria-label': `What point ${i + 1} is about` }, TAGS.map(([t, label]) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(it.tags.includes(t)), 'data-fk': `tag-${it.id}-${t}`, on: { click: () => choose(t) } }, ic('check', 12), label)));
+    return h('div', { class: 'pt-body' }, host.round ? [field, tags] : [tags, field]);
+  }
   function renderPoints() {
+    const inside = host.round && pointsBox.contains(document.activeElement);
     paintMarks();
     const n = snap.items.length;
     K.keepFocus(pointsBox, () => fill(pointsBox, n ? snap.items.map((it, i) => h('div', { class: 'pt' + (it.id === snap.sel ? ' sel' : ''), 'data-pt': String(it.id), on: { focusin: () => { if (snap.sel !== it.id) { snap.sel = it.id; paintMarks(); for (const c of pointsBox.querySelectorAll('.pt')) c.classList.toggle('sel', c.getAttribute('data-pt') === String(it.id)); } } } },
       h('div', { class: 'pt-head' },
-        h('span', { class: 'grip', title: 'Drag to reorder', 'aria-hidden': 'true', on: { pointerdown: (ev) => startDrag(ev, it.id) } }, grip()),
+        host.round && n === 1 ? null : h('span', { class: 'grip', title: 'Drag to reorder', 'aria-hidden': 'true', on: { pointerdown: (ev) => startDrag(ev, it.id) } }, grip()),
         h('span', { class: 'mbadge' + (it.mark ? (it.mark.kind === 'keep' ? ' keep' : '') : ' none'), style: it.mark ? `background:${MARK[it.mark.kind]}` : null, text: String(i + 1) }),
-        it.mark ? h('button', { class: 'kindbtn', type: 'button', title: 'Switch between change this and keep this', 'data-fk': `kind-${it.id}`, on: { click: () => { pushHist(); it.mark.kind = it.mark.kind === 'keep' ? 'change' : 'keep'; renderPoints(); } } }, it.mark.kind === 'keep' ? 'Keep this' : 'Change this', h('span', { class: 'kshape', text: ` · ${it.mark.shape}` })) : h('span', { class: 'pt-nomark', text: snap.image ? (it.id === snap.sel ? 'No mark: draw on the frame to add one' : 'No mark') : 'Point' }),
+        it.mark ? h('button', { class: 'kindbtn', type: 'button', title: 'Switch between change this and keep this', 'aria-label': host.round ? `Point ${i + 1} · ${it.mark.shape} · ${it.mark.kind === 'keep' ? 'Keep this. Switch to change' : 'Change this. Switch to keep'}` : null, 'data-fk': `kind-${it.id}`, on: { click: () => { pushHist(); it.mark.kind = it.mark.kind === 'keep' ? 'change' : 'keep'; renderPoints(); } } }, it.mark.kind === 'keep' ? 'Keep this' : 'Change this', h('span', { class: 'kshape', text: ` · ${it.mark.shape}` })) : h('span', { class: 'pt-nomark', text: host.round ? (snap.image ? 'No mark' : 'Point') : snap.image ? (it.id === snap.sel ? 'No mark: draw on the frame to add one' : 'No mark') : 'Point' }),
         h('span', { class: 'grow' }),
         it.mark ? h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Remove the mark (keep the point)', 'aria-label': `Remove the mark of point ${i + 1}`, 'data-fk': `unmark-${it.id}`, on: { click: () => { pushHist(); it.mark = null; renderPoints(); } } }, ic('eyeoff', 14)) : null,
-        h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Move up', 'aria-label': `Move point ${i + 1} up`, disabled: i === 0, 'data-fk': `up-${it.id}`, on: { click: () => movePoint(it.id, i - 1) } }, ic('up', 14)),
-        h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Move down', 'aria-label': `Move point ${i + 1} down`, disabled: i === n - 1, 'data-fk': `down-${it.id}`, on: { click: () => movePoint(it.id, i + 1) } }, ic('down', 14)),
+        host.round && n === 1 ? null : h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Move up', 'aria-label': `Move point ${i + 1} up`, disabled: i === 0, 'data-fk': `up-${it.id}`, on: { click: () => movePoint(it.id, i - 1) } }, ic('up', 14)),
+        host.round && n === 1 ? null : h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Move down', 'aria-label': `Move point ${i + 1} down`, disabled: i === n - 1, 'data-fk': `down-${it.id}`, on: { click: () => movePoint(it.id, i + 1) } }, ic('down', 14)),
         h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Delete this point', 'aria-label': `Delete point ${i + 1}`, 'data-fk': `del-${it.id}`, on: { click: () => removePoint(it.id) } }, ic('trash', 14))),
-      h('div', { class: 'pt-body' },
-        h('div', { class: 'chips sm', role: 'group', 'aria-label': `What point ${i + 1} is about` }, TAGS.map(([t, label]) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(it.tags.includes(t)), 'data-fk': `tag-${it.id}-${t}`, on: { click: () => { it.tags = it.tags.includes(t) ? it.tags.filter((x) => x !== t) : [...it.tags, t]; renderPoints(); } } }, ic('check', 12), label))),
-        h('textarea', { class: 'ta pt-ta', rows: 2, maxlength: L.text, placeholder: it.mark ? (it.mark.kind === 'keep' ? 'What should stay as it is here?' : 'What should change here?') : 'What did you notice?', 'aria-label': `Point ${i + 1}`, 'data-fk': `text-${it.id}`, value: it.text, on: { input: (ev) => { it.text = ev.target.value; namePreview(); } } })))) : h('p', { class: 'sec-hint', text: 'No points yet: add one, or draw on the frame.' })));
+      pointBody(it, i))) : h('p', { class: 'sec-hint', text: 'No points yet: add one, or draw on the frame.' })));
     addBtn.disabled = n >= L.items;
+    // Removal and reordering can remove or disable the focused button. Stay on that point.
+    if (inside && document.activeElement === document.body) {
+      if (snap.sel === null) addBtn.focus();
+      else focusPoint(snap.sel);
+    }
   }
   function layoutSnapPic() {
     if (!snap.image || !imgEl || !snap.iw) return;
     const box = spicIn.parentElement;
     const W = box.clientWidth - 36;
     const H = box.clientHeight - 36;
-    const s = Math.min(W / snap.iw, H / snap.ih, snap.iw < 640 ? 3 : 1.5);
-    imgEl.style.width = `${Math.max(40, Math.floor(snap.iw * s))}px`;
-    imgEl.style.height = `${Math.max(30, Math.floor(snap.ih * s))}px`;
+    if (W <= 0 || H <= 0 || !snap.ih) return;
+    const sprite = host.fitSprites && snap.subject?.kind === 'texture' && Math.max(snap.iw, snap.ih) <= 256;
+    const fit = Math.min(W / snap.iw, H / snap.ih);
+    const s = sprite && fit > 1 ? Math.floor(fit) : Math.min(fit, snap.iw < 640 ? 3 : 1.5);
+    imgEl.style.width = `${Math.max(1, Math.floor(snap.iw * s))}px`;
+    imgEl.style.height = `${Math.max(1, Math.floor(snap.ih * s))}px`;
     // a small picture (pixel art) drawn large stays crisp where the host shows it that way
-    imgEl.style.imageRendering = host.crisp && s > 1.2 ? 'pixelated' : '';
+    imgEl.style.imageRendering = (sprite || host.crisp) && s > 1.2 ? 'pixelated' : '';
     paintMarks();
   }
   function renderSnap() {
-    snapTitle.textContent = snap.edit ? `Edit note ${snap.edit}` : host.title(snap);
+    snapTitle.textContent = !host.round && snap.edit ? `Edit note ${snap.edit}` : host.title(snap);
     fill(snapEl.querySelector('.st-sub'), host.sub(snap));
     const pic = snapEl.querySelector('.spic');
+    imageFailed = false;
     if (snap.image) {
-      imgEl = h('img', { src: snap.image, alt: 'The frame you snapped', draggable: 'false' });
-      imgEl.addEventListener('load', () => {
+      const image = h('img', { src: snap.image, alt: 'The frame you snapped', draggable: 'false' });
+      imgEl = image;
+      const loading = host.round ? h('span', { class: 'frame-state', role: 'status', text: 'Loading image…' }) : null;
+      if (loading) {
+        spicIn.style.visibility = 'hidden';
+        image.addEventListener('error', () => {
+          if (image !== imgEl || !snap.open) return;
+          imageFailed = true;
+          loading.textContent = 'Image unavailable. You can still write a point.';
+          syncTools();
+        });
+      }
+      image.addEventListener('load', () => {
+        if (image !== imgEl || !snap.open) return;
         if (!snap.iw) {
-          snap.iw = imgEl.naturalWidth;
-          snap.ih = imgEl.naturalHeight;
+          snap.iw = image.naturalWidth;
+          snap.ih = image.naturalHeight;
         }
         layoutSnapPic();
+        if (loading) {
+          spicIn.style.visibility = '';
+          loading.remove();
+        }
       });
       fill(spicIn, imgEl, svgEl);
-      fill(pic, spicIn);
+      fill(pic, spicIn, loading);
       // a redraw (a tool or a kind picked) knows the picture's size already: lay it out now, not at its load, so it
       // never shows at its natural size for a moment (a mark drawn in that moment would land off the frame)
       if (snap.iw) layoutSnapPic();
@@ -363,36 +428,52 @@ export const noteKit = function noteKit(K, host) {
       const why = about ? `This note is about ${about}.` : host.noFrame && (snap.subject || !snap.edit) ? host.noFrame(snap) : snap.edit ? 'This note has no frame.' : 'This note has no picture.';
       fill(pic, h('div', { class: 'spic-none' }, h('span', { class: 'card-ico' }, ic(about ? 'file' : snap.subject ? 'cube' : 'image', 18)), h('p', { text: why })));
     }
-    for (const b of toolSeg.querySelectorAll('[data-tool]')) {
-      b.setAttribute('aria-pressed', String(b.getAttribute('data-tool') === snap.tool));
-      b.disabled = !snap.image;
-    }
-    for (const b of kindSeg.querySelectorAll('[data-kind]')) {
-      b.setAttribute('aria-pressed', String(b.getAttribute('data-kind') === snap.kind));
-      b.disabled = !snap.image;
-    }
+    syncTools();
     nameInput.value = snap.name;
     namePreview();
     renderSnapError();
     renderPoints();
   }
+  // Changing the next mark must not recreate the picture or the point fields.
+  function syncTools() {
+    for (const b of toolSeg.querySelectorAll('[data-tool]')) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-tool') === snap.tool));
+      b.disabled = !snap.image || imageFailed;
+    }
+    for (const b of kindSeg.querySelectorAll('[data-kind]')) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-kind') === snap.kind));
+      b.disabled = !snap.image || imageFailed;
+    }
+  }
   /** The name field shows the name an unnamed note would get from its words; an example while it has none. */
   function namePreview() {
+    if (host.round) {
+      nameInput.placeholder = 'Optional';
+      nameInput.title = 'Leave blank to use the first point';
+      return;
+    }
     const first = snap.items.find((it) => it.text.trim());
     const auto = first ? autoNameText(first.text) : '';
     // one word is no name yet ("Yes…"): the example stays until the words say something
     nameInput.placeholder = auto && /\S\s+\S/.test(auto) ? auto : host.nameExample;
   }
   function renderSnapError() {
-    fill(snapErr, snap.error ? h('div', { class: 'callout c-rej', role: 'alert' }, ic('alert', 16), h('div', null, vis(snap.error))) : null);
-    snapErr.hidden = !snap.error;
-    sendBtn.disabled = snap.sending;
+    // Rounds can keep subsequent changes as another revision. Other hosts send
+    // the visible note once, so hold its controls until this attempt settles.
+    if (!host.round) {
+      for (const part of snapEl.querySelectorAll('.sstage, .sscroll')) part.inert = snap.sending;
+    }
+    fill(snapErr, snap.error ? h('div', { class: 'callout c-rej', role: 'alert' }, ic('alert', 16), h('div', null, vis(snap.error)))
+      : snap.tell ? h('div', { class: 'callout c-warn', role: 'status' }, ic('alert', 16), h('div', null, vis(snap.tell))) : null);
+    snapErr.hidden = !snap.error && !snap.tell;
+    if (saveStatus) saveStatus.classList.toggle('sr', !laterEdits || snap.sending || Boolean(snap.error));
+    sendBtn.disabled = snap.sending || blocked;
     // where a note goes to the agent with a round, it is saved, not sent
-    const label = snap.edit ? 'Save changes' : host.saves ? 'Save note' : 'Send to agent';
+    const label = host.round && uncertain ? 'Retry save' : snap.edit ? 'Save changes' : host.saves ? 'Save note' : 'Send to agent';
     fill(sendBtn, snap.sending ? h('span', { class: 'spin' }) : ic(snap.edit || host.saves ? 'check' : 'send', 16), snap.sending ? (snap.edit || host.saves ? 'Saving…' : 'Sending…') : label, snap.sending ? null : h('span', { class: 'kbd', text: `${MOD} ↵` }));
   }
   async function sendNote() {
-    if (!snap.open || snap.sending) return;
+    if (!snap.open || snap.sending || blocked || discardSheet.open) return;
     snap.name = nameInput.value;
     const items = snap.items.filter((it) => it.text.trim() || it.mark || it.tags.length);
     // a note on a file may be just "this file"; a note on an item under review says or marks something
@@ -408,6 +489,11 @@ export const noteKit = function noteKit(K, host) {
       renderSnapError();
       return;
     }
+    if (snap.draft || pointsBox.querySelector('.dragging')) return;
+    const opened = visit;
+    const sender = document.activeElement;
+    const submitted = host.round && noteKey();
+    if (saveStatus) saveStatus.textContent = 'Saving note…';
     snap.sending = true;
     snap.error = null;
     renderSnapError();
@@ -415,6 +501,8 @@ export const noteKit = function noteKit(K, host) {
     body.set('token', TOKEN);
     body.set('action', snap.edit ? 'update' : 'note');
     if (snap.edit) body.set('n', String(snap.edit));
+    if (host.round && snap.edit) body.set('expectedRev', String(editRev));
+    if (!snap.edit && createId) body.set('noteRequest', createId);
     body.set('name', snap.name);
     body.set('items', JSON.stringify(items.map((it) => ({ tags: it.tags, text: it.text, ...(it.mark ? { mark: { kind: it.mark.kind, shape: it.mark.shape, ...(it.mark.shape === 'box' ? { box: it.mark.box } : it.mark.shape === 'pen' ? { points: it.mark.points } : { at: it.mark.at }) } } : {}) }))));
     if (!snap.edit) {
@@ -425,32 +513,66 @@ export const noteKit = function noteKit(K, host) {
       if (snap.recording) body.set('recording', JSON.stringify(snap.recording));
     }
     const r = await post(body);
-    snap.sending = false;
-    if (!r.ok) {
-      snap.error = r.error;
-      renderSnapError();
+    if (opened !== visit || !snap.open || !snapEl.isConnected) {
+      host.round?.refresh();
       return;
     }
-    const note = r.json.note;
+    if (discardSheet.open) discardSheet.close();
+    if (saveStatus) saveStatus.textContent = '';
+    snap.sending = false;
+    if (!r.ok) {
+      if (host.round && r.conflict) {
+        blocked = true;
+        uncertain = false;
+        host.round.refresh();
+      } else if (r.uncertain) uncertain = true;
+      snap.error = host.round && r.uncertain ? 'No confirmation. The save may have finished.' : r.error;
+      renderSnapError();
+      if (host.round && document.activeElement === document.body && !blocked) sendBtn.focus();
+      if (!host.round && document.activeElement === document.body && sender instanceof HTMLElement && snapEl.contains(sender)) sender.focus();
+      return;
+    }
+    const note = r.json?.note;
     const editing = snap.edit;
     // the page takes the note in before the editor closes (closing may end the page: its last screen lists the notes)
+    if (host.round && (!Number.isSafeInteger(note?.n) || note.n <= 0 || (editing === null ? r.json.noteRequest !== createId : note.n !== editing) || !Array.isArray(note.items) || note.subject?.file !== snap.subject?.file || note.rev !== (editing === null ? 1 : editRev + 1))) {
+      uncertain = true;
+      snap.error = 'The reply did not match this note. Check Notes before retrying.';
+      renderSnapError();
+      host.round.refresh();
+      return;
+    }
+    uncertain = false;
     host.onSaved(note || null, editing);
+    if (host.round && (r.json.previousDraft || submitted !== noteKey() || snap.draft || pointsBox.querySelector('.dragging'))) {
+      // Keep the live DOM, its selection, and all edits made while the request was outstanding.
+      laterEdits = true;
+      snap.origin = r.json.previousDraft ? '' : submitted;
+      snap.edit = note.n;
+      editRev = note.rev;
+      snapTitle.textContent = host.title(snap);
+      if (saveStatus) saveStatus.textContent = 'Earlier version saved. New edits are unsaved.';
+      renderSnapError();
+      if (document.activeElement === document.body) sendBtn.focus();
+      return;
+    }
     snap.items = [];
     snap.name = '';
     closeSnap(false);
   }
   function editNote(n) {
     const note = host.notes().find((x) => x.n === n);
-    if (!note || snap.open) return;
+    if (!note || snap.open || host.round?.locked()) return;
+    editRev = note.rev; // A poll may advance the card while the owner edits this version.
     const items = note.items.map((it) => ({ tags: it.tags, text: it.text, mark: it.mark ? { kind: it.mark.kind, shape: it.mark.shape, ...(it.mark.shape === 'box' ? { box: it.mark.box } : it.mark.shape === 'pen' ? { points: it.mark.points } : { at: it.mark.at || [it.mark.box[0], it.mark.box[1]] }) } : null }));
     openSnap({ edit: n, image: note.frame ? host.frameUrl(note, true) : null, iw: note.size ? note.size.w : 0, ih: note.size ? note.size.h : 0, name: note.named ? note.name : '', items, subject: note.subject });
   }
   let doomed = null;
   function askDelete(n) {
     doomed = host.notes().find((x) => x.n === n) || null;
-    if (!doomed) return;
+    if (!doomed || host.round?.locked()) return;
     fill(deleteSheet, K.sheetHead({ id: 'del-title', title: `Delete note ${n}?`, sub: doomed.name ? `"${doomed.name}"` : null, close: () => deleteSheet.close(), fk: 'del-x' }),
-      h('div', { class: 'sheet-body' }, h('p', { style: 'margin:10px 0', text: doomed.status === 'sent' ? 'Your agent has not read it yet, so it never will.' : 'Your agent is told you deleted it and stops working on it.' })),
+      h('div', { class: 'sheet-body' }, h('p', { style: 'margin:10px 0', text: host.round ? (doomed.handed || host.round.sent(n) ? 'Deleting here won’t recall a sent note. Send the round again to include this deletion.' : 'This removes the note from the review.') : doomed.status === 'sent' ? 'Delete this note before your agent picks it up? Work may already have started.' : 'Your agent will see the deletion. This won’t undo work already done.' })),
       h('div', { class: 'sheet-foot' }, h('span', { class: 'grow' }), h('button', { class: 'btn', type: 'button', 'data-fk': 'del-keep', on: { click: () => deleteSheet.close() } }, 'Keep it'), h('button', { class: 'btn btn-danger', type: 'button', on: { click: confirmDelete } }, ic('trash', 15), 'Delete')));
     deleteSheet.showModal();
     // Keep it is the default: Enter never deletes
@@ -458,17 +580,27 @@ export const noteKit = function noteKit(K, host) {
   }
   async function confirmDelete() {
     deleteSheet.close();
-    if (doomed) await removeNote(doomed.n);
+    if (doomed && !host.round?.locked()) {
+      const { n, rev } = doomed;
+      await removeNote(n, rev);
+      host.round?.afterDelete(n);
+    }
   }
   /** Delete note `n` (asked first by the page): the agent is told, the host forgets it, a toast says so. */
-  async function removeNote(n) {
+  async function removeNote(n, rev = 0) {
     const body = new URLSearchParams();
     body.set('token', TOKEN);
     body.set('action', 'delete');
     body.set('n', String(n));
+    if (host.round) body.set('expectedRev', String(rev));
     const r = await post(body);
     if (!r.ok) {
       toast.show({ text: 'Could not delete it', sub: r.error, icon: 'alert' });
+      return;
+    }
+    if (host.round && r.json?.deleted !== n) {
+      host.round.refresh();
+      toast.show({ text: 'Couldn’t confirm deletion. Check the review.', icon: 'alert' });
       return;
     }
     host.onDeleted(n);
@@ -484,16 +616,19 @@ export const noteKit = function noteKit(K, host) {
   };
   const tagWord = (t) => (TAGS.find((x) => x[0] === t) || [t, t])[1];
   function noteCard(n) {
-    const st = STATUS[n.status] || STATUS.sent;
+    const locked = host.round?.locked();
+    const thumb = n.image && (!host.round || n.subject?.kind !== 'image' || n.subject.at || n.items.some((it) => it.mark))
+      ? h('img', { class: 'nthumb', src: host.frameUrl(n, false), alt: `Note ${n.n}`, loading: 'lazy', decoding: 'async' }) : null;
+    const st = host.round && n.status === 'sent' && !host.round.sent(n.n, n.rev) ? ['Unsent', 'pen'] : STATUS[n.status] || STATUS.sent;
     return h('article', { class: 'ncard' + (host.isFresh && host.isFresh(n.n) ? ' fresh' : ''), 'aria-label': `Note ${n.n}`, 'data-n': String(n.n) },
       h('div', { class: 'ncard-top' },
         h('span', { class: 'num', text: String(n.n) }),
         h('span', { class: 'ncard-name', title: n.name, text: n.name || `Note ${n.n}` }),
         h('span', { class: `st s-${n.status}` }, ic(st[1], 12), st[0])),
       h('div', { class: 'ncard-meta' }, h('span', { text: timeOf(n.sentAt) }), n.rev > 1 ? h('span', { text: `· edited ${timeOf(n.editedAt)}` }) : null, h('span', { class: 'grow' }),
-        h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Edit this note', 'aria-label': 'Edit', on: { click: () => editNote(n.n) } }, ic('pen', 14)),
-        h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Delete this note', 'aria-label': 'Delete', on: { click: () => askDelete(n.n) } }, ic('trash', 14))),
-      n.image ? h('button', { class: 'nthumb-btn', type: 'button', title: 'Open it to edit', on: { click: () => editNote(n.n) } }, h('img', { class: 'nthumb', src: host.frameUrl(n, false), alt: `Note ${n.n}`, loading: 'lazy', decoding: 'async' })) : null,
+        locked ? null : h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Edit this note', 'aria-label': 'Edit', on: { click: () => editNote(n.n) } }, ic('pen', 14)),
+        locked ? null : h('button', { class: 'btn btn-ghost btn-icon btn-sm', type: 'button', title: 'Delete this note', 'aria-label': 'Delete', on: { click: () => askDelete(n.n) } }, ic('trash', 14))),
+      !thumb || locked ? thumb : h('button', { class: 'nthumb-btn', type: 'button', title: 'Open it to edit', on: { click: () => editNote(n.n) } }, thumb),
       // what the note is about: the host names it (an item under review, shown on a click), else the file
       (host.subjectChip && host.subjectChip(n)) || (n.subject && n.subject.file ? h('div', { class: 'nfile' }, ic('file', 13), h('span', { text: n.subject.file })) : null),
       host.noteChips ? host.noteChips(n) : null,
@@ -506,7 +641,7 @@ export const noteKit = function noteKit(K, host) {
       n.thread.length ? h('div', { class: 'thread' }, n.thread.map((m) => h('div', { class: 'reply' },
         ic(m.status && STATUS[m.status] ? STATUS[m.status][1] : 'chat', 14),
         h('div', { class: 'reply-body' },
-          h('div', { class: 'reply-head' }, h('b', { text: 'Agent' }), m.item ? h('span', { class: 'reply-ref', text: `on point ${m.item}` }) : null, m.status && STATUS[m.status] ? h('span', { class: `st s-${m.status}` }, STATUS[m.status][0]) : null, h('span', { class: 'grow' }), h('span', { class: 'reply-time', text: timeOf(m.at) })),
+          h('div', { class: 'reply-head' }, h('b', { text: 'Agent' }), host.round && m.rev !== n.rev ? h('span', { class: 'reply-ref', text: `Earlier version${m.item ? ' · point ' + m.item : ''}` }) : m.item ? h('span', { class: 'reply-ref', text: `on point ${m.item}` }) : null, m.status && STATUS[m.status] ? h('span', { class: `st s-${m.status}` }, STATUS[m.status][0]) : null, h('span', { class: 'grow' }), h('span', { class: 'reply-time', text: timeOf(m.at) })),
           m.say ? h('div', null, vis(m.say, true)) : null)))) : null);
   }
 
@@ -519,8 +654,8 @@ export const noteKit = function noteKit(K, host) {
   svgEl.addEventListener('pointercancel', () => { snap.draft = null; paintMarks(); });
   const spicIn = h('div', { class: 'spic-in' });
   // on a phone the tools fold to icons and "Change" / "Keep" (.slbl, .sthis), so the row fits; the names stay
-  const toolSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Mark tool' }, [['box', 'box', 'Box'], ['pen', 'line', 'Pen'], ['pin', 'pin', 'Pin']].map(([t, icon, label]) => h('button', { class: 'seg-btn', type: 'button', 'data-tool': t, 'aria-label': label, title: label, on: { click: () => { snap.tool = t; renderSnap(); } } }, ic(icon, 15), h('span', { class: 'slbl', text: label }))));
-  const kindSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Mark meaning' }, [['change', 'Change'], ['keep', 'Keep']].map(([k, label]) => h('button', { class: 'seg-btn', type: 'button', 'data-kind': k, 'aria-label': `${label} this`, on: { click: () => { snap.kind = k; renderSnap(); } } }, h('span', { class: 'mbadge', style: `width:10px;height:10px;margin:0;background:${MARK[k]}` }), h('span', null, label, h('span', { class: 'sthis', text: ' this' })))));
+  const toolSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Mark tool' }, [['box', 'box', 'Box'], ['pen', 'line', 'Pen'], ['pin', 'pin', 'Pin']].map(([t, icon, label]) => h('button', { class: 'seg-btn', type: 'button', 'data-tool': t, 'aria-label': label, title: label, on: { click: () => { snap.tool = t; if (host.round) syncTools(); else renderSnap(); } } }, ic(icon, 15), h('span', { class: 'slbl', text: label }))));
+  const kindSeg = h('div', { class: 'seg', role: 'group', 'aria-label': host.round ? 'Next mark' : 'Mark meaning' }, [['change', 'Change'], ['keep', 'Keep']].map(([k, label]) => h('button', { class: 'seg-btn', type: 'button', 'data-kind': k, 'aria-label': `${label} this`, title: host.round ? `${label} this · next mark` : null, on: { click: () => { snap.kind = k; if (host.round) syncTools(); else renderSnap(); } } }, h('span', { class: 'mbadge', style: `width:10px;height:10px;margin:0;background:${MARK[k]}` }), h('span', null, label, h('span', { class: 'sthis', text: ' this' })))));
   const undoBtn = h('button', { class: 'tbtn', type: 'button', title: `Undo (${MOD === '⌘' ? '⌘Z' : 'Ctrl+Z'})`, 'aria-label': 'Undo', on: { click: undoMark } }, ic('undo', 16));
   const nameInput = h('input', { class: 'field-input name-input', type: 'text', maxlength: L.name, placeholder: host.nameExample, 'aria-label': 'Name of this note', on: { input: (ev) => { snap.name = ev.target.value; } } });
   const pointsBox = h('div', { class: 'pts' });
@@ -528,14 +663,19 @@ export const noteKit = function noteKit(K, host) {
   const snapErr = h('div', { class: 'serr', hidden: true });
   const sendBtn = h('button', { class: 'btn btn-primary btn-lg grow', type: 'button', on: { click: sendNote } });
   const snapHint = h('span', { class: 'hint wide-only', hidden: true });
-  const snapEl = h('div', { class: 'snap', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Write a note' },
-    h('div', { class: 'shead' }, h('span', { class: 'card-ico' }, ic('image', 16)), snapTitle, h('span', { class: 'st-sub' }), h('span', { class: 'grow' }), K.iconBtn('x', 'Close without sending (Esc)', () => closeSnap(true), 'snap-x')),
-    h('div', { class: 'sstage' }, h('div', { class: 'tools' }, toolSeg, kindSeg, h('span', { class: 'tsep' }), undoBtn, h('span', { class: 'grow' }), snapHint), h('div', { class: 'spic' })),
+  const name = host.round ? h('label', { class: 'round-name' }, h('span', { class: 'field-label', text: 'Name' }), nameInput) : null;
+  const snapEl = h('div', { class: host.round ? 'snap round-note' : 'snap', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Write a note' },
+    h('div', { class: 'shead' }, h('span', { class: 'card-ico' }, ic('image', 16)), snapTitle, h('span', { class: 'st-sub' }), h('span', { class: 'grow' }), name, K.iconBtn('x', 'Close without sending (Esc)', () => closeSnap(true), 'snap-x')),
+    h('div', { class: 'sstage' }, h('div', { class: 'tools' }, host.round ? [snapHint, kindSeg, toolSeg] : [toolSeg, kindSeg], h('span', { class: 'tsep' }), undoBtn, h('span', { class: 'grow' }), host.round ? null : snapHint), h('div', { class: 'spic' })),
     h('div', { class: 'sside' },
-      h('div', { class: 'sscroll' },
-        h('section', { class: 'sec' }, h('div', { class: 'field-label', text: 'Name' }), nameInput),
-        h('section', { class: 'sec' }, h('div', { class: 'sec-head' }, h('div', { class: 'sec-titles' }, h('span', { class: 'sec-title', text: 'Points' })), h('span', { class: 'grow' }), addBtn), pointsBox),
-        snapErr),
+      h('div', { class: 'sscroll' }, host.round
+        ? h('section', { class: 'sec' }, pointsBox, addBtn)
+        : [
+          h('section', { class: 'sec' }, h('div', { class: 'field-label', text: 'Name' }), nameInput),
+          h('section', { class: 'sec' }, h('div', { class: 'sec-head' }, h('div', { class: 'sec-titles' }, h('span', { class: 'sec-title', text: 'Points' })), h('span', { class: 'grow' }), addBtn), pointsBox),
+          snapErr,
+        ]),
+      host.round ? [saveStatus, snapErr] : null,
       h('div', { class: 'sfoot' }, h('button', { class: 'btn btn-lg', type: 'button', on: { click: () => closeSnap(true) } }, 'Cancel'), sendBtn)));
 
   return {
@@ -543,8 +683,17 @@ export const noteKit = function noteKit(K, host) {
     open: openSnap, close: closeSnap, dirty, undo: undoMark, send: sendNote, edit: editNote, askDelete, remove: removeNote, layout: layoutSnapPic, card: noteCard,
     /** Say why the note cannot be saved any more (the page ended under it). */
     fail(text) {
+      if (host.round) blocked = true;
       snap.error = text;
       renderSnapError();
+    },
+    /** Say what becomes of the note while its page is away or has ended; it can still be written and sent. */
+    tell(text) {
+      if (snap.tell === text) return;
+      snap.tell = text;
+      renderSnapError();
+      // on a phone the line stands under the points, and nothing scrolls while a send waits
+      if (text && snap.sending) snapErr.scrollIntoView({ block: 'nearest' });
     },
   };
 };

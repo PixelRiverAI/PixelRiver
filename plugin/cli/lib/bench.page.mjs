@@ -31,7 +31,7 @@ export const benchLogic = function benchLogic(L) {
   function resultMark(lane) {
     const s = lane ? lane.standing : null;
     if (!s) return 'not';
-    if (s.state === 'waiting' && s.who === 'owner') return s.what === 'unclear' ? 'fail' : 'you';
+    if (s.who === 'owner') return s.what === 'unclear' ? 'fail' : 'you';
     if (s.state === 'in the game' || s.state === 'approved' || s.state === 'replaced') return 'done';
     if (s.state === 'set aside' || s.state === 'cancelled' || s.state === 'finished') return 'skip';
     if (s.state === 'stuck' || s.state === 'damaged') return 'fail';
@@ -73,7 +73,7 @@ export const benchLogic = function benchLogic(L) {
     const st = (state, words) => ({ state, mark: m, words, brought: null, stop: false, skipBy: null });
     if (!s) return st('not', 'not yet');
     if (s.state === 'finished') return st('out', lane.stopAt ? 'none: stopped early' : 'none');
-    if (s.state === 'set aside') return st('aside', 'set aside');
+    if (s.state === 'set aside' && m !== 'you') return st('aside', 'set aside');
     if (s.state === 'cancelled') return st('out', 'stopped early');
     return st(m, ({ done: 'done', you: 'your turn', fail: 'failed', not: 'not yet', skip: 'not made' })[m] || m);
   }
@@ -81,7 +81,7 @@ export const benchLogic = function benchLogic(L) {
   function openRun(T) {
     const lanes = T && T.lanes ? T.lanes.slice().sort((a, b) => b.n - a.n) : [];
     if (!lanes.length) return null;
-    const yours = lanes.find((l) => l.standing && l.standing.state === 'waiting' && l.standing.who === 'owner');
+    const yours = lanes.find((l) => l.standing && l.standing.who === 'owner');
     return (yours || lanes[0]).run;
   }
   /** The stage the result comes from: the one the game loads, else the last whose cells are not pictures placed on a ground. */
@@ -127,11 +127,6 @@ export const benchLogic = function benchLogic(L) {
     }
     return out;
   }
-  /** The column a run's Result comes from: the stage of the result it shows (Lane.result), else the thing's (resultCol). */
-  function resultColOf(T, lane) {
-    const at = lane && lane.result ? T.stages.findIndex((s) => s.word === lane.result.stage) : -1;
-    return at >= 0 ? at : resultCol(T);
-  }
   /**
    * The strip of a run: each stage of it in order (its id, column, title, state, mark, words, how many requests are on
    * it; a stage its recipe has no step of is left out), then Result. One rule for every chip: chipState, resultState.
@@ -144,7 +139,7 @@ export const benchLogic = function benchLogic(L) {
       if (lane && !cell) return;
       chips.push({ id: s.word, col: i, title: L.stageName(s.word, T.stageTitles), notes: counts[s.word] || 0, ...chipState(lane, cell, picksBy) });
     });
-    chips.push({ id: 'result', col: resultColOf(T, lane), title: 'Result', notes: counts.result || 0, ...resultState(lane) });
+    chips.push({ id: 'result', col: resultOn(T, lane).col, title: 'Result', notes: counts.result || 0, ...resultState(lane) });
     return chips;
   }
   /**
@@ -157,7 +152,7 @@ export const benchLogic = function benchLogic(L) {
     const s = lane.standing;
     const pick = marks.indexOf('you');
     if (pick >= 0) return T.stages[pick].word;
-    if (s && s.state === 'waiting' && s.who === 'owner' && s.what === 'approval') return 'result';
+    if (s && s.who === 'owner' && s.what === 'approval') return 'result';
     const now = marks.indexOf('now');
     if (now >= 0) return T.stages[now].word;
     const failed = marks.indexOf('fail');
@@ -307,22 +302,83 @@ export const benchLogic = function benchLogic(L) {
     return parts.length ? parts.join(' · ') : null;
   }
   /**
-   * The take a run's Result shows: the current take of the step its result comes from (Lane.result), followed back to the
-   * run that made it, in the column of that step's stage; else the thing's result column as before (resultFace). Null
-   * where it has none.
+   * What a run's Result shows: the one answer its stage, the name beside it, its film, its note, Compare and the
+   * decision all read. It is one of the run's results (Lane.results), by its name: the one chosen (`chosen`), else the
+   * one that waits on the owner (`asked`), else the one decided last (Lane.result), else the first made. `take` is that
+   * result's own, whatever made it (a step, a pick, the run a fork kept it from); before it has one, and only then, the
+   * last picture the run made. `all`: every result the run has made, it among them. `title`: what it is called where the
+   * run has several (a part by its part's name), else null. `col`: the column of the step it names.
    */
-  function resultTake(T, lane) {
-    if (!lane) return null;
-    const col = resultColOf(T, lane);
-    const r = lane.result;
-    if (r) {
-      const m = madeCell(T, lane, col);
-      const all = m.cell ? [...m.cell.takes, ...((m.cell.parts || []).flatMap((x) => x.takes || []))] : [];
-      const mine = all.filter((t) => t.step === r.step);
-      const t = mine.find((x) => x.current) || mine[mine.length - 1];
-      if (t) return t;
+  function resultOn(T, lane, asked = null, chosen = null) {
+    const results = (lane && lane.results) || [];
+    const all = results.filter((r) => r.take);
+    const named = (name) => (name && all.find((r) => r.name === name)) || null;
+    const on = named(chosen) || (asked ? named(asked) : named(lane && lane.result && lane.result.name) || all[0]) || null;
+    const step = on ? on.step : !asked && lane && lane.result ? lane.result.step : null;
+    const at = step ? T.stages.findIndex((s) => s.steps.indexOf(step) >= 0) : -1;
+    const col = at >= 0 ? at : resultCol(T);
+    // what waits has its take: the picture before it never stands in for it
+    const take = on ? on.take : lane && !asked ? L.resultFace(lane, col) : null;
+    const own = lane && lane.cells[col] ? lane.cells[col].steps : [];
+    return {
+      name: on ? on.name : asked, step: step || (take ? take.step : own[own.length - 1] || null), col, take, all, state: on ? on.state : 'open',
+      item: on ? on.item : null, title: on && (on.item || results.length > 1) ? L.sizeFull(on.item || on.name) : null,
+    };
+  }
+  /** A result's name and what it measured (`words`), in order; a size is its own name, so it is said once. */
+  const titled = (title, words) => (title && words && words.split(' · ')[0] === title ? [words] : [title, words]).filter(Boolean);
+  /** The take a run's Result shows when nothing is chosen or waits: the result decided last. */
+  const resultTake = (T, lane) => resultOn(T, lane).take;
+  /**
+   * What another run has to put beside the result on show (`on`): the same result of that run; where it made none, null
+   * for a part, else that run's own result, else the last picture it made.
+   */
+  function besideTake(T, lane, on) {
+    const same = ((lane && lane.results) || []).find((r) => r.name === on.name && r.take);
+    return same ? same.take : on.item ? null : resultTake(T, lane) || lastTake(T, lane);
+  }
+  /**
+   * The review the bench answers in a run: that of the result on show (`name`; null on any other stage) while it waits on
+   * the owner, else the one that waits first (L.reviewOf). So a result that waits is answered where it shows.
+   */
+  function reviewFor(dock, lane, name) {
+    const r = ((lane && lane.results) || []).find((x) => x.name === name && x.review);
+    return r ? r.review : L.reviewOf(dock);
+  }
+  /** The result that waits on the owner after the one named, round the run's results; not one the review `answered` takes. Null for none. */
+  function nextAsked(lane, name, answered = null) {
+    const all = (lane && lane.results) || [];
+    const i = all.findIndex((r) => r.name === name);
+    return [...all.slice(i + 1), ...all.slice(0, Math.max(0, i))].find((r) => r.review && r.review !== answered)?.name || null;
+  }
+  /**
+   * The answer the owner is asked for on the result on show (`on`): its review and stamp. Null where it waits on none: one
+   * answered already, or no approval waits.
+   */
+  function askedOn(dec, on) {
+    if (waiting(dec) !== 'approval' || !dec.data) return null;
+    const { together, review } = dec.data;
+    return (together ? together.parts : [{ result: dec.wait.result, review: dec.id, stamp: review }]).find((x) => x.result === on.name) || null;
+  }
+  /**
+   * The buttons an approval that waits has, for the result on show (`on`): `at`, what Set aside is about (askedOn; null:
+   * no such button); `approve`, the words on Approve; else `back`, the words on the way to what waits. Approve stands only
+   * where the result it is for shows (`result`: the Result is the stage; `covered`: Compare or the file in the game is
+   * over it). `unopened`: its model could not be opened; `tag`: the run's.
+   */
+  function answerOn(dec, on, { result, covered = false, unopened = false, tag }) {
+    if (waiting(dec) !== 'approval' || !dec.data) return null;
+    const data = dec.data;
+    const at = askedOn(dec, on);
+    const parts = data.together ? data.together.parts.length : 0;
+    if (!at) {
+      const to = on.all.find((r) => r.name === dec.wait.result);
+      return { at, approve: null, back: 'Review ' + (parts ? parts + ' parts' : to ? L.sizeFull(to.item || to.name) : 'result') };
     }
-    return L.resultFace(lane, col);
+    // another stage shows takes of its own: one of several results is answered where it shows
+    if (!result || covered) return { at: on.title && !result ? null : at, approve: null, back: 'Review result' };
+    const asIs = Boolean(dec.failed || dec.wait.notChecked);
+    return { at, approve: unopened ? data.unseen : asIs ? 'Approve as is' : parts || data.approve === data.unseen ? data.approve : 'Approve ' + (on.title || tag.toLowerCase()), back: null };
   }
   /** The last picture a run made of the thing (the rightmost stage with a current picture, followed back; a capture of the game passed over), or null. */
   function lastTake(T, lane) {
@@ -449,7 +505,7 @@ export const benchLogic = function benchLogic(L) {
     const ok = rows.filter((r) => r.state === 'ok').length;
     return ok ? { state: 'ok', words: ok + ' passed' } : { state: 'info', words: 'Measured' };
   }
-  return { measHead, insetOf, artUnit, measuredNumbers, cellMark, resultMark, chipState, resultState, laneOf, openRun, resultCol, resultColOf, resultTake, lastTake, gameCol, madeCell, stageOfRequest, noteCounts, strip, firstStage, waiting, takeWord, noteFields, modelTarget, crispScale, pickedFrom, pickOf, isPicked, readTake, failReason, runBrief, cardTitle, artMark, viewName, viewsOf, firstView, shownTakes, besideFiles, besideOf, notesOrder };
+  return { measHead, insetOf, artUnit, measuredNumbers, cellMark, resultMark, chipState, resultState, laneOf, openRun, resultCol, resultOn, titled, resultTake, besideTake, reviewFor, nextAsked, askedOn, answerOn, lastTake, gameCol, madeCell, stageOfRequest, noteCounts, strip, firstStage, waiting, takeWord, noteFields, modelTarget, crispScale, pickedFrom, pickOf, isPicked, readTake, failReason, runBrief, cardTitle, artMark, viewName, viewsOf, firstView, shownTakes, besideFiles, besideOf, notesOrder };
 };
 
 /**
@@ -464,10 +520,10 @@ export const benchView = function benchView(X, P) {
   const B = P.logic;
   const AV = P.artViewer();
   const CK = P.colourKit();
-  /** What the bench shows and holds: its data, the thing and run, the stage chosen, the take on show, a pick's take, what was sent. */
-  const S = { got: null, params: {}, thing: '', run: '', chip: null, take: null, sel: {}, sent: {}, cmp: null, preview: null, tab: 'notes', keys: {}, back: null, measOff: false, measOpen: false };
+  /** What the bench shows and holds: its data, the thing and run, the stage chosen, the take on show, the result chosen on the Result (its name), a pick's take, what was sent, the review it asked for last. */
+  const S = { got: null, params: {}, thing: '', run: '', chip: null, take: null, part: null, wants: null, sel: {}, sent: {}, cmp: null, preview: null, tab: 'notes', keys: {}, back: null, measOff: false, measOpen: false };
   /** What shows the stage now: the art viewer, a clip, a model. */
-  const live = { av: null, clip: null, clipView: '', timing: null, model: null, modelTake: null, views: [], resultFacts: null };
+  const live = { av: null, clip: null, clipView: '', timing: null, model: null, modelTake: null, sounds: [], had: [], heard: '', views: [], resultFacts: null };
   const actions = h('div', { class: 'bn-actions' });
   const el = {
     root: h('div', { class: 'bn app', 'data-bench': '' }),
@@ -479,15 +535,15 @@ export const benchView = function benchView(X, P) {
     vtools: h('div', { class: 'bn-vtools' }),
     // the chips scroll in their own box, an arrow at each edge that hides some; the view controls fold into View
     sbox: h('div', { class: 'bn-sbox' }),
-    cueL: h('button', { class: 'bn-cue is-l', type: 'button', tabindex: '-1', 'aria-hidden': 'true', hidden: true }, ic('left', 14)),
-    cueR: h('button', { class: 'bn-cue is-r', type: 'button', tabindex: '-1', 'aria-hidden': 'true', hidden: true }, ic('right', 14)),
-    viewBtn: h('button', { class: 'btn btn-sm bn-viewbtn', type: 'button', 'data-fk': 'bench-view', 'aria-haspopup': 'true', 'aria-expanded': 'false', title: 'View controls', hidden: true }, ic('eye', 14), 'View', ic('down', 12)),
-    viewPop: h('div', { class: 'bn-viewpop', role: 'group', 'aria-label': 'View', 'data-fk': 'bench-view-pop', hidden: true }),
+    cueL: h('button', { class: 'bn-cue is-l', type: 'button', 'aria-label': 'Scroll to earlier stages', hidden: true }, ic('left', 14)),
+    cueR: h('button', { class: 'bn-cue is-r', type: 'button', 'aria-label': 'Scroll to later stages', hidden: true }, ic('right', 14)),
+    viewBtn: h('button', { class: 'btn btn-sm bn-viewbtn', type: 'button', 'data-fk': 'bench-view', 'aria-controls': 'bn-view-controls', 'aria-expanded': 'false', title: 'View controls', hidden: true }, ic('eye', 14), 'View', ic('down', 12)),
+    viewPop: h('div', { class: 'bn-viewpop', id: 'bn-view-controls', role: 'group', 'aria-label': 'View', 'data-fk': 'bench-view-pop', hidden: true }),
     // what folds into View before the rest does: the switch of views, the game's scale, Tile
     spill: h('div', { class: 'bn-spill', hidden: true }),
     // the grounds folded into one swatch, its own small menu
-    gndBtn: h('button', { class: 'btn btn-sm btn-icon bn-gndbtn', type: 'button', 'data-fk': 'bench-ground', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-label': 'Ground', title: 'Ground', hidden: true }, h('span', { class: 'bn-gndface av-sw s-checker' })),
-    gndPop: h('div', { class: 'bn-gndpop', role: 'group', 'aria-label': 'Ground', 'data-fk': 'bench-ground-pop', hidden: true }),
+    gndBtn: h('button', { class: 'btn btn-sm btn-icon bn-gndbtn', type: 'button', 'data-fk': 'bench-ground', 'aria-controls': 'bn-ground-controls', 'aria-expanded': 'false', 'aria-label': 'Ground', title: 'Ground', hidden: true }, h('span', { class: 'bn-gndface av-sw s-checker' })),
+    gndPop: h('div', { class: 'bn-gndpop', id: 'bn-ground-controls', role: 'group', 'aria-label': 'Ground', 'data-fk': 'bench-ground-pop', hidden: true }),
     stage: h('main', { class: 'bn-stage', 'aria-label': 'Stage' }),
     view: h('div', { class: 'bn-view' }),
     cap: h('p', { class: 'bn-cap', 'data-fk': 'bench-caption', hidden: true }),
@@ -515,6 +571,8 @@ export const benchView = function benchView(X, P) {
       S.preview = S.cmp = S.take = null;
       S.chip = stage;
       const word = B.takeWord({ ...q.take, holder: q.take.run });
+      const results = now().lane?.results || [];
+      S.part = (results.find((r) => B.takeWord(r.take) === word) || results.find((r) => r.step === q.step))?.name || null;
       const t = shown(now()).takes.find((x) => B.takeWord(x) === word);
       if (t) S.take = takeId(t);
       S.jump = { q, word };
@@ -524,7 +582,7 @@ export const benchView = function benchView(X, P) {
       const word = B.takeWord(t);
       const { T, lane } = now();
       if (word && T && lane && X.create) X.create({ recipe: '', reference: {
-        word, src: t.src || t.shot || null, kind: t.mesh ? 'mesh' : 'image', words: L.measuredWords(t.measured),
+        word, src: t.src || t.shot || null, kind: t.mesh ? 'mesh' : t.sound ? 'audio' : 'image', words: L.measuredWords(t.measured),
         name: T.name + ' · ' + L.runTag(lane.n),
       } });
     },
@@ -554,13 +612,14 @@ export const benchView = function benchView(X, P) {
   el.root.append(panel.composer(), el.viewPop, el.gndPop);
 
   const placeOf = (thing, run) => '/workshop/bench/' + encodeURIComponent(thing) + (run ? '/run/' + encodeURIComponent(run) : '');
-  /** Stop what shows the stage (the art viewer's observer, a clip, a model) and take its controls off the strip row. */
+  /** Stop what shows the stage (the art viewer's observer, a clip, a model, a sound) and take its controls off the strip row. */
   function letGo() {
     panel.viewingCurrent(false);
     if (live.clip) live.clip.stop();
     live.timing = null;
     if (live.av) live.av.stop();
     if (live.model) live.model.stop();
+    for (const it of live.sounds.splice(0)) it.view.stop();
     live.av = null;
     live.resultFacts = null;
     live.clip = null;
@@ -593,6 +652,23 @@ export const benchView = function benchView(X, P) {
   }
 
   // -------------------------------------------------------------------------------------------- the data on show
+  /** The review the bench reads for a run (B.reviewFor): of the result on show on the Result, else what waits first. */
+  function reviewOf(dock, T) {
+    const lane = B.laneOf(T, dock.run);
+    const name = dock.run === S.run && S.chip === 'result' ? S.part || (lane && lane.result && lane.result.name) : null;
+    return B.reviewFor(dock, lane, name);
+  }
+  /** Another result, or another stage, is answered by a review of its own: read it at once, not at the next look. */
+  async function readReview(W) {
+    const id = W.D ? reviewOf(W.D.dock, W.T) : null;
+    if (id === S.wants) return;
+    S.wants = id;
+    if (!id || W.rv?.id === id) return;
+    const review = await X.ask('review', { id });
+    if (!review || S.wants !== id || !S.got) return;
+    S.got = { ...S.got, review };
+    draw();
+  }
   /** The data on show: the thing, its lane on show, the dock's run, the review, the decision, the strip, the chip chosen. */
   function now() {
     const g = S.got;
@@ -600,13 +676,20 @@ export const benchView = function benchView(X, P) {
     const D = g && g.dock && g.dock.dock ? g.dock : null;
     const lane = T ? B.laneOf(T, S.run) : null;
     const rv = g && g.review && g.review.review ? g.review.review : null;
-    const rid = D ? L.reviewOf(D.dock) : null;
-    const dec = D ? L.decisionOf(D.dock, rv, rid ? S.sent[rid] || null : null) : null;
+    const rid = D ? reviewOf(D.dock, T) : null;
+    const pending = rid && S.sent[rid];
+    const sent = pending && (!rv || (rv.id === rid && pending.stamp === rv.review && pending.ignored === rv.ignored)) ? pending.value : null;
+    const dec = D ? L.decisionOf(D.dock, rv, sent, rid) : null;
     const asked = T ? [...(g.thing.notes || []), ...(g.thing.asked || [])] : [];
     // the strip and the bar read who picks from one source: the rule the page read
     const chips = T ? B.strip(T, lane, asked, heardPicks()) : [];
-    const chip = chips.find((c) => c.id === S.chip) || chips[chips.length - 1] || null;
-    return { T, D, lane, rv, dec, asked, chips, chip, listening: Boolean(g && g.thing && g.thing.listening) };
+    // Compare shows results (for a pick not made yet, the take chosen in it), whichever stage it was opened from
+    const at = S.cmp && lane ? (B.waiting(dec) === 'pick' ? B.firstStage(T, lane) : 'result') : S.chip;
+    const chip = chips.find((c) => c.id === at) || chips[chips.length - 1] || null;
+    // the result the review is of: the one that waits, or that was answered and is not folded yet
+    const reviewed = dec && dec.kind === 'approval' && dec.wait ? dec.wait.result : null;
+    const on = T ? B.resultOn(T, lane, reviewed, S.part) : null;
+    return { T, D, lane, rv, dec, asked, chips, chip, reviewed, on, listening: Boolean(g && g.thing && g.thing.listening) };
   }
   /** A take's own name among a stage's (the steps of one stage number their attempts each from 1). */
   const takeId = (t) => t.step + '/' + t.key;
@@ -634,17 +717,17 @@ export const benchView = function benchView(X, P) {
     const on = chosen || (views ? takes[B.firstView(views, chip.title)] : picked || takes.find((t) => t.current) || takes[takes.length - 1]) || null;
     return { cell: m.cell, takes, on, from, picked: Boolean(p), views, pk };
   }
+  /** The result on show by its name, where its run has several; '' for one that stands alone. */
+  const partName = (V) => (V.on && V.on.title) || '';
   /** The step and take a note on what shows is about, the stage's title and the run's tag. */
   function target() {
     const V = now();
     if (!V.T || !V.lane || !V.chip) return null;
     const tag = L.runTag(V.lane.n);
     if (V.chip.id === 'result') {
-      // a note on the Result is the Result's: on the step its result comes from, and that take
-      const cell = V.lane.cells[V.chip.col];
-      const face = B.resultTake(V.T, V.lane);
-      const step = V.lane.result ? V.lane.result.step : face ? face.step : cell && cell.steps.length ? cell.steps[cell.steps.length - 1] : null;
-      return step ? { run: V.lane.run, step, take: face ? B.takeWord(face) : null, stage: 'Result', result: true, tag, name: V.T.name } : null;
+      // a note on the Result is the Result's: on the result on show, its step and take
+      const { step, take } = V.on;
+      return step ? { run: V.lane.run, step, take: take ? B.takeWord(take) : null, stage: ['Result', partName(V)].filter(Boolean).join(' · '), result: true, tag, name: V.T.name } : null;
     }
     const s = shown(V);
     if (V.lane.cells[V.chip.col]?.state === 'pick' && B.waiting(V.dec) === 'pick') {
@@ -661,10 +744,15 @@ export const benchView = function benchView(X, P) {
   }
   /**
    * The picture a note is drawn on: what the stage shows, a small one drawn larger by a whole number (crisp); a clip's
-   * frame as the stage draws it; none for a model or a file.
+   * frame as the stage draws it; a sound's waveform; none for a model or a file.
    */
   async function picture() {
     const V = now();
+    if (live.sounds.length) {
+      // in Compare the last is the run on show, which the note is on
+      const s = live.sounds[live.sounds.length - 1].view.snap();
+      return s && s.url ? { url: s.url, w: s.w, h: s.h } : null;
+    }
     // Crop from the source. Panning, guides, grid and onion skins are never burnt into feedback.
     const clip = live.clip ? clips[live.clipView].clip : null;
     const pose = clip && X.clipRect(clip, live.clip.state().frame);
@@ -705,6 +793,28 @@ export const benchView = function benchView(X, P) {
   }
 
   // -------------------------------------------------------------------------------------------- the top bar
+  // One pending answer per review, even across redraws and changes of run.
+  const deciding = new Set();
+  const activeReview = (id, stamp) => {
+    if (!S.thing || !el.root.isConnected || el.root.hasAttribute('data-loading')) return false;
+    const dec = now().dec;
+    return dec?.id === id && (stamp === undefined || dec.data?.review === stamp);
+  };
+  const viewingInstalled = () => live.av?.state().view === 'now';
+  /** Whether the 3D viewer could not open the model on show. */
+  const unopened = () => Boolean(live.model && live.model.state().failed);
+  /** The way from what shows to what the owner's answer is asked for. */
+  function reviewTarget(stage, words) {
+    return h('button', { type: 'button', class: 'btn', 'data-fk': 'bench-return', title: words, on: { click: () => {
+      const V = now();
+      // a result that waits on nothing is left for the first that waits
+      if (stage === 'result' && !B.askedOn(V.dec, V.on)) S.part = V.reviewed;
+      if (stage === 'result' && S.chip === stage && !S.cmp && viewingInstalled()) live.av.show('art');
+      if (S.chip === stage && !S.cmp) draw();
+      else choose(stage);
+      el.strip.querySelector('[aria-pressed="true"]')?.focus();
+    } } }, ic('left', 13), h('span', { class: 'bn-word', text: words }));
+  }
   /** The decision buttons: Set aside and Approve where an approval waits, Pick this where a pick does. */
   function decisions(V) {
     const w = B.waiting(V.dec);
@@ -712,48 +822,65 @@ export const benchView = function benchView(X, P) {
     if (!w || !dec.data || X.off()) return [];
     const data = dec.data;
     const id = dec.id;
-    const busy = (btn) => {
-      btn.disabled = true;
-      btn.classList.add('is-busy');
-    };
-    const answered = (out, words) => {
-      if (out.ok) X.say(words, true);
-      else {
-        X.say(out.error, true, { icon: 'alert' });
-        X.fresh();
-      }
-    };
+    // A native disabled button loses keyboard focus. Keep the decision focused through
+    // a refusal and let the per-review lock below reject clicks and key repeats.
+    const busy = deciding.has(id);
+    async function submit(fields, result, words) {
+      if (deciding.has(id) || !activeReview(id, data.review) || !B.waiting(now().dec)) return;
+      deciding.add(id);
+      draw();
+      const out = await X.send({ ...fields, review: id, stamp: data.review });
+      deciding.delete(id);
+      if (out.ok) {
+        S.sent[id] = { value: result, stamp: data.review, ignored: data.ignored };
+        if (!activeReview(id) || activeReview(id, data.review)) delete S.sel[id];
+        // the next result that waits comes on show
+        if (w === 'approval' && activeReview(id)) S.part = B.nextAsked(V.lane, V.on.name, id) || S.part;
+      } else X.fresh();
+      if (!activeReview(id)) return;
+      if (activeReview(id, data.review)) X.say(out.ok ? words : out.error, true, { icon: out.ok ? 'check' : 'alert' });
+      draw();
+    }
     if (w === 'pick') {
       const key = S.sel[id] || null;
-      const n = key ? data.cards.findIndex((c) => c.key === key) + 1 : 0;
-      // the owner's pick: the main button; the agent's: still offered, quieter
-      const go = h('button', { class: 'btn' + (heardPicks() === 'agent' ? '' : ' btn-primary'), type: 'button', 'data-fk': 'bench-pick', disabled: !n, title: n ? 'Pick take ' + n : 'Choose a take first', on: { click: async () => {
-        if (go.disabled || !n) return;
-        busy(go);
-        const out = await X.send({ 'review-kind': 'take', review: id, action: 'pick', take: key, stamp: data.review });
-        if (out.ok) {
-          S.sent[id] = key;
-          delete S.sel[id];
-        }
-        answered(out, 'Pick recorded');
-        draw();
-      } } }, ic('check', 15), n ? 'Pick take ' + n : 'Pick a take');
-      return [go];
+      const n = key ? data.cards.findIndex((c) => c.key === key && !c.missing) + 1 : 0;
+      const choice = B.firstStage(V.T, V.lane);
+      // Browsing the filmstrip or comparing an older run must not commit a hidden selection.
+      if (S.cmp || V.chip?.id !== choice) return [reviewTarget(choice, 'Review takes')];
+      const p = n && V.lane && B.pickedFrom(V.T, V.lane, V.chip.col);
+      const art = p && p.cell.takes.find((t) => t.key === key)?.art;
+      const warning = art && !art.ok ? art.text : '';
+      const go = h('button', { class: 'btn' + (heardPicks() === 'agent' ? '' : ' btn-primary'), type: 'button', 'data-fk': 'bench-pick',
+        disabled: !n, 'aria-disabled': busy ? 'true' : null, 'aria-busy': busy ? 'true' : null, 'aria-describedby': warning ? 'bn-pick-warning' : null,
+        title: n ? 'Pick take ' + n : 'Choose a take first', on: { click: () => {
+          if (!busy && !go.disabled && key === S.sel[id]) submit({ 'review-kind': 'take', action: 'pick', take: key }, key, 'Take ' + n + ' recorded');
+        } } }, ic('check', 15), n ? 'Pick take ' + n : 'Pick a take');
+      return warning ? [h('span', { class: 'bn-decision-word is-warning', id: 'bn-pick-warning', title: warning, text: warning }), go] : [go];
     }
-    const run = V.lane ? V.lane.run : '';
     const tag = V.lane ? L.runTag(V.lane.n) : '';
-    const aside = h('button', { class: 'btn', type: 'button', 'data-fk': 'bench-aside', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Set aside: made again', on: { click: () => asideAsk(aside, { title: 'Set aside · ' + V.T.name + ' · ' + tag, fields: { 'review-kind': 'result', review: id, action: 'set-aside', stamp: data.review }, done: () => { S.sent[id] = 'set-aside'; draw(); } }) } }, 'Set aside');
+    // every answer is about the result on show: the one that waits, else the way to it
+    const { at, approve: action, back } = B.answerOn(dec, V.on, { result: V.chip?.id === 'result', covered: Boolean(S.cmp) || viewingInstalled(), unopened: unopened(), tag });
+    if (!at) return [reviewTarget('result', back)];
+    const other = at.review !== id;
+    const name = partName(V);
+    const who = V.T.name + (name ? ' · ' + name : '');
+    const aside = h('button', { class: 'btn', type: 'button', disabled: busy, 'aria-label': 'Set aside · ' + who + ' · ' + tag, 'data-fk': 'bench-aside', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Set aside: made again', on: { click: () => asideAsk(aside, { title: 'Set aside · ' + who + ' · ' + tag, fields: { 'review-kind': 'result', review: id, action: 'set-aside', stamp: data.review }, ...(other ? { target: { review: at.review, stamp: at.stamp } } : {}), done: () => {
+      S.part = B.nextAsked(V.lane, V.on.name) || S.part;
+      if (other) return X.fresh();
+      S.sent[id] = { value: 'set-aside', stamp: data.review, ignored: data.ignored };
+      if (activeReview(id)) draw();
+    } }) } }, 'Set aside');
+    if (back) return [aside, reviewTarget('result', back)];
     // a failed or skipped check: the owner approves it as is, a quiet button, never the filled one
     const asIs = !!dec.failed || !!(dec.wait && dec.wait.notChecked);
-    const approve = h('button', { class: 'btn' + (asIs ? '' : ' btn-primary'), type: 'button', 'data-fk': 'bench-approve', title: (asIs ? 'Unchecked, ' : '') + 'into the game' + (data.says ? ': ' + data.says : ''), on: { click: async () => {
-      if (approve.disabled) return;
-      busy(approve);
-      const out = await X.send({ 'review-kind': 'result', review: id, action: 'approve', stamp: data.review, ...(data.replaces ? { replaces: data.replaces } : {}) });
-      if (out.ok) S.sent[id] = 'approved';
-      answered(out, 'Approved');
-      draw();
-    } } }, asIs ? null : ic('check', 15), asIs ? 'Approve as is' : 'Approve ' + tag.toLowerCase());
-    // the bench shows every result it can wait on (a clip, a model): Set aside and Approve whenever the approval waits,
+    const over = data.over || '';
+    const subject = [who, tag, over, data.failed?.long || dec.wait?.notChecked?.say].filter(Boolean).join(' · ');
+    const approve = h('button', { class: 'btn' + (asIs ? '' : ' btn-primary'), type: 'button', 'data-fk': 'bench-approve', 'aria-disabled': busy ? 'true' : null, 'aria-busy': busy ? 'true' : null,
+      'aria-label': action + ' · ' + subject, title: subject, on: { click: () => {
+        if (!busy && !approve.disabled && S.chip === 'result' && !S.cmp && !viewingInstalled()) submit({ 'review-kind': 'result', action: 'approve',
+          ...(data.together ? { all: data.together.stamp } : data.replaces ? { replaces: data.replaces } : {}) }, 'approved', 'Approval recorded · awaiting the next step');
+      } } }, asIs ? null : ic('check', 15), h('span', { class: 'bn-verdict' }, h('span', { class: 'bn-word', text: action }),
+      over || asIs ? h('small', { text: [asIs ? name || tag : '', over].filter(Boolean).join(' · ') }) : null));
     return [aside, approve];
   }
   /** Who picks among a run's takes, as the rule the page read says: the agent, a stand-in, the person, or null. */
@@ -766,7 +893,7 @@ export const benchView = function benchView(X, P) {
   function drawTop(V) {
     const { T, lane, dec } = V;
     const sw = lane ? L.standWords(lane.standing) : null;
-    const key = JSON.stringify([T.id, T.name, lane ? lane.run + lane.n : null, sw, dec ? [dec.id, dec.state, dec.open, dec.failed, dec.actions, dec.data ? dec.data.review : null, dec.wait ? dec.wait.notChecked || null : null, dec.status] : null, heardPicks(), S.sel, S.sent, X.offWords(), P.host.title()]);
+    const key = JSON.stringify([T.id, T.name, viewingInstalled(), unopened(), V.chip?.id, V.on.name, S.cmp, dec && deciding.has(dec.id), lane ? lane.run + lane.n : null, sw, dec ? [dec.id, dec.state, dec.open, dec.failed, dec.actions, dec.data ? dec.data.version : null, dec.wait ? dec.wait.notChecked || null : null, dec.status] : null, heardPicks(), S.sel, S.sent, X.offWords(), P.host.title()]);
     if (key === S.keys.top) return;
     S.keys.top = key;
     const tone = sw && sw.tone ? sw.tone : 'none';
@@ -777,17 +904,17 @@ export const benchView = function benchView(X, P) {
     const runChip = h('button', { class: 'pill bn-runchip', type: 'button', 'data-fk': 'bench-runchip', title: 'Its runs', 'aria-label': T.name + ', ' + (lane ? L.runTag(lane.n) : '') + ': its runs', on: { click: () => { S.tab = 'runs'; draw(); panel.focusTab(); } } }, h('b', { text: T.name }), lane ? h('span', { class: 'bn-dot', 'aria-hidden': 'true', text: '·' }) : null, lane ? h('span', { class: 'bn-rtag', text: L.runTag(lane.n) }) : null, ic('down', 12));
     const acts = decisions(V);
     // where Approve is offered over checks that never ran: which, and whose skip it was, in the warning tone
-    const nc = acts.some((b) => b && b.getAttribute('data-fk') === 'bench-approve') && dec.wait && dec.wait.notChecked ? dec.wait.notChecked : null;
+    const nc = acts.some((b) => b.getAttribute('data-fk') === 'bench-approve') && dec.wait && dec.wait.notChecked ? dec.wait.notChecked : null;
     // in a few words, by its stage's name (`Not checked: Check`); the whole of it, whose skip included, in its tip
     const ncStages = nc ? [...new Set(nc.checks.map((id) => {
       const s = T.stages.find((st) => st.steps.indexOf(id) >= 0);
       return s ? L.stageName(s.word, T.stageTitles) : id;
     }))] : [];
     // a button beside Approve: a press (or Enter) shows the whole of it under it, so it is reached by keyboard too
-    const ncWords = nc ? 'Not checked: ' + (ncStages.length === 1 ? ncStages[0] : ncStages.length + ' checks') : '';
+    const ncWords = nc ? 'Not checked: ' + (ncStages.length === 1 ? ncStages[0] : ncStages.length + ' checks') + (nc.by ? ' · ' + (nc.by === 'owner' ? 'you' : 'agent') : '') : '';
     const unchecked = nc ? h('button', { class: 'btn btn-sm btn-quiet bn-nc', type: 'button', 'data-fk': 'bench-not-checked', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': ncWords, title: nc.say, on: { click: (ev) => tipOpen(ev.currentTarget, nc.say) } }, ic('alert', 13), h('span', { text: ncWords })) : null;
     // why only the person may decide (a check failed): a mark and two words beside the decision, the whole in its tip
-    const why = acts.some(Boolean) && dec.status && dec.failed ? h('button', { class: 'btn btn-sm btn-quiet bn-why', type: 'button', 'data-fk': 'bench-why', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': dec.status.words, title: dec.status.long, on: { click: (ev) => tipOpen(ev.currentTarget, dec.status.long) } }, ic('alert', 13), h('span', { text: dec.status.words })) : null;
+    const why = acts.some((b) => b.getAttribute('data-fk') === 'bench-aside') && dec.status && dec.failed ? h('button', { class: 'btn btn-sm btn-quiet bn-why', type: 'button', 'data-fk': 'bench-why', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-label': dec.status.words, title: dec.data?.failed?.long || dec.status.long, on: { click: (ev) => tipOpen(ev.currentTarget, dec.data?.failed?.long || dec.status.long) } }, ic('alert', 13), h('span', { text: dec.data?.failed?.say || dec.status.words })) : null;
     // Home gone (stopped, or a newer Home took its place): said in two words, the whole in its tip; the page follows a
     // new Home by itself once its link is open (Home's page)
     const offWords = X.offWords();
@@ -806,11 +933,12 @@ export const benchView = function benchView(X, P) {
     nav.btn = h('button', { class: 'btn btn-quiet bn-navbtn', type: 'button', 'data-fk': 'bench-nav', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Studio and Assets', title: 'Studio and Assets', on: { click: () => navOpen(nav.menu.hidden) } }, ic('more', 16));
     K.keepFocus(el.top, () => fill(el.top,
       h('div', { class: 'shell-id bn-id' }, h('a', { class: 'bn-home', href: '#/', title: 'Home', 'aria-label': 'Home' }, mark), h('span', { class: 'shell-title', text: P.host.title() }), h('span', { class: 'stamp', text: 'WORKSHOP' })),
-      h('div', { class: 'bn-mid' }, offPill, state, runChip, picks),
-      h('div', { class: 'top-actions' },
+      h('div', { class: 'bn-mid' },
         h('a', { class: 'btn btn-quiet bn-back', href: '#/workshop', 'data-fk': 'bench-library', title: 'Assets' }, ic('left', 13), h('span', { class: 'bn-l', text: 'Assets' })),
+        offPill, state, runChip, picks),
+      h('div', { class: 'top-actions' },
         h('span', { class: 'bn-nav' }, nav.btn, nav.menu),
-        acts.some(Boolean) || unchecked ? h('span', { class: 'tsep' }) : null, why, unchecked, acts)));
+        acts.length ? h('span', { class: 'tsep' }) : null, why, unchecked, acts)));
     fitTop();
     asidePlace();
     tipPlace();
@@ -849,7 +977,7 @@ export const benchView = function benchView(X, P) {
     }
   }
   /** Set aside's ask while it is open: a small popover under its button, never a sheet over the asset. */
-  const ask = { el: null, btn: null };
+  const ask = { el: null, btn: null, id: null, stamp: null };
   function asideClose(focus) {
     if (!ask.el) return;
     ask.el.remove();
@@ -862,6 +990,7 @@ export const benchView = function benchView(X, P) {
   /** The ask under its button: a redraw of the bar makes the button anew, so it follows it, and goes with it. */
   function asidePlace() {
     if (!ask.el) return;
+    if (!activeReview(ask.id, ask.stamp)) return asideClose(false);
     const btn = ask.btn && ask.btn.isConnected ? ask.btn : el.top.querySelector('[data-fk="bench-aside"]');
     if (!(btn instanceof HTMLElement)) return asideClose(false);
     ask.btn = btn;
@@ -877,35 +1006,49 @@ export const benchView = function benchView(X, P) {
     const err = h('p', { class: 'bn-ask-err', role: 'alert', hidden: true });
     const why = h('input', { name: 'why', 'aria-label': 'Why', required: true, maxlength: 2000, autocomplete: 'off', 'data-fk': 'aside-why', placeholder: 'Why? Your agent reads it' });
     const send = h('button', { class: 'btn btn-sm btn-primary', type: 'submit', 'data-fk': 'aside-send', title: 'Set aside: made again' }, 'Set aside');
-    const form = h('form', { class: 'bn-ask', role: 'dialog', 'aria-label': a.title, 'data-fk': 'bench-aside-ask' }, why, err,
+    const form = h('form', { class: 'bn-ask', role: 'dialog', 'aria-label': a.title, 'data-fk': 'bench-aside-ask' },
+      h('b', { class: 'bn-ask-name', text: a.title }), why, err,
       h('div', { class: 'bn-ask-row' }, h('button', { class: 'btn btn-sm btn-quiet', type: 'button', 'data-fk': 'aside-cancel', on: { click: () => asideClose(true) } }, 'Cancel'), send));
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
-      if (send.disabled) return;
-      send.disabled = true;
+      const id = a.fields.review;
+      if (send.disabled || ask.el !== form || deciding.has(id) || !activeReview(id, a.fields.stamp) || !B.waiting(now().dec)) return;
+      deciding.add(id);
+      const cancel = form.querySelector('[data-fk="aside-cancel"]');
+      cancel.textContent = 'Hide';
+      send.disabled = why.readOnly = true;
       send.classList.add('is-busy');
-      const out = await X.send({ ...a.fields, why: why.value.trim() });
-      send.disabled = false;
+      draw();
+      const out = await X.send({ ...a.fields, ...(a.target || {}), why: why.value.trim() });
+      deciding.delete(id);
+      cancel.textContent = 'Cancel';
+      send.disabled = why.readOnly = false;
       send.classList.remove('is-busy');
       if (out.ok) {
-        asideClose(false);
-        X.say('Set aside', true);
+        if (ask.el === form) asideClose(false);
+        if (activeReview(id, a.fields.stamp)) X.say(a.title + ' · recorded', true);
         a.done();
-        return;
+      } else {
+        X.fresh();
+        if (!activeReview(id)) return;
+        if (!activeReview(id, a.fields.stamp)) return draw();
+        if (ask.el === form) {
+          err.hidden = false;
+          err.textContent = out.error;
+        }
+        X.say(out.error, true, { icon: 'alert' });
+        draw();
       }
-      // said where it was asked, and as a toast: a fresh answer may take the button (and the ask) away
-      err.hidden = false;
-      err.textContent = out.error;
-      X.say(out.error, true, { icon: 'alert' });
-      X.fresh();
     });
     form.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      if (ev.key !== 'Escape' || ev.defaultPrevented || ev.isComposing) return;
       ev.preventDefault();
       ev.stopPropagation();
       asideClose(true);
     });
     ask.el = form;
+    ask.id = a.fields.review;
+    ask.stamp = a.fields.stamp;
     ask.btn = btn;
     el.root.append(form);
     asidePlace();
@@ -961,8 +1104,8 @@ export const benchView = function benchView(X, P) {
       if (i) items.push(h('span', { class: 'bn-join' + (V.chips[i - 1].mark === 'done' && c.mark === 'done' ? ' is-on' : ''), 'aria-hidden': 'true' }));
       const on = V.chip && c.id === V.chip.id;
       // its words from the one rule that decides its state (benchLogic chipState, resultState)
-      const long = c.title + ': ' + c.words + (c.notes ? ', ' + c.notes + (c.notes === 1 ? ' note' : ' notes') : '');
-      items.push(h('button', { class: 'bn-chip m-' + c.mark, type: 'button', 'aria-pressed': String(on), 'aria-label': long, title: long, 'data-chip': c.id, 'data-state': c.state, tabindex: on ? '0' : '-1', on: { click: () => choose(c.id) } },
+      const long = c.title + ' · ' + (i + 1) + ' of ' + V.chips.length + (V.lane ? ' · ' + L.runTag(V.lane.n) : '') + ': ' + c.words + (c.notes ? ', ' + c.notes + (c.notes === 1 ? ' note' : ' notes') : '');
+      items.push(h('button', { class: 'bn-chip m-' + c.mark, type: 'button', 'aria-pressed': String(on), 'aria-label': long, title: long, 'data-chip': c.id, 'data-fk': 'stage-' + c.id, 'data-state': c.state, tabindex: on ? '0' : '-1', on: { click: () => choose(c.id) } },
         h('span', { class: 'bn-mark m-' + c.mark, 'aria-hidden': 'true' }, MARK_ICON[c.state] ? ic(MARK_ICON[c.state], 11) : null),
         h('span', { class: 'bn-cname', text: c.title }),
         c.notes ? h('span', { class: 'sbadge', 'aria-hidden': 'true', text: String(c.notes) }) : null));
@@ -1017,6 +1160,8 @@ export const benchView = function benchView(X, P) {
     const r = over && s.scrollLeft + s.clientWidth < s.scrollWidth - 1;
     el.cueL.classList.toggle('is-end', !l);
     el.cueR.classList.toggle('is-end', !r);
+    el.cueL.setAttribute('aria-disabled', String(!l));
+    el.cueR.setAttribute('aria-disabled', String(!r));
     s.setAttribute('data-fade', (l ? 'l' : '') + (r ? 'r' : ''));
     // a chip an edge cuts fades out across what shows of it, so it reads as more that way, never as a broken chip
     const sr = s.getBoundingClientRect();
@@ -1085,7 +1230,7 @@ export const benchView = function benchView(X, P) {
     el.gndBtn.hidden = !g;
     if (L === 2) {
       const at = parked.length;
-      for (const x of el.vtools.querySelectorAll('.av-switch, [data-fk="art-game"], [data-fk="art-repeat"]')) park(x, el.spill);
+      for (const x of el.vtools.querySelectorAll('.av-switch, [data-fk="art-one"], [data-fk="art-fit"], [data-fk="art-game"], [data-fk="art-repeat"]')) park(x, el.spill);
       // one control alone stays in the row: View's button would take more room than it gives
       if ([...el.spill.children].filter((c) => c instanceof HTMLElement && !c.hidden).length < 2) {
         for (const m of parked.splice(at).reverse()) if (m.p) m.p.insertBefore(m.n, m.b && m.b.parentNode === m.p ? m.b : null);
@@ -1133,7 +1278,12 @@ export const benchView = function benchView(X, P) {
         if (tight() || el.sbox.clientWidth < CHIPS_ROOM) setLevel(3);
       }
     }
-    if (had instanceof HTMLElement && had !== document.activeElement && had.isConnected) had.focus({ preventScroll: true });
+    if (had instanceof HTMLElement && had !== document.activeElement && had.isConnected) {
+      const restored = had === el.viewBtn || had === el.gndBtn
+        ? had.hidden ? el.tools.querySelector('.av-sw[aria-checked="true"]:not([hidden]), [data-fk="art-zin"], .bn-chip[aria-pressed="true"]') : had
+        : had.closest('[hidden]') ? (el.gndPop.contains(had) ? el.gndBtn : el.viewBtn) : had;
+      restored?.focus({ preventScroll: true });
+    }
     // an open menu follows its button, and goes with it
     if (!el.viewPop.hidden) {
       if (el.viewBtn.hidden) viewOpen(false);
@@ -1160,7 +1310,10 @@ export const benchView = function benchView(X, P) {
     if (on === !el.viewPop.hidden) return;
     el.viewPop.hidden = !on;
     el.viewBtn.setAttribute('aria-expanded', String(on));
-    if (on) placeView();
+    if (!on) return;
+    placeView();
+    const first = [...el.viewPop.querySelectorAll('button:enabled,select:enabled')].find((c) => c.tabIndex >= 0 && !c.closest('[hidden]'));
+    first?.focus();
   }
   /** The grounds' menu under its swatch, kept inside the window. */
   function placeGnd() {
@@ -1258,7 +1411,7 @@ export const benchView = function benchView(X, P) {
     const remake = s.can && s.can.remake ? s.can.remake.slice() : L.remakeFrom(d.steps, s.id);
     const plan = L.planStages(d.steps, remake, d.stageTitles);
     const ask = { plan, cost: L.costWords(plan.some((g) => g.paid), d.accounts), picks: L.picksWaiting(d.steps, remake), services: d.accounts, listening: V.D.listening };
-    return h('button', { class: 'btn btn-sm bn-morebtn', type: 'button', 'data-fk': 'bench-more', title: 'Ask your agent for new takes of ' + V.chip.title + ' in ' + tag, on: { click: () => X.sheet({ title: 'More takes · ' + V.chip.title + ' · ' + tag, fields: { action: 'workshop-request', kind: 'reroll', run: d.run, step: s.id }, name: V.T.name, ...ask }) } }, ic('plus', 13), 'More takes');
+    return h('button', { class: 'btn btn-sm bn-morebtn', type: 'button', 'data-fk': 'bench-more', title: 'Request new takes of ' + V.chip.title + ' in ' + tag, on: { click: () => X.sheet({ title: 'More takes · ' + V.chip.title + ' · ' + tag, fields: { action: 'workshop-request', kind: 'reroll', run: d.run, step: s.id }, name: V.T.name, ...ask }) } }, ic('plus', 13), 'More takes');
   }
 
   // -------------------------------------------------------------------------------------------- the stage
@@ -1353,7 +1506,7 @@ export const benchView = function benchView(X, P) {
     onion.hidden = n === 1 || id === 'game' || id === 'close' || live.views.find((v) => v.id === id)?.alpha === 'none';
     const line = guide('anchor', 'Anchor · Show the stored pivot and alignment line', 'target', 'Anchor');
     line.hidden = !clip.anchor;
-    const note = c.take && !X.off() && P.note ? button('Mark this frame for your agent (F2)', 'pen', 'Note on frame', () => panel.openNote()) : null;
+    const note = c.take && !X.off() && P.note ? button('Mark this frame for your agent (F2)', 'pen', 'Note on frame · F2', () => panel.openNote()) : null;
     if (note) note.dataset.fk = 'bench-frame-note';
     // Thumbnails come from the decoded sheet and stay at a bounded size even for placed scenes.
     function load(sheet) {
@@ -1417,6 +1570,7 @@ export const benchView = function benchView(X, P) {
   function onView(id) {
     if (!live.av) return;
     panel.viewingCurrent(id === 'now');
+    if (S.chip === 'result' && !S.cmp && el.root.isConnected) drawTop(now());
     if (live.resultFacts) live.resultFacts(id);
     if (live.clipView !== id) playOn(live.av, id);
   }
@@ -1471,13 +1625,33 @@ export const benchView = function benchView(X, P) {
     v.enableClipReview?.(tools, P.note && !X.off() ? () => panel.openNote() : null, actions);
     live.model = v;
     live.modelTake = take;
+    // Approve says so of a model the viewer cannot open
+    v.el.addEventListener('viewfail', () => { if (live.model === v) drawTop(now()); });
     // its controls' tips above them, clear of the row
     fill(el.view, h('div', { class: 'bn-3d', 'data-fk': 'bench-model' }, v.el, tools, v.ctl ? h('div', { class: 'rv-ctl', 'data-tip-at': 'above' }, v.ctl) : null));
     if (v.layout) v.layout();
   }
-  /** A take on the stage: a model, a clip, a picture or a file. */
+  /**
+   * A sound's waveform with its controls under it, as the reviews play one. A stage drawn again takes the view it had of
+   * the same address (live.had), so the sound plays on and keeps its place and range.
+   */
+  function sound(src) {
+    const had = live.had.findIndex((x) => x.src === src);
+    const it = had >= 0 ? live.had.splice(had, 1)[0] : { src, view: X.soundAt(src) };
+    live.sounds.push(it);
+    return h('div', { class: 'bn-sound', 'data-fk': 'bench-sound' }, it.view.el, h('div', { class: 'rv-ctl', 'data-tip-at': 'above' }, it.view.ctl));
+  }
+  // one sound at a time: one that starts pauses the others, and is the one Space plays from then on
+  el.view.addEventListener('viewplay', (ev) => {
+    for (const it of live.sounds) {
+      if (it.view.el === ev.target) live.heard = it.src;
+      else it.view.pause();
+    }
+  });
+  /** A take on the stage: a model, a sound, a clip, a picture or a file. */
   async function showTake(t, label, more, o = {}) {
     if (t.model) return model(t.model, t.sourceTake || B.takeWord(t));
+    if (t.sound && X.soundAt) return fill(el.view, sound(t.sound));
     if (t.src) {
       const v = await sized(viewOf('take', label, t.src, t.measured, { box: o.box || null }));
       if (!v) return fill(el.view, say('image-off', 'Does not load'));
@@ -1504,7 +1678,7 @@ export const benchView = function benchView(X, P) {
       return;
     }
     const inspect = t.text != null ? h('button', { class: 'btn', type: 'button', on: { click: () => X.look([{ id: 'text', kind: 'text', text: t.text, label, output: t.output || null }], 'text') } }, 'View ' + (t.output || 'file')) : null;
-    fill(el.view, h('div', { class: 'bn-file' }, X.fileTile(t.output || 'file', 120), inspect));
+    fill(el.view, h('div', { class: 'bn-file' }, X.fileTile(t.output || 'file', 120, L.takeKind(t)), inspect));
   }
   /** Show what the clean read alongside its actual output. Zoom, the grid and F2 stay on the output. */
   async function compareClean(before, t) {
@@ -1525,29 +1699,40 @@ export const benchView = function benchView(X, P) {
   }
   /**
    * The takes along the stage's lower edge: the picked one ringed, the one on show marked, each painting's tick or miss
-   * for the clean; a press shows it. Views of one thing (`views`) are named thumbs instead: no number, no pick ring.
+   * for the clean; a press shows it. Views of one thing (`views`) are named thumbs instead: no number, no pick ring. The
+   * results of a run (`results`: those `takes` are of) are named too, one approved or set aside marked.
    */
-  function film(takes, on, views, pk) {
+  function film(takes, on, views, pk, results) {
+    // two results can be two files of one attempt: each goes by its name
+    const idOf = (t, i) => (results ? results[i].name : takeId(t));
+    const at = on ? on.holder + takeId(on) + '.' + on.output : '';
+    const key = JSON.stringify([takes.map((t) => [t.holder, takeId(t), t.item, t.label, t.measured, t.art, L.tileOf(t)]), at, views ? views.map((v) => v.name) : null, pk || null, results ? results.map((r) => [r.name, r.state]) : null]);
+    if (key === S.keys.film) return;
+    S.keys.film = key;
     el.film.hidden = takes.length < 2;
-    el.film.setAttribute('aria-label', views ? 'Views' : 'Takes');
+    el.film.setAttribute('aria-label', results ? 'Results' : views ? 'Views' : 'Takes');
     if (takes.length < 2) return fill(el.film);
     K.keepFocus(el.film, () => fill(el.film, takes.map((t, i) => {
       const f = L.tileOf(t);
-      const mine = on && takeId(t) === takeId(on) && t.holder === on.holder;
-      const press = { click: () => { S.take = takeId(t); draw(); } };
-      if (views) {
-        const name = views[i].name;
-        const face = f.show === 'file' ? X.fileTile(t.output || 'file', 64) : X.pic(f.src, 0, { w: 88, h: 64, m: t.measured, mesh: f.show !== 'picture' });
-        return h('button', { class: 'bn-vi' + (mine ? ' is-on' : ''), type: 'button', 'aria-pressed': String(Boolean(mine)), 'aria-label': name + (t.label ? ': ' + t.label : ''), title: t.label || name, 'data-take': takeId(t), 'data-view': name, on: press },
-          h('span', { class: 'bn-vf' }, face), h('span', { class: 'bn-vn', text: name }));
+      const mine = on && takeId(t) === takeId(on) && t.holder === on.holder && t.output === on.output;
+      const press = { click: () => { if (results) S.part = results[i].name; else S.take = takeId(t); draw(); } };
+      if (views || results) {
+        const name = results ? L.sizeFull(results[i].item || results[i].name) : views[i].name;
+        const said = !results ? t.label || '' : results[i].state === 'open' ? '' : results[i].state;
+        const face = f.show === 'file' ? X.fileTile(t.output || 'file', 64, L.takeKind(t)) : X.pic(f.src, 0, { w: 88, h: 64, m: t.measured, mesh: f.show !== 'picture' });
+        return h('button', { class: 'bn-vi' + (mine ? ' is-on' : ''), type: 'button', 'aria-pressed': String(Boolean(mine)), 'aria-label': name + (said ? ': ' + said : ''), title: results ? name + (said ? ': ' + said : '') : said || name, 'data-take': idOf(t, i), 'data-fk': 'film-' + idOf(t, i), 'data-view': name, 'data-said': results && said ? said : null, on: press },
+          h('span', { class: 'bn-vf' }, face, results && said ? h('span', { class: 'bn-pk' + (said === 'approved' ? '' : ' is-aside'), 'aria-hidden': 'true' }, ic(said === 'approved' ? 'check' : 'x', 10)) : null), h('span', { class: 'bn-vn', text: name }));
       }
-      const face = f.show === 'file' ? X.fileTile(t.output || 'file', 64) : X.pic(f.src, 64, { m: t.measured, mesh: f.show !== 'picture' });
+      const face = f.show === 'file' ? X.fileTile(t.output || 'file', 64, L.takeKind(t)) : X.pic(f.src, 64, { m: t.measured, mesh: f.show !== 'picture' });
       // ringed and said "picked" only for the take this run's pick took
       const picked = B.isPicked(pk || null, t);
-      const long = 'Take ' + (i + 1) + (picked ? ', picked' : '') + [L.measuredWords(t.measured), t.art ? t.art.text : '', t.label || ''].filter(Boolean).map((w, j) => (j ? '; ' : ': ') + w).join('');
-      return h('button', { class: 'bn-fi' + (mine ? ' is-on' : '') + (picked ? ' is-picked' : ''), type: 'button', 'aria-pressed': String(Boolean(mine)), 'aria-label': long, title: long, 'data-take': takeId(t), 'data-picked': picked ? '' : null, on: press },
+      const long = (t.item ? L.sizeFull(t.item) : 'Take ' + (i + 1)) + (picked ? ', picked' : '') + [L.measuredWords(t.measured), t.art ? t.art.text : '', t.label || ''].filter(Boolean).map((w, j) => (j ? '; ' : ': ') + w).join('');
+      return h('button', { class: 'bn-fi' + (mine ? ' is-on' : '') + (picked ? ' is-picked' : ''), type: 'button', 'aria-pressed': String(Boolean(mine)), 'aria-label': long, title: long, 'data-take': takeId(t), 'data-fk': 'film-' + takeId(t), 'data-picked': picked ? '' : null, on: press },
         face, h('span', { class: 'fi-num', text: String(i + 1) }), picked ? h('span', { class: 'bn-pk', 'aria-hidden': 'true' }, ic('check', 10)) : null, artBadge(t));
     })));
+    // the one on show is brought into the film's view when it changed (never against the owner's own scroll)
+    if (at !== S.keys.filmOn) el.film.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    S.keys.filmOn = at;
   }
   // the arrows walk the takes (or views) along the stage's lower edge, showing each; the focus goes with them
   el.film.addEventListener('keydown', (ev) => {
@@ -1572,7 +1757,8 @@ export const benchView = function benchView(X, P) {
     if (!rows.length && !miss && !boxed) return null;
     // the measures and the subject's box on the picture hide and show together
     const off = S.measOff;
-    const say = off ? 'Show the measures' : 'Hide the measures';
+    const subject = boxed ? 'measurements and subject bounds' : 'measurements';
+    const say = (off ? 'Show ' : 'Hide ') + subject;
     const toggle = h('button', { class: 'btn btn-sm btn-icon btn-quiet bn-mtoggle', type: 'button', 'aria-pressed': String(!off), 'aria-label': say, title: say, 'data-fk': 'bench-measures-toggle', on: { click: () => {
       S.measOff = !S.measOff;
       const ul = el.view.querySelector('[data-fk="bench-measures"]');
@@ -1612,7 +1798,7 @@ export const benchView = function benchView(X, P) {
   /** The pick on the stage: the review's takes large in a row, each with its number and at ×1 and ×2. */
   function pickRow(V) {
     const dec = V.dec;
-    const cards = dec.data.cards.slice(0, 9);
+    const cards = dec.data.cards;
     const sel = S.sel[dec.id] || null;
     const count = Math.max(1, Math.min(cards.length, 3));
     const room = Math.max(90, Math.min(320, Math.floor((el.stage.clientWidth - 48) / count) - 26));
@@ -1629,35 +1815,35 @@ export const benchView = function benchView(X, P) {
       const big = k ? X.pic(c.src, 0, { w: Math.round(w * k), h: Math.round(hh * k), m: { w, h: hh } }) : X.pic(c.src, room);
       const mine = c.key === sel;
       const t = takeOf(c);
-      const tip = [c.facts, t && t.art ? t.art.text : '', t && t.label ? t.label : ''].filter(Boolean).join('; ');
+      const tip = [c.missing ? 'Not on this machine' : '', c.facts, t && t.art ? t.art.text : '', t && t.label ? t.label : ''].filter(Boolean).join('; ');
       const long = 'Take ' + (i + 1) + (tip ? ': ' + tip : '') + (mine ? ', chosen' : '');
       // the grid over each take, Auto on its art pixel (painted larger than the sprite it makes); no ruler in a row of them;
       // its tick or miss for the clean on its corner, a miss never hiding it
       return h('div', { class: 'bn-pickc' + (mine ? ' is-on' : '') },
-        h('button', { class: 'bn-pickb', type: 'button', 'aria-pressed': String(mine), 'aria-keyshortcuts': String(i + 1), 'aria-label': long, title: ['Select take ' + (i + 1) + ' (' + (i + 1) + ')', tip].filter(Boolean).join(' · '), disabled: Boolean(c.missing), 'data-fk': 'bench-take-' + (i + 1), 'data-take': c.key, on: { click: () => { S.sel[dec.id] = c.key; draw(); } } },
+        h('button', { class: 'bn-pickb', type: 'button', 'aria-pressed': String(mine), 'aria-keyshortcuts': i < 9 ? String(i + 1) : null, 'aria-label': long, title: ['Select take ' + (i + 1) + (i < 9 ? ' (' + (i + 1) + ')' : ''), tip].filter(Boolean).join(' · '), disabled: Boolean(c.missing) || deciding.has(dec.id), 'data-fk': 'bench-take-' + (i + 1), 'data-take': c.key, on: { click: () => { if (deciding.has(dec.id) || !activeReview(dec.id, dec.data.review)) return; S.sel[dec.id] = c.key; draw(); } } },
           AV.marks(K, CK, big, { w, h: hh, art: AV.artCell(c.painted, c.game) }, { grid: false, noRuler: true }), artBadge(t)),
-        h('span', { class: 'bn-picklabel' }, mine ? ic('check', 14) : null, 'Take ' + (i + 1)),
+        h('span', { class: 'bn-picklabel' }, mine ? ic('check', 14) : null, 'Take ' + (i + 1) + (c.missing ? ' · unavailable' : '')),
         small(c));
     }));
     const old = el.view.querySelector('.bn-pickset');
     const scroll = old && old.getAttribute('data-review') === dec.id ? old.scrollTop : 0;
     const set = h('div', { class: 'bn-pickset', 'data-review': dec.id },
-      h('h2', { text: 'Choose a take' }),
-      h('p', { text: sel ? 'Confirm your pick above.' : 'Which version should continue?' }), row);
+      h('h2', { text: sel ? 'Take ' + (cards.findIndex((c) => c.key === sel) + 1) + ' selected' : 'Choose a take · ' + cards.length }),
+      dec.data.ignored ? h('p', { class: 'bn-alert', role: 'status', text: dec.data.ignored }) : null,
+      [dec.data.cut, dec.data.beside].filter(Boolean).map((m) => h('details', null, h('summary', { text: m.say }), h('p', { text: m.long }))), row);
     K.keepFocus(el.view, () => fill(el.view, set));
     set.scrollTop = scroll;
+    if (set.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' });
     marksTools(most, false);
-    el.film.hidden = true;
-    fill(el.film);
+    film([], null);
     const chosen = cards.find((c) => c.key === sel) || null;
     caption(null);
-    facts([cards.length + ' takes', cards[0] && cards[0].painted ? cards[0].painted.w + '×' + cards[0].painted.h : null, chosen ? artFact(takeOf(chosen)) : null]);
+    facts([cards.length + ' takes', dec.data.cut?.say, cards[0] && cards[0].painted ? cards[0].painted.w + '×' + cards[0].painted.h : null, chosen ? artFact(takeOf(chosen)) : null]);
   }
   /** Two runs' results side by side: A the run chosen in Runs, B the one on show. */
   function compareRow(V) {
     const a = B.laneOf(V.T, S.cmp);
-    // each run's own result (a kept stage's take followed back to the run that made it), else the last picture it made
-    const faces = [a, V.lane].map((lane) => (lane ? B.resultTake(V.T, lane) || B.lastTake(V.T, lane) : null));
+    const faces = [B.besideTake(V.T, a, V.on), V.on.take || B.lastTake(V.T, V.lane)];
     // A pending pick has no result yet. Compare the provisional selection, never a different take.
     const pick = B.waiting(V.dec) === 'pick' && V.dec.data;
     const index = pick && pick.cards ? pick.cards.findIndex((c) => c.key === S.sel[V.dec.id]) : -1;
@@ -1673,18 +1859,17 @@ export const benchView = function benchView(X, P) {
     const k = ks.length ? Math.min(...ks) : 0;
     const one = (lane, letter, f, m) => {
       const src = f && L.tileOf(f).src;
-      const pic = src && k && m ? X.pic(src, 0, { w: Math.round(m.w * k), h: Math.round(m.h * k), m }) : X.pic(src, Math.min(280, side), { mesh: Boolean(f && f.mesh) });
+      const pic = f && f.sound && X.soundAt ? sound(f.sound) : src && k && m ? X.pic(src, 0, { w: Math.round(m.w * k), h: Math.round(m.h * k), m }) : X.face(f ? L.takeKind(f) : 'image', src, Math.min(280, side));
       return h('figure', { class: 'bn-cmpc' },
         h('figcaption', { class: 'bn-cmph' }, h('span', { class: 'bn-ab' + (letter === 'B' ? ' is-b' : ''), text: letter }), lane ? L.runTag(lane.n) : '', letter === 'B' && index >= 0 ? ' · Take ' + (index + 1) : ''),
         src && m ? AV.marks(K, CK, pic, { w: m.w, h: m.h }, { grid: false, noRuler: rendered() }) : pic,
-        h('span', { class: 'bn-cmpm', text: L.measuredWords(f ? f.measured : null) }));
+        h('span', { class: 'bn-cmpm', text: f ? L.measuredWords(f.measured) : 'Not in this run' }));
     };
     fill(el.view, h('div', { class: 'bn-cmp', 'data-fk': 'bench-compare' }, one(a, 'A', faces[0], sized[0]), one(V.lane, 'B', faces[1], sized[1])),
-      h('button', { class: 'btn btn-sm bn-endcmp', type: 'button', 'data-fk': 'bench-end-compare', on: { click: () => { S.tab = 'notes'; choose(V.chip.id); } } }, ic('x', 13), 'Close comparison'));
-    el.film.hidden = true;
-    fill(el.film);
-    facts([]);
-    marksTools(k, !rendered());
+      h('button', { class: 'btn btn-sm bn-endcmp', type: 'button', 'data-fk': 'bench-end-compare', on: { click: () => { endCompare(); } } }, ic('x', 13), 'Back to runs'));
+    facts([partName(V)]);
+    // no size to measure (two sounds, a model's shot): no ruler and no grid
+    if (k > 0) marksTools(k, !rendered());
   }
   /** A failed step's box at the stage's top right: what went wrong in a few words (its code in the tooltip), its numbers, and the CLI's sentence behind Why. */
   function failBox(V, cell, read) {
@@ -1695,35 +1880,63 @@ export const benchView = function benchView(X, P) {
       why && why.numbers ? h('p', { class: 'bn-fnum', 'data-fk': 'bench-failed-numbers', text: why.numbers }) : null,
       why && why.words ? h('details', { class: 'bn-fwhy' }, h('summary', { text: 'Why' }), h('p', { text: why.words })) : null);
   }
+  /** What the stage reads of a run: its cells, what it was started with and its result, with the runs it kept stages from. */
+  function readOf(T, run, seen = {}) {
+    const l = run && !seen[run] ? B.laneOf(T, run) : null;
+    if (!l) return seen;
+    seen[run] = [l.cells, l.entry, l.stopAt, l.result];
+    for (const c of l.cells) if (c && c.madeIn) readOf(T, c.madeIn, seen);
+    return seen;
+  }
   async function drawStage(V) {
-    const { T, lane, chip, dec } = V;
+    const { T, lane, chip, dec, on } = V;
     const s = shown(V);
     const w = B.waiting(dec);
     const pickHere = w === 'pick' && chip && chip.id !== 'result' && lane && lane.cells[chip.col] && lane.cells[chip.col].state === 'pick' && dec.data && dec.data.cards;
-    const resultData = chip && chip.id === 'result' && dec && dec.kind === 'approval' && dec.data && (dec.data.sprite || dec.data.model) ? dec.data : null;
-    const key = JSON.stringify([T.version, lane ? lane.run : null, chip ? chip.id : null, s.on ? s.on.holder + takeId(s.on) : null, s.takes.map((t) => takeId(t) + (t.current ? '*' : '') + (t.art ? (t.art.ok ? '+' : '-') : '')), pickHere ? S.sel[dec.id] || '' : null, resultData ? [resultData.sprite, resultData.model, resultData.placed, resultData.now] : null, S.cmp, Math.round(el.stage.clientWidth / 40)]);
+    // the review's own pictures and model, while the result it is of is the one on show
+    const resultData = chip && chip.id === 'result' && dec && dec.kind === 'approval' && dec.data && (dec.data.sprite || dec.data.model) && V.reviewed === on.name ? dec.data : null;
+    // the run's results, and how each was answered, follow the run without drawing the stage again
+    if (chip && chip.id === 'result') film(on.all.map((r) => r.take), on.take, null, null, on.all);
+    else if (S.cmp) film([], null);
+    // only a pick's cards and two runs side by side are sized from the stage's width: the art viewer follows it by itself,
+    // and drawing it again would lose the owner's zoom
+    // of the thing's history only what shows here: a step of another run, or which run the game loads, never draws it
+    // again (the zoom, the model's view and the sound's place would be lost)
+    const key = JSON.stringify([readOf(T, S.run, readOf(T, S.cmp)), lane ? lane.run : null, chip ? [chip.id, chip.state] : null, s.on ? s.on.holder + takeId(s.on) : null, on.take ? [on.name, takeId(on.take), on.state] : null, s.takes.map((t) => takeId(t) + (t.current ? '*' : '') + (t.art ? (t.art.ok ? '+' : '-') : '')), pickHere ? [S.sel[dec.id], deciding.has(dec.id), dec.data.review, dec.data.ignored, dec.data.cut, dec.data.beside] : null, resultData ? [resultData.sprite, resultData.model, resultData.placed, resultData.now] : null, S.cmp, S.cmp || pickHere ? Math.round(el.stage.clientWidth / 40) : null], (k, v) => (k === 'stream' ? undefined : v));
     if (key === S.keys.stage) return;
     S.keys.stage = key;
+    // a sound the new stage shows too plays on (sound()); one it does not is stopped as soon as the stage is laid out
+    live.had = live.sounds.splice(0);
+    const held = live.had.length ? document.activeElement : null;
     letGo();
+    const laid = layStage(V, { s, pickHere, resultData, key });
+    for (const it of live.had.splice(0)) it.view.stop();
+    if (held instanceof HTMLElement && held.isConnected && held !== document.activeElement) held.focus({ preventScroll: true });
+    await laid;
+  }
+  /** Lay out what the stage shows (drawStage decided it): everything but a picture still loading is there when it returns. */
+  async function layStage(V, { s, pickHere, resultData, key }) {
+    const { T, lane, chip, dec, on } = V;
     el.facts.textContent = '';
     caption(null);
     if (S.cmp && lane) return compareRow(V);
     if (pickHere) return pickRow(V);
-    if (!lane) {
-      film([], null);
-      return fill(el.view, say('clock', 'No run yet'));
-    }
+    if (!lane) return fill(el.view, say('clock', 'No run yet'));
     if (chip.id === 'result') {
-      film([], null);
+      const face = on.take;
       const gc = B.gameCol(T);
-      const scene = gc >= 0 && gc !== chip.col ? B.madeCell(T, lane, gc).cell?.takes.find((t) => t.current && t.src) : null;
-      if (resultData && resultData.model) return model(resultData.model.src, B.takeWord(B.resultTake(T, lane)));
+      // the game with this very result on it (a part's own, never another's)
+      const scene = gc >= 0 && gc !== on.col ? B.madeCell(T, lane, gc).cell?.takes.find((t) => t.current && t.src && face && (t.item || null) === (face.item || null)) : null;
+      const standing = on.state === 'set aside' ? { text: 'Set aside', warn: true } : on.title && on.state === 'approved' ? 'Approved' : null;
+      if (resultData && resultData.model) {
+        model(resultData.model.src, B.takeWord(face));
+        return facts([partName(V), standing]);
+      }
       if (resultData && resultData.sprite && resultData.sprite.src) {
         const sp = resultData.sprite;
         // the result take's own measure says whether it is opaque (a texture Tile is offered for)
-        const rt = B.resultTake(T, lane);
-        const views = [viewOf('art', 'Art', sp.src, { w: sp.w, h: sp.h, alpha: rt && rt.measured ? rt.measured.alpha : null })];
-        const clip = resultData.clip || rt?.clip;
+        const views = [viewOf('art', 'Art', sp.src, { w: sp.w, h: sp.h, alpha: face && face.measured ? face.measured.alpha : null })];
+        const clip = resultData.clip || face?.clip;
         if (clip && clip.frames > 1) {
           views[0].label = 'Playback';
           views.push(sheetOf(views[0], clip));
@@ -1732,11 +1945,18 @@ export const benchView = function benchView(X, P) {
         if (place && place.src) views.push({ id: 'game', label: place.plain ? 'Placed' : 'In scene', long: place.long, alt: place.caption, src: place.src, w: place.w, h: place.h, tile: false, grounds: false, cell: null });
         // The installed file can have different dimensions from the proposed replacement.
         if (resultData.now && resultData.now.src) views.push(viewOf('now', 'Current', resultData.now.src, null, { long: resultData.now.long }));
+        // Do not leave the old picture behind an active decision while Current is decoding.
+        const approve = el.top.querySelector('[data-fk="bench-approve"]');
+        const enable = approve && !approve.disabled;
+        if (enable) approve.disabled = true;
+        fill(el.view);
         const ok = (await Promise.all(views.map(sized))).filter(Boolean);
-        if (!ok.length) return fill(el.view, say('image-off', 'Does not load'));
+        if (S.keys.stage !== key || !el.root.isConnected) return;
+        if (!ok.some((v) => v.id === 'art')) return fill(el.view, say('image-off', 'Result does not load'));
+        if (enable && !deciding.has(dec.id)) approve.disabled = false;
         const k = resultData.scale && resultData.scale.k ? resultData.scale.k : 0;
         const av = viewer(ok, 'art', k > 1 ? { k, long: resultData.scale.words || 'At the game\'s scale' } : null);
-        if (clip) clips.art = { clip, src: sp.src, take: B.takeWord(rt) };
+        if (clip) clips.art = { clip, src: sp.src, take: B.takeWord(face) };
         if (scene?.clip && place?.src && place.w === scene.measured?.w && place.h === scene.measured?.h) {
           clips.game = { clip: scene.clip, src: place.src, take: B.takeWord(scene) };
         }
@@ -1746,24 +1966,23 @@ export const benchView = function benchView(X, P) {
           const v = ok.find((v) => v.id === id);
           if (id === 'now' && v) return facts(['Currently in game', v.w + '×' + v.h]);
           if (id === 'game') return facts([place.plain ? 'On a plain background' : 'Scene preview', place.caption]);
-          facts([...(rt && rt.measured ? [L.measuredWords(rt.measured)] : String(resultData.measured || sp.w + '×' + sp.h).split(' · ')), resampledFact(rt)]);
+          facts([...B.titled(on.title, face && face.measured ? L.measuredWords(face.measured) : String(resultData.measured || sp.w + '×' + sp.h)), resampledFact(face), standing]);
         };
         live.resultFacts(av.state().view);
         return;
       }
       // a run that stopped at a step, or set its result aside with nothing made: said so, never "not made yet"
       if (chip.state === 'out') return fill(el.view, say('stop', lane.stopAt ? 'No result: stopped early' : 'No result'));
-      const face = B.resultTake(T, lane);
       if (!face) return fill(el.view, say(chip.state === 'aside' ? 'x' : 'clock', chip.state === 'aside' ? 'Set aside' : 'Not made yet'));
       // the result's picture on the game: the place beside the step it comes from (a size's own), else the stage that places it
-      const cell = lane.cells[chip.col];
+      const cell = lane.cells[on.col];
       const part = cell && cell.parts ? cell.parts.find((p) => p.step !== face.step && p.item && p.item === face.item && (p.takes || []).some((t) => t.src && t.scale)) : null;
       const placed = part ? part.takes.find((t) => t.current) || null : scene;
       if (placed?.clip && placed.src) clips.game = { clip: placed.clip, src: placed.src, take: B.takeWord(placed) };
-      const more = placed && placed.src ? [await sized({ id: 'game', label: 'In game', alt: 'In the game', src: placed.src, w: placed.measured && placed.measured.w ? placed.measured.w : 0, h: placed.measured && placed.measured.h ? placed.measured.h : 0, tile: false, grounds: false })].filter(Boolean) : [];
+      const more = face.src && placed && placed.src ? [await sized({ id: 'game', label: 'In game', alt: 'In the game', src: placed.src, w: placed.measured && placed.measured.w ? placed.measured.w : 0, h: placed.measured && placed.measured.h ? placed.measured.h : 0, tile: false, grounds: false })].filter(Boolean) : [];
       await showTake(face, 'Art', more);
       if (live.av && more.length) live.av.el.dataset.views = String(live.views.length);
-      facts([L.measuredWords(face.measured), chip.state === 'aside' ? { text: 'Set aside', warn: true } : null]);
+      facts([...B.titled(on.title, L.measuredWords(face.measured)), standing]);
       return;
     }
     const cell = s.cell;
@@ -1794,7 +2013,7 @@ export const benchView = function benchView(X, P) {
       else fill(el.view, say('check', chip.title));
       el.view.append(measures(cell, Boolean(box && before)) || '');
       facts([cell.check.outcome === 'skipped' ? 'Not checked' : L.checkWords(cell.check, cell.failed).words,
-        cell.boxFrame ? 'Frame ' + cell.boxFrame : null, box ? 'Subject ' + box[2] + '×' + box[3] : null, stop]);
+        cell.boxFrame ? 'Frame ' + cell.boxFrame : null, box ? 'Subject ' + box[2] + '×' + box[3] + ' px' : null, stop]);
       return;
     }
     if (chip.state === 'fail' && !s.takes.length) {
@@ -1866,15 +2085,24 @@ export const benchView = function benchView(X, P) {
       }
       if (!V.chip || !V.chips.some((c) => c.id === S.chip)) S.chip = V.lane ? B.firstStage(V.T, V.lane) : 'result';
       const W = now();
+      readReview(W);
+      if (B.waiting(W.dec) === 'pick' && !W.dec.data?.cards?.some((c) => !c.missing && c.key === S.sel[W.dec.id])) delete S.sel[W.dec.id];
+      // the result on show stays while the run changes: only the owner's own press shows another
+      if (W.chip?.id === 'result') S.part = W.on.name;
       drawTop(W);
       drawStrip(W);
       // the page's one filled button: the top bar's where it has one (Approve, Pick this), else Note
       const pick = B.waiting(W.dec) === 'pick' && W.dec.data;
       const selection = pick && pick.cards ? pick.cards.findIndex((c) => c.key === S.sel[W.dec.id]) + 1 : 0;
-      panel.draw({ T: W.T, lane: W.lane, D: W.D, asked: W.asked, listening: W.listening, chip: W.chip, take: shown(W).on, selection, dec: W.dec, filled: Boolean(el.top.querySelector('.btn-primary')) });
+      panel.draw({ T: W.T, lane: W.lane, D: W.D, asked: W.asked, listening: W.listening, chip: W.chip, take: shown(W).on, on: W.on, asks: B.askedOn(W.dec, W.on), selection, dec: W.dec, filled: Boolean(el.top.querySelector('.btn-primary')) });
       await drawStage(W);
+      if (W.chip?.id === 'result' && mine === waits) drawTop(W);
       live.timing?.();
       const slot = panel.el.querySelector('.bn-action-slot');
+      const orientation = W.lane?.cells.some((cell) => cell?.takes?.some((t) => t.current && t.output === 'model' && t.label === 'Front unconfirmed'));
+      if (orientation && live.model && !el.view.querySelector('.bn-front-status')) {
+        el.view.append(h('span', { class: 'bn-front-status', role: 'status' }, ic('alert', 14), 'Front unconfirmed'));
+      }
       if (live.model && slot && actions.parentNode !== slot) slot.append(actions);
       // another address was asked for while this stage drew (its pictures load): its loading stage stays, never this
       // run's stage under that address
@@ -1908,12 +2136,22 @@ export const benchView = function benchView(X, P) {
       }
     }
   }
+  function endCompare() {
+    S.cmp = null;
+    S.tab = 'runs';
+    draw();
+    panel.el.querySelector('.bn-cmpbtn')?.focus();
+  }
   // F2 writes a note, Escape closes it, Ctrl+Enter sends it; the keys 1 to 9 choose a take of a pick on the stage
   document.addEventListener('keydown', (ev) => {
     if (!el.root.isConnected || !S.thing) return;
+    if (ev.defaultPrevented || ev.isComposing || document.querySelector('dialog[open]')) return;
+    const t = ev.target instanceof HTMLElement ? ev.target : null;
+    if (t?.closest('[role="menu"],[role="dialog"]:not(.bn-snap),.bn-viewpop,.bn-gndpop')) return;
     const N = panel.kit();
     if (N && N.snap.open) {
-      if (ev.key === 'Escape' && !document.querySelector('dialog[open]')) {
+      if (ev.repeat) return;
+      if (ev.key === 'Escape') {
         ev.preventDefault();
         N.close(true);
       } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
@@ -1922,21 +2160,28 @@ export const benchView = function benchView(X, P) {
       }
       return;
     }
-    if (document.querySelector('dialog[open]')) return;
-    if (ev.key === 'F2') {
+    if (t?.closest('input,textarea,select,[contenteditable]')) return;
+    if (ev.key === 'Escape' && S.cmp && !ev.repeat) {
       ev.preventDefault();
-      panel.openNote();
+      endCompare();
       return;
     }
-    const t = ev.target instanceof HTMLElement ? ev.target : null;
+    if (ev.key === 'F2') {
+      ev.preventDefault();
+      if (!ev.repeat) panel.openNote();
+      return;
+    }
+    // Space plays or pauses what the stage plays, as its Play says: a clip, a model's clip, a sound (of two, the one played
+    // last). On a button Space presses the button, but not the one of what shows already: pressing it would do nothing.
+    const plays = live.clip ? () => live.clip.box.querySelector('[data-fk="clip-play"]').click() : live.model ? () => live.model.key(' ') : live.sounds.length ? () => (live.sounds.find((it) => it.src === live.heard) || live.sounds[0]).view.key(' ') : null;
+    if (ev.key === ' ' && plays && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey && (!t?.closest('button,a,summary') || t.closest('.bn-pose,.bn-film [aria-pressed="true"],.bn-chip[aria-pressed="true"]'))) {
+      ev.preventDefault();
+      if (!ev.repeat) plays();
+      return;
+    }
     if (live.clip && !ev.defaultPrevented && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey &&
       (!t || t === document.body || el.stage.contains(t)) && !t?.closest('input,textarea,select,[contenteditable],[role="menu"],.bn-film')) {
       const pose = t?.closest('.bn-pose');
-      if (ev.key === ' ' && (pose || !t?.closest('button,a,summary'))) {
-        ev.preventDefault();
-        if (!ev.repeat) live.clip.box.querySelector('[data-fk="clip-play"]').click();
-        return;
-      }
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) {
         ev.preventDefault();
         const n = clips[live.clipView].clip.frames;
@@ -1954,7 +2199,7 @@ export const benchView = function benchView(X, P) {
       else live.av.fit();
       return;
     }
-    if (/^[1-9]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !(t && t.matches('input,textarea,select,[contenteditable]'))) {
+    if (!ev.repeat && !ev.shiftKey && /^[1-9]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !(t && t.matches('input,textarea,select,[contenteditable]'))) {
       const b = el.view.querySelector('[data-fk="bench-take-' + ev.key + '"]');
       if (b instanceof HTMLButtonElement && !b.disabled) {
         ev.preventDefault();
@@ -1984,6 +2229,7 @@ export const benchView = function benchView(X, P) {
         S.thing = params.id;
         S.chip = null;
         S.take = null;
+        S.part = null;
         S.cmp = null;
         S.tab = 'notes';
         S.keys = {};
@@ -1995,6 +2241,7 @@ export const benchView = function benchView(X, P) {
         S.preview = null;
         S.chip = null;
         S.take = null;
+        S.part = null;
         S.cmp = null;
         S.keys = {};
       }
@@ -2025,7 +2272,7 @@ export const benchView = function benchView(X, P) {
       S.keys = {};
       const b = el.top.querySelector('.bn-runchip b');
       if (b && !same) b.textContent = name || '…';
-      for (const x of el.top.querySelectorAll((known ? '' : '.bn-rtag, .bn-dot, ') + '.bn-mid>.pill:not(.bn-runchip), .bn-picks-by, .top-actions .tsep, .top-actions>.btn:not(.bn-back)')) x.remove();
+      for (const x of el.top.querySelectorAll((known ? '' : '.bn-rtag, .bn-dot, ') + '.bn-mid>.pill:not(.bn-runchip), .bn-picks-by, .bn-decision-word, .top-actions .tsep, .top-actions>.btn')) x.remove();
       loadingStage(name);
       // the panel too: never the last address's notes and counts under this one
       panel.close();
@@ -2042,6 +2289,7 @@ export const benchView = function benchView(X, P) {
       panel.close();
     },
     openRun: (T) => B.openRun(T),
+    reviewOf,
     isOpen: () => Boolean(S.thing) && el.root.isConnected,
   };
 };

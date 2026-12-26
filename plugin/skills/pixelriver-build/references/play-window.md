@@ -60,7 +60,9 @@ area (`core-loop`, `combat`, `controls`, `music`, `art`, `boss-music`…); keep 
 While a controller is connected, the window's top bar shows a Controller chip. Its popover says what the browser sees
 of the controller (never its device id): each pad, whether it has the standard mapping, buttons pressed now, where the
 keys go (the game, or the window), and the menu row the game reports (`state.game.menu`). Its 20-second check (A, B,
-Start, the stick) is written to `.pixelriver/device/<stamp>.json`, and `pixelriver play wait` hands it over
+Start, the stick) uses one standard controller. Release the controls first. Switching controllers interrupts the check,
+and Escape cancels it. Updated starters keep check inputs out of gameplay. When the chip warns that a custom game
+may respond, start from a safe screen. The result goes to `.pixelriver/device/<stamp>.json`, and `pixelriver play wait` hands it over
 (`kind: device`): cite it as `device:` evidence. Until one passes (or the owner says their pad works), report
 controllers as "emulated standard pad; real controller: not tested". When the owner says a pad misbehaves, ask them to
 press a button on it and open the Controller chip: mapping, focus and the menu row usually name the cause. With the
@@ -71,8 +73,11 @@ keys on the window instead of the game, the tools row says "Click the game to pl
 `pixelriver play` in the game project. It builds the game in playtest mode (`vite build --mode playtest`, reused when nothing
 changed; `--rebuild` skips the cache), copies the build into `.pixelriver/play/<session>/builds/<n>/`, starts the window and
 prints its link (`--timeout 8h` by default; `--seed N` fixes the seed for every load). With a browser pane of your own,
-add `--no-browser` and open the printed URL there. A new `pixelriver play` replaces an open window and continues its session
-(notes and your replies stay in the window); after the player pressed End session, or with `--new`, a fresh one starts.
+add `--no-browser` and open the printed URL there. Run `pixelriver play` again for a new build, or when the window's
+server was stopped: an open window goes on where it is, with the note the player is writing, and offers the new build.
+Notes, your replies and a checkpoint question nobody answered stay. After the player pressed End session, or with
+`--new`, a fresh session starts. A note written as a session ended comes with the next window ("Written in the session
+before").
 
 Tell the user in a line or two (play as usual; F2 or Note when something is off or great; F4 full screen; F9 pause),
 then end your message with the link alone on its last line, in bold: `**[Open the playtest window](<url>)**`. While the
@@ -82,7 +87,8 @@ game's Home page runs, the window's top bar has a Home link to it.
 
 1. `pixelriver play wait` in the background (Claude Code: `run_in_background`). It returns every new note, every edit of a
    note you already saw (a new revision: read it again in full) and every deletion of one (stop working on it), and
-   marks them seen in the window. An answer the player typed under a note you asked about comes as
+   marks them seen in the window. What the owner asks of the build (a direction, a pause, to go on) comes with it from
+   any window and from Home, in the order they sent it: the newest pause or resume counts. An answer the player typed under a note you asked about comes as
    `note <n> answer: "…"` after your question (counted as `answered`; the note itself is not printed again). Run it
    again after each answer. Exit 0 with `state: ended` means the window closed, and `how` says why: `player`, `agent`
    (`pixelriver play stop`), `timeout`, `replaced`, `failed`, or `stopped` (its page server was killed before it could
@@ -93,16 +99,18 @@ game's Home page runs, the window's top bar has a Home link to it.
    a Home tab is open (`pixelriver turn wait` covers both): the window tells the player when a note was not picked up,
    and the Stop hook holds the end of your turn until a wait listens. Where no finished command wakes you (Codex,
    Copilot): `--timeout 1m` in the turn, and after 10 minutes with nothing a last line saying you are not listening
-   (the pixelriver skill's talking-to-the-owner reference).
+   (the pixelriver skill's talking-to-the-owner reference). While the player plays, keep each step short (a long file
+   in parts): a note reaches you only when the step you are on ends, whatever listens.
 2. Answer at once: `pixelriver play reply <n> --status working --say "<what you will do>"`. Every reply stays in the note's
    thread in the window; `--item <k>` answers one of its numbered points. A note a wait handed over and you never
    answered is not handed over again: two minutes on, the hooks and `pixelriver turn` name it ("handed over and never
    answered") and the window counts it as not heard; read it with `pixelriver play notes --full` and answer it.
-3. Per note: open `frame.png` and `marked.png` (marks numbered as the points). The frame is the game view as the player
-   saw it, HTML menus and HUDs included (when only the canvas could be read, the note says so and "On screen" gives the
-   HTML's text). The note gives the moment: build, seed, size and full screen, the kit's game frame and time, game
-   state, objectives, last events, uncaught errors, console errors and warnings. A note with `About the object:` was
-   started from that object's menu in Edit mode: the pin is on it, and the line gives its type, id, place and props.
+3. Per note: open `frame.png` and `marked.png`, an edited note's `marked-<rev>.png` (marks numbered as the points). The
+   frame is the game view as the player saw it, HTML menus and HUDs included (when only the canvas could be read, the
+   note says so and "On screen" gives the HTML's text). The note gives the moment: build, seed, size and full screen,
+   the kit's game frame and time, game state, objectives, last events, uncaught errors, console errors and warnings. A
+   note with `About the object:` was started from that object's menu in Edit mode: the pin is on it, and the line gives
+   its type, id, place and props.
 4. Reproduce where it matters. A note whose text says `Input recording: available` carries the player's input from the
    game's load to the note's moment: `pixelriver play replay <n>` replays it in a fresh browser on the build the note
    was played on (kept for it) and compares the game's declared observations at every checkpoint. `verified`
@@ -142,8 +150,8 @@ knobs are in Tweaks. "Keep changes" writes the changes to the game's files and t
 where they show, what ships, where changes land, and what to do with such a note:
 [pixelriver-editor.md](pixelriver-editor.md). A game that declares nothing gets a notice in Tweaks instead of its tabs
 (what Tune, Play | Edit and Live would give, and a button that sends you a note asking for them), and no Play | Edit:
-the floor of pixelriver-editor.md §1 is missing (`pixelriver editor` says what is declared). Add it; never leave it
-for the owner. **At M1 close, and when the surface grows, tell the owner in one line what
+the knobs pixelriver-editor.md §1 asks for are missing (`pixelriver editor` says what is declared). Add them; never
+leave it for the owner. **At M1 close, and when the surface grows, tell the owner in one line what
 Tweaks holds**, from `pixelriver editor`: what they can tune live in Tune ("the hop height and sink time"), what they
 can place and edit with Play | Edit ("pads and mailboxes, each with its own menu"), the Live buttons, and that Keep
 changes writes it into the game.
@@ -162,9 +170,9 @@ the next hand-over of `wait` starts with one line about it, once. Leave it as th
 Target images, and later one character, level, UI screen or effect, are reviewed in the game's Home page, not here:
 `pixelriver targets review <file|state=file>… --scope "<text>"` adds a round to the review in Home
 (`#/review/target-images`) and prints the link line `**[Your turn: mark N target images](<url>)**`. `pixelriver targets
-wait` hands over the whole round grouped by item. `pixelriver play` never continues a review session. What the user
-does there and what to do with a round: `pixelriver-target-art` references/look-review.md; rounds, the lock and Game
-Targets: references/game-targets.md.
+wait` collects sent feedback for one round at a time. `pixelriver play` never continues a review.
+Ending a review can release unsent changes. See `pixelriver-target-art` references/look-review.md for
+replies and recovery and references/game-targets.md for the summary and lock.
 
 ## Notes on a file (Files tab)
 
@@ -205,7 +213,7 @@ into the wiki page that holds it (art/direction.md, design/controls.md, a mechan
 
 `pixelriver play notes` lists the session's notes, statuses and your last words (`--full`: each note as `wait` printed it).
 Files: `.pixelriver/play/<session>/session.json`, `notes/<n>/note.json` (name, points, the player's answers, frame,
-context), `frame.png`, `marked.png`, `thread.json` (your replies), `delivered.json` (the revision and the answers `wait`
+context), `frame.png`, `marked.png` (`marked-<rev>.png` once edited), `thread.json` (your replies), `delivered.json` (the revision and the answers `wait`
 handed over), `verdicts/<n>.json` (the owner's answer to the checkpoint, with your reply).
 
 The window's page (not the game's frame) carries a frozen `window.__pixelriverPlay` for a script that drives the window,

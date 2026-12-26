@@ -1,7 +1,7 @@
 ---
 type: UI Flow
 title: UI flow
-description: "Every screen of {{title}} (boot, title, menus, settings, pause, HUD, game over, victory), what each shows, and how they connect."
+description: "The interface of {{title}}: the one idea its title, pause, settings, endings and HUD come from, what the player does on each, and how they connect."
 tags: [ui, menus, hud, flow]
 status: draft
 generated: { by: "{{generated_by}}", at: "{{datetime}}" }
@@ -11,31 +11,29 @@ generated: { by: "{{generated_by}}", at: "{{datetime}}" }
 
 Part of [{{title}}](/game.md). Look and type come from [Art direction](/art/direction.md).
 
+## Interface direction
+
+TODO(pixelriver): the one idea the menus come from, in a sentence that could be about no other game; the ideas it beat and why (pixelriver guide interface-design, section 1); the interface mode and who chose it; the core verb's own cue; the play region nothing covers.
+
 ## Screens
 
-| Screen | Shows | Entered from | Exits to |
+| Moment | What it is in this world | What the player does there | Leads to |
 |---|---|---|---|
-| Boot / title | TODO(pixelriver): logo or title treatment, start prompt, ambient motion | launch | TODO(pixelriver) |
-| Main menu | TODO(pixelriver): items (Play, Settings, Credits…) or "merged into title" | TODO(pixelriver) | TODO(pixelriver) |
-| Settings | TODO(pixelriver): volume (master/music/SFX), mute, controls help, accessibility toggles (the starter's own screen, stored by its save.ts; a kit-drawn menu of `ship: true` knobs only when the game chooses one: pixelriver-build references/pixelriver-editor.md §9) | TODO(pixelriver) | TODO(pixelriver) |
-| HUD (gameplay) | TODO(pixelriver): every readout and where it sits (see HUD below) | TODO(pixelriver) | TODO(pixelriver) |
-| Pause | TODO(pixelriver): resume, restart, settings, quit to title | TODO(pixelriver) | TODO(pixelriver) |
-| Game over | TODO(pixelriver): cause, stats of the run, retry and title options | TODO(pixelriver) | TODO(pixelriver) |
-| Victory / credits | TODO(pixelriver): final stats, credits, return to title | TODO(pixelriver) | TODO(pixelriver) |
-
-TODO(pixelriver): delete rows this game truly does not have and add any it does (shop, level select, dialogue, inventory).
+| TODO(pixelriver): one row per moment this game has: the way in, time stopped, changing how the game sounds and plays, each kind of ending, the credits, and any of its own | TODO(pixelriver): the place, thing or act | TODO(pixelriver): with the hands, and how the outcomes of interface-design section 2 are reached from here | TODO(pixelriver) |
 
 ## HUD
 
-TODO(pixelriver): each readout (score, health, timer, ammo, combo, minimap…), its corner or edge, size in px, and how it reacts when it changes (pop, flash, color shift).
+| Player decision | State and trigger | Priority and visibility | Anchor and size | Longest value | Change and recovery | Phone and input fallback |
+|---|---|---|---|---|---|---|
+| TODO(pixelriver): one row per readout or world cue, including when it disappears | | | | | | |
 
 ## Transitions
 
-TODO(pixelriver): how each screen change happens (fade, wipe, slide, zoom) with duration in ms and what it tells the player (a new stage, a death, a reward); key beats (level clear, death, victory) get a styled moment, never a silent cut; the motion times for press, hover, panel and screen that every menu and the HUD share.
+TODO(pixelriver): what moves when each screen opens and leaves, with its duration in ms and what it tells the player; key beats (level clear, death, victory) get a moment of their own, never a silent cut.
 
 ## Navigation and input
 
-TODO(pixelriver): how menus are driven (mouse, keyboard arrows + Enter/Esc, gamepad, touch), hover/focus/press states, and the pause key.
+TODO(pixelriver): how each screen is driven with keys, mouse, pad and touch, where the focus starts and how it shows, and the keys that pause and go back.
 
 ## Open questions
 

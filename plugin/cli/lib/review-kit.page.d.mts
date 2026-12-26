@@ -37,7 +37,8 @@ export type KitHelpRow = readonly [keys: readonly string[], text: string];
 /** localStorage that never throws. */
 export interface KitStore {
   get(k: string): unknown;
-  set(k: string, v: unknown): void;
+  /** False when the tab cannot persist this edit. */
+  set(k: string, v: unknown): boolean;
 }
 /** The states of a send that `submitForm` tells the page about. */
 export type KitSendState = 'waiting' | 'saving' | 'done' | 'ended' | 'lost' | 'unreachable' | 'unsent';
@@ -136,6 +137,11 @@ export interface KitRouter {
   go(path: string): void;
   current(): string | null;
 }
+/** What `oneTab` returns: `claim()` says this tab is the page's newest; `retired()` once a later tab took over. */
+export interface KitOneTab {
+  claim(): void;
+  retired(): boolean;
+}
 /** The kit a page's app gets as its argument (K): what `reviewKit` returns. */
 export interface ReviewKit {
   clamp(v: number, lo: number, hi: number): number;
@@ -148,6 +154,8 @@ export interface ReviewKit {
   sv<T extends keyof SVGElementTagNameMap>(tag: T, attrs?: Readonly<Record<string, KitAttr>> | null): SVGElementTagNameMap[T];
   sv(tag: string, attrs?: Readonly<Record<string, KitAttr>> | null): SVGElement;
   vis(value: unknown, lines?: boolean): DocumentFragment;
+  /** What an agent wrote for the owner: headings, lists, bold and code as elements, everything else as text. */
+  rich(value: unknown, opts?: { titles?: boolean; cls?: string }): HTMLDivElement;
   ic(name: string, size?: number, cls?: string): SVGSVGElement;
   kbd(k: string): HTMLSpanElement;
   iconBtn(icon: string, label: string, run: (ev: MouseEvent) => void, fk?: string | null, cls?: string): HTMLButtonElement;
@@ -177,6 +185,8 @@ export interface ReviewKit {
   paintWaveThumb(canvas: HTMLCanvasElement, cols: ArrayLike<number>): void;
   compare(el: ParentNode, pictures?: KitCompare): KitCompareFrame;
   router(routes: Readonly<Record<string, KitRouteView>>, options?: { readonly fallback?: string }): KitRouter;
+  inPlaceLinks(): void;
+  oneTab(name: string, retire: () => void): KitOneTab;
 }
 /** The UI kit's icon paths as the kit reads them (ui-kit.mts ICON): a line icon's path or paths, or `{ fill: [...] }` for a solid one. */
 export type KitIcons = { readonly [name: string]: string | readonly string[] | { readonly fill: readonly string[] } };

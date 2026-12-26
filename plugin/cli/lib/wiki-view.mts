@@ -1,9 +1,10 @@
 // The wiki in the Home page, the server half: what the viewer (./wiki-view.page.mjs) reads and sends. Home
-// (./home-page.mts) answers three GET routes with it, read-only:
+// (./home-page.mts) answers four GET routes with it, read-only:
 //   api/wiki?v=           the index: every page's facts, the folders, the newest log entries, the owner's edit requests
 //   api/wiki-page?path=&v= one page: its frontmatter, its body as the AST ./wiki-markdown.mts makes, its contents,
 //                          the pages that link to it, the media it shows and its edit requests
 //   api/wiki-search?q=    the pages wiki.mts search() ranks, each with a window of its text around the first hit
+//   api/picture?path=     one picture of the game for Home's picture page (`#/picture/<path>`, gamePicture)
 // and three checked POSTs of Home's own form: `wiki-edit` (a new request, ./wiki-edits.mts), `wiki-edit-withdraw` and
 // `wiki-edit-answer`. The browser never gets a path it could load: every file a page shows is a media file inside the
 // game's folder, served by Home's `f/<n>` route from an append-only registry kept for the server's life (indices from
@@ -33,11 +34,12 @@ import type { PictureInfo } from './picture.mts';
 import { decodePng } from './png.mts';
 import { PROJECT_FILE } from './project.mts';
 import { ensureScratch } from './services/ledger.mts';
+import { readShown } from './shown-pictures.mts';
 import { MAX_PEN_POINTS } from './targets.mts';
 import { VERDICTS_PAGE } from './verdicts.mts';
 import { expandBraces, listDirs, loadBundle, pageTitle, prettify, search } from './wiki.mts';
 import type { BundlePage } from './wiki.mts';
-import { answerEditRequest, editRequestView, editsStamp, listEditRequests, parseEditRequestForm, withdrawEditRequest, writeEditRequest } from './wiki-edits.mts';
+import { answerEditRequest, editIdentity, editRequestView, editsStamp, listEditRequests, parseEditRequestForm, readEditRequest, withdrawEditRequest, writeEditRequest } from './wiki-edits.mts';
 import type { EditRecord, EditRequestView, SUBJECT_KINDS } from './wiki-edits.mts';
 import { parseWikiMarkdown, plainText } from './wiki-markdown.mts';
 import type { Block, Inline, ParseOpts, TocEntry } from './wiki-markdown.mts';
@@ -1086,7 +1088,7 @@ function requestViews(recs: readonly EditRecord[], root: string, rootReal: strin
     const rel = rec.marked ?? rec.frame;
     const found = rel ? projectMedia(root, rootReal, rel) : null;
     const n = found ? register(reg, found.abs, rootReal) : null;
-    return editRequestView(rec, found && n !== null ? fileUrl(n, found.st) : null);
+    return { ...editRequestView(rec, found && n !== null ? fileUrl(n, found.st) : null), identity: editIdentity(root, rec) };
   });
 }
 const OPEN = (r: { status: string }) => r.status !== 'fixed' && r.status !== 'wontfix' && r.status !== 'withdrawn';
@@ -1241,7 +1243,7 @@ function filesSectionMedia(blocks: readonly Block[]): number[] {
  * What a page too large to show (MAX_PAGE_BYTES) says in place of its body: its size as the index gives it (pageSize)
  * and Home's limit, a no-break space keeping each with its unit where the line wraps.
  */
-const tooLargeText = (bytes: number) => `This page is too large to show here: ${pageSize(bytes)}, and Home shows pages up to ${MAX_PAGE_BYTES / 1024 / 1024}\u00a0MB. Ask your agent to split it into smaller pages.`;
+const tooLargeText = (bytes: number) => `This page is too large to show here: ${pageSize(bytes)}, and Home shows pages up to ${MAX_PAGE_BYTES / 1024 / 1024}\u00a0MB. Request smaller pages in Agent Chat.`;
 
 /**
  * Build one page's answer: the parser gets resolvers that do the file system's part (links to pages, folders and
@@ -1582,13 +1584,16 @@ export function snippetOf(body: string, query: string): WikiSearchResult['snippe
 // ----------------------------------------------------------------------------------------------------- the routes
 
 /**
- * Home's wiki routes: `wiki`, `wiki-page` and `wiki-search` (see the top of this file); undefined for any other name.
+ * Home's wiki routes: `wiki`, `wiki-page`, `wiki-search` and `picture` (see the top of this file); undefined for any
+ * other name.
  * `root` is the game's folder (null when Home has none), `state` Home's state, `now` Home's clock.
  */
 export function wikiApi(root: string | null, name: string, query: URLSearchParams, state: WikiHolder, now: Date) {
-  if (name !== 'wiki' && name !== 'wiki-page' && name !== 'wiki-search') return undefined;
+  if (name !== 'wiki' && name !== 'wiki-page' && name !== 'wiki-search' && name !== 'picture') return undefined;
   const at = now.toISOString();
   if (!root) return { trouble: 'cannot-read' as const, now: at };
+  // one picture of the game, for Home's picture page: it needs no wiki
+  if (name === 'picture') return { ...gamePicture(root, query.get('path') ?? '', state), now: at };
   const cache = wikiCache(state);
   const b = built(root, cache);
   if ('trouble' in b) return { trouble: b.trouble, now: at };
@@ -1634,11 +1639,65 @@ export function wikiApi(root: string | null, name: string, query: URLSearchParam
   return query.get('v') && query.get('v') === hit.value.version ? { same: true as const, now: at } : { page: hit.value, now: at };
 }
 
+/** A picture of the game as Home's picture page shows it (`#/picture/<rel>`): `at` is when the file was written, `note` what the agent said this very file shows (shown-pictures.mts). */
+export type GamePicture = { name: string; rel: string; url: string; bytes: number; at: string; note?: string; w?: number; h?: number; pixel?: boolean };
+
+/**
+ * One picture of the game by its project-relative path (`.pixelriver/playtest/<run>/sheet.png`), for Home's picture
+ * page: a picture projectMedia finds (inside the game's real folder, no link leading out, an extension Home serves,
+ * within the size it serves), given an index in the wiki's registry so Home's `f/<n>` route serves it. Anything else
+ * is `missing`, the path as asked (cut to MAX_PATH).
+ */
+export function gamePicture(root: string, raw: string, state: WikiHolder): { picture: GamePicture } | { missing: { path: string } } {
+  const rel = String(raw).replace(/\\/g, '/');
+  const hit = findPicture(root, rel);
+  const n = hit ? register(wikiCache(state).registry, hit.found.abs, hit.rootReal) : null;
+  if (!hit || n === null) return { missing: { path: rel.slice(0, MAX_PATH) } };
+  const { found } = hit;
+  const look = SIZED.has(path.extname(found.abs).toLowerCase()) ? lookOf(found.abs, found.st.size, { ms: PICTURE_LOOK_MS, spent: 0 })?.look : null;
+  // words said of an older file at this path are not this picture's
+  const note = readShown(root).find((p) => p.rel === found.rel && p.v === Math.floor(found.st.mtimeMs))?.note;
+  return {
+    picture: {
+      name: path.posix.basename(found.rel),
+      rel: found.rel,
+      url: fileUrl(n, found.st),
+      bytes: found.st.size,
+      at: found.st.mtime.toISOString(),
+      ...(note ? { note } : {}),
+      ...(look ? { w: look.w, h: look.h, pixel: look.pixel } : {}),
+    },
+  };
+}
+/** How long the picture page's answer may spend reading a picture's pixels to tell pixel art. */
+const PICTURE_LOOK_MS = 200;
+
+/** A picture projectMedia finds at a project-relative path, with the game's real folder; null for anything else. */
+function findPicture(root: string, rel: string) {
+  const rootReal = rel.length <= MAX_PATH ? safe(() => realpathSync(root), null) : null;
+  const found = rootReal ? projectMedia(root, rootReal, rel) : null;
+  return rootReal && found?.kind === 'image' ? { found, rootReal } : null;
+}
+
+/** Whether a file's name is one of a picture Home shows (PNG, JPEG, WebP, GIF, SVG). */
+export const isPictureName = (name: string) => kindOfFile(name) === 'image';
+
+/**
+ * The project-relative path ('/'-separated) Home's picture page shows the picture at `rel` by (gamePicture), or null
+ * when it would answer missing: no such file, a link leading out of the game, a file too large or not a picture.
+ */
+export function gamePictureRel(root: string, rel: string): string | null {
+  return findPicture(root, rel.replace(/\\/g, '/'))?.found.rel ?? null;
+}
+
 /** What a refused wiki send says to the owner, by the store's error code. */
 function sendError(err: unknown) {
   const code = err instanceof CliError ? strOf(err.details?.error?.code) : '';
   if (code === 'wiki-edit-missing') return 'That request is not here any more.';
   if (code === 'wiki-edit-delivered') return 'Your agent already has this request. Answer it or send a new one instead.';
+  if (code === 'wiki-edit-changed') return 'The original request has changed. Check Requests before sending. Your edits are kept here.';
+  if (code === 'wiki-edit-replaced') return 'That request was already taken back or replaced. Check Requests before sending a new change. Your edits are kept here.';
+  if (code === 'wiki-edit-unconfirmed') return 'Could not confirm delivery. Check Requests before trying again.';
   if (code === 'wiki-edit-answer-empty') return 'Write your answer first.';
   if (code === 'wiki-edit-full') return 'This request holds all the answers it can. Send a new request instead.';
   if (code === 'wiki-edits-full') return 'This game holds all the wiki requests it can. Tell your agent.';
@@ -1656,7 +1715,7 @@ const numberOf = (v: unknown) => (typeof v === 'string' && /^[1-9]\d{0,3}$/.test
  * question. `{ json: { ok: true, request } }` or `{ json: { ok: false, error } }` (never a throw); null for another
  * action. A send drops the wiki's kept answers (Home drops its own).
  */
-export function wikiSubmit(form: URLSearchParams, root: string | null, state: WikiHolder, now: Date): { json: { ok: true; request: EditRequestView } | { ok: false; error: string } } | null {
+export function wikiSubmit(form: URLSearchParams, root: string | null, state: WikiHolder, now: Date): { json: { ok: true; request: EditRequestView; withdrawn?: EditRequestView } | { ok: false; error: string } } | null {
   const action = form.get('action');
   if (action !== 'wiki-edit' && action !== 'wiki-edit-withdraw' && action !== 'wiki-edit-answer') return null;
   if (!root) return { json: { ok: false, error: 'Home cannot read the game folder. Your agent has the detail. Nothing was lost.' } };
@@ -1677,7 +1736,16 @@ export function wikiSubmit(form: URLSearchParams, root: string | null, state: Wi
       const toWrite = Boolean(input.page && !entry && input.kind === 'add' && wikiPagePath(input.page));
       if (input.page && !entry && !toWrite) return { json: { ok: false, error: 'That page is not in the wiki.' } };
       const pageTitle = entry ? entry.title : toWrite ? prettify(pageStem(input.page)) : 'The wiki';
-      const rec = writeEditRequest(root, { ...input, pageTitle }, now);
+      const replaces = form.has('replaces') ? numberOf(form.get('replaces')) : undefined;
+      if (replaces === null) return { json: { ok: false, error: 'That request is not here any more.' } };
+      const identity = form.get('identity');
+      if (replaces !== undefined && !identity) return { json: { ok: false, error: 'Reopen the original request to check this change.' } };
+      const rec = writeEditRequest(root, { ...input, pageTitle, ...(replaces !== undefined && identity ? { replaces: { n: replaces, identity } } : {}) }, now);
+      if (replaces !== undefined) {
+        const prior = readEditRequest(root, replaces);
+        if (!prior?.withdrawnAt) return { json: { ok: false, error: 'Check Requests before trying again. Could not confirm the change.' } };
+        return { json: { ok: true, request: view(rec), withdrawn: view(prior) } };
+      }
       return { json: { ok: true, request: view(rec) } };
     }
     const n = numberOf(form.get('n'));

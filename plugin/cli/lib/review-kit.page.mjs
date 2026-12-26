@@ -14,6 +14,8 @@ export const reviewKit = function reviewKit(ICON) {
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
   const INVIS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+  // the same, past a joiner inside a word (Persian, Hindi) or an emoji of several parts (group 1): spelling, nothing hidden
+  const INVIS_IN_PROSE = /([\p{L}\p{M}][\u200C\u200D](?=[\p{L}\p{M}])|[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F]\u200D(?=\p{Extended_Pictographic}))|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
   const escCode = (c) => '\\u{' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '}';
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const plural = (k, one, many) => (k === 1 ? one : many || one + 's');
@@ -58,13 +60,15 @@ export const reviewKit = function reviewKit(ICON) {
   }
   /**
    * Text from the request or the user, with any invisible or reordering character shown as a visible \u{…}. With
-   * `lines`, line breaks and tabs stay as they are (a Windows line end, \r\n, is a line break too).
+   * `lines`, line breaks and tabs stay as they are (a Windows line end, \r\n, is a line break too); with `prose`, the
+   * joiners a word or an emoji is spelled with.
    */
-  function vis(value, lines) {
+  function vis(value, lines, prose) {
     const s = String(value ?? '');
     const frag = document.createDocumentFragment();
     let at = 0;
-    for (const m of s.matchAll(INVIS)) {
+    for (const m of s.matchAll(prose ? INVIS_IN_PROSE : INVIS)) {
+      if (m[1]) continue;
       if (lines && (m[0] === '\n' || m[0] === '\t')) continue;
       if (lines && m[0] === '\r' && s[m.index + 1] === '\n') {
         // the \n after it breaks the line: the \r is dropped
@@ -78,6 +82,44 @@ export const reviewKit = function reviewKit(ICON) {
     }
     if (at < s.length) frag.append(s.slice(at));
     return frag;
+  }
+
+  /**
+   * What an agent wrote for the owner, with a small reading vocabulary: headings, lists, bold and code, and a short
+   * label at the start of a line. Only elements made here carry it, never links or markup of the text. `titles`: a short
+   * line that stands alone over a paragraph is a heading too; `cls`: the class of the element around it.
+   */
+  function rich(value, { titles = false, cls = 'prose' } = {}) {
+    const prose = h('div', { class: cls });
+    const text = (s) => vis(s, false, true);
+    const inline = (s) => s.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((part, i) =>
+      i % 2 === 0 ? text(part) : part.startsWith('`') ? h('code', null, text(part.slice(1, -1))) : h('strong', null, text(part.slice(2, -2))));
+    const lines = String(value ?? '').replaceAll('\t', ' ').trim().split('\n').map((s) => s.trim());
+    let list = null;
+    for (const [i, line] of lines.entries()) {
+      const point = /^(?:[-*•+]|(\d{1,4})[.)])\s+(.+)$/.exec(line);
+      if (point) {
+        const tag = point[1] ? 'ol' : 'ul';
+        if (!list || list.localName !== tag) {
+          list = h(tag);
+          prose.append(list);
+        }
+        list.append(h('li', { value: point[1] }, inline(point[2])));
+        continue;
+      }
+      list = null;
+      if (!line) continue;
+      const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+      const title = titles && !lines[i - 1] && i + 1 < lines.length && line.length <= 58 && !/[.!?…]$/.test(line);
+      if (heading || title) {
+        const top = heading ? heading[1] === '#' : i === 0;
+        prose.append(h(top ? 'h4' : 'h5', null, inline(heading ? heading[2] : line)));
+      } else {
+        const label = /^([\p{L}][\p{L}\d &/-]{0,32}(?: —|:))\s+(.+)$/u.exec(line);
+        prose.append(h('p', null, label ? [h('strong', null, text(label[1])), ' ', inline(label[2])] : inline(line)));
+      }
+    }
+    return prose;
   }
 
   // ---------------------------------------------------------------------------------------- icons
@@ -160,8 +202,9 @@ export const reviewKit = function reviewKit(ICON) {
     set(k, v) {
       try {
         window.localStorage.setItem(k, JSON.stringify(v));
+        return true;
       } catch {
-        // storage full or blocked
+        return false;
       }
     },
   };
@@ -187,9 +230,9 @@ export const reviewKit = function reviewKit(ICON) {
     waiting: { kind: 'c-info', icon: 'info', title: 'Waiting for PixelRiver…', text: 'It has not answered yet; on a busy computer that can take a minute. Keep this tab open.' },
     saving: { kind: 'c-acc', icon: 'check', title: 'Received.', text: 'PixelRiver is saving it; on a busy computer that can take a minute. Keep this tab open: there is no need to send again.' },
     done: { kind: 'c-acc', icon: 'check', title: 'Saved.', text: 'PixelRiver has it. You can close this tab and go back to your agent.' },
-    ended: { kind: 'c-warn', icon: 'alert', title: 'This page has closed.', text: 'It closed before this send was saved (it timed out, failed, or a newer page replaced it): ask your agent for a new page.' },
+    ended: { kind: 'c-warn', icon: 'alert', title: 'This page has closed.', text: 'It closed before this send was saved (it timed out, failed, or a newer page replaced it). Request a new link in Agent Chat.' },
     lost: { kind: 'c-warn', icon: 'alert', title: 'Not received:', text: 'PixelRiver is running but did not get it. Press Send to try again.', resend: true },
-    unreachable: { kind: 'c-warn', icon: 'alert', title: 'No answer from PixelRiver:', text: 'press Send to try again. If that fails too, ask your agent to open the page again: your work here is kept.', resend: true },
+    unreachable: { kind: 'c-warn', icon: 'alert', title: 'No answer from PixelRiver:', text: 'Press Send to retry. If that fails, request a new link in Agent Chat. Your work is saved here.', resend: true },
     unsent: { kind: 'c-warn', icon: 'alert', title: 'Not sent:', text: 'press Send to try again.', resend: true },
   };
   /** How long a send waits for its answer before the page asks its server; then how often it asks, and how often a failed ask is tried. */
@@ -692,7 +735,8 @@ export const reviewKit = function reviewKit(ICON) {
    * `#/review/night-orchard` runs the view of the pattern it fits (in the table's order; a `?query` at its end is left to
    * the view, which gets the whole path); an address that fits none,
    * or whose view returned false, becomes `fallback` (in place: no history entry). `start()` shows the address the
-   * page was opened with, `go(path)` moves to another, `current()` is the path shown.
+   * page was opened with, `go(path)` moves to another in place too (the tab keeps one history entry, so it can close
+   * itself: oneTab), `current()` is the path shown.
    */
   function router(routes, { fallback = '/' } = {}) {
     const table = Object.keys(routes).map((pattern) => {
@@ -723,8 +767,14 @@ export const reviewKit = function reviewKit(ICON) {
       return null;
     };
     let shown = null;
-    const show = () => {
+    const show = (event = null) => {
       const path = read();
+      // A view can update its selection with replaceState without a hashchange.
+      // Return to the address the owner left, including changes within that same view.
+      if (shown && event?.isTrusted && event.oldURL) {
+        const previous = new URL(event.oldURL).hash.slice(1);
+        if (previous !== shown && previous.startsWith('/') && find(previous)?.view === find(shown)?.view) shown = previous;
+      }
       const hit = find(path);
       if (hit && hit.view(hit.params, path) !== false) {
         shown = path;
@@ -740,15 +790,65 @@ export const reviewKit = function reviewKit(ICON) {
       start: show,
       go(path) {
         if (read() === path) show();
-        else window.location.hash = '#' + path;
+        else window.location.replace('#' + path);
       },
       current: () => shown,
     };
   }
 
+  /**
+   * The page's links to its own places (`<a href="#/...">`) move in place, as the router's go does: a plain click no
+   * handler took for itself replaces the address instead of adding a history entry. A click with a modifier key, or on
+   * a link with a target or a download, is the browser's.
+   */
+  function inPlaceLinks() {
+    window.addEventListener('click', (ev) => {
+      if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      const a = ev.target instanceof Element ? ev.target.closest('a[href]') : null;
+      if (!a || (a.getAttribute('target') || '_self') !== '_self' || a.hasAttribute('download')) return;
+      const href = a.getAttribute('href') || '';
+      if (href[0] !== '#') return;
+      ev.preventDefault();
+      window.location.replace(href);
+    });
+  }
+  /**
+   * One tab of a page at a time: each tab claims `name` (on BroadcastChannel) when it starts and when the owner looks at
+   * it again, and a tab that hears a later claim than its own (the same moment: the larger id) calls `retire` once and
+   * never claims again. One that hears an earlier claim answers with its own, so a tab whose claim crossed it (or tied)
+   * learns it lost. A browser without BroadcastChannel keeps every tab.
+   */
+  function oneTab(name, retire) {
+    const Channel = window.BroadcastChannel;
+    if (typeof Channel !== 'function') return { claim() {}, retired: () => false };
+    const ch = new Channel(name);
+    const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    let at = 0;
+    let done = false;
+    ch.onmessage = (ev) => {
+      const m = ev.data;
+      if (done || !at || !m || m.type !== 'claim' || typeof m.at !== 'number' || typeof m.id !== 'string' || m.id === id) return;
+      if (m.at < at || (m.at === at && m.id < id)) {
+        ch.postMessage({ type: 'claim', at, id });
+        return;
+      }
+      done = true;
+      ch.close();
+      retire();
+    };
+    return {
+      claim() {
+        if (done) return;
+        at = Math.max(Date.now(), at + 1);
+        ch.postMessage({ type: 'claim', at, id });
+      },
+      retired: () => done,
+    };
+  }
+
   return {
-    clamp, plural, isNarrow, narrowQuery, fill, h, sv, vis, ic, kbd, iconBtn, radioGroup, cardKids, sheetHead, fillHelp, modals,
+    clamp, plural, isNarrow, narrowQuery, fill, h, sv, vis, rich, ic, kbd, iconBtn, radioGroup, cardKids, sheetHead, fillHelp, modals,
     store, readData, formFields, submitForm, mount, isAlive, spaceIsOurs, ignoredRepeat, releaseAfterClick, fitOne, tile, toaster, announcer, keepFocus, lens,
-    clock, waveCols, paintWave, paintWaveThumb, compare, router,
+    clock, waveCols, paintWave, paintWaveThumb, compare, router, inPlaceLinks, oneTab,
   };
 };

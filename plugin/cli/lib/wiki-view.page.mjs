@@ -68,9 +68,10 @@ export const wikiView = function wikiView(K, P, env, W) {
     arrive: false, entry: '', entries: 0, restoreY: null, find: null, fetching: '', addr: '',
     // what had the focus in the history entry shown again (a link followed from it), as a way to find it anew
     restoreAt: null,
-    // the history entry shown: its order among the entries (Back or Forward between two of one visit tells its way by
-    // it); the router's next move is this traversal's own (closing a layer, passing an entry); a move closing the layers
-    wks: 0, skipRoute: false, moving: false,
+    // the history entry shown: its order among the entries; a move closing the layers
+    wks: 0, moving: false,
+    // the wiki's place shown before this one ('' when the wiki opened on it): a missing page's Back goes there
+    fromPath: '',
     // Show it was pressed: once the newer version is in, the focus goes to what changed
     showIt: false,
     // waiting for data, the drawing job, what the main view drew last
@@ -167,6 +168,7 @@ export const wikiView = function wikiView(K, P, env, W) {
   const letters = () => store.get('letters') !== false;
   /** The keys that open the ask, as aria-keyshortcuts names them (E only while the single letters are on). */
   const askKeys = () => (letters() ? 'E F2' : 'F2');
+  const pageAskLabel = () => env.off() ? 'Draft a change' : 'Ask for a change';
 
   // ------------------------------------------------------------------------------------------- addresses and names
   const segs = (p) => p.split('/').map(encodeURIComponent).join('/');
@@ -174,7 +176,7 @@ export const wikiView = function wikiView(K, P, env, W) {
   const dirHref = (dir) => '#/wiki/' + (dir ? segs(dir) + '/' : '');
   const dirOf = (rel) => (rel.lastIndexOf('/') < 0 ? '' : rel.slice(0, rel.lastIndexOf('/')));
   const baseOf = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
-  /** Move to a wiki address (`#/wiki/...`): a new history entry. */
+  /** Move to a wiki address (`#/wiki/...`), in place: Home keeps one history entry. */
   const goTo = (href) => env.go(href.replace(/^#/, ''));
   /** What the address names: the front page, a folder or a page (its wiki path). */
   function target() {
@@ -299,7 +301,7 @@ export const wikiView = function wikiView(K, P, env, W) {
     const said = json && typeof json.error === 'string' && json.error ? json.error : '';
     if (res.status === 409) return { ok: false, cause: 'busy', status: 409, error: said || 'Home is busy saving something else. Try again in a moment.' };
     if (res.status === 413) return { ok: false, cause: 'big', status: 413, error: 'That picture is too big to send. Mark a smaller part, or send words only.' };
-    if (res.status === 410 || res.status === 403 || res.status === 404) return { ok: false, cause: 'off', status: res.status, error: env.off() || 'Home has stopped or has a newer link. Ask your agent for Home.' };
+    if (res.status === 410 || res.status === 403 || res.status === 404) return { ok: false, cause: 'off', status: res.status, error: env.off() || 'Home has stopped or has a newer link. Request a new Home link in Agent Chat.' };
     if (said) return { ok: false, cause: 'refused', status: res.status, error: said };
     return { ok: false, cause: 'http', status: res.status, error: 'Home could not save it (HTTP ' + res.status + '). Try again.' };
   }
@@ -345,6 +347,7 @@ export const wikiView = function wikiView(K, P, env, W) {
     draw();
     S.fetching = '';
     news();
+    showQuestion();
     if (!S.stopped) S.timer = setTimeout(poll, env.off() ? OFF_MS : document.hidden ? HIDDEN_MS : POLL_MS);
   }
   /**
@@ -367,6 +370,15 @@ export const wikiView = function wikiView(K, P, env, W) {
     const sel = window.getSelection ? window.getSelection() : null;
     const prose = el && el.content.querySelector('.wk-prose');
     return Boolean(sel && !sel.isCollapsed && prose && sel.anchorNode && prose.contains(sel.anchorNode) && String(sel).trim());
+  }
+  let requestedQuestion = 0;
+  function showQuestion() {
+    if (!requestedQuestion || !S.ready || !S.index || !S.open) return;
+    const n = requestedQuestion;
+    requestedQuestion = 0;
+    const request = reqs().find((r) => r.n === n);
+    if (request?.status === 'question') ask.openRequests({ scope: 'all', n, answer: true });
+    else toast.show({ text: 'This request no longer needs an answer.', icon: 'info' });
   }
   /** Tell the asking module when the requests changed (and once after the wiki opens). */
   function news() {
@@ -743,7 +755,7 @@ export const wikiView = function wikiView(K, P, env, W) {
     const keyF2 = K.kbd('F2');
     keyE.classList.add('wk-kl');
     keyF2.classList.add('wk-kf');
-    const askBtn = h('button', { type: 'button', class: 'btn btn-sm wk-askbtn', 'data-fk': 'ask-page', 'aria-keyshortcuts': askKeys() }, ic('pen', 14), 'Ask for a change', keyE, keyF2);
+    const askBtn = h('button', { type: 'button', class: 'btn btn-sm wk-askbtn', 'data-fk': 'ask-page', 'aria-keyshortcuts': askKeys() }, ic('pen', 14), h('span', { class: 'wk-asklabel', text: pageAskLabel() }), keyE, keyF2);
     askBtn.addEventListener('click', () => ask.open({ page: page.path, kind: 'change', from: 'page', opener: askBtn }));
     const status = page.status === 'deprecated' ? pill('k-rej', null, 'Out of date')
       : page.status === 'draft' ? pill('k-warn', null, 'Draft')
@@ -755,7 +767,7 @@ export const wikiView = function wikiView(K, P, env, W) {
     if (gapsBtn) gapsBtn.addEventListener('click', nextGap);
     const facts = [byWho(page.by), ago(page.updated), e && e.words ? Math.max(1, Math.round(e.words / WORDS_PER_MIN)) + ' min read' : ''].filter(Boolean).slice(0, 3);
     const decision = page.status === 'deprecated' ? page.backlinks.find((l) => { const x = entryOf(l.path); return x && /decision/i.test(x.type || ''); }) : null;
-    const band = page.kept ? h('div', { class: 'notice info has-ic wk-band' }, ic('lock', 16), h('p', { text: 'PixelRiver keeps this page up to date. Ask your agent for a change and it updates where this comes from.' }))
+    const band = page.kept ? h('div', { class: 'notice info has-ic wk-band' }, ic('lock', 16), h('p', { text: 'PixelRiver keeps this page up to date. Changes requested in Agent Chat apply to the source.' }))
       : page.status === 'deprecated' ? h('div', { class: 'notice warn has-ic wk-band' }, ic('alert', 16), h('p', null, 'This page is out of date. Newer thinking lives elsewhere.', decision ? [' ', h('a', { class: 'wk-a', href: pageHref(decision.path, null), 'data-peek': decision.path, text: 'See the newer decision' })] : null)) : null;
     // the cover names the game in its masthead: the lead says its title only when it is another one
     const showTitle = !lead || !sameWords(title, S.index ? S.index.game.title : '');
@@ -801,7 +813,7 @@ export const wikiView = function wikiView(K, P, env, W) {
     const copyLabel = h('span', { text: 'Copy path' });
     const copy = h('button', { type: 'button', class: 'btn btn-sm wk-lgcopy', 'data-fk': 'large-copy' }, ic('copy', 14), copyLabel);
     copy.addEventListener('click', () => copyText(file, pathEl, copyLabel, 'Copy path', 'the path'));
-    const split = h('button', { type: 'button', class: 'btn btn-sm', 'data-fk': 'large-split' }, ic('pen', 14), 'Ask your agent to split it');
+    const split = h('button', { type: 'button', class: 'btn btn-sm', 'data-fk': 'large-split', 'aria-label': 'Agent Chat · Draft a request to split this page', title: 'Draft a request to split this page' }, ic('pen', 14), 'Agent Chat');
     split.addEventListener('click', () => ask.open({ page: page.path, kind: 'change', words: 'Please split this page into smaller pages.', from: 'page', opener: split }));
     return h('section', { class: 'notice warn has-ic wk-large', 'aria-label': 'Too large to show here' }, ic('file', 16),
       page.blocks.map((b) => (b.t === 'p' ? h('p', { class: 'wk-lgwhat' }, inl(b.c, R)) : null)),
@@ -877,7 +889,7 @@ export const wikiView = function wikiView(K, P, env, W) {
         relayout();
       });
     }
-    const askEnd = h('button', { type: 'button', class: 'btn', 'data-fk': 'ask-end' }, ic('pen', 14), 'Ask your agent');
+    const askEnd = h('button', { type: 'button', class: 'btn', 'data-fk': 'ask-end' }, ic('pen', 14), 'Agent Chat');
     askEnd.addEventListener('click', () => ask.open({ page: page.path, kind: 'change', from: 'page', opener: askEnd }));
     R.noIds = true;
     const noteList = notes.length ? sec('notes', 'Notes', h('ol', { class: 'wk-notes' }, notes.map((id) => h('li', { id: 'wk-note-' + id }, h('div', { class: 'wk-notebody' }, R.notes.get(id).map((c) => block(c, R))), h('button', { type: 'button', class: 'linkbtn wk-back', 'data-back': id }, ic('up', 12), 'Back to the text'))))) : null;
@@ -891,7 +903,7 @@ export const wikiView = function wikiView(K, P, env, W) {
       !lead && (prev || next) ? h('nav', { class: 'wk-pn', 'aria-label': 'Pages in ' + folder },
         prev ? h('a', { class: 'wk-pnl', href: pageHref(prev.path, null) }, h('span', { class: 'eyebrow' }, ic('left', 12), 'Previous in ' + folder), h('b', { text: titleOf(prev.path) })) : h('span'),
         next ? h('a', { class: 'wk-pnr', href: pageHref(next.path, null) }, h('span', { class: 'eyebrow' }, 'Next in ' + folder, ic('right', 12)), h('b', { text: titleOf(next.path) })) : h('span')) : null,
-      h('div', { class: 'wk-askcard' }, h('span', { class: 'wk-askic', 'aria-hidden': 'true' }, ic('message', 18)), h('p', { text: 'Something wrong or missing here?' }), askEnd),
+      page.large ? null : h('div', { class: 'wk-askcard' }, h('span', { class: 'wk-askic', 'aria-hidden': 'true' }, ic('message', 18)), h('p', { text: 'Something wrong or missing here?' }), askEnd),
     ];
   }
   /**
@@ -939,7 +951,7 @@ export const wikiView = function wikiView(K, P, env, W) {
   /** The first-visit tip (once per viewer, until Got it). */
   function tipNode() {
     if (store.get('tip')) return null;
-    const box = h('div', { class: 'callout c-info wk-tip', role: 'note' }, ic('sparkle', 16), h('p', { text: 'Tip: select any words, or point at a part of a page, to ask your agent to change it.' }));
+    const box = h('div', { class: 'callout c-info wk-tip', role: 'note' }, ic('sparkle', 16), h('p', { text: 'Select text or point to a section to request a change in Agent Chat.' }));
     const got = h('button', { type: 'button', class: 'btn btn-sm', text: 'Got it' });
     got.addEventListener('click', () => {
       store.set('tip', true);
@@ -967,7 +979,7 @@ export const wikiView = function wikiView(K, P, env, W) {
         front && front.description ? h('p', { class: 'wk-mast-dek', text: front.description }) : null,
         h('p', { class: 'wk-mast-facts', text: plural(I.pages.length, 'page', 'pages') + (latest ? ' · changed ' + ago(latest.updated) : '') })),
       hero ? h('div', { class: 'wk-coverhero' }, hero) : null,
-      h('div', { class: 'wk-cols wk-span' }, contentsPart(), h('div', { class: 'wk-latecol' }, latelyPart(), requestsPart())),
+      h('div', { class: 'wk-cols wk-span' }, contentsPart(), h('div', { class: 'wk-latecol' }, requestsPart(), latelyPart())),
       tipNode(),
       lead ? [h('div', { class: 'wk-rule', role: 'separator' }, h('span', { class: 'eyebrow', text: 'The game' })), lead.node] : null);
     return { node, start: lead ? (done) => lead.start(done) : null, article: lead ? lead.node : null };
@@ -1038,7 +1050,8 @@ export const wikiView = function wikiView(K, P, env, W) {
     const rest = open.filter((r) => r.status !== 'question');
     const row = (r) => {
       const s = STATUS[r.status] || STATUS.sent;
-      const b = h('button', { type: 'button', class: 'wk-creq', 'data-fk': 'creq-' + r.n }, h('span', { class: 'num', text: String(r.n) }), h('span', { class: 'st s-' + r.status }, ic(s[1], 12), s[0]), h('span', { class: 'wk-creq-w', text: r.words || r.quote || (r.items[0] && r.items[0].text) || (r.subject ? r.subject.file : '') || 'Your request' }), h('span', { class: 'wk-creq-p', text: r.pageTitle || 'The whole wiki' }));
+      const question = r.status === 'question' ? r.thread.findLast((m) => !m.answer && m.say)?.say : '';
+      const b = h('button', { type: 'button', class: 'wk-creq', 'data-fk': 'creq-' + r.n }, h('span', { class: 'num', text: String(r.n) }), h('span', { class: 'st s-' + r.status }, ic(s[1], 12), s[0]), h('span', { class: 'wk-creq-w', text: question || r.words || r.quote || (r.items[0] && r.items[0].text) || (r.subject ? r.subject.file : '') || 'Your request' }), h('span', { class: 'wk-creq-p', text: r.pageTitle || 'The whole wiki' }));
       b.addEventListener('click', () => ask.openRequests({ scope: 'all', n: r.n, answer: r.status === 'question' }));
       return h('li', null, b);
     };
@@ -1076,9 +1089,9 @@ export const wikiView = function wikiView(K, P, env, W) {
         wallable ? seg('View', [['wall', 'Wall'], ['list', 'List']], wall ? 'wall' : 'list', (id) => { store.set('wall:' + dir, id === 'wall'); draw(true); }) : null));
     if (!pages.length && !subs.length) return h('div', { class: 'wk-opener' }, head, emptyFolder());
     const entry = (p, i) => {
-      const meta = [ago(p.updated), p.status === 'draft' ? h('span', { class: 'wk-mk', text: 'draft' }) : null, p.large ? h('span', { class: 'wk-mk wk-mk-large' }, 'too large to show here', h('span', { 'aria-hidden': 'true', text: ' · ' }), p.size) : null, p.media ? h('span', { class: 'wk-omedia' }, ic('image', 12), String(p.media), sr(p.media === 1 ? ' picture or file' : ' pictures and files')) : null, p.requests ? h('span', { class: 'num' }, h('span', { 'aria-hidden': 'true', text: String(p.requests) }), sr(plural(p.requests, 'open request', 'open requests'))) : null];
+      const meta = [ago(p.updated), p.status === 'deprecated' ? h('span', { class: 'wk-mk', text: 'Out of date' }) : null, p.status === 'draft' ? h('span', { class: 'wk-mk', text: 'draft' }) : null, p.large ? h('span', { class: 'wk-mk wk-mk-large' }, 'too large to show here', h('span', { 'aria-hidden': 'true', text: ' · ' }), p.size) : null, p.media ? h('span', { class: 'wk-omedia' }, ic('image', 12), String(p.media), sr(p.media === 1 ? ' picture or file' : ' pictures and files')) : null, p.requests ? h('span', { class: 'num' }, h('span', { 'aria-hidden': 'true', text: String(p.requests) }), sr(plural(p.requests, 'open request', 'open requests'))) : null];
       return h('li', { class: 'wk-entry wk-oentry' + (p.status === 'deprecated' ? ' is-old' : ''), style: '--i:' + Math.min(i, 12) },
-        h('a', { class: 'wk-oe-t', href: pageHref(p.path, null), 'data-fk': 'oe-' + p.path, text: titleOf(p.path) }),
+        h('a', { class: 'wk-oe-t', href: pageHref(p.path, null), 'data-fk': 'oe-' + p.path, 'aria-label': p.status === 'deprecated' ? titleOf(p.path) + ', out of date' : null, text: titleOf(p.path) }),
         p.description ? h('p', { class: 'wk-oe-d', text: p.description }) : null,
         h('p', { class: 'wk-oe-m' }, meta.filter(Boolean).map((m, k) => [k ? h('span', { class: 'wk-sep', 'aria-hidden': 'true', text: '·' }) : null, m])));
     };
@@ -1105,29 +1118,23 @@ export const wikiView = function wikiView(K, P, env, W) {
   /** A page not written yet: its name, the pages that link to it, and the ask to write it. */
   function missingView(m) {
     const rel = /\.md$/i.test(m.path) ? m.path : m.path + '.md';
-    const write = h('button', { type: 'button', class: 'btn wk-cta' + (layers.has('compose') ? '' : ' btn-primary'), 'data-fk': 'write' }, ic('pen', 14), 'Ask your agent to write it');
+    const write = h('button', { type: 'button', class: 'btn wk-cta' + (layers.has('compose') ? '' : ' btn-primary'), 'data-fk': 'write', 'aria-label': 'Agent Chat · Draft a request to write this page', title: 'Draft a request to write this page' }, ic('pen', 14), 'Agent Chat');
     write.addEventListener('click', () => ask.open({ page: rel, kind: 'add', words: 'Please write this page.', from: 'missing-page', opener: write }));
     const back = h('button', { type: 'button', class: 'btn btn-quiet', 'data-fk': 'back' }, ic('left', 14), 'Back');
-    // back to the wiki's page this one was opened from (the entry before it); opened anywhere else (another part of
-    // Home, another site, the tab's first entry) the wiki's front page: the browser's Back would leave the wiki or do
-    // nothing
-    back.addEventListener('click', () => {
-      const st = histState();
-      if (st && st.wk === S.entry && typeof st.wkb === 'string' && st.wkb) window.history.back();
-      else goTo(dirHref(''));
-    });
+    // back to the wiki's page this one was opened from; opened from anywhere else (another part of Home, the address
+    // typed), the wiki's front page
+    back.addEventListener('click', () => goTo(S.fromPath ? '#/wiki/' + segs(S.fromPath) : dirHref('')));
     const dir = dirOf(rel);
     return h('div', { class: 'wk-missing-page' },
       dir ? h('a', { class: 'eyebrow wk-crumb', href: dirHref(dir) }, dirTitle(dir), h('span', { 'aria-hidden': 'true', text: ' ›' })) : null,
       h('h1', { class: 'wk-title', tabindex: '-1', text: m.title || pretty(baseOf(rel)) }),
       h('p', { class: 'wk-notyet' }, ic('pen', 12), 'Not written yet'),
-      h('p', { class: 'wk-dek', text: "This page isn't written yet." }),
       m.linkedFrom.length ? h('section', { class: 'wk-linkedfrom', 'aria-labelledby': 'wk-lf-h' }, h('h2', { class: 'eyebrow', id: 'wk-lf-h', text: 'Linked from' }), h('ul', { class: 'wk-blinks' }, m.linkedFrom.map((l) => h('li', null, h('a', { class: 'wk-blink', href: pageHref(l.path, null), 'data-peek': l.path }, h('b', { text: l.title })))))) : null,
       h('div', { class: 'wk-actions' }, write, back));
   }
   function troubleView(kind) {
     if (kind === 'no-wiki') {
-      const start = h('button', { type: 'button', class: 'btn btn-lg wk-cta' + (layers.has('compose') ? '' : ' btn-primary'), 'data-fk': 'start' }, ic('pen', 14), 'Ask your agent to start it');
+      const start = h('button', { type: 'button', class: 'btn btn-lg wk-cta' + (layers.has('compose') ? '' : ' btn-primary'), 'data-fk': 'start', 'aria-label': 'Agent Chat · Draft a request to start the wiki', title: 'Draft a request to start the wiki' }, ic('pen', 14), 'Agent Chat');
       start.addEventListener('click', () => ask.open({ page: '', kind: 'add', words: 'Please start the wiki.', from: 'wiki', opener: start }));
       const home = h('button', { type: 'button', class: 'btn btn-lg', 'data-fk': 'home' }, ic('left', 14), 'Back to Home');
       home.addEventListener('click', () => env.home());
@@ -1210,7 +1217,7 @@ export const wikiView = function wikiView(K, P, env, W) {
     if (askedOn(p.path)) mark(h('span', { class: 'wk-qdot' }, h('span', { 'aria-hidden': 'true', text: '?' }), sr('your agent has a question')), 'your agent has a question');
     if (p.requests) mark(h('span', { class: 'num wk-nnum' }, h('span', { 'aria-hidden': 'true', text: String(p.requests) }), sr(plural(p.requests, 'open request', 'open requests'))), plural(p.requests, 'open request', 'open requests'));
     if (p.path !== current && changedSince(p)) mark(h('span', { class: 'wk-new' }, sr('changed since you last read')), 'changed since you last read');
-    if (p.status === 'deprecated') mark(sr('out of date'), 'out of date');
+    if (p.status === 'deprecated') mark(h('span', { class: 'wk-mk', text: 'Out of date' }), 'out of date');
     return h('li', null,
       h('a', { class: 'wk-navrow' + (p.status === 'deprecated' ? ' is-old' : ''), href: pageHref(p.path, null), 'aria-label': words.length > 1 ? words.join(', ') : null, 'aria-current': here ? 'page' : null, 'data-fk': 'nav-' + (time ? 'r-' : '') + p.path, 'data-path': p.path }, h('span', { class: 'wk-nt', text: titleOf(p.path) }), marks.length ? h('span', { class: 'wk-nm' }, marks) : null),
       here ? outlineNode(true) : null);
@@ -1367,6 +1374,8 @@ export const wikiView = function wikiView(K, P, env, W) {
   }
   function drawOff() {
     const off = env.off();
+    const label = el.content.querySelector('.wk-asklabel');
+    if (label && label.textContent !== pageAskLabel()) label.textContent = pageAskLabel();
     const kind = typeof env.offKind === 'function' ? env.offKind() : off.startsWith('Home stopped') ? 'stopped' : off ? 'newer' : '';
     part('off', [off, kind], el.off, () => (off ? h('div', { class: 'notice warn has-ic' }, ic('alert', 16), h('p', null, off, kind === 'stopped' ? [' ', h('b', { text: "You can keep reading. Requests can't be sent until Home is back." })] : null)) : null));
   }
@@ -1436,7 +1445,7 @@ export const wikiView = function wikiView(K, P, env, W) {
   function resultRow(r, i, k) {
     const id = 'wk-opt-' + i;
     let kids;
-    if (r.kind === 'ask') kids = [h('span', { class: 'wk-ricon is-ask' }, ic('message', 16)), h('span', { class: 'wk-rmain' }, h('b', { text: 'Ask your agent about "' + r.q + '"' }), h('span', { class: 'wk-rsub', text: 'A question from you, for the whole wiki' }))];
+    if (r.kind === 'ask') kids = [h('span', { class: 'wk-ricon is-ask' }, ic('message', 16)), h('span', { class: 'wk-rmain' }, h('b', { text: 'Agent Chat · "' + r.q + '"' }), h('span', { class: 'wk-rsub', text: 'A question from you, for the whole wiki' }))];
     else {
       const e = entryOf(r.path);
       const dir = dirOf(r.path);
@@ -1538,7 +1547,8 @@ export const wikiView = function wikiView(K, P, env, W) {
     return true;
   }
   function showResults() {
-    if (!el) return;
+    // A focus trap or an old search response can run after a modal opens.
+    if (!el || (layers.top()?.modal && layers.top() !== searchLayer)) return;
     if (!layers.has('search')) layers.push(searchLayer);
     drawResults();
     el.results.hidden = false;
@@ -1732,7 +1742,7 @@ export const wikiView = function wikiView(K, P, env, W) {
     };
     K.keepFocus(cover, () => {
       swap(cover.querySelector(':scope > .wk-since'), sinceBand(), (n) => cover.prepend(n));
-      swap(col.querySelector(':scope > .wk-creqs'), requestsPart(), (n) => col.append(n));
+      swap(col.querySelector(':scope > .wk-creqs'), requestsPart(), (n) => col.prepend(n));
     });
   }
   /**
@@ -2203,9 +2213,8 @@ export const wikiView = function wikiView(K, P, env, W) {
     seeJump();
     // the address follows the heading in view, in place (no history entry); only once the move has settled, and never
     // over an address the owner has just moved to (a link pressed while the page still scrolls: its hashchange is on
-    // its way, and it must find the address the owner chose), nor while a layer Back closes is open (its entry keeps
-    // the address of the one under it: Back to that one closes the layer, it moves nothing)
-    if (S.view === 'page' && !S.arrive && S.page && !held.length && sameAddr(window.location.hash, S.addr)) {
+    // its way, and it must find the address the owner chose)
+    if (S.view === 'page' && !S.arrive && S.page && sameAddr(window.location.hash, S.addr)) {
       const want = pageHref(S.page.path, slug || null);
       if (!sameAddr(window.location.hash, want)) {
         window.history.replaceState(window.history.state, '', want);
@@ -2334,7 +2343,7 @@ export const wikiView = function wikiView(K, P, env, W) {
     const e = rel ? entryOf(rel) : null;
     if (!rel && !miss) return;
     const kids = miss
-      ? [h('p', { class: 'eyebrow', text: dirTitle(dirOf(miss)) }), h('b', { class: 'wk-peek-t', text: pretty(baseOf(miss)) }), h('p', { class: 'wk-peek-miss' }, ic('pen', 12), 'Not written yet. Ask your agent to write it.')]
+      ? [h('p', { class: 'eyebrow', text: dirTitle(dirOf(miss)) }), h('b', { class: 'wk-peek-t', text: pretty(baseOf(miss)) }), h('p', { class: 'wk-peek-miss' }, ic('pen', 12), 'Not written yet. Request it in Agent Chat.')]
       : e ? [h('p', { class: 'eyebrow', text: e.type || dirTitle(dirOf(rel)) }), h('b', { class: 'wk-peek-t', text: titleOf(rel) }), e.description ? h('p', { class: 'wk-peek-d', text: e.description }) : null, e.large ? h('p', { class: 'wk-peek-big', text: 'Too large to show here (' + e.size + '): open it in your editor.' }) : null, h('p', { class: 'wk-peek-m' }, 'updated ' + ago(e.updated), e.requests ? [h('span', { class: 'wk-sep', 'aria-hidden': 'true', text: ' · ' }), plural(e.requests, 'open request', 'open requests')] : null)] : null;
     if (!kids) return;
     fill(el.peek, kids);
@@ -2575,7 +2584,7 @@ export const wikiView = function wikiView(K, P, env, W) {
   }
   const KEYS = () => [
     [['／'], 'Search'], [[MAC ? '⌘' : 'Ctrl', 'K'], 'Search'],
-    [['E'], 'Ask your agent: the words you selected, the part in view, or the page'], [['F2'], 'Ask your agent (also with single letters off)'],
+    [['E'], 'Agent Chat for the selection, section or page'], [['F2'], 'Agent Chat (also with single letters off)'],
     [['A'], 'The next question waiting for you'], [['R'], 'Your requests'], [['C'], 'Contents'],
     [['J', '/', 'K'], 'The next or previous heading'], [['[', '/', ']'], 'The previous or next page in this section'],
     [['M'], 'Play or pause the music'], [['?'], 'These shortcuts'], [[MAC ? '⌘' : 'Ctrl', '↵'], 'Send'], [['Esc'], 'Close what is on top'],
@@ -2617,32 +2626,22 @@ export const wikiView = function wikiView(K, P, env, W) {
   // ------------------------------------------------------------------------------------------- layers and keys
   /** The layer stack: Esc closes the topmost layer only, and nothing when none is open. */
   const stack = [];
-  /**
-   * The open layers Back closes: each modal one (Look closer, the note, a sheet) put a history entry of its own over
-   * the page's when it opened, with the page's address, so the browser's or the phone's Back closes it and keeps the
-   * page (onPop); in the order they opened.
-   */
-  const held = [];
   const layers = {
     push(layer) {
       const i = stack.indexOf(layer);
       if (i >= 0) stack.splice(i, 1);
       stack.push(layer);
-      if (layer.modal && !held.includes(layer)) holdEntry(layer);
       stepCalls();
     },
     drop(layer) {
       const i = stack.indexOf(layer);
       if (i >= 0) stack.splice(i, 1);
-      release(layer);
       stepCalls();
     },
     top: () => stack[stack.length - 1] || null,
     closeTop() {
       const layer = stack.pop();
       if (!layer) return false;
-      // let go of its entry before it closes: closing may open another layer (the composer gives Look closer back)
-      release(layer);
       layer.close();
       stepCalls();
       return true;
@@ -2650,71 +2649,11 @@ export const wikiView = function wikiView(K, P, env, W) {
     has: (name) => stack.some((l) => l.name === name),
     names: () => stack.map((l) => l.name),
   };
-  /** The history state as an object (null when the entry has none). */
-  const histState = () => (window.history.state && typeof window.history.state === 'object' ? window.history.state : null);
   /** A new entry's place among the entries: later entries have larger ones (across reloads too: it counts from the clock). */
   let seq = 0;
   const nextSeq = () => (seq = Math.max(Date.now(), seq + 1));
   /**
-   * A modal layer opened: an entry of its own over the page's (the same address and visit, one layer deeper), unless
-   * the layers are closing for a move or the wiki is not on its own entry (it is leaving). An entry a layer closed
-   * since stands for it again (the history does not grow with each Look closer).
-   */
-  function holdEntry(layer) {
-    const st = histState();
-    if (!S.open || S.moving || !st || st.wk !== S.entry) return;
-    held.push(layer);
-    if (typeof st.wkd === 'number' && st.wkd >= held.length) {
-      window.history.replaceState({ ...st, wkd: held.length }, '');
-      return;
-    }
-    S.wks = nextSeq();
-    window.history.pushState({ ...st, wkd: held.length, wks: S.wks }, '');
-  }
-  /**
-   * A layer closed: Back no longer has it to close. Its entry stays (no traversal of our own that a move made at the
-   * same moment could race): Back from it, with nothing left to close there, passes it (onPop).
-   */
-  function release(layer) {
-    const i = held.indexOf(layer);
-    if (i >= 0) held.splice(i, 1);
-  }
-  /**
-   * Back or Forward. To another visit's entry (another page, or this page at another heading the owner moved to): the
-   * router's move, nothing here. Between the entries of the visit on show (a layer's and the one under it): Back
-   * closes the layers above the entry it lands on, top first, each through its own close (drafts kept, the focus
-   * given back), and the page stays as it is; a press with no layer to close there (it closed already) passes the
-   * entry, on the way the owner went, so no press is ever lost.
-   */
-  function onPop() {
-    if (!S.open || !el) return;
-    const st = histState();
-    const was = S.wks;
-    S.wks = st && typeof st.wks === 'number' ? st.wks : 0;
-    if (!st || typeof st.wk !== 'string' || st.wk !== S.entry) return;
-    // its address may differ from the one shown (the spy wrote it there since): this traversal moves nothing
-    if (!sameAddr(window.location.hash, S.addr)) {
-      S.skipRoute = true;
-      S.addr = window.location.hash;
-    }
-    const depth = typeof st.wkd === 'number' ? st.wkd : 0;
-    if (depth < held.length) {
-      // the layers above that entry close; one a closing layer gives back (Look closer after the composer asked from
-      // it, as Esc does) is a new one with an entry of its own, and stays for the next Back
-      const above = held.slice(depth);
-      for (let guard = 0; guard < 24 && above.some((l) => stack.includes(l)) && layers.closeTop(); guard++);
-      // a layer that gives the focus back does so as it closes (or once its dialog's close event comes): one that
-      // gave it nowhere leaves it on the part of the page being read, never on the page's body
-      setTimeout(() => {
-        const a = document.activeElement;
-        if (S.open && el && !held.length && (!a || a === document.body)) focusInView();
-      }, 60);
-      return;
-    }
-    window.history.go(S.wks > was ? 1 : -1);
-  }
-  /**
-   * A move (a page, a heading, Back or Forward to another entry): every layer that belongs to the page on show closes
+   * A move (a page, a heading): every layer that belongs to the page on show closes
    * before the next one draws, top first, through its own close (drafts kept): the modal ones and the shell's passing
    * ones (the peek, a popover, the search, Contents). The asking module's side panel (W, L) is the owner's, not the
    * page's: it stays open across moves. A layer a closing one gives back (Look closer after its composer) closes too.
@@ -2755,7 +2694,7 @@ export const wikiView = function wikiView(K, P, env, W) {
    * the page's keys. Space, arrows and N are never bound here: they scroll the page.
    */
   function onKey(ev) {
-    if (!S.open || !el || ev.defaultPrevented) return;
+    if (!S.open || !el || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
     const top = layers.top();
     if (top && top.keys && top.keys(ev)) {
       ev.preventDefault();
@@ -2873,7 +2812,7 @@ export const wikiView = function wikiView(K, P, env, W) {
   function build() {
     const navList = h('div', { class: 'wk-navlist' });
     const navBar = h('span', { class: 'wk-navbar', 'aria-hidden': 'true' });
-    const find = h('input', { class: 'input wk-find', type: 'search', placeholder: 'Find a page', 'aria-label': 'Find a page', maxlength: 120, autocomplete: 'off', 'data-fk': 'find' });
+    const find = h('input', { class: 'input wk-find', type: 'search', placeholder: 'Filter pages', 'aria-label': 'Filter pages', maxlength: 120, autocomplete: 'off', 'data-fk': 'find' });
     const fold = K.iconBtn('side', 'Hide pages', () => setFolded(true), 'fold', 'btn btn-ghost btn-icon wk-foldbtn');
     const stripShow = K.iconBtn('toc', 'Show pages', () => setFolded(false), 'strip-show', 'btn btn-ghost btn-icon');
     const stripRecent = K.iconBtn('history', 'Recently changed', () => openRecent(stripRecent), 'strip-recent', 'btn btn-ghost btn-icon');
@@ -3003,6 +2942,7 @@ export const wikiView = function wikiView(K, P, env, W) {
       }, 500);
     });
     find.addEventListener('keydown', (ev) => {
+      if (ev.isComposing || ev.keyCode === 229) return;
       if (ev.key === 'ArrowDown') {
         const first = navList.querySelector('a, button');
         if (first) {
@@ -3187,11 +3127,12 @@ export const wikiView = function wikiView(K, P, env, W) {
 
   // ------------------------------------------------------------------------------------------- Home's controls
   return {
-    open(path, anchor) {
+    open(path, anchor, question = 0) {
       // a stopped Home opens no wiki; one already open keeps moving within itself (its band says the owner can read on)
       if (env.off() && !S.open) return false;
       if (typeof path !== 'string' || path.length > 300 || path.split('/').some((s) => s === '..' || s === '.')) return false;
       // the address this move came to; a spy pass still waiting from the place before has nothing to write
+      requestedQuestion = Number.isSafeInteger(question) && question > 0 ? question : 0;
       S.addr = window.location.hash;
       cancelAnimationFrame(spyFrame);
       spyFrame = 0;
@@ -3222,24 +3163,20 @@ export const wikiView = function wikiView(K, P, env, W) {
         window.addEventListener('scroll', onScroll, { passive: true });
         window.addEventListener('resize', onWindowResize);
         window.addEventListener('pagehide', leavePage);
-        window.addEventListener('popstate', onPop);
         media.start();
         ask.start();
       }
       // which history entry this is: one seen before (back, forward) returns to where it was; a new one starts at the top
       const st = window.history.state && typeof window.history.state === 'object' ? window.history.state : null;
       let key = st && typeof st.wk === 'string' ? st.wk : '';
-      // Back or Forward between two entries of the visit on show (a layer's): onPop did what it does, nothing moves
-      const skip = S.skipRoute;
-      S.skipRoute = false;
-      if (skip && !first && key && key === S.entry) return true;
       const back = Boolean(key) && key !== S.entry;
+      // wkf: the wiki's place this one was opened from ('' when the wiki opened on it), where a missing page's Back
+      // goes; kept in the entry, so a reload keeps it (the same page at another heading keeps the one it had)
+      const from = first ? (st && typeof st.wkf === 'string' ? st.wkf : '') : path === S.path ? S.fromPath : S.path;
       if (!key) {
         key = 'wk' + Date.now().toString(36) + '-' + ++S.entries;
         S.wks = nextSeq();
-        // wkb: the wiki's entry this one was opened from, the one just before it for as long as it lasts (none when the
-        // wiki opens on it: the entry before is another part of Home, another site or nothing)
-        window.history.replaceState({ ...(st || {}), wk: key, wks: S.wks, wkb: first ? '' : S.entry }, '');
+        window.history.replaceState({ ...(st || {}), wk: key, wks: S.wks, wkf: from }, '');
       } else S.wks = st && typeof st.wks === 'number' ? st.wks : 0;
       const samePlace = !first && path === S.path;
       if (samePlace) {
@@ -3252,6 +3189,7 @@ export const wikiView = function wikiView(K, P, env, W) {
         S.entry = key;
         S.anchor = typeof anchor === 'string' && anchor ? anchor : null;
         if (!S.ready) return true;
+        if (requestedQuestion) { showQuestion(); return true; }
         const find = S.find && S.page && S.find.rel === S.page.path ? S.find.q : '';
         S.find = null;
         if (find && showFind(find)) return true;
@@ -3283,6 +3221,7 @@ export const wikiView = function wikiView(K, P, env, W) {
       S.entry = key;
       S.restoreY = back && scrollMemo.has(key) ? scrollMemo.get(key) : null;
       S.restoreAt = S.restoreY !== null ? focusMemo.get(key) || null : null;
+      S.fromPath = from;
       S.path = path;
       S.anchor = typeof anchor === 'string' && anchor ? anchor : null;
       S.arrive = true;
@@ -3320,8 +3259,6 @@ export const wikiView = function wikiView(K, P, env, W) {
       S.moving = true;
       for (let guard = 0; guard < 24 && layers.closeTop(); guard++);
       S.moving = false;
-      held.length = 0;
-      window.removeEventListener('popstate', onPop);
       media.stop();
       ask.stop();
       for (const q of sizeQueries) q.removeEventListener('change', onSize);
@@ -3341,6 +3278,7 @@ export const wikiView = function wikiView(K, P, env, W) {
       S.job += 1;
       S.entry = '';
       S.path = '';
+      S.fromPath = '';
       S.view = 'loading';
       S.shown = null;
       clearTimeout(S.timer);

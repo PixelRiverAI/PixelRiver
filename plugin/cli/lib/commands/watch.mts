@@ -1,36 +1,43 @@
 // `pixelriver watch [--once] [--interval <seconds>]`: the optional, experimental PixelRiver monitor. Claude Code starts it
 // from plugin/monitors/monitors.json with each session (plugin monitors never start under -p; outside a PixelRiver
-// project it ends at once), and each line it prints reaches the agent as a notification. One line, once, when:
-//   - the owner sent notes in the Play window and nothing listens for them (no `pixelriver play wait` or `turn wait`
-//     runs: listening.mts) for two checks in a row;
-//   - the budget clock crosses the quality floor, Finishing time (87.5%, or under 2 h 15 min before the end, not before 70%) or the end of the budget;
+// project it waits, writing nothing, for the one pixelriver init makes there, since the host starts it only once), and
+// each line it prints reaches the agent as a notification. One line, once, when:
+//   - the owner sent notes in the Play window, or a request for the build from any window or Home, and nothing listens for them (no
+//     `pixelriver play wait` or `turn wait` runs: listening.mts) for two checks in a row; said again, still nothing listening, once RETELL_MS passed and the
+//     agent made a step since (activity.mts): a line it let pass is said once more, and none pile up behind one long step;
+//   - the budget clock crosses Finishing time (87.5%, or under 2 h 15 min before the end, not before 70%) or the end of the budget;
 //   - a helper in the agent ledger (.pixelriver/agents.jsonl) has written nothing to its notes file for agentMinutes or more;
 //   - a critic's scores file (.pixelriver/critic/r<n>/scores.md or scores-<k>.md) is complete, or is partial and has not
 //     changed for agentMinutes (a critic the ledger does not hold);
 //   - a dev server a PixelRiver run started still holds its port after that run ended (two checks in a row);
 //   - a helper track is all in, or its staged tree gated green, while another track's helpers are still out
 //     (tracks.mts readinessEvents): commit it on its own now.
+// While the owner's pause stands (owner-hold.mts) only the first of these is said, since it brings what they sent: a line
+// reaches an idle agent as a turn of its own, and the others tell it to go on. They wait, and are said once the pause is
+// over if they still hold.
 // The first check of a run only notes what is already true; later checks print what changes. --once prints what is
 // true now and exits, leaving out the rounds polish/juice.md logs already. A check that throws (the budget, helpers,
-// scores, tracks or ports check) is said once with its error while the others still run; --once then exits 1. Outside a PixelRiver project it prints nothing and
-// exits 0. It reads small files only and makes no network calls (the port check connects to localhost). Its behaviour
-// on Windows hosts is unverified.
+// scores, tracks or ports check) is said once with its error while the others still run; --once then exits 1. Outside a PixelRiver project --once prints nothing
+// and exits 0. It reads small files only and makes no network calls (the port check connects to localhost). Its behaviour
+// on Windows hosts is unverified. While the monitor runs it touches .pixelriver/watch.json (listening.mts markWatch), so
+// the Play window knows a note nothing listens for still reaches the agent through it (activity.mts reachOf).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { count, usage } from '../output.mts';
 import { PROJECT_FILE, findProjectRoot, readProject } from '../project.mts';
-import { budgetOf, budgetReport, deriveCaps, fmtClock } from '../budget.mts';
+import { budgetReport, capsOf, fmtClock } from '../budget.mts';
 import { CRITIC_DIMENSIONS, budgetFactsAt, criticLog, readWikiPage, wikiRootFor } from '../wiki.mts';
 import { toPosix } from '../paths.mts';
-import { isFiniteNumber } from '../guards.mts';
 import { DIMENSION_LABELS } from '../progress.mts';
 import { agentStates } from '../agent-ledger.mts';
 import { readinessEvents, trackReadiness } from '../tracks.mts';
 import { devServerRecords, isSameProcess } from '../serve.mts';
 import { portOpen } from '../wiki-records.mts';
-import { listensFor } from '../listening.mts';
+import { LISTEN_BEAT_MS, listensFor, markWatch } from '../listening.mts';
+import { readActivity } from '../activity.mts';
+import { holdText, readHold } from '../owner-hold.mts';
 import { pixelriverHome } from '../services/home.mts';
-import { openPlayWindow } from '../turns.mts';
+import { sentToAgent } from '../turns.mts';
 import type { CommandContext } from './index.mts';
 
 /** Seconds between checks by default: an event reaches the agent within about a minute. */
@@ -39,10 +46,12 @@ export const WATCH_INTERVAL_S = 30;
 const HELD_CHECKS = 2;
 /** Checks in a row notes must wait with nothing listening before they are reported (a wait that just handed some over is restarted by then). */
 const UNHEARD_CHECKS = 2;
+/** A notes line is said again after this long, still nothing listening, once the agent made a step since it was said. */
+export const RETELL_MS = 5 * 60_000;
 
 /** A fresh watch state: what was already reported (or already true at the first check). */
-export function watchState(): { primed: boolean; crossed: Set<string>; silent: Set<string>; scored: Set<string>; held: Map<number, number>; unheard: Map<string, number>; reported: Set<string>; errors: Set<string>; failed: string[] } {
-  return { primed: false, crossed: new Set(), silent: new Set(), scored: new Set(), held: new Map(), unheard: new Map(), reported: new Set(), errors: new Set(), failed: [] };
+export function watchState(): { primed: boolean; crossed: Set<string>; silent: Set<string>; scored: Set<string>; held: Map<number, number>; unheard: Map<string, number>; told: Map<string, number>; reported: Set<string>; errors: Set<string>; failed: string[] } {
+  return { primed: false, crossed: new Set(), silent: new Set(), scored: new Set(), held: new Map(), unheard: new Map(), told: new Map(), reported: new Set(), errors: new Set(), failed: [] };
 }
 
 /**
@@ -135,7 +144,8 @@ function loggedRounds(root: string, project: ReturnType<typeof readProject> | nu
 
 /**
  * One check: the lines to print for what changed since the last check (`state` is updated). The first check of a
- * state only records what is already true, unless `report` (the --once view: everything true now).
+ * state only records what is already true, unless `report` (the --once view: everything true now). While the owner's pause
+ * stands, the notes they sent and nothing else: the rest stays unmarked for the first check after it.
  * @param root project root
  */
 export async function watchStep(root: string, state: ReturnType<typeof watchState>, { now = new Date(), report = false, probe = portOpen, alive = isSameProcess, home }: { now?: Date; report?: boolean; probe?: (port: number) => Promise<boolean>; alive?: (pid: number, startedAt: number) => boolean; home?: string } = {}): Promise<string[]> {
@@ -148,8 +158,10 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
     if (!quiet) out.push(line);
   };
   state.failed = [];
+  const onHold = readHold(root) !== null;
   // each check runs on its own: one that throws is said (once per message) and the others still run
   const check = async (name: string, fn: () => unknown) => {
+    if (onHold && name !== 'notes') return;
     try {
       await fn();
     } catch (err) {
@@ -163,7 +175,7 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
   } catch {
     project = null;
   }
-  const caps = deriveCaps(budgetOf(project));
+  const caps = capsOf(project);
   // the budget clock
   await check('budget', () => {
     const r = project ? budgetReport(project, { now, ...budgetFactsAt(root, project) }) : ({ set: false } as const);
@@ -171,11 +183,10 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
     const c = r.clock;
     const used = `${c.elapsed} of ${c.total} min`;
     const marks = [
-      { id: 'floor', at: r.floor?.known ? r.floor.at : null, line: `PixelRiver budget: ${used} used, past the quality floor (${r.floor?.at} min): Finishing may start once every critic dimension is 8+ or no round fits; pixelriver budget says what is next` },
       { id: 'finishing', at: c.finishingAt, line: `PixelRiver budget: ${used} used, Finishing is due (${fmtClock(c.finishingAt)}): stop adding; pixelriver project set stage=finishing, then the done audit (pixelriver budget)` },
       { id: 'end', at: c.total, line: `PixelRiver budget: ${used} used, the budget is spent: finish now; known gaps go in the final note (pixelriver budget)` },
     ];
-    for (const m of marks) if (isFiniteNumber(m.at) && c.elapsed >= m.at) once(state.crossed, m.id, m.line);
+    for (const m of marks) if (c.elapsed >= m.at) once(state.crossed, m.id, m.line);
   });
   // helpers whose notes file stays silent past agentMinutes
   let helpers: ReturnType<typeof agentStates> = [];
@@ -187,7 +198,9 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
       const silentFor = a.notesAgeMin ?? a.ranMin;
       if (silentFor < caps.agentMinutes) continue;
       const what = a.notesAgeMin === null ? `has written no notes file (${a.notes ?? 'none named'}) in ${a.ranMin} min` : `has not changed its notes file ${a.notes} for ${a.notesAgeMin} min`;
-      once(state.silent, `${a.name}@${a.started}`, `PixelRiver helper ${a.name} (${a.role}) ${what} (agentMinutes ${caps.agentMinutes}): use what it wrote, relaunch the missing items, then pixelriver agent done ${a.name}`);
+      // one the host tracks and has not reported ended may still be at work: its work is never handed out twice
+      const next = a.agentId && a.state !== 'dead' ? 'the host has reported no end, so it may still be at work; use what its notes hold meanwhile' : `use what it wrote, relaunch the missing items, then pixelriver agent done ${a.name}`;
+      once(state.silent, `${a.name}@${a.started}`, `PixelRiver helper ${a.name} (${a.role}) ${what} (agentMinutes ${caps.agentMinutes}): ${next}`);
     }
   });
   // critic scores files: complete ones, and partial ones that stopped changing (a critic the ledger does not hold). A
@@ -216,18 +229,36 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
   await check('tracks', () => {
     for (const e of readinessEvents(trackReadiness(root, { now }))) once(state.reported, `track:${e.key}`, e.line);
   });
-  // notes the owner sent in the Play window that nothing listens for: said once per window and count, after
-  // UNHEARD_CHECKS checks in a row (--once: now)
+  // notes the owner sent in the Play window, or a request for the build from anywhere, that nothing listens for: said once per window and
+  // count until they are taken, after UNHEARD_CHECKS checks in a row (--once: now); said again once RETELL_MS passed and
+  // the agent made a step since (a host hands its agent nothing in the middle of a step, so a line said then is read at
+  // the step's end: no new line while it is still on that step)
   await check('notes', async () => {
-    const play = await openPlayWindow(root, { ...(home ? { home } : {}), now });
+    const play = await sentToAgent(root, { ...(home ? { home } : {}), now });
     const key = play?.waiting && !listensFor(root, 'play', now) ? `notes:${play.session}:${play.stamp}` : null;
     for (const k of [...state.unheard.keys()]) if (k !== key) state.unheard.delete(k);
+    for (const k of [...state.told.keys()]) if (k !== key) state.told.delete(k);
+    // what comes once these were taken is news again
+    if (!key) for (const k of [...state.reported]) if (k.startsWith('notes:')) state.reported.delete(k);
     if (!play || !key) return;
+    const where = play.steer ? 'for the build' : 'in the Play window';
     const n = (state.unheard.get(key) ?? 0) + 1;
     state.unheard.set(key, n);
     if (n < UNHEARD_CHECKS && !report) return;
     const them = play.waiting === 1 ? 'it' : 'them';
-    once(state.reported, key, `PixelRiver Play: the owner sent ${count(play.waiting, 'thing')} in the Play window and nothing listens for ${them}: run pixelriver turn wait in the background now (it hands ${them} over at once), and again after each answer`);
+    const told = state.told.get(key);
+    if (told === undefined) {
+      // said during the owner's pause too, before any other check has run (never quiet: the first check says none)
+      if (!state.reported.has(key)) out.push(`PixelRiver Play: the owner sent ${count(play.waiting, 'thing')} ${where} and nothing listens for ${them}: run pixelriver turn wait in the background now (it hands ${them} over at once), and again after each answer`);
+      state.reported.add(key);
+      state.told.set(key, now.getTime());
+      return;
+    }
+    if (now.getTime() - told < RETELL_MS) return;
+    const a = readActivity(root, { now });
+    if (a && !(Date.parse(a.at) > told)) return;
+    state.told.set(key, now.getTime());
+    out.push(`PixelRiver Play: still nothing listens for the ${count(play.waiting, 'thing')} the owner sent ${where}: run pixelriver turn wait in the background before your next step (it hands ${them} over at once)`);
   });
   // a dev server whose PixelRiver run ended still holds its port
   await check('ports', async () => {
@@ -250,7 +281,7 @@ export async function watchStep(root: string, state: ReturnType<typeof watchStat
       }
     }
   });
-  state.primed = true;
+  if (!onHold) state.primed = true;
   return out;
 }
 
@@ -262,12 +293,16 @@ export async function run(ctx: CommandContext & { env?: Record<string, string | 
   if (argv.length) usage(`pixelriver watch takes no arguments (got "${String(argv[0]).slice(0, 40)}")`);
   const interval = flags.interval === undefined ? WATCH_INTERVAL_S : Number(flags.interval);
   if (!Number.isFinite(interval) || interval < 5 || interval > 3600) usage('--interval takes seconds from 5 to 3600');
-  const root = findProjectRoot(ctx.cwd);
-  try {
-    statSync(path.join(root, PROJECT_FILE));
-  } catch {
-    return { data: null, silent: true };
-  }
+  const isProject = (dir: string) => {
+    try {
+      statSync(path.join(dir, PROJECT_FILE));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let root = findProjectRoot(ctx.cwd);
+  if (!isProject(root) && flags.once === true) return { data: null, silent: true };
   const deps = ctx.deps ?? {};
   const now = () => (deps.now ? deps.now() : new Date());
   const home = pixelriverHome(ctx.env ?? process.env);
@@ -277,15 +312,32 @@ export async function run(ctx: CommandContext & { env?: Record<string, string | 
     const state = watchState();
     const lines = await step(state, true);
     const exitCode = state.failed.length ? 1 : 0;
-    if (!lines.length) return { data: [], text: 'PixelRiver watch: nothing to report', textOnly: true };
+    const hold = lines.length ? null : readHold(root);
+    if (!lines.length) return { data: [], text: hold ? `PixelRiver watch: the build is ${holdText(hold, now())}, so only what they send in the Play window or Home is reported, and nothing waits` : 'PixelRiver watch: nothing to report', textOnly: true };
     return { data: lines, text: lines.join('\n'), textOnly: true, ...(exitCode ? { exitCode } : {}) };
   }
   // the monitor: runs until the host stops it; each event is one line on stdout as it happens
-  const state = watchState();
   const wait = deps.sleep ?? sleep;
-  for (let i = 0; deps.maxSteps === undefined || i < deps.maxSteps; i++) {
-    for (const line of await step(state, false)) ctx.stdout.write(`${line}\n`);
+  const more = (i: number) => deps.maxSteps === undefined || i < deps.maxSteps;
+  let i = 0;
+  // the host starts it once, with the session: where no game is yet (a new game's empty folder, a game before its
+  // onboarding) it waits, quietly and writing nothing, for the project pixelriver init makes
+  for (; !isProject(root); i++) {
+    if (!more(i)) return { data: null, silent: true };
     await wait(interval * 1000);
+    root = findProjectRoot(ctx.cwd);
+  }
+  // its file says it runs (markWatch, on the clock: a reader compares it with the clock)
+  const state = watchState();
+  markWatch(root);
+  const beat = setInterval(() => markWatch(root), LISTEN_BEAT_MS);
+  try {
+    for (; more(i); i++) {
+      for (const line of await step(state, false)) ctx.stdout.write(`${line}\n`);
+      await wait(interval * 1000);
+    }
+  } finally {
+    clearInterval(beat);
   }
   return { data: null, silent: true };
 }

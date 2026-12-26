@@ -13,7 +13,7 @@ import { PLUGIN_ROOT } from '../paths.mts';
 import { PROJECT_FILE, findProjectRoot } from '../project.mts';
 import { approveCard, cardContentHash, loadCards, securityHash, validateCard } from './cards.mts';
 import type { LoadedCard } from './cards.mts';
-import { renderConnectStoppedPage, renderDeclinedPage } from './connect-page.mts';
+import { renderConnectStoppedPage, renderDeclinedPage, STALE_TICK_ERROR } from './connect-page.mts';
 import { homePaths, projectPaths } from './home.mts';
 import { writeJsonAtomic } from './ledger.mts';
 import { AGENT_REOPENED_MESSAGE, CARD_APPROVED_MESSAGE, REOPENED_MESSAGE, registerPageKind, renderApprovePage, renderApprovedPage, replacementContext, startedByAgent } from './pages.mts';
@@ -429,7 +429,7 @@ export function stoppedPage(parts: { commands: Array<{ label: string; text: stri
 
 /** The closing screen of a page whose card no longer has the security hash the page was opened for. */
 export const changedCardPage = (parts: { commands: Array<{ label: string; text: string }>; warning: string | null }) =>
-  stoppedPage(parts, { title: 'This service changed while the page was open', lead: 'Nothing was sent, stored or approved.', code: 'card-changed', intro: 'Ask your agent why, then run this:' });
+  stoppedPage(parts, { title: 'This service changed while the page was open', lead: 'Nothing was sent, stored or approved.', code: 'card-changed', intro: 'Check the changes in Agent Chat before running this command.' });
 
 const goneCard = (ctx: ApproveCtx) =>
   stoppedPage(pageApproveParts(ctx), { title: 'This service is no longer available', lead: `The service "${ctx.name}" is gone or no longer valid. Nothing was approved.`, tone: 'error', intro: 'To try again, run this:' });
@@ -442,7 +442,7 @@ const changedCard = (ctx: ApproveCtx) => changedCardPage(pageApproveParts(ctx));
 /** What a Connect page that ended with `Not now` says to any later load, on the neutral closing screen. */
 export const DECLINED_MESSAGE = Object.freeze({ title: 'Nothing was approved', text: 'You chose "Not now" on this page.', tone: 'closed' });
 /** What the page says when a card that is out of date is sent without its tick box. */
-export const STALE_TICK_ERROR = 'Tick the box to approve an out-of-date card.';
+export { STALE_TICK_ERROR };
 
 /**
  * The `approve` page kind: shows what the approval covers, and on confirm records the approval through

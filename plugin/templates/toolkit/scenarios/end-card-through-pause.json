@@ -1,0 +1,19 @@
+{
+  "name": "end-card-through-pause",
+  "example": true,
+  "proves": "Template example (keep it; point its \"win\" step at the game's own end of a run): pause waits for the end screen. Esc pressed after the run has ended and before its end screen shows is refused, so the result and the best score always arrive. It sets the end beat itself (the tuning.feel.endDelayMs knob), so a game tuned to a shorter one still has a beat to press Esc in",
+  "seed": 1,
+  "steps": [
+    { "act": "start" },
+    { "tick": 1 },
+    { "editor": { "knob": "tuning.feel.endDelayMs", "value": 900 } },
+    { "act": "win" },
+    { "keys": { "press": ["Escape"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "play" }, { "path": "game.paused", "op": "==", "value": false }] } },
+    { "watch": { "event": "victory", "maxFrames": 600 } }
+  ],
+  "expect": {
+    "events": [{ "name": "victory" }],
+    "state": [{ "path": "game.scene", "op": "==", "value": "victory" }]
+  }
+}

@@ -48,7 +48,34 @@ const NOT_SOURCE = /^\/(?:@vite|@id|@react-refresh|node_modules)\/|\/node_module
 /** A JSON value with fields (an object, as runs.json's records and the coverage are): checked before a field is read. */
 const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 /** A runs record's `gpu` ({ at, status, from?, was? }) when it has one. */
-const gpuOf = (rec: unknown): Record<string, unknown> | null => (isFields(rec) && isFields(rec.gpu) ? rec.gpu : null);
+export const gpuOf = (rec: unknown): Record<string, unknown> | null => (isFields(rec) && isFields(rec.gpu) ? rec.gpu : null);
+
+/**
+ * A picture the graphics card drew that no software frame decided on: its label ("title logo"), the size it was
+ * taken at, its file (project-relative), whether it looks blank by itself, and what somebody who looked at it said it
+ * shows (`pixelriver scenario meant`).
+ */
+export type OpenPicture = { label: string; size: string; file: string; flat?: true; meant?: string };
+/**
+ * What a run's GPU check leaves on a scenario's record beside its status: the sizes compared on these files, the size a
+ * failed check failed at (none: the first), the pictures nothing was compared with, and when a software take of it last
+ * ended with no picture.
+ */
+export type GpuMarks = { compared?: string[]; size?: string; pictures?: OpenPicture[]; tried?: string };
+
+/** The pictures a scenario's GPU record holds (GpuMarks), read from a file anyone may have edited. */
+export function picturesOf(gpu: unknown): OpenPicture[] {
+  const list: unknown = isFields(gpu) ? gpu.pictures : null;
+  return (Array.isArray(list) ? list : []).flatMap((p: unknown): OpenPicture[] => (isFields(p) && typeof p.label === 'string' && typeof p.file === 'string'
+    ? [{ label: p.label, size: typeof p.size === 'string' ? p.size : '', file: p.file, ...(p.flat === true ? { flat: true } : {}), ...(typeof p.meant === 'string' && p.meant ? { meant: p.meant } : {}) }]
+    : []));
+}
+
+/** Whether somebody looked at every picture a pending GPU record still holds and said it is meant: nothing is owed for it. */
+function lookedAt(gpu: unknown): boolean {
+  const pictures = picturesOf(gpu);
+  return pictures.length > 0 && pictures.every((p) => p.meant);
+}
 // eolNormalized lives in the import-free eol.mts (the receipts' content hash uses it too); re-exported for its importers
 export { eolNormalized };
 
@@ -378,7 +405,44 @@ export function mergeReplayShapes(main: Record<string, ScenarioShape> | null | u
 }
 
 /** One result of a run as recordRuns reads it. */
-type RunResult = { name: string; file: string; status: string; run?: number; durationMs?: number; screenshots?: string[]; touched?: string[] | null; loaded?: string[] | null; shapes?: Record<string, ScenarioShape> | null };
+type RunResult = {
+  name: string; file: string; status: string; run?: number; durationMs?: number; screenshots?: string[]; touched?: string[] | null; loaded?: string[] | null; shapes?: Record<string, ScenarioShape> | null;
+  capture?: { timing?: Record<string, number | null | undefined> | null } | null; onGpu?: boolean; unproven?: string;
+};
+
+/** The least a game gets to start in a scenario (its page's load, then its kit ready), and the most its measured start gives it. */
+export const READY_MIN_MS = 30_000;
+export const READY_MAX_MS = 120_000;
+/** How many times its own quiet start a game may take before a scenario gives up on it. */
+const READY_TIMES = 3;
+
+/**
+ * The game's own quiet start on a renderer ('gpu' or 'software'; the other one's when that has none), in ms: the
+ * quickest start among its scenarios' last green runs (each record's `startMs`), so a run on a busy machine beside them
+ * does not raise it. null before any green run said how long its start took.
+ */
+export function quietStart(runs: Pick<Runs, 'scenarios'>, renderer: string): number | null {
+  const on = (r: string) => {
+    const all = Object.values(runs.scenarios).flatMap((rec) => {
+      const ms = isFields(rec) && isFields(rec.startMs) ? rec.startMs[r] : undefined;
+      return typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? [ms] : [];
+    });
+    return all.length ? Math.min(...all) : null;
+  };
+  return on(renderer) ?? on(renderer === 'gpu' ? 'software' : 'gpu');
+}
+
+/**
+ * How long a scenario waits for the game to start: pixelriver/project.json `perf.readyMs` when it is set (1 to 300 s), else
+ * READY_TIMES its own quiet start, from READY_MIN_MS to READY_MAX_MS. A slow start is no wrong result: how long it may
+ * take is `pixelriver perf hitch`'s own check.
+ */
+export function readyLimit(runs: Pick<Runs, 'scenarios'>, project: object | null, renderer: string): number {
+  const perf = isFields(project) && isFields(project.perf) ? project.perf : null;
+  const set = perf?.readyMs;
+  if (typeof set === 'number' && Number.isFinite(set) && set >= 1000 && set <= 300_000) return Math.round(set);
+  return Math.min(READY_MAX_MS, Math.max(READY_MIN_MS, READY_TIMES * (quietStart(runs, renderer) ?? 0)));
+}
 
 /**
  * The shapes of a green scenario's runs (each size, each repeat) for `files`, which each run exercised by `which`
@@ -459,7 +523,8 @@ export function readRuns(root: string): Runs {
  * becomes each record's `gpu` ({ at, status }): 'failed' makes the run not green (so --changed runs it again), and it
  * stays failed until a check compares it again, whatever runs without the check in between; 'pending' (capped, left
  * uncompared, not run, or run with the check off) keeps the last check's time, so the replay order puts it first;
- * 'no-webgl' (its run drew no WebGL: the same on both) is recorded with its time; 'none' (it takes no screenshot, so no
+ * 'no-webgl' (its run drew no WebGL: the same on both) is recorded with its time; 'looked' (a run on the graphics card
+ * looked at its frames by themselves, with no software frame beside them: less than 'ok') never clears a failed one; 'none' (it takes no screenshot, so no
  * check can reach it) drops the record, but never a failed one (removing the screenshot step must not clear a real
  * blank). A failed record left under a name no scenario file holds now (renamed: `stale`) goes to the scenario that took
  * its file or its steps (specKey) when that one runs: its check decides it, or it carries the failure. `gpuWait` ({
@@ -495,17 +560,25 @@ export function readRuns(root: string): Runs {
  * --changed and --quick still select by them, and a file changed since still runs it) instead of dropping them, with
  * the scenario file's hash they were recorded with (`fileHash`): a scenario edited since may reach files those lists
  * never name, so it stays selected as 'its scenario file changed' until a dev-server green records its new lists.
+ * A result that only ran out of time (`unproven`: why) marks its record `unproven` ({ at, why }), skipped ones too: it is
+ * owed (--changed runs it) and proves nothing either way, until a pass clears it. A green also keeps how long the game
+ * took to start (`startMs`, per renderer: quietStart), and `onGpu` files one result's timings under the GPU (a rerun
+ * alone there in a run on SwiftShader). `softwareLook`: the scenarios a software pass compared (`software`: when).
+ * `gpuMarks`: what the check leaves beside each status of `gpu` (GpuMarks). A 'pending' without them (a progress record,
+ * a run with the check off) keeps the pictures, and no word of who looked at them: that was said of older code.
  * @param [o] `inputs`: the build-input hashes of a green full run
  * @returns the record as written, or `{ error }` (why it could not be written; never thrown)
  */
-export function recordRuns(root: string, results: RunResult[], { design = {}, inputs = null, now = new Date(), gpu = null, gpuWait = null, gpuHardware = null, changed = [], renderer = null, interim = false, specSizes = null, coverage = true }: { design?: Record<string, string | null>; inputs?: Record<string, string | null> | null; now?: Date; gpu?: Record<string, 'ok' | 'pending' | 'failed' | 'no-webgl' | 'none'> | null; gpuWait?: { waitMs: number; replays: number } | null; gpuHardware?: boolean | null; changed?: string[]; renderer?: string | null; interim?: boolean; specSizes?: Record<string, number> | null; coverage?: boolean } = {}): object {
+export function recordRuns(root: string, results: RunResult[], { design = {}, inputs = null, now = new Date(), gpu = null, gpuWait = null, gpuHardware = null, changed = [], renderer = null, interim = false, specSizes = null, coverage = true, softwareLook = [], gpuMarks = null }: { design?: Record<string, string | null>; inputs?: Record<string, string | null> | null; now?: Date; gpu?: Record<string, 'ok' | 'looked' | 'pending' | 'failed' | 'no-webgl' | 'none'> | null; gpuWait?: { waitMs: number; replays: number } | null; gpuHardware?: boolean | null; changed?: string[]; renderer?: string | null; interim?: boolean; specSizes?: Record<string, number> | null; coverage?: boolean; softwareLook?: string[]; gpuMarks?: Record<string, GpuMarks> | null } = {}): object {
   try {
     return withLock(path.join(root, LOCK_DIR, 'scenario-runs.lock'), () => {
       const runs = readRuns(root);
       const savedDuring = new Set(changed ?? []);
       const asTested = (hashes: Record<string, unknown>) => Object.fromEntries(Object.entries(hashes).map(([rel, h]) => [rel, savedDuring.has(rel) ? CHANGED_DURING_RUN : h]));
       const byName = new Map<string, { file: string; list: typeof results }>();
+      const ranOut = new Map<string, { file: string; why: string }>();
       for (const x of results) {
+        if (x.unproven && x.file?.startsWith('pixelriver/')) ranOut.set(x.name, { file: x.file, why: x.unproven });
         if (x.status === 'skipped' || !x.file?.startsWith('pixelriver/')) continue;
         const g = byName.get(x.name) ?? { file: x.file, list: [] };
         g.list.push(x);
@@ -525,7 +598,10 @@ export function recordRuns(root: string, results: RunResult[], { design = {}, in
         const baseGpu = isFields(oldGpu) && Object.hasOwn(oldGpu, 'was') ? oldGpu.was : oldGpu;
         const baseFailed = isFields(baseGpu) && baseGpu.status === 'failed';
         const seen = gpu?.[name];
-        const outcome: unknown = seen === 'ok' || seen === 'failed' || seen === 'no-webgl' ? { at: now.toISOString(), status: seen } : seen === 'pending' ? { ...(isFields(baseGpu) ? baseGpu : {}), status: baseFailed ? 'failed' : 'pending' } : seen === 'none' ? (baseFailed ? baseGpu : null) : baseGpu;
+        const marks = gpuMarks?.[name] ?? null;
+        const open = picturesOf(baseGpu).map(({ meant, ...p }) => p);
+        const { compared, pictures, tried, ...last } = isFields(baseGpu) ? baseGpu : {};
+        const outcome: unknown = seen === 'ok' || seen === 'failed' || seen === 'no-webgl' ? { at: now.toISOString(), status: seen, ...marks } : seen === 'pending' ? { ...last, status: baseFailed ? 'failed' : 'pending', ...(marks ?? (open.length ? { pictures: open } : {})) } : seen === 'looked' ? (baseFailed ? baseGpu : { at: now.toISOString(), status: seen }) : seen === 'none' ? (baseFailed ? baseGpu : null) : baseGpu;
         const gpuRec = interim && seen === 'pending' && isFields(outcome) && outcome.status === 'pending' ? { ...outcome, was: baseGpu ?? null } : outcome;
         const green = g.list.every((x) => x.status === 'pass') && !(isFields(gpuRec) && gpuRec.status === 'failed');
         // fewer sizes than the spec has (a quick check's first): green only if it was, and never a new baseline
@@ -538,11 +614,19 @@ export function recordRuns(root: string, results: RunResult[], { design = {}, in
         const durationMs = Math.round(first.reduce((n, x) => n + (x.durationMs ?? 0), 0) * scale);
         // the timing per renderer (gpu, software): the estimate reads the one the next run uses ("about
         // 34 s" from GPU timings can be 277 s on SwiftShader)
-        const durations = renderer ? { ...(isFields(old.durations) ? old.durations : {}), [renderer]: durationMs } : old.durations;
+        const on = renderer && g.list.some((x) => x.onGpu) ? 'gpu' : renderer;
+        const durations = on ? { ...(isFields(old.durations) ? old.durations : {}), [on]: durationMs } : old.durations;
+        // how long the game took to start, from a green run: the ready limit's measure (quietStart)
+        const starts = first.flatMap((x) => (typeof x.capture?.timing?.loadMs === 'number' ? [x.capture.timing.loadMs] : []));
+        const startMs = on && green && starts.length ? { ...(isFields(old.startMs) ? old.startMs : {}), [on]: Math.min(...starts) } : old.startMs;
         const screenshots = Math.round(first.reduce((n, x) => n + (x.screenshots?.length ?? 0), 0) * scale);
-        const rec: Record<string, unknown> = { ...old, at: now.toISOString(), ok, durationMs, ...(durations ? { durations } : {}), ...(first.length ? { sizes: partial ? wanted : first.length } : {}), screenshots, file: g.file, ...(key ? { specKey: key } : {}), ...(gpuRec ? { gpu: gpuRec } : {}) };
+        const rec: Record<string, unknown> = { ...old, at: now.toISOString(), ok, durationMs, ...(durations ? { durations } : {}), ...(startMs ? { startMs } : {}), ...(first.length ? { sizes: partial ? wanted : first.length } : {}), screenshots, file: g.file, ...(key ? { specKey: key } : {}), ...(gpuRec ? { gpu: gpuRec } : {}) };
         if (untried) rec.passedSizes = first.length;
         else delete rec.passedSizes;
+        // decided now, one way or the other; a run that only ran out of time marks it again below, and markGone an example
+        delete rec.unproven;
+        delete rec.gone;
+        if (softwareLook.includes(name)) rec.software = { at: rec.at };
         // a green on a served build: the design pages it ran against; the exercised files stay as they were, and so does
         // the scenario file they were recorded with (fileHash): its lists say nothing of steps added since, so a scenario
         // file changed since that green keeps it selected ('its scenario file changed') until a dev-server green
@@ -598,6 +682,10 @@ export function recordRuns(root: string, results: RunResult[], { design = {}, in
         }
         runs.scenarios[name] = rec;
       }
+      for (const [name, { file, why }] of ranOut) {
+        const own = runs.scenarios[name];
+        runs.scenarios[name] = { ...(isFields(own) ? own : { file }), at: now.toISOString(), unproven: { at: now.toISOString(), why } };
+      }
       if (inputs) runs.inputs = asTested(inputs);
       if (gpuWait && gpuWait.replays > 0) runs.gpu = { ...(runs.gpu ?? {}), waitMs: Math.round(gpuWait.waitMs), replays: gpuWait.replays };
       if (typeof gpuHardware === 'boolean') runs.gpu = { ...(runs.gpu ?? {}), hardware: gpuHardware };
@@ -632,6 +720,33 @@ export function copyRunRecords(fromRoot: string, toRoot: string, names: string[]
 }
 
 /**
+ * Mark examples the running game refused (example-scenarios.mts refusedName) in the runs record: `gone` ({ why, fileHash })
+ * keeps each out of --changed, --quick and what is owed while its file stays as it is (goneExample). Best effort.
+ */
+export function markGone(root: string, list: ReadonlyArray<{ name: string; file: string; why: string }>, now: Date = new Date()): void {
+  if (!list.length) return;
+  try {
+    withLock(path.join(root, LOCK_DIR, 'scenario-runs.lock'), () => {
+      const runs = readRuns(root);
+      for (const x of list) {
+        const own = runs.scenarios[x.name];
+        runs.scenarios[x.name] = { ...(isFields(own) ? own : { file: x.file }), at: now.toISOString(), gone: { why: x.why, fileHash: fileHash(path.join(root, x.file)) } };
+      }
+      writeJsonAtomic(path.join(root, RUNS_FILE), runs);
+    }, { timeoutMs: 2000, orRun: false, what: RUNS_FILE });
+  } catch {
+    // not remembered: the next run asks the game again
+  }
+}
+
+/** Why an example is out of the gate by its record (markGone), while its file is the one that was refused; else null. */
+export function goneExample(root: string, s: { file: string; spec: { name: string } }, runs: Pick<Runs, 'scenarios'>): string | null {
+  const rec = runs.scenarios[s.spec.name];
+  const gone = isFields(rec) && isFields(rec.gone) ? rec.gone : null;
+  return gone && typeof gone.why === 'string' && gone.fileHash === fileHash(path.join(root, s.file)) ? gone.why : null;
+}
+
+/**
  * The smoke set `--changed` always adds: pixelriver/project.json `smokeScenarios` (a list of names; [] for none), else the
  * scenarios named like smoke or boot, else the one that ran fastest last time (the first when none has a timing).
  * @param names every valid scenario
@@ -658,15 +773,15 @@ export const CHANGED_DURING_RUN = 'changed-during-run';
 const canonical = (v: unknown): string => (Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : isFields(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}` : JSON.stringify(v));
 
 /**
- * A scenario file's steps without its name and `proves` (12 hex), so a scenario renamed with its file still matches its
- * old GPU record (recordRuns); null when the file cannot be read.
+ * A scenario file's steps without its name, `proves` and `example` (12 hex), so a scenario renamed with its file still
+ * matches its old GPU record (recordRuns); null when the file cannot be read.
  */
 export function specKey(root: string, file: string) {
   try {
     // \s takes a byte-order mark too
     const raw: unknown = JSON.parse(readFileSync(path.join(root, file), 'utf8').replace(/^\s+/, ''));
     if (!isFields(raw) || Array.isArray(raw)) return null;
-    const { name, proves, ...rest } = raw;
+    const { name, proves, example, ...rest } = raw;
     return createHash('sha256').update(canonical(rest)).digest('hex').slice(0, 12);
   } catch {
     return null;
@@ -697,7 +812,8 @@ function staleRecord(root: string, name: string, rec: unknown): { now: string | 
  * check must pass; `pending`, the ones it owes a look (none on a machine with no hardware GPU). A failed record whose
  * scenario is gone (`stale`: its file deleted, `now` null, or renamed to `now`) still stands (deleting the
  * scenario or its screenshot must not clear a real blank at done): the scenario that took its file or its steps carries it
- * when it runs (recordRuns), and only the user can accept it otherwise.
+ * when it runs (recordRuns), and only the user can accept it otherwise. A pending one whose pictures somebody looked at
+ * (lookedAt) is owed nothing.
  */
 export function gpuRecords(root: string): { failed: string[]; pending: string[]; stale: Record<string, { file: string; now: string | null }> } {
   const runs = readRuns(root);
@@ -706,7 +822,7 @@ export function gpuRecords(root: string): { failed: string[]; pending: string[];
   const stale: Record<string, { file: string; now: string | null }> = {};
   for (const [name, rec] of Object.entries(runs.scenarios)) {
     const status = gpuOf(rec)?.status;
-    if (status !== 'failed' && status !== 'pending') continue;
+    if (status !== 'failed' && (status !== 'pending' || lookedAt(gpuOf(rec)))) continue;
     const gone = staleRecord(root, name, rec);
     if (status === 'failed') {
       failed.push(name);
@@ -718,6 +834,54 @@ export function gpuRecords(root: string): { failed: string[]; pending: string[];
   return { failed, pending, stale };
 }
 
+/** The pending scenarios of gpuRecords, each with the pictures nothing was compared with and nobody has looked at. */
+export function pendingPictures(root: string): Array<{ name: string; pictures: OpenPicture[] }> {
+  const { scenarios } = readRuns(root);
+  return gpuRecords(root).pending.map((name) => ({ name, pictures: picturesOf(gpuOf(scenarios[name])).filter((p) => !p.meant) }));
+}
+
+/** "title (.pixelriver/…/title-logo.png, which looks blank by itself)": a pending scenario and the picture to look at. */
+export function pictureText({ name, pictures }: { name: string; pictures: OpenPicture[] }): string {
+  const flat = pictures.filter((p) => p.flat);
+  const show = (flat.length ? flat : pictures).map((p) => p.file);
+  const files = `${show.slice(0, 3).join(', ')}${show.length > 3 ? ` and ${show.length - 3} more` : ''}`;
+  return show.length ? `${name} (${files}${flat.length ? `, which ${flat.length === 1 ? 'looks' : 'look'} blank by ${flat.length === 1 ? 'itself' : 'themselves'}` : ''})` : name;
+}
+
+/** The command that records a look at a scenario's picture (commands/scenario.mts meant). */
+export const meantCommand = (name: string) => `pixelriver scenario meant ${/\s/.test(name) ? `"${name}"` : name} "<what its picture shows>"`;
+
+/**
+ * Record that somebody looked at the pictures of a scenario that no software frame was compared with, and that they are
+ * meant: `said`, what they show. It stands while the files the scenario runs stay the same (scenarios.mts gpuMarksOf);
+ * a comparison that finds one blank fails it all the same.
+ * @returns the pictures it stands for, or why it was refused
+ */
+export function recordMeant(root: string, name: string, said: string): { pictures: OpenPicture[] } | { refused: string } {
+  return withLock(path.join(root, LOCK_DIR, 'scenario-runs.lock'), () => {
+    const runs = readRuns(root);
+    const rec = runs.scenarios[name];
+    const gpu = gpuOf(rec);
+    if (gpu?.status === 'failed') return { refused: `${name} went blank or failed on the graphics card beside its software run: that is a fault to fix, and only a later check clears it` };
+    // a run cut short before its GPU check left the pictures of an earlier one
+    if (gpu && Object.hasOwn(gpu, 'was')) return { refused: `the last run of ${name} was cut short before its GPU check, so its pictures are older than the game: run pixelriver scenario run ${name} first` };
+    const pictures = gpu?.status === 'pending' ? picturesOf(gpu) : [];
+    if (!isFields(rec) || !gpu || !pictures.length) return { refused: `no picture of ${name} waits for a look: ${gpu?.status === 'pending' ? 'its next check takes them (pixelriver scenario run --changed)' : gpu ? 'its last GPU check left none open' : 'no GPU check of it is on record'}` };
+    const lost = pictures.filter((p) => !existsSync(path.join(root, p.file)));
+    if (lost.length) return { refused: `${lost[0].file} is gone, so nobody can look at it: run pixelriver scenario run ${name} first` };
+    const looked = pictures.map((p) => ({ ...p, meant: said }));
+    runs.scenarios[name] = { ...rec, gpu: { ...gpu, pictures: looked } };
+    writeJsonAtomic(path.join(root, RUNS_FILE), runs);
+    return { pictures: looked };
+  }, { what: RUNS_FILE });
+}
+
+/**
+ * What a run's GPU check does with a scenario's frames: nothing (false), compares them with software ones (true), or
+ * looks at them by themselves ('own': the run is on the graphics card).
+ */
+export type GpuLook = boolean | 'own';
+
 /** A scenario takes a screenshot: the only kind the GPU check can reach. */
 const takesShots = (spec: object) => 'steps' in spec && Array.isArray(spec.steps) && spec.steps.some((st: unknown) => isFields(st) && st.kind === 'screenshot');
 
@@ -725,13 +889,15 @@ const takesShots = (spec: object) => 'steps' in spec && Array.isArray(spec.steps
  * Why a scenario is owed a GPU check, or null: it went blank or failed on the GPU at its last check (always owed); with
  * the check on (`gpu`) on a machine that can run it (runs.gpu.hardware is not false), a scenario that takes a screenshot
  * whose frames the last check did not reach (pending: capped, not compared, not run, or run with the check off), or that
- * no check ever compared (a green from before the check). 'no-webgl' is owed nothing.
+ * no check ever compared (a green from before the check), or that a run on the graphics card only looked at by itself
+ * (looked), unless this run does no more ('own'). 'no-webgl' is owed nothing, and nor is a picture somebody looked at.
  */
-export function gpuOwed(s: { spec: { name: string } }, runs: Omit<Runs, 'schema'>, { gpu = false }: { gpu?: boolean } = {}) {
+export function gpuOwed(s: { spec: { name: string } }, runs: Omit<Runs, 'schema'>, { gpu = false }: { gpu?: GpuLook } = {}) {
   const g = gpuOf(runs.scenarios[s.spec.name]);
   if (g?.status === 'failed') return 'it went blank or failed on the GPU at its last GPU check';
   if (!gpu || runs.gpu?.hardware === false || !takesShots(s.spec)) return null;
-  if (g?.status === 'pending') return 'the last GPU check did not reach its frames';
+  if (g?.status === 'pending') return lookedAt(g) ? null : picturesOf(g).length ? 'the last GPU check left a picture of it undecided' : 'the last GPU check did not reach its frames';
+  if (g?.status === 'looked' && gpu !== 'own') return 'its frames were only looked at by themselves on the GPU, never compared with software ones';
   if (!g) return 'no GPU check has compared it yet';
   return null;
 }
@@ -760,18 +926,22 @@ export function loadedChanged(rec: Record<string, unknown>, hashOf: (rel: string
   return Object.entries(loaded).filter(([rel, h]) => hashOf(rel) !== h && loadedReached(rel, Object.hasOwn(shapes, rel) ? shapes[rel] : null, scanOf)).map(([rel]) => rel);
 }
 
+/** affectedScenarios' reason for a scenario whose last run only ran out of time. */
+export const OUT_OF_TIME = 'it ran out of time last run, so it is not proven yet';
+
 /**
  * Which scenarios an affected-only run (`--changed`) must run, and why: one without a green run on record (or whose
- * last run failed, went blank on the GPU or recorded no files; or not yet run at all its sizes), whose scenario file
- * changed, one of whose exercised files changed, or a module it only loaded (`loaded`) whose top-level code, values or
- * function names changed, or with no shape to tell (loadedReached); with the GPU check on (`gpu`), one the check owes a look (gpuOwed); all of them when a root
- * config file (package.json, vite.config.*, tsconfig.json …) changed since the last green full run (or none is on
- * record); plus the smoke set. The others are unchanged since their last green run.
+ * last run failed, ran out of time, went blank on the GPU or recorded no files; or not yet run at all its sizes), whose
+ * scenario file changed, one of whose exercised files changed, or a module it only loaded (`loaded`) whose top-level
+ * code, values or function names changed, or with no shape to tell (loadedReached); with the GPU check on (`gpu`), one
+ * the check owes a look (gpuOwed); all of them when a root config file (package.json, vite.config.*, tsconfig.json …)
+ * changed since the last green full run (or none is on record); plus the smoke set. The others are unchanged since
+ * their last green run.
  *   `inputs`: the build inputs' hashes now; `prefix`: the game folder relative to the project root (`--dir game`:
  *   `game`), which prefixes every input key, so `game/package.json` is a root config file
  * `changed`: for each scenario selected because exercised files changed, all of them (its reason names the first three).
  */
-export function affectedScenarios({ root, specs, runs, inputs, project = null, prefix = '', gpu = false }: { root: string; specs: Array<{ file: string; spec: { name: string } }>; runs: Omit<Runs, 'schema'>; inputs: Record<string, string | null>; project?: object | null; prefix?: string; gpu?: boolean }): { all: boolean; why?: string; run: string[]; skip: string[]; reasons: Record<string, string>; changed: Record<string, string[]> } {
+export function affectedScenarios({ root, specs, runs, inputs, project = null, prefix = '', gpu = false }: { root: string; specs: Array<{ file: string; spec: { name: string } }>; runs: Omit<Runs, 'schema'>; inputs: Record<string, string | null>; project?: object | null; prefix?: string; gpu?: GpuLook }): { all: boolean; why?: string; run: string[]; skip: string[]; reasons: Record<string, string>; changed: Record<string, string[]> } {
   const names = specs.map((s) => s.spec.name);
   const everything = (why: string) => ({ all: true, why, run: names, skip: [], reasons: Object.fromEntries(names.map((n) => [n, why])), changed: {} });
   const lastInputs = runs.inputs;
@@ -803,6 +973,7 @@ export function affectedScenarios({ root, specs, runs, inputs, project = null, p
     // a failed GPU record is always owed (gpuOwed)
     if (gpuOf(rec)?.status === 'failed' && owed) reasons[name] = owed;
     else if (!rec?.passedAt) reasons[name] = rec?.ok === null && typeof rec.passedSizes === 'number' ? `not yet run at all its sizes (a quick check passed ${rec.passedSizes} of ${String(rec.sizes)})` : 'no green run on record';
+    else if (isFields(rec.unproven)) reasons[name] = OUT_OF_TIME;
     else if (!rec.ok) reasons[name] = 'it failed last time';
     else if (owed) reasons[name] = owed;
     else if (!Array.isArray(rec.touched) || !hasCode(rec.touched)) reasons[name] = 'its last green run recorded no source files (not run on the dev server, or its URLs named no source file)';
@@ -886,7 +1057,7 @@ const NO_VITE = /no Vite connection was seen/;
  */
 const DIED_MID_CALL = /the page reloaded or closed during \w+\(\)|window\.__playtest disappeared during/;
 /** A rerun's first cause by its kind (scenarios.mts retryAlone `load`), as a frozen-build reload note names it. */
-const FIRST_CAUSE: Record<string, string> = { watch: 'a watch that ran out under load', cap: 'a run past the scenario cap under load', boot: 'a page load or kit start that ran out of time under load' };
+const FIRST_CAUSE: Record<string, string> = { watch: 'a watch that ran out under load', wait: 'an until step that ran out of its wall time under load', cap: 'a run past the scenario cap under load', boot: 'a page load or kit start that ran out of time under load' };
 const TIMEOUT = /timed out|took longer|exceeded/i;
 /**
  * A page that finished no frame or answered no call in time: the kit driver's per-call cap ("keys reached 0 of 120 frames
@@ -894,8 +1065,12 @@ const TIMEOUT = /timed out|took longer|exceeded/i;
  * after N s". At --jobs 4 under SwiftShader a 3D game's healthy scenarios can freeze this way and pass alone.
  */
 const STALL = /ran past the [\d.]+ s cap per call|no frame finished|paints no frames|\btimed out after [\d.]+ s/i;
+/** A stall of a page that answers but paints nothing (kit-driver's wait for animation frames): a stopped loop, not a slow one. */
+const NO_PAINT = /paints no frames/i;
 /** The whole scenario's wall-time cap (kit-driver runScenario: "timed out: scenario exceeded 60 s"). */
 const SCENARIO_CAP = /\bscenario exceeded ([\d.]+ s)\b/;
+/** An until step past its own wall-time timeout (kit-driver runUntil): a load that did not finish in time, or one that never does. */
+const UNTIL_OUT = /\buntil: not reached in [\d.]+ s of wall time/;
 
 /**
  * Whether a failed result died because the dev server loaded its page again (a save, a re-optimize, a restart:
@@ -911,28 +1086,65 @@ export function reloadedUnder(x: { status: string; reason?: string; reloaded?: s
 /** The labels of the failure categories. */
 export const FAIL_LABELS = Object.freeze({ game: 'game bug', intended: 'intended change?', environment: 'environment/capture', scenario: 'watch ran out' });
 
+/** A move kept in a game file by the live editor. The editor maps the game's ground plane to x/y. */
+export type SceneMove = { at: number; id: string; file: string; x: number; y: number; diff: string };
+
+/**
+ * Require two independent links: an event at the moved object's new position and a field of that event counted by
+ * the failed expectation. Merely loading a changed layout (often shared by every scenario) says nothing about the
+ * failing step. A move can yield an extra event early in a route, before the event that gives the final total.
+ */
+function overlappingMove(moves: readonly SceneMove[], events: ReadonlyArray<{ name: string; data?: unknown }>, miss: { expectation: string; observed?: unknown }) {
+  const check = /^(state|counter) ([\w.-]+) (==|<=|<) (\d+)$/.exec(miss.expectation);
+  if (!check || typeof miss.observed !== 'string' || !miss.observed.startsWith(`${check[2]} = `)) return null;
+  const total = Number(miss.observed.slice(check[2].length + 3));
+  const limit = Number(check[4]);
+  if (!Number.isSafeInteger(total) || total <= 0 || total < limit || (total === limit && check[3] !== '<')) return null;
+  const counter = check[1] === 'counter';
+  const key = counter ? check[2] : check[2].slice(check[2].lastIndexOf('.') + 1);
+  if (!counter && ['x', 'y', 'z', 'id'].includes(key)) return null;
+  const oneLine = (s: string) => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 160);
+  for (const { name, data } of events) {
+    if (typeof name !== 'string' || !isFields(data) || typeof data.x !== 'number') continue;
+    const value = data[key];
+    if (counter ? name !== key : typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > total) continue;
+    const move = moves.find((m) => m.x === data.x && m.y === (data.z ?? data.y) && (data.id == null || data.id === m.id));
+    if (move) return `the editor moved ${oneLine(move.id)} (${move.diff}) in ${oneLine(move.file)} since the last pass. This run logged ${oneLine(name)} at its new position (${move.x}, ${move.y}). Review the scenario against that edit, update it only if intended, then rerun it`;
+  }
+  return null;
+}
+
 /**
  * File a failed result: `environment` (a capture that timed out in its screenshot, a server or page
  * gone mid-run, a page that stalled while other runs shared the machine), `intended` (an expectation missed with no
- * uncaught error, while design pages changed since the scenario last passed: the test may need updating to the new
+ * uncaught error, while design pages changed or an extra event matches an editor move since the last pass: the test may need updating to the new
  * design, or it is a game bug), `scenario` (a watch ran out before the failure: what it waited for never came), else
  * `game`. A stall in a run that had the machine to itself (`alone`) is the game's. Load-starved (at --jobs 4 a watch
  * can run out, or a 15 s wall wait take 25 s and then hit the 60 s scenario cap, in scenarios that
  * pass alone): a watch that ran out before the failure, or the scenario's own time cap, in a run that was not
  * alone is `environment` with `load` 'watch' or 'cap', so it reruns alone; alone too it is filed by the rules above (watch ran
- * out or intended; past the cap, the game's). A page that reloaded or closed during a kit call again on the fresh page of
- * its rerun is the game's own only when no watched file changed during the run (`changed`, scenarios.mts changedSince)
- * or the run was on a frozen build (`frozen`), which no save reloads: while another agent still edits a dev-server run,
- * it stays the environment's, with the --preview advice.
+ * out or intended). Past the cap alone too it is the game's on a quiet machine, and still `environment` on a busy one
+ * (`busy`: what else used the machine then, in words): too little time proves nothing wrong. A screenshot that times
+ * out alone is the capture's on a quiet machine too, but only a busy one makes it a matter of time. A step's own until that
+ * runs out is a wait that ran out under load too (`load` 'wait'); alone, with twice its time, it is the game's: what it
+ * waits for never comes. So is a page that answers nothing once its time ran out (`stuck`, whatever step that showed at),
+ * however busy the machine; one that still answers after a call past its 30 s alone is slow, so a busy machine proves
+ * nothing there either (a page that paints no frame at all aside).
+ * `time`: the only thing against the run is that it ran out of time: no uncaught error, no missed expectation. Not alone,
+ * it asks for a run alone with more time; alone, it means not proven, and never a wrong result. A page that reloaded or
+ * closed during a kit call again on the fresh page of its rerun is the game's own only when no watched file changed
+ * during the run (`changed`, scenarios.mts changedSince) or the run was on a frozen build (`frozen`), which no save
+ * reloads: while another agent still edits a dev-server run, it stays the environment's, with the --preview advice.
  * @param [o] design pages changed since the scenario last passed; whether
  *   the run was alone (--jobs 1, or the rerun alone after a failure at --jobs N); the files saved during the run;
  *   whether the run served a frozen build (kit-driver.mts servesFiles)
  * @returns null for a result that did not fail
  */
 export function failureCategory(x: {
-    status: string; reason?: string; failedStep?: { kind: string }; expectations?: Array<{ expectation: string; ok: boolean }>; steps?: Array<{ kind: string; ok: boolean }>;
-    name?: string; reloaded?: string; watchRanOut?: Array<{ i: number; step: string }>;
-  }, { designChanged = [], alone = false, changed = [], frozen = false }: { designChanged?: string[]; alone?: boolean; changed?: string[]; frozen?: boolean } = {}): { category: 'game' | 'intended' | 'environment' | 'scenario'; note: string; load?: 'watch' | 'cap' } | null {
+    status: string; reason?: string; failedStep?: { kind: string }; expectations?: Array<{ expectation: string; ok: boolean; observed?: unknown }>; steps?: Array<{ kind: string; ok: boolean }>;
+    eventLog?: { events: ReadonlyArray<{ name: string; data?: unknown }> } | string; pageErrors?: string[]; consoleErrors?: string[]; glPrograms?: { errors?: string[] };
+    name?: string; reloaded?: string; watchRanOut?: Array<{ i: number; step: string }>; stuck?: boolean;
+  }, { designChanged = [], sceneMoves = [], alone = false, busy = null, changed = [], frozen = false }: { designChanged?: string[]; sceneMoves?: readonly SceneMove[]; alone?: boolean; busy?: string | null; changed?: string[]; frozen?: boolean } = {}): { category: 'game' | 'intended' | 'environment' | 'scenario'; note: string; load?: 'watch' | 'cap' | 'wait'; time?: true } | null {
   if (x.status !== 'fail') return null;
   const reason = String(x.reason ?? '');
   if (x.reloaded === 'dev-server' || DEV_RELOAD.test(reason)) return { category: 'environment', note: 'the dev server loaded the page again under the run (a dependency re-optimize, a restart, or a save it could not hold back): rerun it, not a game failure; while others edit, run on a frozen build (--preview)' };
@@ -967,19 +1179,34 @@ export function failureCategory(x: {
     return { category: 'environment', note: 'the page reloaded or closed during a kit call (most likely a source edit while the run was in flight): rerun it, not a game failure; while others edit the source, run on a frozen build (--preview)' };
   }
   if (ENV_FAIL.test(reason)) return { category: 'environment', note: 'the dev server or the page went away during the run: rerun it; not a game failure' };
-  if (x.failedStep?.kind === 'screenshot' && TIMEOUT.test(reason)) return { category: 'environment', note: 'the screenshot read-back ran out of time (the capture, not the game logic): read the capture line, run pixelriver perf probe, fix the render cost, rerun' };
-  if (STALL.test(reason)) {
-    if (!alone) return { category: 'environment', note: 'the page finished no frame or answered no call in time while other scenarios ran beside it (machine load, often SwiftShader at --jobs 4): it reruns alone; a stall alone too is the game\'s' };
-    return { category: 'game', note: 'the page finished no frame or answered no call in time with the machine to itself: a frozen game loop, a page that stops painting, or a per-frame cost far over budget (pixelriver perf probe)' };
-  }
   const missed = (x.expectations ?? []).filter((e) => !e.ok);
   const uncaught = missed.some((e) => e.expectation === 'no uncaught errors');
+  // nothing the run saw is wrong: what stopped it was its time (a watch that ran out before that, alone too, is something
+  // the game did not do)
+  const clean = !missed.length && !x.pageErrors?.length && !x.glPrograms?.errors?.length && !(alone && x.watchRanOut?.length);
+  const time = clean ? { time: true as const } : {};
+  if (x.stuck && alone) return { category: 'game', note: 'its time ran out and the page then answered nothing at all, with no other scenario beside it: an endless loop, or one very long task, in the code that ran last' };
+  if (x.failedStep?.kind === 'screenshot' && TIMEOUT.test(reason)) {
+    if (alone && busy && clean) return { category: 'environment', time: true, note: `the screenshot read-back ran out of time alone too, on a busy machine (${busy}): nothing it saw was wrong, so it is not proven; run it again when the machine is quieter` };
+    // alone on a quiet machine: the capture's, and no matter of time
+    return { category: 'environment', ...(alone ? {} : time), note: 'the screenshot read-back ran out of time (the capture, not the game logic): read the capture line, run pixelriver perf probe, fix the render cost, rerun' };
+  }
+  if (STALL.test(reason)) {
+    if (!alone) return { category: 'environment', ...time, note: 'the page finished no frame or answered no call in time while other scenarios ran beside it (machine load, often SwiftShader at --jobs 4): it reruns alone; a stall alone too is the game\'s' };
+    if (busy && clean && !NO_PAINT.test(reason)) return { category: 'environment', time: true, note: `one call ran past its time alone too, on a busy machine (${busy}): the page still answers and nothing it saw was wrong, so it is not proven; run it again when the machine is quieter` };
+    return { category: 'game', note: 'the page finished no frame or answered no call in time with the machine to itself: a frozen game loop, a page that stops painting, or a per-frame cost far over budget (pixelriver perf probe)' };
+  }
   const cap = reason.match(SCENARIO_CAP);
   if (cap && !uncaught) {
-    if (!alone) return { category: 'environment', load: 'cap', note: `the scenario ran past its ${cap[1]} cap while other scenarios ran beside it (under load, loads and wall-time waits take longer): it reruns alone; past the cap alone too is the game's` };
+    if (!alone) return { category: 'environment', load: 'cap', ...time, note: `the scenario ran past its ${cap[1]} cap while other scenarios ran beside it (under load, loads and wall-time waits take longer): it reruns alone; past the cap alone too is the game's` };
+    if (busy && clean) return { category: 'environment', load: 'cap', time: true, note: `the scenario ran past its ${cap[1]} cap alone too, on a busy machine (${busy}): it ran out of time and nothing it saw was wrong, so it is not proven; run it again when the machine is quieter` };
     return { category: 'game', note: `the scenario ran past its ${cap[1]} cap with the machine to itself: a wait on something that never comes (a load, an objective) or a game far slower than real time (pixelriver perf probe --scenario ${x.name ?? '<name>'})` };
   }
-  const crashed = uncaught || /errored mid-run|timed out/.test(reason);
+  if (UNTIL_OUT.test(reason) && clean) {
+    if (!alone) return { category: 'environment', load: 'wait', time: true, note: 'an until step ran out of its wall time while other scenarios ran beside it (loads take longer under load): it reruns alone with twice the time; one that runs out alone too is the game\'s' };
+    return { category: 'game', note: 'what the until step waits for did not come with the machine to itself: a load that never finishes, or a step that waits for the wrong thing' };
+  }
+  const crashed = uncaught || x.pageErrors?.length || /errored mid-run|timed out/.test(reason);
   const expectMissed = missed.length > 0 || x.failedStep?.kind === 'expect' || /expected /.test(reason);
   // a watch ran out before the failure: what it waited for never came (never filed [game bug] on its own)
   if (x.watchRanOut?.length && !crashed) {
@@ -988,6 +1215,11 @@ export function failureCategory(x: {
     if (!alone) return { category: 'environment', load: 'watch', note: `step ${w.i} (${w.step}) ran out first while other scenarios ran beside it (game frames outrun loads under load): it reruns alone; one that runs out alone too is the scenario's to fix` };
     if (designChanged.length) return { category: 'intended', note: `step ${w.i}'s watch ran out first and design pages changed since it last passed (${designChanged.slice(0, 3).join(', ')}): if the new behaviour is the design, update the scenario; otherwise it is a game bug` };
     return { category: 'scenario', note: `step ${w.i} (${w.step}) ran out before this failure: when it waits on a load (a GLB, compileAsync) wait with until (wall time); when it comes later by design raise maxFrames; when the game no longer does it, that is the game bug to fix` };
+  }
+  if (sceneMoves.length && missed.length === 1 && !crashed && !x.consoleErrors?.length && !x.glPrograms?.errors?.length &&
+      (!x.failedStep || x.failedStep.kind === 'expect') && x.eventLog && typeof x.eventLog !== 'string') {
+    const note = overlappingMove(sceneMoves, x.eventLog.events, missed[0]);
+    if (note) return { category: 'intended', note };
   }
   if (expectMissed && !crashed && designChanged.length) {
     return { category: 'intended', note: `design pages changed since it last passed (${designChanged.slice(0, 3).join(', ')}): if the new behaviour is the design, update the scenario's steps or expect; otherwise it is a game bug` };

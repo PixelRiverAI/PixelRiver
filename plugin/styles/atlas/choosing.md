@@ -114,7 +114,7 @@ Typical camera is a hard default; common styles are only soft priors († = gene
 | Survival horror | fixed, ots, first-person | `ps1-horror`, `fixed-camera-stills`, `horror-real`, `one-bit-3d`, `moody-pixel` |
 | FPS, boomer shooter | first-person | `retro-fps`, `military-gritty`, `stylized-pbr` |
 | Racing | chase, into-screen | `sprite-scaling`, `synthwave`, `toon-cel` |
-| Rhythm | front, into-screen | `rhythm-abstract`, `wireframe-3d` (+ the `pop-graphic-ui` layer) |
+| Rhythm | front, into-screen | `rhythm-abstract`, `wireframe-3d` |
 | Visual novel, investigation | front | `visual-novel`, `pc98-anime`, `desktop-os`, `fmv` |
 | JRPG | three-quarter, birds-eye | `snes-16bit`, `pixel-diorama`, `anime-3d` |
 | CRPG | iso, birds-eye | `paintover-backdrops`, `inked-painterly` |
@@ -174,7 +174,7 @@ CAMERA: <the fixed camera from §3, in words: "side view, orthographic, three pa
 "third person, 8 m behind and 3 m above, 20 degrees down">.
 SCENE: <the level beat: place, 1-2 enemies or props, a readable play space>.
 SUBJECT: <the player character's role, pose, position, and size as a share of the frame height>.
-HUD: <each element concretely, with any text in quotes: "3 hearts top-left, coin counter top-right '0042'">,
+HUD: <each element concretely, with any text in quotes: "what in this world shows it, where, its value now '0042'">,
 within a safe margin; no other text.
 STYLE: <the style's `prompt` (pixelriver styles show <id>), with its resolution and palette words>.
 CONSTRAINTS: silhouettes readable against the background; no border, frame, callouts, labels, watermark, signature,
@@ -221,7 +221,6 @@ prompts and add them in the engine.
 | `film-grain` | animated grain, dust, flicker, vignette | built into `rubber-hose`, `silhouette`, `horror-real` |
 | `vhs` | chromatic aberration, tracking noise | `synthwave`, analog-horror moods |
 | `bloom` | glow on bright pixels | on pixel art, only as hard bands (pixel-art.md) |
-| `pop-graphic-ui` | menus as the art: tilted angular panels in two or three hard colours (one signature colour, often red, with black and white), ransom-note collage type, halftone, silhouette cut-ins, fast slide-ins with overshoot | DOM/CSS (`skew`, `clip-path`, back-out easing); pairs with any world style; test legibility; refs Persona 5 (2016†), Persona 3 Reload (2024), Metaphor: ReFantazio (2024†) |
 
 ## 10. When the creator has no image generator
 

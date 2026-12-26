@@ -21,6 +21,7 @@ import { runNow, unfoldedChoices } from './choices.mts';
 import type { ExecutorTable } from './executors.mts';
 import { listRuns, readRun, RUNS_DIR } from './receipts.mts';
 import { lockState } from './run-lock.mts';
+import { pathHolds, replacesMisfit } from './shipping.mts';
 import type { HolderState, LockState } from './run-lock.mts';
 import { stepType as registeredType } from './step-types.mts';
 import type { RunStatus, WaitsOn } from './run-state.mts';
@@ -172,14 +173,16 @@ export function wantsWorker(projectRoot: string, run: string, executors: Executo
 }
 
 /**
- * Why the person's answer written in Home (`choice`: their approval of a result, or their pick of a take) may not start
+ * Why the person's answer written in Home (`choice`: their approval of a result, or their pick of a take; several
+ * approvals given on one word: each) may not start
  * the run's worker, or null when it may: the worker `recipe advance` starts then folds it as that command would, under
  * the run's lock, and goes on, so an approval ships and a pick runs the steps after it without waiting for the agent.
  * It may only when nothing the run has left to do can spend or waits on someone:
  *   - the run reads whole and is open (not sealed, not cancelled, no stop-at step), and the answer is the only choice not
  *     folded yet;
- *   - an approval: its result has its take, its own chain settled, no verdict, and a path in the game, and every other
- *     result of the run is shipped, set aside, or approved with a path; a pick: its step waits on that pick;
+ *   - an approval: its result has its take, its own chain settled, no verdict, and a path in the game that is free or
+ *     holds the file the owner was told it replaces, and every other result of the run is shipped, set aside, or approved
+ *     with a path; a pick: its step waits on that pick;
  *   - every step that is not done or skipped is a tool or check step that waits (ready, or blocked on such steps), whose
  *     pinned contract and registered step type both say it spends nothing (`paid`, the mark the gate and a failed check
  *     hold a step by) and whose registered type is marked `fromHome` (step-types.mts: local work alone, the same mark the
@@ -188,7 +191,7 @@ export function wantsWorker(projectRoot: string, run: string, executors: Executo
  *     or one whose type is not known or not marked stops it.
  * The worker is started with `--no-spend` all the same (startWorker), so a choice written after this look never makes it spend.
  */
-export function homeFinishBlock(projectRoot: string, run: string, choice: string): string | null {
+export function homeFinishBlock(projectRoot: string, run: string, choice: string | readonly string[]): string | null {
   const root = path.resolve(projectRoot);
   const cur = runNow(root, run);
   if (!cur || cur.damaged.length) return 'the run does not read whole';
@@ -196,19 +199,26 @@ export function homeFinishBlock(projectRoot: string, run: string, choice: string
   if (v.sealed !== null || v.cancelled) return 'the run is over';
   if (cur.header.stopAt !== null) return 'the run stops at a step';
   const unfolded = unfoldedChoices(root, run, cur.events);
-  const mine = unfolded.find((c) => c.name === choice)?.choice ?? null;
-  if (!mine || mine.by !== 'person' || mine.via !== 'home') return 'the answer is not the person\'s from Home, or is folded already';
-  if (unfolded.length !== 1) return 'another choice waits to be folded';
+  const names = typeof choice === 'string' ? [choice] : choice;
+  const answers = names.map((name) => unfolded.find((c) => c.name === name)?.choice ?? null);
+  const mine = answers[0];
+  if (!mine || answers.some((a) => !a || a.by !== 'person' || a.via !== 'home')) return 'the answer is not the person\'s from Home, or is folded already';
+  if (unfolded.length !== names.length) return 'another choice waits to be folded';
   const settled = new Set(v.results.filter((r) => r.take !== null).flatMap((r) => r.failedChecks));
   const held = new Set([...cur.model.steps.values()].flatMap((m) => (m.heldBy ? [m.heldBy] : [])));
-  if (mine.kind === 'approve') {
-    const r = v.results.find((x) => x.name === mine.result);
-    if (!r || r.take === null || !r.ready || r.approved || r.setAside) return 'its result does not wait for approval';
-    if (r.out === null) return `result ${r.name} has no path in the game yet`;
-    const open = v.results.find((x) => x.name !== r.name && !x.shipped && !x.setAside && !(x.approved && x.out !== null));
+  if (answers.every((a) => a?.kind === 'approve')) {
+    for (const a of answers) {
+      const r = v.results.find((x) => x.name === a?.result);
+      if (!r || r.take === null || !r.ready || r.approved || r.setAside) return 'its result does not wait for approval';
+      if (r.out === null) return `result ${r.name} has no path in the game yet`;
+      // a file in the way that the answer does not name stays: the agent gives the result another path
+      if (!r.replace && pathHolds(root, r.out).at !== 'none' && replacesMisfit(root, cur, r.name, r.out, a?.replaces ?? { run: null, hash: r.take.hash }) !== null) return `another file is at ${r.out}`;
+    }
+    const approved = answers.map((a) => a?.result);
+    const open = v.results.find((x) => !approved.includes(x.name) && !x.shipped && !x.setAside && !(x.approved && x.out !== null));
     if (open) return `result ${open.name} is not answered yet`;
-    if (v.status === 'waiting' && !(v.waitsOn?.kind === 'approval' && v.waitsOn.result === r.name)) return 'the run waits on something else';
-  } else if (mine.kind === 'pick') {
+    if (v.status === 'waiting' && !(v.waitsOn?.kind === 'approval' && approved.includes(v.waitsOn.result))) return 'the run waits on something else';
+  } else if (mine.kind === 'pick' && answers.length === 1) {
     if (v.waitsOn?.kind !== 'pick' || v.waitsOn.step !== mine.step) return 'the run does not wait on that pick';
   } else return `a ${mine.kind} is not one Home goes on from`;
   for (const s of v.steps) {

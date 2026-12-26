@@ -9,7 +9,7 @@ import { launchWebgl, makeRunDir } from './playtest.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import { findProjectRoot } from './project.mts';
 import { toPosix } from './paths.mts';
-import { callKit, checkKitTarget, kitUrl, openKitPage, resolveKitTarget, waitForKit } from './kit-driver.mts';
+import { callKit, checkKitTarget, closeWhenStuck, kitUrl, openKitPage, PAGE_LOAD_MS, resolveKitTarget, startLimit, waitForKit } from './kit-driver.mts';
 import { HITCH_SAMPLER_SCRIPT, playRealTime } from './hitch.mts';
 import { captureBlock, oversizedBackbuffer, oversizedTargets, probeRenderer, readCaptureDiagnostics, rendererLine } from './page-watch.mts';
 import { loadScenarios, selectScenarioNames, targetRecord } from './scenarios.mts';
@@ -210,18 +210,21 @@ export async function perfProbe(opts: {
   const shots = [];
   const setup = [];
   let threeProbe = null;
+  let guard: ReturnType<typeof closeWhenStuck> | null = null;
   try {
     // the GPU unless --software: a probe on SwiftShader named "readback" or "scripts" for what were GPU-side stalls
     browser = await launchWebgl(pw.chromium, { gpu: opts.software !== true }, { pw, dir: gameDir });
+    const readyMs = startLimit(root, opts.software !== true);
     const url = spec ? kitUrl(target.url, { seed: spec.seed ?? 1, paused: false }) : target.url;
     // no three probe: its rig sampling at every render would be in the frame times this measures (`threeProbe` is
     // for a comparison run only; the CLI never sets it)
-    session = await openKitPage(browser, url, { viewport, pad: Boolean(spec?.steps.some((s) => s.kind === 'pad')), initScripts: spec ? [HITCH_SAMPLER_SCRIPT] : [], threeProbe: opts.threeProbe === true });
+    session = await openKitPage(browser, url, { viewport, pad: Boolean(spec?.steps.some((s) => s.kind === 'pad')), initScripts: spec ? [HITCH_SAMPLER_SCRIPT] : [], threeProbe: opts.threeProbe === true, timeoutMs: Math.max(PAGE_LOAD_MS, readyMs) });
     const { page } = session;
+    guard = closeWhenStuck(page);
     // sampling starts with the page, before any step: a load, the inject and every first use are in the frames
     await page.evaluate(startSampler);
     if (spec) {
-      await waitForKit(page);
+      await waitForKit(page, readyMs);
       await callKit(page, 'resume');
       const skipped: Set<string> = new Set();
       const played = await playRealTime(page, { ...spec, hitch: null }, { play: 1, outDir, viewport, notes, skipped });
@@ -243,7 +246,12 @@ export async function perfProbe(opts: {
     diag = await readCaptureDiagnostics(page);
     renderer = await probeRenderer(browser);
     threeProbe = await page.evaluate(() => Boolean(window.__pixelriverThree)).catch(() => null);
+  } catch (err) {
+    // the page was closed under the probe: the game's own code held it for good
+    const held = guard?.stuck();
+    throw held ? new CliError(held, 1) : err;
   } finally {
+    guard?.stop();
     if (session) await session.context.close().catch(() => {});
     if (browser) await browser.close().catch(() => {});
     await target.stop().catch(() => {});
@@ -286,6 +294,7 @@ export function formatPerf(r: Awaited<ReturnType<typeof perfProbe>>, cwd: string
   const rel = (f: string) => toPosix(path.relative(cwd, f)) || f;
   const c: Partial<NonNullable<typeof r.capture>> = r.capture ?? {};
   const lines = [`perf probe: ${r.seconds} s of the game's own loop on ${r.target.url} (${r.target.kind}), ${r.size}${r.scenario ? `, from scenario ${r.scenario}` : ''}${r.renderer?.software === true ? ', on SwiftShader (software WebGL)' : r.renderer?.software === false ? ', on the GPU' : ', renderer unknown (no WebGL renderer read)'}`];
+  lines.push(`likely top cost: ${r.top.text}`);
   lines.push(`frames: ${r.frames}${r.fps !== null ? ` (${r.fps}/s)` : ''}; frame time p50 ${r.frameMs.p50 ?? '?'} ms, p90 ${r.frameMs.p90 ?? '?'} ms, p99 ${r.frameMs.p99 ?? '?'} ms, max ${r.frameMs.max ?? '?'} ms`);
   if (r.spikes?.count) lines.push(`spikes: ${countOf(r.spikes.count, 'frame')} over ${SPIKE_FRAME_MS} ms, worst ${r.spikes.worstMs} ms; ${countOf(r.spikes.programs, 'program')} linked in them (${r.spikes.compileMs} ms of compile wait)`);
   lines.push(`per frame: ${r.drawCalls.p50 ?? 0} draw calls (max ${r.drawCalls.max ?? 0}), ${r.triangles.p50 ?? 0} triangles (max ${r.triangles.max ?? 0}); long tasks ${r.longTasks.count} (${r.longTasks.ms} ms)`);
@@ -295,7 +304,6 @@ export function formatPerf(r: Awaited<ReturnType<typeof perfProbe>>, cwd: string
   lines.push(`readback: ${r.readback.shots} screenshots, avg ${r.readback.avgMs ?? '?'} ms, max ${r.readback.maxMs ?? '?'} ms`);
   const rl = rendererLine(r.renderer);
   if (rl) lines.push(rl);
-  lines.push(`likely top cost: ${r.top.text}`);
   for (const x of r.costs.slice(1)) lines.push(`also: ${x.text}`);
   for (const n of r.notes) lines.push(`note: ${n}`);
   lines.push(`report: ${rel(path.join(r.outDir, 'report.json'))}`);

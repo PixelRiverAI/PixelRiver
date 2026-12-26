@@ -192,18 +192,18 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **feel:** clean, calm, crafted
 - **tree:** parent — · sub-styles `low-poly-gradient`
 - **tier:** core
-- **tells:** tens to low hundreds of triangles per prop; per-face normals so every facet reads as its own tone; untextured or one-texel palette textures; 6-20 colours, often analogous; sun + hemisphere light; soft or no shadows; distance fog or gradient sky for depth; no outlines; simple rigid animation
+- **tells:** tens to low hundreds of triangles per prop; per-face normals so every facet reads as its own tone; untextured or one-texel palette textures; 6-20 colours, often analogous; sun + hemisphere light; soft or no shadows; distance fog or gradient sky for depth; no outlines; simple rigid animation; richness from form and light: many different silhouettes, dense planting, colour varied between neighbouring facets and instances, a warm key against cool shadow
 - **cameras:** chase, iso, side-3d, birds-eye
 - **genres:** puzzle, city-builder, exploration, arcade
 - **tones:** cozy, melancholic, whimsical
 - **refs:** Kentucky Route Zero (2013-2020), Lara Croft GO (2015), Grow Home (2015), Islanders (2019), Sable (2021, as a base)
 - **neighbours:** `retro-console-3d`: textured, noisy, wobbly; `white-minimal`: facets hidden under white; `voxel`: axis-aligned cubes; `papercraft-3d`: paper grain and edges
 - **axes:** technique low-poly · key bright · lineshade none-flat · temperature warm · post fog
-- **route:** `code-3d` · 3d · Three.js `flatShading: true` on Lambert or Standard materials, hemisphere light, fog; primitives carry most scenes (icosahedron trees, cone mountains, displaced planes); generated models need decimation and per-face recolour, so primitives are often faster (E1)
+- **route:** `code-3d` · 3d · Three.js `flatShading: true` on Lambert or Standard materials, hemisphere light, fog; primitives carry most scenes (icosahedron trees, cone mountains, displaced planes); generated models need decimation and per-face recolour, so primitives are often faster (E1); bare means unfinished here too: vary each instance in shape, size and hue, fill the ground with small rocks, tufts and paths, and put contact shadow under everything
 - **needs:** none
 - **cook-off:** code-3d primitives; 3d-models decimated + recoloured
 - **defaults:** fidelity full resolution, AA · dither none · outline none · shading flat per face · palette 6-20 analogous · light sun + hemisphere, fog
-- **prompt:** A low-poly 3D game frame from a high third-person camera: deliberately few visible polygons, each face a single flat colour lit per face, untextured, simple geometric trees and rocks, a soft gradient sky, gentle distance fog, a small palette of warm analogous colours, soft directional sunlight.
+- **prompt:** A low-poly 3D game frame from a high third-person camera: deliberately few visible polygons, each face a single flat colour lit per face, untextured, geometric trees and rocks of many different shapes, dense small plants and stones on the ground, a soft gradient sky, gentle distance fog, a small palette of warm analogous colours, soft directional sunlight.
 - **avoid:** detailed, realistic, high poly, subsurface, photorealistic, pixel art, PS1, papercraft
 - **sample:** High third-person: a faceted traveller with a glowing faceted lantern on a winding path to a faceted stone gate, the creature an angular beast, fog on far hills. Must show: flat-shaded facets, no textures, fog.
 - **confidence:** high
@@ -214,7 +214,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **feel:** painterly, nostalgic, wistful
 - **tree:** parent `low-poly` · sub-styles —
 - **tier:** sub
-- **tells:** simple geometry with smooth (not faceted) shading; large flat colour fields; strong colour grading by time of day; layered distance colour like a poster; minimal texture
+- **tells:** simple geometry with smooth (not faceted) shading; large flat colour fields; strong colour grading by time of day; layered distance colour like a poster; minimal texture, made rich by silhouettes, light shafts, long shadows, drifting particles and layers of planting
 - **cameras:** first-person, chase
 - **genres:** narrative, exploration
 - **tones:** melancholic, cozy
@@ -225,7 +225,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **needs:** none · optional: 3d-models
 - **cook-off:** code-3d; 3d-models recoloured flat
 - **defaults:** fidelity full resolution · dither none · outline none · shading smooth, flat colour fields · palette graded per time of day · light strong graded sun, layered fog
-- **prompt:** First-person 3D game frame of a forest lookout at sunset in a graphic flat-colour style: simple smoothly shaded shapes, big fields of warm orange and teal colour, layered distance fog in poster-like bands, minimal texture, strong colour grading.
+- **prompt:** First-person 3D game frame of a forest lookout at sunset in a graphic flat-colour style: simple smoothly shaded shapes, big fields of warm orange and teal colour, layered distance fog in poster-like bands, minimal texture, long shadows and light shafts, many layers of trees and rocks, strong colour grading.
 - **avoid:** faceted, photoreal, detailed textures, pixel art
 - **sample:** First person at golden hour: the path to the gate across a valley, the traveller's lantern in hand, the creature a silhouette on a ridge. Must show: smooth flat fields, poster depth bands, warm grade.
 - **confidence:** low; one reference, named only as a neighbour in the sources
@@ -236,7 +236,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **feel:** buildable, toy-like, playful
 - **tree:** parent — · sub-styles `voxel-blocks`
 - **tier:** core
-- **tells:** axis-aligned cube silhouettes; solid-colour voxels, no textures; per-face flat light with corner ambient occlusion; saturated palette; soft shadows; destructible geometry common
+- **tells:** axis-aligned cube silhouettes; solid-colour voxels, no textures; per-face flat light with corner ambient occlusion; saturated palette; soft shadows; destructible geometry common; richness from small voxels: chipped edges, colour varied from cube to cube, moss, signs, clutter, lit windows
 - **cameras:** iso, chase, first-person
 - **genres:** sandbox, survival, arcade, rpg
 - **tones:** whimsical, cute, cozy
@@ -247,7 +247,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **needs:** none
 - **cook-off:** code-3d only (generated meshes can be voxelised)
 - **defaults:** fidelity full resolution · dither none · outline none · shading flat per face + corner AO · palette saturated solid colours · light sun + soft shadows
-- **prompt:** A 3D voxel game frame from a high isometric angle: everything built from small solid-coloured cubes, blocky characters, flat per-face lighting with soft ambient occlusion in the corners, soft shadows, a bright saturated palette, a tiny island chunk.
+- **prompt:** A 3D voxel game frame from a high isometric angle: everything built from small solid-coloured cubes, blocky characters, flat per-face lighting with soft ambient occlusion in the corners, soft shadows, a bright saturated palette with small colour changes from cube to cube, chipped edges, moss and tiny props, a tiny island chunk.
 - **avoid:** pixel art, low poly, studded bricks, realistic, textures
 - **sample:** High iso: a cube traveller with a glowing cube lantern on a voxel path to a voxel gate, a cube creature, a coin block. Must show: cubes only, corner AO, solid colours.
 - **confidence:** high
@@ -281,7 +281,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **feel:** stark, clear, cool
 - **tree:** parent — · sub-styles —
 - **tier:** core
-- **tells:** untextured white or grey surfaces; strong ambient occlusion and soft global light so form reads; bright high-key exposure; sharp bevels, architectural spaces; one accent colour for threats or paths (red enemies, black pick-ups); minimal UI
+- **tells:** untextured white or grey surfaces; strong ambient occlusion and soft global light so form reads, with richness in the architecture and light (bevels, panel gaps, steps, deep openings, shafts of light, layered whites); bright high-key exposure; sharp bevels, architectural spaces; one accent colour for threats or paths (red enemies, black pick-ups); minimal UI
 - **cameras:** first-person
 - **genres:** fps, puzzle, exploration
 - **tones:** melancholic, eerie
@@ -292,7 +292,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **needs:** none
 - **cook-off:** code-3d only
 - **defaults:** fidelity full resolution, AA · dither none · outline none · shading smooth AO-lit white · palette white + one accent · light high-key, soft AO
-- **prompt:** First-person 3D game frame of an all-white architectural space: clean untextured geometry with soft ambient occlusion, bright high-key lighting, a single red faceless humanoid enemy and one black pick-up as the only accents, minimal interface.
+- **prompt:** First-person 3D game frame of an all-white architectural space: clean untextured geometry with bevels, panel gaps, stairs and deep openings, soft ambient occlusion, shafts of light, bright high-key lighting, a single red faceless humanoid enemy and one black pick-up as the only accents, minimal interface.
 - **avoid:** textures, detailed, colourful, realistic, neon, cel shaded
 - **sample:** First person: a white geometric gate hall, the creature as a red faceless figure, the lantern as the black pick-up on a plinth. Must show: white world, AO, one accent colour.
 - **confidence:** high
@@ -303,7 +303,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **feel:** bright, lively, playful
 - **tree:** parent — · sub-styles `soft-cel`
 - **tier:** core
-- **tells:** light quantised into 2-3 flat bands with a hard terminator; usually dark outlines (inverted hull, variable width); saturated flat base colours; shadows tinted blue or purple, not black; sharp cartoon specular shapes; rim light; minimal textures; big readable shapes; squash and stretch, hand-drawn-looking VFX
+- **tells:** light quantised into 2-3 flat bands with a hard terminator; usually dark outlines (inverted hull, variable width); saturated flat base colours; shadows tinted blue or purple, not black; sharp cartoon specular shapes; rim light; few textures, made up for by drawn detail (interior ink lines, painted cracks and wear, patterns on cloth) and a second light; big readable shapes; squash and stretch, hand-drawn-looking VFX
 - **cameras:** chase, orbit, side-3d
 - **genres:** adventure, platformer, rhythm, racing, party
 - **tones:** whimsical, heroic
@@ -315,7 +315,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **cook-off:** code-3d primitives + toon; 3d-models + toon material and outline
 - **defaults:** fidelity full resolution, AA · dither none · outline dark inverted hull, variable width · shading 2-3 hard bands, tinted shadows · palette saturated flat bases · light one key, rim
 - **value:** mean luminance 100-200 · near-black (luminance < 40) at most 12% of pixels
-- **prompt:** A third-person 3D game frame in cartoon cel shading: flat saturated colours, lighting in two hard-edged tones with blue-tinted shadows, bold dark outlines around every shape, cartoon proportions, sharp stylised highlights, simple textures, hand-drawn-looking swirled smoke effects.
+- **prompt:** A third-person 3D game frame in cartoon cel shading: flat saturated colours, lighting in two hard-edged tones with blue-tinted shadows, bold dark outlines around every shape, cartoon proportions, sharp stylised highlights, drawn interior lines for cracks, seams and cloth folds, hand-drawn-looking swirled smoke effects.
 - **avoid:** anime, realistic lighting, soft gradients, subsurface scattering, PBR, glossy CG feature-film look, watercolour
 - **sample:** Third-person: a cartoon traveller with a big lantern sprinting to a chunky gate, the creature with a cartoon grin, swirled smoke puffs. Must show: 2-tone hard shading, bold outlines, tinted shadows.
 - **confidence:** high; the hull and shadow-tint snippets in code-art.md were checked in a WebGL render
@@ -504,7 +504,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **feel:** tactile, charming, inventive
 - **tree:** parent — · sub-styles `toy-plastic`, `claymation`, `papercraft-3d`
 - **tier:** core
-- **tells:** one dominant material across characters and world; the material's own tells carry the look (gloss and seams, fingerprints and lumps, cut edges and folds); soft studio light with contact shadows; a small-set or toy-box sense of scale, often with a slightly shallow depth of field; the sub-style is the material
+- **tells:** one dominant material across characters and world; the material's own tells carry the look (gloss and seams, fingerprints and lumps, cut edges and folds), and they show on every object, the ground included; soft studio light with contact shadows; a small-set or toy-box sense of scale, often with a slightly shallow depth of field; the sub-style is the material
 - **cameras:** chase, side-3d, birds-eye
 - **genres:** platformer, party, adventure, puzzle
 - **tones:** whimsical, cute, cozy
@@ -526,18 +526,18 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **feel:** silly, bouncy, bright
 - **tree:** parent `material-3d` · sub-styles —
 - **tier:** sub
-- **tells:** primitive-based forms (capsules, spheres, rounded boxes, big bevels); very saturated candy pastels; glossy clear-coat or satin plastic with broad soft speculars; bright even light, soft contact shadows; little texture (solid colours, simple decals); toy scale cues (seams, pegs); physics wobble; sometimes shallow depth of field
+- **tells:** primitive-based forms (capsules, spheres, rounded boxes, big bevels); very saturated candy pastels; glossy clear-coat or satin plastic with broad soft speculars; bright even light, soft contact shadows; solid colours with no printed grain, made rich by the plastic itself (mould seams, bevels, pegs, screw caps, stickers, rubbed edges, translucent parts); a crowded toy-box set with small parts in every corner; toy scale cues (seams, pegs); physics wobble; sometimes shallow depth of field
 - **cameras:** chase, birds-eye
 - **genres:** party, platformer, arcade
 - **tones:** cute, whimsical
 - **refs:** Fall Guys (2020), Astro's Playroom (2020†), The Legend of Zelda: Link's Awakening (2019†, toy diorama), Astro Bot (2024†)
 - **neighbours:** `stylized-pbr`: many materials; `claymation`: matte, fingerprints; `cozy-3d`: matte, lower saturation
 - **axes:** technique pbr-3d · key bright · lineshade lit-smooth · temperature warm · post dof
-- **route:** `code-3d` · 3d · Three.js capsules, spheres, rounded boxes, `MeshPhysicalMaterial` with clearcoat, `RoomEnvironment` reflections, soft shadows, spring wobble (E1); generated models fit when prompted toy-like and kept simple
+- **route:** `code-3d` · 3d · Three.js capsules, spheres, rounded boxes, `MeshPhysicalMaterial` with clearcoat, `RoomEnvironment` reflections, soft shadows, spring wobble (E1); the finish is in seams, bevels, decals, a second gloss level per object and clutter, so give those the time a texture would take; generated models fit when prompted toy-like and kept simple
 - **needs:** none · optional: 3d-models
 - **cook-off:** code-3d primitives; 3d-models kept low-detail
 - **defaults:** fidelity full resolution, AA · dither none · outline none · shading glossy clear-coat PBR · palette candy pastel, saturated · light bright even studio, contact shadows
-- **prompt:** A third-person 3D party game frame where everything looks like glossy designer vinyl toys: rounded chunky bean-shaped characters, candy-coloured shiny plastic with soft broad highlights, simple rounded obstacles, bright even studio lighting, soft contact shadows, a slightly shallow depth of field.
+- **prompt:** A third-person 3D party game frame where everything looks like glossy designer vinyl toys: rounded chunky bean-shaped characters, candy-coloured shiny plastic with soft broad highlights, rounded obstacles with mould seams, pegs and stickers, a crowded toy-box set, bright even studio lighting, soft contact shadows, a slightly shallow depth of field.
 - **avoid:** clay, fingerprints, realistic, detailed textures, gritty, cel shading, game names
 - **sample:** Third-person: a jelly-bean traveller holding a toy lantern bouncing across spinning pegs to a toy gate, the creature a squishy plastic blob. Must show: glossy plastic, candy colours, rounded forms.
 - **confidence:** medium
@@ -614,7 +614,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **feel:** cozy, gentle, cute
 - **tree:** parent — · sub-styles —
 - **tier:** core
-- **tells:** pastel and warm palette (mint, peach, butter yellow, sky blue); rounded soft-edged shapes; chibi characters; soft diffuse low-contrast light, mild bloom; subtle fabric, wood or noise textures; a curved horizon or contained island; gentle day-night grading; bobbing squashy motion; foliage as soft blobs
+- **tells:** pastel and warm palette (mint, peach, butter yellow, sky blue); rounded soft-edged shapes; chibi characters; soft diffuse low-contrast light, mild bloom; fabric, wood and knit textures seen up close, and lived-in clutter on every surface (mugs, plants, rugs, washing, lit windows); a curved horizon or contained island; gentle day-night grading; bobbing squashy motion; foliage as soft blobs
 - **cameras:** chase, birds-eye, iso
 - **genres:** life-sim, farming, city-builder, exploration
 - **tones:** cozy, cute
@@ -625,7 +625,7 @@ miniature (`tilt-shift` layer in choosing.md; diorama framing is a camera choice
 - **needs:** none · optional: 3d-models (characters)
 - **cook-off:** code-3d primitives; 3d-models simplified
 - **defaults:** fidelity full resolution, AA · dither none · outline none · shading soft 3-step ramp · palette pastel mint, peach, butter, sky · light soft diffuse, mild bloom
-- **prompt:** A cozy 3D life-sim game frame from a high third-person camera: a small island village with soft rounded shapes, pastel mint, peach and butter-yellow colours, a chunky cute character, gentle diffuse light with soft shadows, a curved horizon, blob-shaped trees, mild bloom, wholesome and calm.
+- **prompt:** A cozy 3D life-sim game frame from a high third-person camera: a small island village with soft rounded shapes, pastel mint, peach and butter-yellow colours, a chunky cute character, gentle diffuse light with soft shadows, a curved horizon, blob-shaped trees, flower beds, washing lines, lit windows and small everyday objects, mild bloom, wholesome and calm.
 - **avoid:** dark, gritty, high contrast, neon, realistic, glossy plastic, game names
 - **sample:** High third-person: a chibi traveller with a little lantern on a flower path to a garden gate, the creature a round fluffy critter, the horizon curving away. Must show: pastel palette, rounded forms, soft light, curved world.
 - **confidence:** medium

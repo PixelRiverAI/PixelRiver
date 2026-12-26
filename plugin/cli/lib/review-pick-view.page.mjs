@@ -1,14 +1,6 @@
-// The pick's view, a function whose text ships into the page: review-pick.mts registers it as the pick kind's render
-// (registerReviewKind('pick', { render: pickView })) and review-page.mts sends each kind's render by its toString().
-// Node strips a .mts file's types by blanking them with spaces, so a typed function would ship the gaps: this one stays
-// JavaScript, typed by review-pick-view.page.d.mts beside it and checked by tsconfig.page.json as page code. Its
-// styles (PICK_CSS) stay in review-pick-view.mts, which re-exports pickView.
+// review-pick.mts registers this page function. Its declaration and PICK_CSS live alongside it.
 
 /* eslint-disable no-inner-declarations */
-/**
- * The pick's view. `X` is the shell's parts (./review-page.mts): the review kit `K`, the shell's state `S` (`S.data`
- * is the pick as ./review-pick.mts gives it), its elements `el`, `post`, `draw`, `say`, `frozen`, `addSheet`.
- */
 export const pickView = function pickView(X) {
   'use strict';
   const K = X.K;
@@ -30,10 +22,7 @@ export const pickView = function pickView(X) {
     });
   });
   pillWatch.observe(X.el.pills, { childList: true });
-  // the shell leaves the page when the owner goes to Home: the view on show ends there, with its sound and whatever
-  // it listens to
-  // a picture drawn larger than its own pixels (pixel art) is drawn with hard edges; one drawn at or below its size is
-  // left as the browser draws it
+  // Keep enlarged pixel art sharp.
   const pxOf = (img) => {
     const nw = img.naturalWidth;
     const nh = img.naturalHeight;
@@ -114,7 +103,6 @@ export const pickView = function pickView(X) {
     const AUDIO = D.mode === 'audio';
     const HOLD_MS = 250;
     const SEEN_MS = 800;
-
     // ------------------------------------------------------------------------------------------- the review
     const C = D.candidates.map((c, i) => {
       const media = Array.isArray(c.media) ? c.media : [];
@@ -153,14 +141,17 @@ export const pickView = function pickView(X) {
     const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
     const HAS_SHOTS = C.some((c) => c.shots.length);
     const HAS_FILES = C.some((c) => c.files.length);
-
     // -------------------------------------------------------------------------------------------- state
-    /** `notes`: the owner's notes on single pictures or clips, by noteKey (`A/file-2.png`), sent with the pick. */
+    /** The owner's notes on single pictures or clips, by noteKey (`A/file-2.png`), sent with the pick. */
     const S = { pick: null, chips: [], note: '', seen: {}, notes: {} };
+    // A comparison may move back and forth between candidates. Reasons and criteria belong to one decision.
+    const drafts = new Map();
     /** A send is under way: the play controls are off and Send waits (see send). */
     let sending = false;
-    /** Why the last send did not arrive (said in the send sheet and at the Send button), or null. */
+    /** A failure while still sending means the review's status could not be checked either. */
     let sendFail = null;
+    const busyLabel = () => sendFail ? 'Checking' : 'Sending';
+    const retryNotice = () => sending ? sendFail : 'Not sent. Your pick is still here.';
     /** The pick arrived: nothing of it is kept in this browser any more. */
     let sent = false;
     const UI = { mode: null, view: HAS_SHOTS ? 'game' : 'alone', target: true, focus: C[0].key, lastCand: C[0].key, pair: null, idx: {}, clip: {}, judge: false, inspOpen: false };
@@ -171,8 +162,8 @@ export const pickView = function pickView(X) {
       if (!raw || typeof raw !== 'object') return;
       if (validPick(raw.pick)) S.pick = raw.pick;
       if (Array.isArray(raw.chips)) S.chips = [...new Set(raw.chips.filter((i) => Number.isInteger(i) && i >= 0 && i < D.criteria.length))];
-      if (typeof raw.note === 'string') S.note = raw.note.slice(0, L.reason);
-      if (raw.seen && typeof raw.seen === 'object') for (const k of Object.keys(raw.seen)) if (BY.has(k) && raw.seen[k] === true) S.seen[k] = true;
+      if (typeof raw.note === 'string') S.note = raw.note;
+      if ((!AUDIO || raw.v === 2) && raw.seen && typeof raw.seen === 'object') for (const k of Object.keys(raw.seen)) if (BY.has(k) && raw.seen[k] === true) S.seen[k] = true;
       // a note is kept only on a picture of these candidates (a letter and a blind file name this pick has)
       if (raw.notes && typeof raw.notes === 'object') {
         for (const [k, t] of Object.entries(raw.notes)) {
@@ -185,7 +176,7 @@ export const pickView = function pickView(X) {
     let saveTimer = 0;
     function saveNow() {
       clearTimeout(saveTimer);
-      store.set(KEY, { v: 1, pick: S.pick, chips: S.chips, note: S.note, seen: S.seen, notes: S.notes });
+      store.set(KEY, { v: 2, pick: S.pick, chips: S.chips, note: S.note, seen: S.seen, notes: S.notes });
       store.set(VIEWKEY, { mode: UI.mode, view: UI.view, target: UI.target, judge: UI.judge, focus: UI.focus });
     }
     const save = () => {
@@ -193,7 +184,6 @@ export const pickView = function pickView(X) {
       saveTimer = setTimeout(saveNow, 150);
     };
     on(window, 'pagehide', saveNow);
-
     // ------------------------------------------------------------------------------------------ derived
     const nSeen = () => C.filter((c) => S.seen[c.key]).length;
     const effMode = () => (AUDIO || ITEMS.length < 2 ? 'one' : UI.mode || (isNarrow() ? 'one' : 'side'));
@@ -201,12 +191,10 @@ export const pickView = function pickView(X) {
     /** The criteria the chips name, in the brief's order. */
     const chipNames = () => (S.pick !== 'tie' ? S.chips.slice().sort((a, b) => a - b).map((i) => D.criteria[i]) : []);
     /** The reason the send carries: what the pick wins on (the chips) and the owner's own words. */
-    function reasonText() {
-      const parts = [];
-      if (chipNames().length) parts.push(`${S.pick} wins on ${listWords(chipNames())}`);
-      if (S.note.trim()) parts.push(S.note.trim());
-      return parts.join('. ').slice(0, L.reason);
-    }
+    const criteriaText = () => chipNames().length ? `${S.pick} wins on ${listWords(chipNames())}` : '';
+    const reasonText = () => [criteriaText(), S.note.trim()].filter(Boolean).join('. ');
+    const allowance = () => Math.max(0, L.reason - (criteriaText() ? criteriaText().length + 2 : 0));
+    const tooLong = () => reasonText().length > L.reason;
     /** The picture an item shows in a view: its in-game shot or the asset alone (the other when it has none). */
     function mediaFor(it, view) {
       if (!it) return null;
@@ -241,7 +229,6 @@ export const pickView = function pickView(X) {
     }
     /** The notes as a send carries them: `{ l, name, text }`, the picture named by its blind letter and file name. */
     const noteList = () => Object.keys(S.notes).map((k) => ({ l: k.slice(0, k.indexOf('/')), name: k.slice(k.indexOf('/') + 1), text: S.notes[k].trim() })).filter((n) => n.text);
-
     // -------------------------------------------------------------------------------- the app's skeleton
     const app = shell;
     const notice = h('div', { class: 'pk-notice', role: 'status', hidden: true });
@@ -270,7 +257,6 @@ export const pickView = function pickView(X) {
     const mo = new MutationObserver(() => layoutStage());
     mo.observe(toastBox, { childList: true });
     const say = X.say;
-
     // ----------------------------------------------------------------------------------------- actions
     function setFocus(key) {
       const it = itemOf(key);
@@ -283,17 +269,23 @@ export const pickView = function pickView(X) {
     }
     /** Pick a candidate (`exact`: set it; otherwise the same one again clears it). */
     function setPick(key, exact) {
+      if (sending || X.frozen()) return;
       const prev = S.pick;
       const next = exact ? key : prev === key ? null : key;
       if (next !== null && !validPick(next)) return;
       if (next === prev) return;
+      if (prev) drafts.set(prev, { chips: S.chips, note: S.note });
       S.pick = next;
-      if (BY.has(next)) S.seen[next] = true; // the one you pick you have looked at
+      S.chips = drafts.get(next)?.chips ?? [];
+      S.note = drafts.get(next)?.note ?? '';
+      sendFail = null;
+      if (!AUDIO && BY.has(next)) S.seen[next] = true;
       save();
       renderAll();
       say(!next ? 'No pick' : next === 'tie' ? AG.tieChoice : `${next} picked`);
     }
     function toggleChip(i) {
+      if (sending) return;
       S.chips = S.chips.includes(i) ? S.chips.filter((x) => x !== i) : S.chips.concat(i);
       save();
       renderAll();
@@ -415,7 +407,6 @@ export const pickView = function pickView(X) {
       clearTimeout(seenTimer);
       seenTimer = setTimeout(() => markSeen(keys), SEEN_MS);
     }
-
     // ------------------------------------------------------------------------------------------ sound
     const AU = { els: new Map(), cur: null, queue: null, raf: 0, waves: new Map(), loads: new Map(), qTimer: 0 };
     const cards = new Map();
@@ -593,7 +584,6 @@ export const pickView = function pickView(X) {
     function paintAll() {
       for (const k of cards.keys()) paintCard(k);
     }
-
     // -------------------------------------------------------------------------------------- the stage
     const panes = new Map();
     function placeholder(it, md) {
@@ -807,7 +797,7 @@ export const pickView = function pickView(X) {
       if (AG && UI.judge && rankOf(it.l) >= 0) kids.push(h('span', { class: 'bar-break' }), judgePill(it));
       fill(p.bar, ...kids);
     }
-    const licPill = () => h('span', { class: 'pill k-warn', title: 'Not cleared for commercial games on your plan' }, ic('alert', 13), 'Check license');
+    const licPill = () => h('span', { class: 'pill k-warn', title: 'Not cleared for commercial games on your plan' }, ic('alert', 13), 'Restricted');
     function judgePill(it) {
       const r = rankOf(it.l);
       const sc = AG.scores[it.l] || {};
@@ -845,16 +835,14 @@ export const pickView = function pickView(X) {
     function flipBar() {
       ensurePair();
       const [a, b] = UI.pair;
-      const narrow = isNarrow();
       const kids = ITEMS.map((it) => h('button', { class: 'tb', type: 'button', 'aria-pressed': String(it.key === a), 'data-fk': 'flip-' + it.key, title: it.key === b ? `${it.name}: Space flips back to it` : `Show ${it.target ? 'the target' : it.name}`, on: { click: () => showInFlip(it.key) } },
         it.target ? h('span', { class: 'ab', style: 'color:var(--tgt)' }, ic('target', 12)) : h('span', { class: 'ab', text: it.l }),
-        it.target ? (narrow ? null : 'Target') : null,
+        it.target ? 'Target' : null,
         it.key === b ? h('span', { class: 'sr', text: '(flips with the one shown)' }) : null));
       const nameOf = (k) => (k === '@target' ? 'Target' : k);
-      kids.push(h('span', { class: 'fsep' }), h('button', { class: 'tb', type: 'button', 'data-fk': 'flip-swap', title: 'Flip (Space)', on: { click: flipSwap } }, ic('flip', 16), h('span', { text: `${nameOf(a)} ⇄ ${nameOf(b)}` }), narrow ? null : kbd('Space')));
+      kids.push(h('button', { class: 'tb', type: 'button', 'data-fk': 'flip-swap', title: 'Flip (Space)', on: { click: flipSwap } }, ic('flip', 16), h('span', { text: `${nameOf(a)} ⇄ ${nameOf(b)}` }), kbd('Space')));
       return h('div', { class: 'float', role: 'group', 'aria-label': 'Flip between two' }, kids);
     }
-
     // ------------------------------------------------------------------------- press and hold: the magnifier lens
     let hold = null;
     let keyHold = null;
@@ -964,7 +952,6 @@ export const pickView = function pickView(X) {
         if (lens.hintHidden()) for (const q of panes.values()) q.hint.hidden = true;
       }
     }
-
     // -------------------------------------------------------------------------------------- sound cards
     function renderSounds() {
       const old = stage.querySelector('.snd-wrap');
@@ -1023,7 +1010,6 @@ export const pickView = function pickView(X) {
       loadWave(T);
       return el;
     }
-
     // ---------------------------------------------------------------------------------------- rendering
     let rendering = false;
     function renderAll() {
@@ -1049,11 +1035,13 @@ export const pickView = function pickView(X) {
       sendBtn.className = 'btn' + (S.pick && !sending && !off ? ' btn-primary' : '') + (sending ? ' is-busy' : '');
       sendBtn.disabled = !S.pick || sending || off;
       sendBtn.title = S.pick ? '' : 'Pick a candidate to continue';
-      fill(sendBtn, sending ? 'Sending' : [ic('send', 16), h('span', { text: 'Send pick' })]);
+      const restricted = S.pick && BY.has(S.pick) && !BY.get(S.pick).clear;
+      fill(sendBtn, sending ? busyLabel() : [ic(restricted ? 'alert' : 'send', 16), h('span', { text: restricted ? `Review ${S.pick} · Restricted` : 'Send pick' })]);
+      if (restricted) sendBtn.title = `Review ${S.pick}. Not cleared for commercial games on your plan.`;
       unsent.hidden = !sendFail || cf.open;
-      if (sendFail) fill(unsent, ic('alert-circle', 16), h('p', { title: sendFail, text: 'Not sent. Your pick is still here.' }), h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'send-again', on: { click: send } }, 'Send again'));
+      if (sendFail) fill(unsent, ic('alert-circle', 16), h('p', { title: sendFail, text: sending ? sendFail : 'Your pick is still here.' }), sending ? null : h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'send-again', on: { click: openConfirm } }, 'Review pick'));
       host.pills([['Makers', 'hidden'], [`${nSeen()} of ${C.length}`, AUDIO ? 'heard' : 'seen']],
-        ['Who made which is shown after you send', AUDIO ? 'Heard: played most of the way through, or picked' : 'Seen: on the stage for a moment or magnified, or picked']);
+        ['Who made which is shown after you send', AUDIO ? 'Heard after most of the clip played' : 'Seen: on the stage for a moment or magnified, or picked']);
     }
     /** Above the pictures when the agent judge could not separate the best: between which two, and where to look closer. */
     function renderNotice() {
@@ -1114,7 +1102,6 @@ export const pickView = function pickView(X) {
             h('span', { class: 'fi-num', text: it.target ? 'Target' : it.l }), win ? h('span', { class: 'fi-mark' }, ic('check', 11)) : null));
       }));
     }
-
     // -------------------------------------------------------------------------------------- the side panel
     let inspKey = null;
     function renderInsp() {
@@ -1178,6 +1165,7 @@ export const pickView = function pickView(X) {
       const ta = h('textarea', { class: 'ta', id: 'pn-text', 'data-fk': 'pnote-text', maxlength: L.noteText, rows: 4, placeholder: 'What should change here, or what works', value: had });
       const keep = () => setNote(c, m, ta.value);
       ta.addEventListener('keydown', (ev) => {
+        if (ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
         if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
           ev.preventDefault();
           keep();
@@ -1305,7 +1293,7 @@ export const pickView = function pickView(X) {
         return h('section', { class: 'sec', 'aria-label': 'A second opinion' }, h('div', { class: 'callout c-warn' }, ic('alert', 16), h('div', null, h('b', null, vis(AGF.note)))));
       }
       const open = UI.judge;
-      const head = [h('h2', { class: 'eyebrow', text: 'A second opinion' }), h('p', { class: 'sec-hint' }, vis(AG.lead)),
+      const head = [h('h2', { class: 'eyebrow', text: 'A second opinion' }),
         h('button', { class: 'disclose', type: 'button', 'aria-expanded': String(open), 'data-fk': 'judge-toggle', on: { click: () => { UI.judge = !open; save(); renderAll(); } } }, h('span', { text: open ? "Hide the agent judge's ranking" : "Show the agent judge's ranking" }), ic('chev', 16, 'chev'))];
       if (!open) return h('section', { class: 'sec judge', 'aria-label': 'A second opinion' }, head);
       const rows = AG.ranking.map((l, r) => {
@@ -1320,7 +1308,7 @@ export const pickView = function pickView(X) {
         h('div', { class: 'judge-body' }, AG.tie
           ? h('div', { class: 'callout c-warn' }, ic('scale', 16), h('div', null, vis(AG.tieNote)))
           : h('div', { class: 'callout c-info' }, ic('star', 16), h('div', { class: 'judge-verdict' }, vis(AG.verdict), h('span', { class: 'num', text: AG.pick }), AG.verdictTail ? vis(AG.verdictTail) : null))),
-        h('div', { class: 'jlist' }, rows),
+        h('p', { class: 'sec-hint' }, vis(AG.lead)), h('div', { class: 'jlist' }, rows),
         AG.failed ? h('p', { class: 'sec-hint', text: AG.failed }) : null);
     }
     /** When the agent judge could not separate the best, the owner may hand the choice back: nothing is recorded. */
@@ -1330,20 +1318,30 @@ export const pickView = function pickView(X) {
         h('button', { class: 'btn btn-block tie', type: 'button', 'aria-pressed': String(pressed), disabled: X.frozen(), 'data-fk': 'pk-tie', on: { click: () => setPick(pressed ? null : 'tie', true) } }, ic(pressed ? 'check' : 'scale', 15), h('span', null, vis(AG.tieChoice))),
         h('p', { class: 'sec-hint' }, vis(AG.tieSub)));
     }
-
     // ----------------------------------------------------------------------------------------- the send sheet
     /** Why: one label, chips from the criteria and one field for the owner's own words. */
     function reasonFields() {
       const tie = S.pick === 'tie';
       const label = tie ? 'Anything to tell your agent? (optional)' : `Why ${S.pick}? (optional)`;
-      const ta = h('textarea', { class: 'ta', id: 'ta-note', 'data-fk': 'note', maxlength: L.reason, rows: 2, placeholder: tie ? 'Anything your agent should know' : 'In your words', value: S.note });
+      const ta = h('textarea', { class: 'ta', id: 'ta-note', 'data-fk': 'note', maxlength: allowance(), rows: 2, placeholder: tie ? 'Anything your agent should know' : 'In your words', value: S.note, 'aria-describedby': 'reason-count' });
+      const count = h('span', { id: 'reason-count', class: 'sec-hint', role: 'status' });
+      const check = () => {
+        const left = allowance() - S.note.length;
+        count.textContent = tooLong() ? 'Shorten the reason or remove a criterion to send.' : `${Math.max(0, left)} characters left`;
+        count.hidden = !tooLong() && left > 100;
+        ta.setAttribute('aria-invalid', String(tooLong()));
+        const send = cf.querySelector('[data-fk="send"]');
+        if (send) send.disabled = sending || tooLong() || X.frozen();
+      };
+      check();
       ta.addEventListener('input', () => {
-        S.note = ta.value.slice(0, L.reason);
+        S.note = ta.value;
+        check();
         save();
       });
       return h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'ta-note', text: label }),
         tie ? null : h('div', { class: 'chips', role: 'group', 'aria-label': `What ${S.pick} wins on` }, D.criteria.map((name, i) => h('button', { class: 'chip good', type: 'button', 'aria-pressed': String(S.chips.includes(i)), 'data-fk': `chip-${i}`, on: { click: () => toggleChip(i) } }, ic('check', 12), vis(cap(name))))),
-        ta);
+        ta, count);
     }
     /** The picked candidate's picture (at most 240 px tall), or its sound. */
     function heroOf(c) {
@@ -1386,21 +1384,23 @@ export const pickView = function pickView(X) {
           // candidates that are recipe runs: the pick is the winner's approval (where only some are, it may be)
           c && D.approves ? h('p', { class: 'cf-line', 'data-fk': 'cf-approves', title: D.approvesAll ? `Your pick approves ${c.l} for the game` : `If ${c.l} was made by a recipe, your pick approves it for the game` }, ic('check', 16), h('b', { text: D.approvesAll ? 'Picking approves it' : 'Picking may approve it' })) : null),
         h('div', { class: 'sheet-foot' },
-          sendFail ? h('p', { class: 'foot-note grow', role: 'alert', 'data-fk': 'send-note', title: sendFail }, h('b', { text: 'Not sent. Your pick is still here.' })) : h('span', { class: 'grow' }),
-          h('button', { class: 'btn', type: 'button', 'data-fk': 'cf-back', on: { click: () => cf.close() } }, 'Keep comparing'),
-          h('button', { class: 'btn btn-primary btn-lg' + (sending ? ' is-busy' : ''), type: 'button', 'data-fk': 'send', disabled: !p || sending, on: { click: send } }, sending ? 'Sending' : sendFail ? 'Send again' : p === 'tie' ? 'Send it back' : 'Send pick')));
+          sendFail ? h('p', { class: 'foot-note grow', role: 'alert', 'data-fk': 'send-note', title: sendFail }, h('b', { text: retryNotice() })) : h('span', { class: 'grow' }),
+          h('button', { class: 'btn', type: 'button', 'data-fk': 'cf-back', on: { click: () => cf.close() } }, sending ? 'Hide' : 'Keep comparing'),
+          h('button', { class: 'btn btn-primary btn-lg' + (sending ? ' is-busy' : ''), type: 'button', 'data-fk': 'send', disabled: !p || sending || tooLong() || X.frozen(), on: { click: send } }, sending ? busyLabel() : sendFail ? 'Send again' : p === 'tie' ? 'Send it back' : 'Send pick')));
+      if (sending) for (const control of cf.querySelectorAll('.sheet-body button, textarea')) control.disabled = true;
       if (AUDIO && c) requestAnimationFrame(() => paintCard(c.key));
     }
     function openConfirm() {
-      if (!S.pick) return;
+      if (!S.pick || sending || X.frozen()) return;
       endHold();
       toasts.hide();
       renderConfirm();
       if (!cf.open) cf.showModal();
       const body = cf.querySelector('.sheet-body');
       if (body) body.scrollTop = 0;
-      const b = cf.querySelector('[data-fk="send"]');
-      if (b && !b.disabled) b.focus({ preventScroll: true });
+      const title = cf.querySelector('#cf-title');
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
     }
     cf.addEventListener('close', () => {
       if (over) return;
@@ -1425,42 +1425,40 @@ export const pickView = function pickView(X) {
           row(['Z'], 'Hold to magnify where the pointer is (or press and hold on a picture); the wheel changes the zoom'), row(['?'], 'These shortcuts'), row(['Esc'], 'Close a panel')];
       return rows.filter(Boolean);
     }
-
     // ------------------------------------------------------------------------------------------- sending
-    /**
-     * Send the pick (a checked POST of the page). While it is on its way the buttons read Sending; one that does not
-     * arrive leaves the pick as it is and says so, with Send again; one that arrives turns the view over in place.
-     */
+    function setSending(active, why = null) {
+      sending = active;
+      sendFail = why;
+      for (const el of [tools, stageWrap, insp]) el.inert = active;
+      if (active || why) renderAll();
+      if (why) say(retryNotice());
+    }
+    /** A send takes one snapshot from the open sheet. A retry goes through that same sheet. */
     async function send() {
-      if (sending) return;
-      if (!validPick(S.pick)) {
-        renderConfirm();
-        return;
-      }
-      sendFail = null;
+      if (sending || X.frozen() || tooLong()) return;
+      if (!cf.open) return openConfirm();
+      if (!validPick(S.pick)) return renderConfirm();
+      const notes = noteList();
+      const request = { action: 'send', rid: D.review, pick: S.pick, reason: reasonText(), ...(notes.length ? { notes: JSON.stringify(notes) } : {}) };
       teardownAudio();
       saveNow();
-      sending = true;
-      renderAll(); // "Sending", and every play control off
-      const notes = noteList();
-      const r = await X.post({ action: 'send', rid: D.review, pick: S.pick, reason: reasonText(), ...(notes.length ? { notes: JSON.stringify(notes) } : {}) });
-      sending = false;
-      if (over) return;
-      if (!r.ok) {
-        sendFail = r.error || 'Home could not save it.';
-        renderAll();
-        if (!cf.open) openConfirm();
-        say('Not sent. Your pick is still here.');
-        return;
+      setSending(true);
+      const before = X.S.data;
+      const r = await X.post(request);
+      if (over || X.S.over) return;
+      if (!r.ok || !r.json?.review) {
+        // The shell refreshes on failure. Only a full read can confirm the same pending version.
+        if (!r.ok && X.S.data !== before && X.S.data.version === before.version) return setSending(false, r.error || 'Home could not save it.');
+        // Request a full read on the next poll. Never repeat the POST.
+        X.S.data.version = '';
+        return setSending(true, 'Pick unconfirmed. Check your connection.');
       }
+      setSending(false);
       sent = true;
       for (const suffix of ['', ':view', ':loupe']) store.set(KEY + suffix, null);
       host.sent(r.json);
     }
-    /**
-     * Before a send: nothing plays and no clip is loading or being read for its waveform, so nothing on the page holds
-     * the browser while the pick is sent. The elements are made again if a sound is played later (a send that failed).
-     */
+    /** Release media before sending. A retry can make the elements again. */
     function teardownAudio() {
       stopAll();
       for (const stop of AU.loads.values()) stop.abort();
@@ -1475,10 +1473,9 @@ export const pickView = function pickView(X) {
       }
       AU.els.clear();
     }
-
     // -------------------------------------------------------------------------------------------- keyboard
     on(document, 'keydown', (ev) => {
-      if (!alive() || anyDialog()) return;
+      if (!alive() || anyDialog() || sending || ev.isComposing || ev.keyCode === 229) return;
       const t = ev.target instanceof Element ? ev.target : null;
       const typing = Boolean(t && t.closest('textarea, input, select, [contenteditable="true"]'));
       const key = ev.key;
@@ -1552,7 +1549,6 @@ export const pickView = function pickView(X) {
       keyHold = null;
       endHold();
     });
-
     // ------------------------------------------------------------------------------------------- start
     adopt(store.get(KEY));
     const view = store.get(VIEWKEY);
@@ -1606,6 +1602,9 @@ export const pickView = function pickView(X) {
     return {
       helpRows,
       refresh: () => renderAll(),
+      pending() {
+        if (sending && sendFail) setSending(false, 'This review is still waiting for your pick.');
+      },
       stop() {
         clearTimeout(ahead);
         clearTimeout(seenTimer);
@@ -1716,7 +1715,11 @@ export const pickView = function pickView(X) {
     shell.append(wrap);
     if (fresh) {
       X.say(tie ? 'Too close to call. Nothing was chosen.' : `${D.title}. ${D.lead}`);
-      requestAnimationFrame(() => back.focus({ preventScroll: true }));
+      requestAnimationFrame(() => {
+        const heading = body.querySelector('h1');
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      });
     }
     return {
       helpRows: () => [[['Esc'], 'Close a sheet']],
@@ -1749,6 +1752,7 @@ export const pickView = function pickView(X) {
     /** A poll's view: another review of the aspect, or its ending, takes the view's place; else nothing moves. */
     apply(prev, next) {
       if (keyOf(next) !== shown) show(next, false);
+      else V?.pending?.();
     },
     hooks: () => (V ? V.hooks() : {}),
   };

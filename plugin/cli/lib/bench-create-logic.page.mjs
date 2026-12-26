@@ -18,7 +18,7 @@ export const createLogic = function createLogic(L) {
   };
   const broughtOf = (v) => {
     const o = rec(v);
-    return o && str(o.word) ? { word: o.word, src: typeof o.src === 'string' ? o.src : null, words: str(o.words), kind: o.kind === 'mesh' ? 'mesh' : 'image', name: str(o.name) } : null;
+    return o && str(o.word) ? { word: o.word, src: typeof o.src === 'string' ? o.src : null, words: str(o.words), kind: ['mesh', 'audio', 'file'].includes(o.kind) ? o.kind : 'image', name: str(o.name) } : null;
   };
   /** The most references a request carries (the store's MAX_REFS). */
   const MOST_REFS = 12;
@@ -273,18 +273,43 @@ export const createLogic = function createLogic(L) {
     return { on: true, why: null };
   }
   /**
+   * Hide only inherited options a new method cannot use. Switching back restores them unless the owner
+   * explicitly dropped them. Once sent, only the saved request can say which options it kept.
+   */
+  function forMethod(draft, preset, saved) {
+    const from = draft.from;
+    if (!from?.kept.length) return draft;
+    if (saved) return { ...draft, from: { ...from, kept: from.kept.filter(k => saved[k.key] === k.value) } };
+    const f = from.fields;
+    if (!preset || draft.preset !== preset.name || f.preset === preset.name || !(f.run || f.of)) return draft;
+    const excluded = (key) => preset.excludedOptions?.includes(key);
+    // A whole run inherits options at the server. A fork carries them as fields. Leave explicit settings to validation.
+    const dropped = [...draft.dropped];
+    for (const k of from.kept) {
+      const field = 'set.' + k.key;
+      const inherited = f.run ? !Object.hasOwn(f, field) : f[field] === k.value;
+      if (inherited && !dropped.includes(k.key) && excluded(k.key)) dropped.push(k.key);
+    }
+    return { ...draft, dropped };
+  }
+  /**
    * The run request Make sends: the recipe, its preset, the inputs typed, its name and note; from a thing's run, that
    * run's own fields and the options dropped; starting at a later stage, the step (`entry`) and what is brought for
    * each input it reads (`bring`); the references and the look to match.
    */
   function requestFields(draft, stages, takes = null) {
     const f = { ...(draft.from ? draft.from.fields : {}), action: 'workshop-request', kind: 'run', recipe: draft.recipe || '' };
-    if (draft.preset) f.preset = draft.preset;
+    if (draft.preset) {
+      // A part-way source carries its chosen variants in the form. A new preset chooses its own.
+      if (f.of && draft.preset !== f.preset) for (const k of Object.keys(f)) if (k.startsWith('variant.')) delete f[k];
+      f.preset = draft.preset;
+    }
     // fewer takes than the recipe's number, asked of the step that makes them
     if (takes && draft.takes && draft.takes < takes.most) f['set.' + takes.step + '.takes'] = String(draft.takes);
     for (const k of Object.keys(draft.inputs)) {
       const v = draft.inputs[k].trim();
-      if (v) f['input.' + k] = v;
+      // Omitting an input on a rerun would restore its previous value.
+      if (v || f.run) f['input.' + k] = v;
     }
     const name = draft.name.trim() || (draft.from ? draft.from.name : '');
     if (name) f.name = name;
@@ -346,7 +371,7 @@ export const createLogic = function createLogic(L) {
     const out = leftOut(stages, draft);
     return asks + draft.refs.length + (draft.like ? 1 : 0) + kept + out.skips.length + (out.stop ? 1 : 0);
   }
-  const GLYPHS = { sprite: 'image', 'animated-sprite': 'film', 'object-3d': 'cube', 'character-3d': 'person', 'animal-3d': 'paw', custom: 'wand' };
+  const GLYPHS = { sprite: 'image', 'animated-sprite': 'film', 'object-3d': 'cube', 'character-3d': 'person', 'animal-3d': 'paw', 'ui-art': 'grid', custom: 'wand' };
   /** The frame glyph of each shipped recipe. Others use a plain box. */
   const glyphOf = (r) => (Object.hasOwn(GLYPHS, r.id) ? GLYPHS[r.id] : 'box');
   /** A way's words on its row: its summary's first clause, as a sentence; null where the preset says nothing of itself. */
@@ -381,5 +406,5 @@ export const createLogic = function createLogic(L) {
     const clause = wayWords(p);
     return title ? { name: title, line: clause } : { name: clause, line: null };
   }
-  return { MOST_REFS, readDraft, freshDraft, readBook, draftIn, keepIn, dropFrom, ruledPick, wayMatters, sizeRead, sizeProblem, fitFace, pairScale, artSide, nameShown, stagesOf, startStage, plan, arrange, chips, leftOut, fitKey, makeState, requestFields, frameOf, stageFields, contextCount, glyphOf, wayWords, wayFace, takesAt, pickStage };
+  return { MOST_REFS, readDraft, freshDraft, readBook, draftIn, keepIn, dropFrom, ruledPick, wayMatters, sizeRead, sizeProblem, fitFace, pairScale, artSide, nameShown, stagesOf, startStage, plan, arrange, chips, leftOut, fitKey, makeState, forMethod, requestFields, frameOf, stageFields, contextCount, glyphOf, wayWords, wayFace, takesAt, pickStage };
 };

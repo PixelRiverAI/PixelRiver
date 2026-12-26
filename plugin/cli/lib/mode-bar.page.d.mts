@@ -9,6 +9,7 @@ export type ModeHost = {
   entries(): ModeEntry[] | Promise<ModeEntry[]>;
   settings?(): void;
   activity?(): void;
+  drafts?: HTMLButtonElement;
   mark?: Node | null;
   projects?(): void;
 };

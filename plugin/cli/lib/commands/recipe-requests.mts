@@ -61,7 +61,7 @@ function handOverImpact(root: string) {
 
 /** A request as --json gives it: the store's record, its state, the command that carries it out, and that it is no consent to spend. */
 async function requestData(r: RunRequest, impact?: string) {
-  const { briefNext, hasCommand, NOTE_FRAME, NOTE_MARKED, noteMoment, notePicturePath, requestCommand } = await import('../recipes/requests.mts');
+  const { briefNext, hasCommand, noteMoment, notePicturePath, requestCommand } = await import('../recipes/requests.mts');
   return {
     n: r.n, state: r.state, kind: r.kind, recipe: r.recipe, run: r.run, step: r.step, preset: r.preset, aspect: r.aspect, stopAt: r.stopAt, name: r.name, inputs: r.inputs, set: r.set,
     variants: r.variants, take: r.take, input: r.input, note: r.note, sentAt: r.sentAt, thread: r.thread, delivered: r.delivered?.at ?? null,
@@ -70,7 +70,7 @@ async function requestData(r: RunRequest, impact?: string) {
     // a request to change who approves the art: the rule asked (null on every other kind)
     approval: r.approval ?? null,
     // a note: its name, stage and points, and its pictures' paths (no command: the agent decides what follows)
-    ...(r.noted ? { noted: { name: r.noted.name, stage: r.noted.stage, ...noteMoment(r.noted), points: r.noted.points, frame: r.noted.clean ? notePicturePath(r.n, NOTE_FRAME) : null, marked: r.noted.marked ? notePicturePath(r.n, NOTE_MARKED) : null } } : {}),
+    ...(r.noted ? { noted: { name: r.noted.name, stage: r.noted.stage, ...noteMoment(r.noted), points: r.noted.points, frame: r.noted.clean ? notePicturePath(r.n, r.noted.clean) : null, marked: r.noted.marked ? notePicturePath(r.n, r.noted.marked) : null } } : {}),
     // a new run that starts part way: what it brings; the owner's references and the look to match (files to read)
     ...(r.bring ? { bring: r.bring } : {}), ...(r.refs?.length ? { refs: r.refs } : {}), ...(r.like ? { like: r.like } : {}),
     ...(r.objectScope ? { objectScope: r.objectScope } : {}), ...(impact ? { impact } : {}),

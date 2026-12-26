@@ -37,17 +37,18 @@ import { pixelShortOf } from './compare.mts';
 import { beforeBuild } from './game-start.mts';
 import { errorMessage, isInt, isRecord } from './guards.mts';
 import { newestRunShot } from './home-data.mts';
-import { pictureInfo } from './picture-info.mts';
+import { pictureFileInfo, pictureInfo } from './picture-info.mts';
 import { linkOnTheWay } from './paths.mts';
 import { undecidedAspects } from './bakeoff-live.mts';
 import { PROJECT_FILE, readProject } from './project-root.mts';
-import { approvalSetting, earlierApprovals, sameRecipeHash, setAsideAbove, whoApproves } from './recipes/approval.mts';
+import { approvalRun, approvalSetting, earlierApprovals, setAsideAbove, whoApproves } from './recipes/approval.mts';
 import type { ApprovalRule, Approver, EarlierApproval } from './recipes/approval.mts';
 import { agentPicker, CHOICES_DIR, foldedNames, lateSetAsides, readChoices, runNow } from './recipes/choices.mts';
 import type { ChoiceEntry, RunNow } from './recipes/choices.mts';
 import { stageTitlesRead } from './recipes/check.mts';
 import { hashFile } from './recipes/hash.mts';
-import { listRuns, RUNS_DIR } from './recipes/receipts.mts';
+import { listRuns, RUNS_DIR, tailSealed } from './recipes/receipts.mts';
+import { groupResultOf } from './recipes/run-header.mts';
 import { RUN_ID_RE } from './recipes/run-events.mts';
 import type { RunEvent, TakeRef } from './recipes/run-events.mts';
 import { notCheckedOf, resultTake } from './recipes/run-state.mts';
@@ -75,7 +76,9 @@ export const RESULT_FILE_BASE = 40_000;
 export const RESULT_FILE_END = 49_999;
 /** The pictures of the Workshop (every kept take of a run of the game, every result shipped into it) follow. */
 export const WORKSHOP_FILE_BASE = 50_000;
-export const WORKSHOP_FILE_END = 99_999;
+export const WORKSHOP_FILE_END = 98_999;
+/** The picture of the play session's build n is the page's file BUILD_FILE_BASE + n. */
+export const BUILD_FILE_BASE = 99_000;
 /** The most candidates one take review shows (the page and the row say how many more there are). */
 export const MAX_CANDIDATES = 24;
 /** The hand-overs `turn wait` gave: `<run>/<choice file>`, the newest MAX_HANDED, written under a file lock. */
@@ -106,6 +109,20 @@ type Common = {
 export type TakeWait = Common & { kind: 'take'; step: string; candidates: Take[]; cut: number; missing: string[] };
 export type ResultWait = Common & { kind: 'result'; result: string; take: Take | null; placed: Take | null; placedOn: 'capture' | 'plain' | null; approver: Approver | null };
 export type HomeWait = TakeWait | ResultWait;
+/**
+ * The results that wait on the person beside one of them as one piece of work (the parts of a sheet cut up, a set of
+ * sounds: groupResultOf), it among them: one row, one card, and one answer may approve them all. One whose check failed
+ * or never ran is answered alone. Just itself where nothing waits beside it.
+ */
+export function togetherWith(w: ResultWait, waits: readonly HomeWait[]): ResultWait[] {
+  const plain = (x: ResultWait) => {
+    const r = x.cur.view.results.find((y) => y.name === x.result);
+    return x.state === 'wait' && r !== undefined && !r.failedChecks.length && !r.skippedChecks.length;
+  };
+  const of = plain(w) ? groupResultOf(w.cur.header, w.result) : null;
+  if (of === null) return [w];
+  return waits.filter((x): x is ResultWait => x.kind === 'result' && x.run === w.run && plain(x) && groupResultOf(x.cur.header, x.result) === of);
+}
 /** The game's ground for a sprite: its newest capture (size, project path, time) or none, and the whole-number game scale. */
 export type Ground = { capture: { file: string; w: number; h: number; at: string } | null; scale: number; scaleFrom: string };
 /** `late`: the person's set-asides in Home of a result that shipped (choices.mts lateSetAsides), no `recipe advance` handed to the agent yet. */
@@ -161,25 +178,6 @@ export function parseReviewId(id: string): { kind: 'take'; run: string; step: st
 /** A row's id (`take:<run>:<step>`, `result:<run>:<result>`), as turn rows and their hand-overs name a wait. */
 export const rowId = (w: Pick<TakeWait, 'kind' | 'run' | 'step'> | Pick<ResultWait, 'kind' | 'run' | 'result'>) => (w.kind === 'take' ? `take:${w.run}:${w.step}` : `result:${w.run}:${w.result}`);
 
-/** Whether a run's log ends with its seal, read from its last line alone (a damaged tail reads as open). */
-export function tailSealed(file: string): boolean {
-  let fd: number | null = null;
-  try {
-    fd = openSync(file, 'r');
-    const size = statSync(file).size;
-    const n = Math.min(size, 4096);
-    const buf = Buffer.alloc(n);
-    readSync(fd, buf, 0, n, size - n);
-    const last = buf.toString('utf8').split('\n').map((l) => l.trim()).filter(Boolean).at(-1);
-    const ev: unknown = last ? JSON.parse(last) : null;
-    return isRecord(ev) && ev.type === 'sealed';
-  } catch {
-    return false;
-  } finally {
-    if (fd !== null) closeSync(fd);
-  }
-}
-
 /** The run ids of this machine, oldest first; none when the runs folder does not read. */
 const runIds = (root: string) => safe(() => listRuns(root), [] as string[]);
 
@@ -218,16 +216,7 @@ export function runBlindAspect(projectRoot: string, run: string): string | null 
 export function groundOf(root: string): Ground {
   const shot = safe(() => newestRunShot(root), null);
   const file = shot ? path.join(root, shot.file) : null;
-  const info = file ? safe(() => {
-    const fd = openSync(file, 'r');
-    try {
-      const head = Buffer.alloc(64 * 1024);
-      const got = readSync(fd, head, 0, head.length, 0);
-      return pictureInfo(head.subarray(0, got));
-    } finally {
-      closeSync(fd);
-    }
-  }, null) : null;
+  const info = file ? safe(() => pictureFileInfo(file), null) : null;
   const capture = shot && info ? { file: shot.file, w: info.width, h: info.height, at: shot.at } : null;
   const short = capture ? safe(() => pixelShortOf(root)?.short ?? null, null) : null;
   const k = defaultScale(capture ? { width: capture.w, height: capture.h } : null, short);
@@ -273,7 +262,7 @@ function approverFor(root: string, env: Env, cur: RunNow, result: string, rules:
   if (s.problem !== null) return { who: 'person', why: `the art approval rule is no rule (${s.problem})`, byRule: false, unset: true, basis: 'unset', byAspect: false };
   const h = cur.header;
   // the earlier approvals and the set-aside above are read only where the rule reads them (whoApproves)
-  return whoApproves({ rule: s.rule, run: { id: h.id, result, entered: h.entry !== null || Object.keys(h.brought).length > 0, recipeHash: sameRecipeHash(h.recipe), variants: h.variants, options: h.options, aspect: h.aspect }, setAsideAbove: () => setAsideAbove(cur, result, root), earlier: rules.earlier, checkFailed: failed, handsOff: s.handsOff });
+  return whoApproves({ rule: s.rule, run: approvalRun(h, result), setAsideAbove: () => setAsideAbove(cur, result, root), earlier: rules.earlier, checkFailed: failed, handsOff: s.handsOff });
 }
 
 /** The person's choices of a run (folded or not) by file name, and the names its events fold. */
@@ -519,10 +508,12 @@ const PICTURE_EXT: ReadonlySet<string> = new Set(['.png', '.gif', '.webp', '.jpg
 const MAX_PICTURE_BYTES = 256 * 1024 * 1024;
 /** A take's kept copy, run-relative, as the store names it (receipts.mts). */
 const KEPT_TAKE_RE = /^steps\/[^/\\]+\/[1-9]\d*\/[^/\\]+$/;
-/** What a file is served as: a picture, or a mesh for the model viewer (a binary glTF only); `text`: its head, read by textOf (no `f/<n>` address). */
-export type ServedAs = 'picture' | 'mesh' | 'text';
+/** What a file is served as: a picture, a mesh for the model viewer (a binary glTF only) or a sound; `text`: its head, read by textOf (no `f/<n>` address). */
+export type ServedAs = 'picture' | 'mesh' | 'sound' | 'text';
 /** The file types the Workshop serves as meshes: a binary glTF, whole in one file. */
 const MESH_EXT: ReadonlySet<string> = new Set(['.glb']);
+/** The sounds the Workshop plays: the types Home serves that a browser decodes. */
+const SOUND_EXT: ReadonlySet<string> = new Set(['.wav', '.mp3', '.ogg', '.m4a', '.flac']);
 /** The largest mesh served: room for a game model with its textures and clips. */
 const MAX_MESH_BYTES = 128 * 1024 * 1024;
 /** The pictures (and meshes) handed out, by index: the game they belong to, the file (its size and hash) and what it is served as. */
@@ -569,7 +560,7 @@ function pictureRel(ref: PictureRef, as: ServedAs): string | { refused: string }
   const ext = path.extname(rel).toLowerCase();
   // a file shown as text may be of any type and size: only its head is read (textOf)
   if (as === 'text') return Number.isInteger(ref.bytes) && ref.bytes >= 0 ? rel : { refused: 'no size' };
-  if (as === 'mesh' ? !MESH_EXT.has(ext) : !PICTURE_EXT.has(ext)) return { refused: as === 'mesh' ? 'not a mesh' : 'not a picture' };
+  if (!(as === 'mesh' ? MESH_EXT : as === 'sound' ? SOUND_EXT : PICTURE_EXT).has(ext)) return { refused: `not a ${as}` };
   if (!Number.isInteger(ref.bytes) || ref.bytes < 0 || ref.bytes > (as === 'mesh' ? MAX_MESH_BYTES : MAX_PICTURE_BYTES)) return { refused: 'too large' };
   return rel;
 }
@@ -724,7 +715,7 @@ export function ruleWords(rule: ApprovalRule | null, aspect: string | null, unco
   const mode = aspect !== null && Object.hasOwn(rule.aspects, aspect) ? rule.aspects[aspect] : rule.mode;
   if (mode === 'all') return 'You asked to approve all of the art yourself.';
   if (mode === 'none') return 'You asked your agent to approve the art.';
-  if (mode === 'early') return aspect === null ? 'You approve the early art, and a result made for no aspect always comes to you.' : 'You approve the early art: nothing made this way for this aspect was approved by you yet.';
+  if (mode === 'early') return aspect === null ? 'You approve the early art, and a result made for no aspect always comes to you.' : 'You review the first result for each art group and setup. Changed settings, partial runs and brought files still need your review.';
   return `Your own rule: “${rule.words ?? ''}”.`;
 }
 
@@ -812,7 +803,7 @@ function failedSay(cur: RunNow, check: string): string {
  * ("Run 7") and what decides it in a few words; Home adds the age. The sentence an agent reads stays in `subject` and
  * `facts`.
  */
-function rowOf(places: Places, w: HomeWait): RowDraft {
+function rowOf(places: Places, w: HomeWait, together: readonly ResultWait[] = []): RowDraft {
   const what = subjectWords(w.cur);
   const subject = `${what.replace(/^the /, '')} in run ${w.run}`;
   const tag = rowTag(places, w.run, w.cur);
@@ -821,6 +812,13 @@ function rowOf(places: Places, w: HomeWait): RowDraft {
     const n = w.candidates.length + w.cut;
     const long = `${n} takes of ${tag.thing}${tag.run ? `, ${tag.run}` : ''}: pick the one that goes on. Picking spends nothing.`;
     return { what, long, id: rowId(w), kind: 'take', title: `${tag.thing} · pick one`, detail: line(tag.run, `${n} takes`), subject, facts: `${n} takes at step ${w.step}${w.cut ? ` (Home shows ${w.candidates.length})` : ''}`, since: w.since, button: 'Pick', to: `/review/${w.review}`, reopen: `pixelriver recipe status ${w.run}`, stamp: `${w.run}:${w.step}` };
+  }
+  if (together.length > 1) {
+    const n = together.length;
+    return {
+      what, long: `${n} parts of ${tag.thing}${tag.run ? `, ${tag.run}` : ''}, wait for your approval. Approving or setting one aside spends nothing.`, id: rowId(w), kind: 'result', title: `${tag.thing} · approve ${n}?`, detail: line(tag.run, `${n} parts`),
+      subject, facts: `${n} results: ${together.map((x) => x.result).join(', ')}`, since: w.since, button: 'Review', to: `/review/${w.review}`, reopen: `pixelriver recipe status ${w.run}`, stamp: `${w.run}:${w.result}`,
+    };
   }
   const failed = w.cur.view.results.find((r) => r.name === w.result)?.failedChecks[0] ?? null;
   // a run of several results: the result's name beside the thing
@@ -892,12 +890,17 @@ function rowsRead(root: string, env: Env): RowsRead {
   let rules: Rules | null = null;
   return { rules: () => (rules ??= rulesOf(root, env, approvalSetting(root, env))), places: placesOnce(root) };
 }
-/** The rows of one run, as every reader works them out: one per wait on the person now (a sent one waits for the agent), and an unclear paid call's. */
+/** The rows of one run, as every reader works them out: one per wait on the person now, the parts of one piece of work together (a sent one waits for the agent), and an unclear paid call's. */
 function runDrafts(root: string, id: string, env: Env, read: RowsRead): RowDraft[] {
   const cur = openRunNow(root, id);
   if (!cur) return [];
   const rules = read.rules();
-  return [...safe(() => waitsOfRun(root, id, cur, env, rules), [] as HomeWait[]).filter((w) => w.state === 'wait').map((w) => rowOf(read.places, w)), ...safe(() => unclearRows(read.places, id, cur), [])];
+  const waits = safe(() => waitsOfRun(root, id, cur, env, rules), [] as HomeWait[]).filter((w) => w.state === 'wait');
+  const rows = waits.flatMap((w) => {
+    const together = w.kind === 'result' ? togetherWith(w, waits) : [];
+    return together.length > 1 && together[0] !== w ? [] : [rowOf(read.places, w, together)];
+  });
+  return [...rows, ...safe(() => unclearRows(read.places, id, cur), [])];
 }
 const byTo = (a: RowDraft, b: RowDraft) => (a.to < b.to ? -1 : a.to > b.to ? 1 : 0);
 
@@ -1012,18 +1015,18 @@ function markFinishing(root: string, run: string, choice: string, now: Date): vo
 export type StartWorker = (root: string, run: string, opts: { env: NodeJS.ProcessEnv; spend: boolean }) => unknown;
 
 /**
- * Home goes on from the person's answer it just wrote (their approval of a result, or their pick of a take) when the run
+ * Home goes on from the person's answer it just wrote (their approval of a result, or of several on one word, or their pick of a take) when the run
  * may (recipes/worker.mts homeFinishBlock: all it has left is local work, and nothing waits on someone): the answer is recorded as
  * one Home goes on from, then the run's worker is started as `recipe advance` starts it, with `--no-spend`, detached
  * (Home never waits on it). The run's lock decides between it and any other worker or command: a second one leaves.
  * Returns whether it started, and why not.
  */
-export function finishInHome(projectRoot: string, run: string, choice: string, env: Env = process.env, { start = startWorker, now = new Date() }: { start?: StartWorker; now?: Date } = {}): { started: boolean; why: string | null } {
+export function finishInHome(projectRoot: string, run: string, choice: string | readonly string[], env: Env = process.env, { start = startWorker, now = new Date() }: { start?: StartWorker; now?: Date } = {}): { started: boolean; why: string | null } {
   const root = path.resolve(projectRoot);
   const why = safe<string | null>(() => homeFinishBlock(root, run, choice), 'the run could not be read');
   if (why !== null) return { started: false, why };
   try {
-    markFinishing(root, run, choice, now);
+    for (const name of typeof choice === 'string' ? [choice] : choice) markFinishing(root, run, name, now);
     start(root, run, { env: { ...env }, spend: false });
     return { started: true, why: null };
   } catch (err) {
@@ -1109,16 +1112,28 @@ const takeWords = (t: TakeRef) => `attempt ${t.attempt}${t.index !== undefined ?
 /** What `turn wait` prints for the answers it hands over: each answer, then the command that folds each run's (it runs nothing). */
 export function handOverText(answers: readonly HomeAnswer[], note: string | null): { data: unknown; text: string; exitCode: number } {
   const lines: string[] = [];
+  // several approvals of one run with the same words (the parts of one piece of work) are said once
+  const told = new Set<HomeAnswer>();
   for (const a of answers) {
     const c = a.choice;
     const words = c.why ? `; their words: "${c.why}"` : '';
+    if (told.has(a)) continue;
+    const same = c.kind === 'approve' ? answers.filter((b) => b.run === a.run && b.choice.kind === 'approve' && b.choice.why === c.why && b.choice.replaces?.run === c.replaces?.run) : [];
+    if (same.length > 1) {
+      for (const b of same) told.add(b);
+      lines.push(`the owner approved ${same.length} results of run ${a.run} in Home (${same.map((b) => b.choice.result ?? '').join(', ')})${c.replaces ? `, where the page said they replace ${c.replaces.run !== null ? `run ${c.replaces.run}'s files` : 'the files'} at their paths (each is replaced while it is the one the page showed)` : ''}${words}`);
+      continue;
+    }
     if (c.kind === 'pick') lines.push(`the owner picked ${c.take ? takeWords(c.take) : 'a take'} at step ${c.step ?? ''} of run ${a.run} in Home${words}`);
-    else if (c.kind === 'approve') lines.push(`the owner approved result ${c.result ?? ''} of run ${a.run} in Home${c.replaces ? `, where the page said it replaces run ${c.replaces.run}'s file at its path (that file is replaced while it is the one the page showed)` : ''}${words}`);
+    else if (c.kind === 'approve') lines.push(`the owner approved result ${c.result ?? ''} of run ${a.run} in Home${c.replaces ? `, where the page said it replaces ${c.replaces.run !== null ? `run ${c.replaces.run}'s file` : 'the file'} at its path (that file is replaced while it is the one the page showed)` : ''}${words}`);
     else if (a.late) lines.push(`the owner set result ${c.result ?? ''} of run ${a.run} aside in Home after its approval (the shipped file stays in the game until a new one replaces it)${words}`);
     else lines.push(`the owner set result ${c.result ?? ''} of run ${a.run} aside in Home${words}`);
   }
   // an answer Home went on from itself says what its worker did; the rest name the advance that folds them
-  for (const a of answers) if (a.finished) lines.push(...finishedLines(a, a.finished));
+  const done = answers.filter((a) => a.finished?.taken && a.finished.shipped !== null && a.choice.kind === 'approve');
+  const doneOf = new Map(done.map((a) => [a.run, done.filter((b) => b.run === a.run)] as const));
+  for (const [run, them] of doneOf) if (them.length > 1) lines.push(`Home started run ${run}'s worker on them: ${them.map((a) => a.finished?.shipped).join(', ')} are shipped${them[0].finished?.sealed ? ` and the run is sealed ${them[0].finished.sealed}` : ''}, so nothing is left to do for them`);
+  for (const a of answers) if (a.finished && !((doneOf.get(a.run)?.length ?? 0) > 1 && done.includes(a))) lines.push(...finishedLines(a, a.finished));
   const runs = [...new Set(answers.filter((a) => !a.finished).map((a) => a.run))];
   for (const run of runs) {
     const mine = answers.filter((a) => a.run === run && !a.finished);
@@ -1146,7 +1161,9 @@ export function handOverText(answers: readonly HomeAnswer[], note: string | null
  * row went for another reason (the run moved on); the wait then goes on.
  */
 export function homeHandOver(root: string, row: string, env: Env = process.env): { data: unknown; text: string; exitCode: number } {
-  const got = claimHomeAnswers(root, env, (a) => a.id === row);
+  // the parts of one piece of work are one row, named by its first: the answers given for the others beside it go with it
+  const run = /^result:([^:]+):/.exec(row)?.[1] ?? null;
+  const got = homeAnswers(root, env).some((a) => a.id === row) ? claimHomeAnswers(root, env, (a) => a.id === row || (run !== null && a.kind === 'result' && a.run === run)) : { answers: [], note: null };
   if (!got.answers.length) return { data: { answers: [] }, text: 'no answer of the owner waits to be handed over for it', exitCode: 1 };
   return handOverText(got.answers, got.note);
 }

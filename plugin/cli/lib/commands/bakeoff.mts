@@ -264,9 +264,9 @@ async function review(ctx: BakeoffContext, { rejudge = false }: { rejudge?: bool
   const text = [
     r.again ? `pick still waiting: ${count(n, 'candidate')}, blind · review ${aspect} (nothing was judged again)` : `pick added: ${count(n, 'candidate')}, blind · review ${aspect}`,
     who, agent,
+    'next: pixelriver turn wait (in the background)',
     'link line (the last line of your message, alone, bold):',
     linkLine,
-    'next: pixelriver turn wait (in the background)',
   ].filter(Boolean).join('\n');
   return { data: { ...r, url: link.url, linkLine, tokened: link.tokened, browser: link.opened ? 'opened' : ctx.flags.browser === false ? 'skipped' : 'not-opened' }, text };
 }

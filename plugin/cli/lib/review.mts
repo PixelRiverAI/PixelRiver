@@ -3,6 +3,7 @@
 // that could not buy, a per-frame HUD leak, a game-winning shortcut, a CRLF word list). It is one step: a packet (brief.md and a
 // ready-to-run Workflow script), a result.json of a fixed shape, and a table on tech/verification.md that the next
 // packet starts from.
+import { FRESH_JUDGE } from './generation-core.mts';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isoDateTime, localDate } from './dates.mts';
@@ -15,7 +16,7 @@ import { ensureLocalDir } from './build-cache.mts';
 import { getVersion, linkBelowScratch, toPosix } from './paths.mts';
 import { findGit, gitEnv, gitSync, repositoryFiltersOf } from './git-exec.mts';
 import { findProjectRoot, PROJECT_FILE, readProject } from './project.mts';
-import { budgetOf, deriveCaps } from './budget.mts';
+import { capsOf } from './budget.mts';
 import { grantedProject, unconfirmedConsents } from './machine-record.mts';
 import { symlinkInChain } from './services/provenance.mts';
 import { wikiRootFor } from './wiki.mts';
@@ -212,6 +213,7 @@ type ReviewSection = {
 };
 /** What `reviewPacket` makes and `briefMarkdown` writes down. */
 type Packet = {
+  judging: typeof FRESH_JUDGE;
   round: number; at: string; root: string; outDir: string; brief: string; workflow: string; input: string; result: string; packetFile: string;
   range: { from: string; to: string }; since: { ref: string; why: string }; paths: string[]; files: ChangedFile[]; binary: number; leftOut: LeftOutFile[];
   codeSpec: string[]; added: number; removed: number; uncommitted: number; warnings: string[]; notes: string[]; minutes: number; maxAgents: number;
@@ -226,6 +228,7 @@ export type EmptyReviewPacket = Omit<Packet, 'brief' | 'workflow' | 'input' | 'r
 };
 /** A recheck (`recheck`): the round's dead skeptic checks and lenses to run again (its workflow and input), or nothing to recheck. */
 export type RecheckPacket = {
+  judging: typeof FRESH_JUDGE;
   round: number; root: string; outDir: string; range: { from: string; to: string }; result: string; maxAgents: number; recheck: { skeptics: number; lenses: string[] }; empty?: undefined;
 } & ({ nothingToRecheck: true; workflow: null; input?: undefined } | { nothingToRecheck?: undefined; workflow: string; input: string });
 /** A round folder on disk. */
@@ -694,6 +697,7 @@ function dataCheck(ctx: ReviewCtx) {
 function finderPrompt(lens: { id: string; title: string }, ctx: ReviewCtx) {
   const mine = FOCUS_CHECKLIST.filter((c) => c.lens === lens.id).map((c) => `- ${c.text}`);
   return [
+    FRESH_JUDGE.instructions,
     `You are a read-only correctness reviewer of a game, lens "${lens.title}". ${READ_ONLY}`,
     '',
     `Game folder: ${ctx.root}`,
@@ -721,6 +725,7 @@ const SKEPTIC_ANGLES = Object.freeze([
 
 function skepticPrompt(angle: { id: string; text: string }, ctx: ReviewCtx) {
   return [
+    FRESH_JUDGE.instructions,
     `You are an independent skeptic checking findings of a read-only correctness review of a game. ${READ_ONLY}`,
     '',
     `Game folder: ${ctx.root}. The brief (rules, controls, stages): ${ctx.brief}`,
@@ -789,6 +794,9 @@ function briefMarkdown(p: Packet, ctx: ReviewCtx, context: Array<{ page: string;
     '',
     '## Run it',
     '',
+    FRESH_JUDGE.instructions,
+    'Start each lens and skeptic in its own session. For a recheck give only the assigned finding and supporting evidence. Keep earlier verdicts, results and notes with the host.',
+    '',
     `Use the strongest of these your tools allow, and keep building while it runs (about ${ctx.minutes} minutes, at most ${p.maxAgents} agents):`,
     '',
     `1. A workflow tool, when the user opted in to multi-agent workflows or typed the command: this round's script \`${p.workflow}\` as \`scriptPath\`, or the plugin workflow \`pixelriver:review\` with args \`{"packet": "${toPosix(p.outDir)}", "round": ${p.round}}\`. It returns the result, with how it ran: \`pixelriver review log --round ${p.round} --from <the workflow's output file>\` checks it and writes \`${p.result}\`. A workflow tool the user has not opted in to: describe the review and its cost and ask, as the tool's own text says, or use 2.`,
@@ -851,20 +859,20 @@ function briefMarkdown(p: Packet, ctx: ReviewCtx, context: Array<{ page: string;
     `0. Copy \`${RESULT_TEMPLATE}\` to \`${ctx.notesDir}/${RESULT_DRAFT}\` (your notes file: fill it as answers come in) and run \`pixelriver review log --round ${p.round} --check --from ${ctx.notesDir}/${RESULT_DRAFT}\` (it checks the shape and logs nothing), so the shape is right before any subagent starts.`,
     `1. Start the ${LENSES.length} lens subagents at once, one per prompt file: ${LENSES.map((l) => pr(`find-${l.id}.md`)).join(', ')}. Tell each: "Read <its prompt file> and follow it exactly; your notes file: ${ctx.notesDir}/find-<lens>.md (the one its prompt names); your time box: about ${ctx.finderMinutes} minutes; answer with JSON { "findings": [{ "severity", "file", "line", "title", "scenario", "evidence" }] }". Those files, where a halted lens's findings are looked for: ${LENSES.map((l) => `\`${ctx.notesDir}/find-${l.id}.md\``).join(', ')}. Give no other name.`,
     `2. Merge findings that describe the same bug (same file, lines at most 3 apart, titles sharing half their words); keep the more severe copy. Number them R${p.round}-01, R${p.round}-02, … most severe first. A lens's \`"line": 0\` (no line applies) is \`"line": null\` in result.json.`,
-    `3. Skeptic 1 (${pr(`skeptic-${SKEPTIC_ANGLES[0].id}.md`)}) for every finding, several findings per subagent. Tell each: "Read <the prompt file> and follow it; your notes file: ${ctx.notesDir}/skeptic-1-<n>.md; your time box: about ${ctx.skepticMinutes} minutes per finding, at most ${ctx.minutes} in all; the findings: <their JSON>; answer { "verdicts": [{ "id", "verdict", "reason" }] }".`,
+    `3. Skeptic 1 (${pr(`skeptic-${SKEPTIC_ANGLES[0].id}.md`)}) for every finding, several findings per subagent. Tell each: "Read <the prompt file> and follow it; your notes file: ${ctx.notesDir}/skeptic-1-<n>.md; your time box: about ${ctx.skepticMinutes} minutes per finding, at most ${ctx.minutes} in all; the findings: <id, severity, file, line, title, scenario and evidence only>; answer { "verdicts": [{ "id", "verdict", "reason" }] }".`,
     `4. Skeptic 2 (${pr(`skeptic-${SKEPTIC_ANGLES[1].id}.md`)}) the same way, only for the findings skeptic 1 did not confirm (refuted, or no answer). Skeptics 1 and 2 together: at most ${p.maxAgents - LENSES.length} subagents.`,
     '5. Each status follows the rule above. A subagent that died, or left a finding out, gives that finding "unverified", never a refutation.',
     `6. Write result.json (shape above) with \`"orchestration": { "mode": "subagents", "agents": <how many subagents ran>, "fallbackReason": "<why not a workflow>" }\` from your draft, then run \`pixelriver review log --round ${p.round}\`.`,
     '',
     '## Single-agent version (no subagent tool)',
     '',
-    `Only when your tools have no way to start a subagent: you run these steps yourself, read-only throughout except result.json and your notes file \`${ctx.notesDir}/single.md\` (append each finding and verdict as you go).`,
+    `Only a fresh, independent reviewer may run these steps in one separate session. The builder cannot fill this role. If that session is unavailable, leave the review pending. The reviewer is read-only except for result.json and its notes file \`${ctx.notesDir}/single.md\` (append each finding as you go).`,
     '',
     `0. Copy \`${RESULT_TEMPLATE}\` to \`${ctx.notesDir}/${RESULT_DRAFT}\` and run \`pixelriver review log --round ${p.round} --check --from ${ctx.notesDir}/${RESULT_DRAFT}\` (it checks the shape and logs nothing); fill the draft as you go.`,
     `1. Read this brief, then the diff: the summary first (\`${stat}\`), then file by file, the largest code files first (the whole diff: \`${diff}\`). Judge the code at \`${short(p.range.to)}\`.`,
     `2. Three passes over the whole diff, one per lens of the focus checklist, each listing up to ${ctx.maxPerLens} real defects (the rules above).`,
     '3. Merge findings that describe the same bug (same file, nearby lines, same failure); keep the more severe copy. A finding with no line has `"line": null`, never 0.',
-    '4. Refutation attempts per finding, one per skeptic angle: the second only when the first did not confirm it.',
+    '4. A finder cannot be its own skeptic. Leave both skeptic slots unverified with reason "no answer". The host can request independent checks later with --recheck.',
     `5. Write result.json (shape above), with ids R${p.round}-01, R${p.round}-02, … (most severe first), each status from the rule, and \`"orchestration": { "mode": "single", "agents": 1, "fallbackReason": "<why no subagents>" }\`.`,
     `6. Run \`pixelriver review log --round ${p.round}\`.`,
     '',
@@ -980,7 +988,7 @@ export function reviewPacket({ cwd, round: wanted = null, since = null, paths: w
     if (errors.length) fail(`${errors[0]}${errors.length > 1 ? ` (and ${errors.length - 1} more: pixelriver review log --round ${round} lists them)` : ''}`, 1);
     const lensesToRun = (result.lenses ?? []).filter((l) => l.status === 'died').map((l) => l.id).filter((id) => LENSES.some((l) => l.id === id));
     const slots = result.findings.filter((f) => f.status === 'unverified').reduce((n, f) => n + SKEPTIC_ANGLES.filter((_, k) => !['confirmed', 'refuted'].includes(f.skeptics[k]?.verdict)).length, 0);
-    const base = { round, root, outDir, range: result.range, result: files.result, maxAgents: agents, recheck: { skeptics: slots, lenses: lensesToRun } };
+    const base = { judging: FRESH_JUDGE, round, root, outDir, range: result.range, result: files.result, maxAgents: agents, recheck: { skeptics: slots, lenses: lensesToRun } };
     if (!lensesToRun.length && !slots) return { ...base, nothingToRecheck: true as const, workflow: null };
     // the same diff the round's finders read (a range git no longer has: the whole spec)
     const { leftOut, codeSpec } = diffScope(changedFiles(git, result.range.from, result.range.to, spec, { required: false }), spec);
@@ -1042,7 +1050,7 @@ export function reviewPacket({ cwd, round: wanted = null, since = null, paths: w
   const at = isoDateTime(now);
   const uncommitted = uncommittedCount(git, spec);
   if (uncommitted) warnings.push(`${countOf(uncommitted, 'uncommitted change')} in ${paths.join(', ')} ${uncommitted === 1 ? 'is' : 'are'} not in this review (it reads commit ${short(to)}): commit them and make the packet again if they should be reviewed`);
-  const emptyPacket = () => ({ round, at, root, outDir, empty: true as const, range: { from, to }, since: { ref: since ?? from, why }, paths, files: [], binary: 0, added: 0, removed: 0, leftOut: [], codeSpec: spec, uncommitted, warnings, notes, maxAgents: agents });
+  const emptyPacket = () => ({ judging: FRESH_JUDGE, round, at, root, outDir, empty: true as const, range: { from, to }, since: { ref: since ?? from, why }, paths, files: [], binary: 0, added: 0, removed: 0, leftOut: [], codeSpec: spec, uncommitted, warnings, notes, maxAgents: agents });
   if (from === to) return emptyPacket();
   const changed = changedFiles(git, from, to, spec);
   if (!changed.files.length && !changed.binary) return emptyPacket();
@@ -1052,6 +1060,7 @@ export function reviewPacket({ cwd, round: wanted = null, since = null, paths: w
 
   const ctx = { ...ctxBase, from, to, why, leftOut, codeSpecText: codeSpec.map(shellWord).join(' ') };
   const p = {
+    judging: FRESH_JUDGE,
     round, at, root, outDir, brief: files.brief, workflow: path.join(outDir, 'review-workflow.js'), input: path.join(outDir, WORKFLOW_INPUT), result: files.result, packetFile: files.packetFile,
     range: { from, to }, since: { ref: since ?? from, why }, paths, files: changed.files, binary: changed.binary, leftOut, codeSpec,
     added: changed.files.reduce((n, f) => n + f.added, 0), removed: changed.files.reduce((n, f) => n + f.removed, 0), uncommitted, warnings, notes, minutes, maxAgents: agents,
@@ -1069,7 +1078,7 @@ export function reviewPacket({ cwd, round: wanted = null, since = null, paths: w
   writeFileSync(files.brief, briefMarkdown(p, ctx, context, wikiNotes));
   const description = `PixelRiver correctness review ${round} of ${short(from)}..${short(to)}: 3 read-only finder lenses, then skeptics with several findings per agent (skeptic 2 only where skeptic 1 did not confirm; kept unless both refute it): at most ${agents} agents; returns the result for pixelriver review log --round ${round} --from <this workflow's output file>`;
   writeRound(ctx, null, p.workflow, description);
-  writeFileSync(files.packetFile, JSON.stringify({ round, at, range: p.range, since: p.since, paths, codeSpec, files: p.files, leftOut, binary: p.binary, uncommitted, warnings, notes, maxAgents: agents, brief: files.brief, workflow: p.workflow, input: p.input, result: files.result }, null, 2) + '\n');
+  writeFileSync(files.packetFile, JSON.stringify({ judging: FRESH_JUDGE, round, at, range: p.range, since: p.since, paths, codeSpec, files: p.files, leftOut, binary: p.binary, uncommitted, warnings, notes, maxAgents: agents, brief: files.brief, workflow: p.workflow, input: p.input, result: files.result }, null, 2) + '\n');
   return p;
 }
 
@@ -1083,7 +1092,7 @@ export function formatPacket(p: ReviewPacket | EmptyReviewPacket | RecheckPacket
   if (p.recheck) {
     return [
       `correctness review r${p.round} recheck -> ${r(p.workflow)}: re-runs what gave no answer: ${countOf(p.recheck.skeptics, 'skeptic check')}${p.recheck.lenses.length ? ` and the ${p.recheck.lenses.join(', ')} lens` : ''}`,
-      `next: in the background, the Workflow tool with scriptPath "${p.workflow}" (it carries the findings), or the pixelriver:review workflow with args ${workflowArgs(p, true)}; it returns the result. No workflow: re-run only those checks as brief.md's subagents or single-agent version does, and rewrite result.json`,
+      `next: in the background, the Workflow tool with scriptPath "${p.workflow}" (it carries the findings), or the pixelriver:review workflow with args ${workflowArgs(p, true)}; it returns the result. No workflow: assign only those checks to new independent sessions. Keep previous answers with the host and merge the new ones into result.json`,
       `then: pixelriver review log --round ${p.round} --from <the workflow's output file> (it checks the result and rewrites ${r(p.result)}; without a workflow, no --from)`,
     ].join('\n');
   }
@@ -1553,7 +1562,7 @@ const orchestrationOf = (result: { orchestration?: { mode: string; agents: numbe
  * known gap of the done audit, not a reason for another packet.
  */
 function reviewCap(project: Record<string, unknown> | null, started: number) {
-  const reviews: unknown = deriveCaps(budgetOf(project)).reviews;
+  const reviews: unknown = capsOf(project).reviews;
   if (typeof reviews !== 'number') return null;
   return { reviews, started, reached: started >= reviews };
 }

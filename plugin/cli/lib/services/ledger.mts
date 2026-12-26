@@ -7,6 +7,7 @@ import path from 'node:path';
 import { isoDateTime } from '../dates.mts';
 import { errorCode, field, isPlainRecord, isRecord } from '../guards.mts';
 import { CliError } from '../output.mts';
+import { mainFolder } from '../machine-record.mts';
 import { ID_RE } from './pathutil.mts';
 import { sleepSync, withFileLock, writeJsonAtomic as writeJsonFile } from './fsutil.mts';
 import { projectPaths } from './home.mts';
@@ -340,7 +341,8 @@ export function spendFigures(e: Record<string, any>): { estimate: { credits?: nu
 }
 
 /**
- * Append one call to `.pixelriver/spend.jsonl`. Only the known fields are kept (never headers or bodies):
+ * Append one call to `.pixelriver/spend.jsonl`: the game's one ledger, so a call from a linked git worktree of the game
+ * counts against the same budget (mainFolder). Only the known fields are kept (never headers or bodies):
  * `{ at, provider, capability, method, path, status, usage?, credits?, usd?, estimated?, basis?, purpose?, taskId?,
  * estimate?, settled?, replaces?, unclear?, refused? }`. `at` defaults to now; `credits` and `usd` accept numeric strings;
  * `estimated: true` (kept only next to a figure) marks them as PixelRiver's estimate, with `basis` saying how it was made.
@@ -418,7 +420,7 @@ export function appendSpend(projectRoot: string, entry: {
   if (entry.resent === true) rec.resent = true;
   const shape = callShape(entry.call);
   if (shape) rec.call = shape;
-  const root = path.resolve(projectRoot);
+  const root = ledgerFolder(projectRoot);
   ensureScratch(root, { noLinks });
   if (noLinks) assertNoLinkInChain(root, ['.pixelriver', path.basename(projectPaths(root).ledgerFile)]);
   // every mode: the ledger file itself is never a link (an append would write wherever it points)
@@ -428,13 +430,16 @@ export function appendSpend(projectRoot: string, entry: {
   appendFileSync(projectPaths(root).ledgerFile, `${JSON.stringify(redactDeep(rec, redact))}\n`);
 }
 
+/** The folder whose ledger counts this game's calls: the game in the main work tree, for a linked git worktree of it. */
+const ledgerFolder = (projectRoot: string) => mainFolder(projectRoot) ?? path.resolve(projectRoot);
+
 /**
- * Every recorded call, oldest first. Blank, partial and non-object lines are skipped.
+ * Every recorded call of this game, oldest first (ledgerFolder). Blank, partial and non-object lines are skipped.
  */
 export function readSpend(projectRoot: string): Array<Record<string, any>> {
   let text;
   try {
-    text = readFileSync(projectPaths(path.resolve(projectRoot)).ledgerFile, 'utf8');
+    text = readFileSync(projectPaths(ledgerFolder(projectRoot)).ledgerFile, 'utf8');
   } catch {
     return [];
   }

@@ -381,6 +381,36 @@ export async function resolveCredentialWithReason({ name, cards, home, env = pro
   return resolveFrom(readCredentials(home), { name, cards, env, backends, expectProvider });
 }
 
+/**
+ * `backends` that read each value once, for one piece of work that needs the same key again and again (a provider's job
+ * looked at every few seconds): every read of the OS key store starts a program, and one that times out would stop the
+ * job. The values stay in this object, in memory, for as long as the caller keeps it. A read that failed or found
+ * nothing is not kept; `drop` forgets the rest (the provider refused the key, so the next read asks the store again).
+ */
+export function readOnce(backends: Backends = {}): { backends: Backends; drop: () => void } {
+  const kept = new Map<string, Promise<string | null>>();
+  const once = (key: string, read: () => Promise<string | null>) => {
+    const had = kept.get(key);
+    if (had) return had;
+    const forget = () => {
+      if (kept.get(key) === got) kept.delete(key);
+    };
+    const got = read();
+    kept.set(key, got);
+    got.then((v) => (isNonEmpty(v) ? undefined : forget()), forget);
+    return got;
+  };
+  const { os, command } = backends;
+  return {
+    backends: {
+      ...backends,
+      ...(os ? { os: { get: (target) => once(`os ${target}`, () => os.get(target)) } } : {}),
+      ...(command ? { command: { get: (argv) => once(`command ${JSON.stringify(argv)}`, () => command.get(argv)) } } : {}),
+    },
+    drop: () => kept.clear(),
+  };
+}
+
 // ------------------------------------------------------------------------------ project choice
 
 /**

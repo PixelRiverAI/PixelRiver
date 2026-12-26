@@ -31,7 +31,7 @@ export type ClipFns = {
   clipFrameAt: (durations: readonly number[], loop: ClipLoop, t: number) => number;
   clipFrameRect: (clip: ClipLayout, i: number) => { x: number; y: number; w: number; h: number };
   clipEnded: (durations: readonly number[], loop: ClipLoop, t: number) => boolean;
-  modelOffer: (approve: string, clips: readonly string[], failed: boolean, most: number) => { approve: string; clips: string[] };
+  modelOffer: (words: { approve: string; unseen: string }, clips: readonly string[], failed: boolean, most: number) => { approve: string; clips: string[] };
   /** The art viewer and the colour kit the result's stage is made with (./art-viewer.page.mjs, ./colour-picker.page.mjs). */
   artViewer: ArtViewerFn;
   colourKit: ColourKitFn;
@@ -65,6 +65,10 @@ export type StepFacts = {
 export type StageFacts = { tip: string; who: StepWho[]; steps: StepFacts[] };
 /** An approval as the page gets it (beside the shell's fields): see review-result.mts data. */
 export type ResultPageData = GroundData & {
+  /** The parts of one piece of work that wait with it (it among them, first): the stamp one approval of them all names, and each part's name, result, review and stamp, how a page shows it (`file`: it cannot) and its picture; null for a result that waits alone. */
+  together: { stamp: string; parts: Array<{ name: string; result: string; review: string; stamp: string; as: 'picture' | 'model' | 'sound' | 'file'; picture: { src: string; w: number; h: number } | null }> } | null;
+  /** The part it is, by its name, where it is one of several of one piece of work; else null. */
+  part: string | null;
   where: string; locked: string | null;
   /**
    * wait: on the person; sent: recorded, waiting for the agent; done: in the run; ended: the run no longer waits on it;
@@ -88,12 +92,16 @@ export type ResultPageData = GroundData & {
   placed: { src: string | null; w: number; h: number; caption: string; long: string; plain: boolean } | null;
   /** What the game has at the result's path now, when approving replaces another run's file there: its picture. */
   now: { src: string; caption: string; long: string } | null;
-  /** The hash of the file "replaces Run N" names (an approval sends it back), or null. */
+  /** The hash of the file at its path that approving replaces (an approval sends it back), or null. */
   replaces: string | null;
+  /** What is in the way at the path (of each result approved together): what approving replaces, a path whose file stays; null for none. */
+  over: string | null;
   /** For a result that is no picture (or whose file is not here): that it cannot be shown, and what was measured. */
   notPicture: string | null;
   /** A .glb result, opened in the 3D viewer: its address, faces and clip names as measured, its height in metres where the run has one. */
   model: ModelData | null;
+  /** A sound result's address, played on the page; null for any other. */
+  sound: string | null;
   checks: CheckWords[];
   /** For a check that failed: that only the person can approve it, and why it failed. */
   failed: { say: string; long: string } | null;
@@ -107,8 +115,8 @@ export type ResultPageData = GroundData & {
   path: string | null;
   /** What approving does, in a few words (where it ships, what it replaces), and the whole of what each answer does. */
   says: string; saysLong: string;
-  /** The words of the Approve button. */
-  approve: string;
+  /** The words of the Approve button, which say how many results it takes and what no page can show; and those words when the page could not open the model on show. */
+  approve: string; unseen: string;
   done: string | null; verdict: 'approved' | 'set-aside' | null; why: string | null;
   /** Home went on from the answer itself: it is going into the game, no agent needed. */
   homeGoes: boolean;

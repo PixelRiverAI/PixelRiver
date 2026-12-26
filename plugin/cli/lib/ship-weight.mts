@@ -174,7 +174,7 @@ export function fontFamily(rel: string) {
  * @param [opts] `dist`: the folder as shown in
  *   messages; `weightWhy`: ship.weight; `directionPage`: the text of art/direction.md (null: there is none)
  */
-export function weighBuild(distRoot: string, { dist = 'dist', weightWhy = null, directionPage = null }: { dist?: string; weightWhy?: string | null; directionPage?: string | null } = {}): { weight: { bytes: number; files: number; images: number; audio: number; fonts: number; code: number; other: number; maps: number; largest: { file: string; bytes: number } | null; line: string }; errors: object[]; warnings: object[]; notes: string[] } {
+export function weighBuild(distRoot: string, { dist = 'dist', weightWhy = null, directionPage = null }: { dist?: string; weightWhy?: string | null; directionPage?: string | null } = {}): { weight: { bytes: number; files: number; images: number; audio: number; fonts: number; code: number; other: number; maps: number; largest: { file: string; bytes: number } | null; line: string }; errors: Array<{ rule: string; file: string; message: string }>; warnings: Array<{ rule: string; file: string; message: string }>; notes: string[] } {
   const all = filesUnder(distRoot);
   const { capped } = all;
   // what a player downloads: every file but the source maps

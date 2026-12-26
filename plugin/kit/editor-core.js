@@ -394,7 +394,7 @@ export class EditorCore {
       path,
       key: path.split('.').pop(),
       type,
-      label: typeof spec.label === 'string' ? spec.label : humanize(path.split('.').pop()),
+      label: typeof spec.label === 'string' ? spec.label : knobName(path.split('.').pop(), spec.unit),
       ...(typeof spec.hint === 'string' ? { hint: spec.hint } : {}),
       ...(num(spec.min) ? { min: spec.min } : {}),
       ...(num(spec.max) ? { max: spec.max } : {}),
@@ -1880,6 +1880,15 @@ export class EditorCore {
 function humanize(key) {
   const s = String(key).replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim();
   return s ? s[0].toUpperCase() + s.slice(1) : String(key);
+}
+
+/** A knob's name from its key, without a last unit word the control shows beside the value ("lowerMs" with unit ms: "Lower"). */
+function knobName(key, unit) {
+  const words = humanize(key).split(' ');
+  const plain = (s) => String(s ?? '').toLowerCase().replace(/²/g, '2').replace(/[^a-z0-9]/g, '');
+  const shown = plain(unit);
+  for (let k = 1; shown && k < words.length; k++) if (plain(words.slice(-k).join('')) === shown) return words.slice(0, -k).join(' ');
+  return words.join(' ');
 }
 
 function getPath(obj, path) {

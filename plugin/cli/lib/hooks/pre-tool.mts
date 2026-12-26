@@ -561,7 +561,7 @@ function commitWarning(root: string): string {
   return typeof stage === 'string' && FULL_GATE_STAGES.has(stage) ? FINISHING_COMMIT_WARNING : COMMIT_WARNING;
 }
 export const FORCE_WARNING =
-  'PixelRiver: forcing a stage needs the user\'s own words: pixelriver project set stage=<stage> --force --reason "user: <what they said>". An earlier --force is not a precedent; the quality floor still holds.';
+  'PixelRiver: forcing a stage needs the user\'s own words: pixelriver project set stage=<stage> --force --reason "user: <what they said>". An earlier --force is not a precedent.';
 
 /** The shell timeout Claude Code gives a Bash or PowerShell call that names none (ms). */
 export const DEFAULT_SHELL_TIMEOUT_MS = 120_000;

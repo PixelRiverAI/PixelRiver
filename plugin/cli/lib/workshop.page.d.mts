@@ -5,7 +5,7 @@
 import type { ReviewKit } from './review-kit.page.mjs';
 import type { ObjectScope } from './game-object-data.d.mts';
 import type { WorkshopLogic, WorkshopLogicFn, WsCost, WsPlanStage } from './workshop-logic.page.mjs';
-import type { ReviewView } from './review-media.page.mjs';
+import type { ReviewView, SoundView } from './review-media.page.mjs';
 import type { TakePageData } from './review-take.page.mjs';
 import type { ResultPageData } from './review-result.page.mjs';
 import type { WsRunsFn, WsRunsLogicFn } from './workshop-runs.page.mjs';
@@ -52,10 +52,12 @@ export interface WsLoaded { readonly path: string; readonly run: string | null; 
 export interface WsRequestRef { readonly n: number; readonly kind: string; readonly state: string; readonly run?: string | null; readonly step?: string | null; readonly started?: string | null; readonly recipe?: string | null; readonly name?: string | null }
 /** A thing's small river. */
 export interface WsMini { readonly stages: number; readonly lanes: readonly { readonly from: number; readonly to: number; readonly made: number; readonly parent: number | null; readonly state: string }[] }
+/** What made a file no recipe run made: for a card, and in full. */
+export interface WsMade { readonly word: string; readonly long: string }
 /** A thing as the Library shows it. */
 export interface WsThingCard {
   readonly id: string; readonly name: string; readonly kind: string | null; readonly aspect: string | null; readonly recipe: { readonly id: string; readonly title: string } | null;
-  readonly brief: string | null; readonly paths: readonly string[]; readonly loads: readonly WsLoaded[]; readonly byHand: boolean;
+  readonly brief: string | null; readonly paths: readonly string[]; readonly loads: readonly WsLoaded[]; readonly byHand: boolean; readonly made: WsMade | null;
   readonly runs: readonly string[]; readonly inGame: boolean; readonly waiting: boolean; readonly setAside: boolean;
   readonly standing: WsStanding | null; readonly waits: readonly WsWait[];
   /** For a mesh (`mesh`) each picture is its run's shot. */
@@ -100,6 +102,8 @@ export interface WsTake { readonly key: string; readonly step: string; readonly 
   readonly clean?: WsClean | null;
   /** A mesh take: `model` the 3D viewer's address (a .glb), `shot` the picture that stands for it (its run's shot), or null. */
   readonly mesh?: boolean; readonly model?: string | null; readonly shot?: string | null;
+  /** A sound take's address, played on the stage; null for any other. */
+  readonly sound?: string | null;
   /** A file that is no picture, written beside a picture of its attempt (a drawn picture's script, a sheet's frame data): that picture's output. It is that take's file, never a take of its own (not counted, numbered or picked); null for a take. */
   readonly beside?: string | null;
   /** A picture placed on a ground: the whole number the thing was drawn at there, else null. */
@@ -170,7 +174,15 @@ export interface WsLane {
   readonly remake?: boolean;
   /** The result its Result shows: its name, the step and stage it comes from, approved, set aside or neither yet; null for a run that stops at a step. */
   readonly result?: { readonly name: string; readonly step: string; readonly stage: string; readonly state: 'approved' | 'set aside' | 'open' } | null;
+  /** Every result the run works on, in the recipe's order. */
+  readonly results?: readonly WsLaneResult[];
 }
+/**
+ * A result of a run (recipes/workshop-data.mts LaneResult): its name, and its part's (`item`) where it is one of several
+ * parts of one piece of work; the step it names; how it was answered; the review that asks the owner for it while it
+ * waits on them; its very take, whatever made it (a step, a pick, the run a fork kept it from), null before there is one.
+ */
+export interface WsLaneResult { readonly name: string; readonly item: string | null; readonly step: string | null; readonly state: 'open' | 'approved' | 'set aside'; readonly review: string | null; readonly take: WsTake | null }
 /**
  * What a lane was entered with: a take of another run (its run, number, take and thing), or a file (its path, its thing,
  * the run that shipped it); the stage whose output it stands for in the lane, and its picture as that run keeps it.
@@ -187,12 +199,12 @@ export interface WsLine { readonly kind: string; readonly from: WsEnd; readonly 
 /** A thing's history. */
 export interface WsThing {
   readonly id: string; readonly name: string; readonly kind: string | null; readonly aspect: string | null; readonly recipe: { readonly id: string; readonly title: string } | null;
-  readonly brief: string | null; readonly paths: readonly string[]; readonly loads: readonly WsLoaded[]; readonly byHand: boolean;
+  readonly brief: string | null; readonly paths: readonly string[]; readonly loads: readonly WsLoaded[]; readonly byHand: boolean; readonly made: WsMade | null;
   readonly stages: readonly { readonly word: string; readonly steps: readonly string[] }[];
   /** The names its stages are shown by, by stage word (only those with one: any other is shown by its word). */
   readonly stageTitles?: Readonly<Record<string, string>>;
   readonly lanes: readonly WsLane[]; readonly lines: readonly WsLine[]; readonly requests: readonly WsRequestRef[];
-  readonly files: readonly { readonly path: string; readonly receipts: readonly string[]; readonly record: boolean; readonly src: string | null }[];
+  readonly files: readonly { readonly path: string; readonly receipts: readonly string[]; readonly record: boolean; readonly made: WsMade; readonly src: string | null }[];
   readonly version: string;
   readonly group?: string | null; readonly kindWord?: string | null;
   /** The runs the head names, in order: the run in the game, then what waits on the owner, then the rest. */
@@ -343,6 +355,9 @@ export interface WsShelfStep {
 export interface WsShelfStage { readonly stage: string; readonly steps: readonly WsShelfStep[] }
 /** A preset: where it was read, its summary, the ways it names, whether it can spend, its stages and services. */
 export interface WsShelfPreset {
+  /** Options of other variants that the chosen methods do not support. */
+  readonly excludedOptions?: readonly string[];
+  readonly takes?: number | null;
   readonly name: string; readonly source: string; readonly summary: string | null; readonly variants: Readonly<Record<string, string>>; readonly paid: boolean;
   /** Its short name where a name belongs (one to three words: how it makes the asset); null when the preset gives none. */
   readonly title: string | null;
@@ -468,9 +483,10 @@ export interface WsFitsAnswer {
  * `api/workshop-cost` (the fields of a `workshop-request` send, as the create bench has them): what that run can spend,
  * as the request it becomes is priced and as `recipe check --dry-run` with its words reckons it; an input not given yet
  * stands in. `refused`: why the store would not take it as it is (its words, and the input it is about); `cost` null
- * for a request that makes no new run.
+ * for a request that makes no new run or whose cost is unknown. A complete new run gets the estimate its receipt
+ * would show and the offer to echo on send.
  */
-export type WsCostAnswer = { readonly cost: WsShelfCost | null } | { readonly refused: string; readonly field?: string };
+export type WsCostAnswer = { readonly cost: WsShelfCost | null; readonly methods?: string; readonly offer?: string; readonly price?: WsPrice; readonly needsSetup?: boolean } | { readonly refused: string; readonly field?: string };
 /** What `workshop-bring` answers: the brought file's id, its picture's address, what it measures (and in words), whether a picture or a mesh; or why not. */
 export type WsBringAnswer = { readonly ok: true; readonly id: string; readonly src: string | null; readonly measured: WsMeasured | null; readonly words: string; readonly kind: 'image' | 'mesh' } | { readonly ok: false; readonly error: string };
 /**
@@ -494,7 +510,7 @@ export interface WsDockAnswer { readonly dock: WsDock; readonly asked: readonly 
   /** The notes the owner sent on this run, and those that led to it (the run the agent's reply names), oldest first. */
   readonly notes?: readonly WsRequestView[] }
 export interface WsCompareAnswer { readonly compare: WsCompare }
-export interface WsShelfAnswer { readonly shelf: WsShelf; readonly listening: boolean; readonly approval?: WsApprovalRule }
+export interface WsShelfAnswer { readonly shelf: WsShelf; readonly methods?: string; readonly listening: boolean; readonly approval?: WsApprovalRule }
 /** A file a run made shown as text: its name, its path in the game folder, its size, and its head (`cut`: there is more), or that it is binary. */
 export type WsText = { readonly name: string; readonly path: string; readonly bytes: number; readonly kind: 'text'; readonly text: string; readonly cut: boolean } | { readonly name: string; readonly path: string; readonly bytes: number; readonly kind: 'binary' };
 export interface WsTextAnswer { readonly text: WsText }
@@ -515,6 +531,8 @@ export interface WsRunRow {
   readonly running: { readonly step: string; readonly stage: string; readonly since: string | null } | null;
   readonly paid: boolean; readonly known: boolean; readonly accounts: readonly string[]; readonly at: string | null;
   readonly picture: string | null; readonly mesh: boolean;
+  /** What kind of file it makes (`audio`, `image`…; null before a custom run made one): the mark a row without a picture shows. */
+  readonly kind?: string | null;
   /** A sheet's picture: its first frame's size (from its left top), so its thumbnail shows one pose; null for any other. */
   readonly frame?: { readonly w: number; readonly h: number } | null;
 }
@@ -553,7 +571,10 @@ export interface WsContext {
   /** The mark of what can spend, beside its three words. */
   paidMark(): HTMLElement;
   /** A take that is no picture (a script, a data file): a small file tile with its kind in one word. */
-  fileTile(kind: string, size: number): HTMLElement;
+  /** A file that is no picture: its glyph by `kind` (a sound's wave) and its name in one word. */
+  fileTile(name: string, size: number, kind?: string | null): HTMLElement;
+  /** What stands for a file of a kind in a small box: its picture, a model's mark, or its file tile. */
+  face(kind: string | null, src: string | null, size: number, opts?: { readonly m?: WsMeasured | null; readonly alt?: string }): HTMLElement;
   /** A picture of a take or result, in a box `size` px (or `w`×`h`), pixelated when it is small. */
   pic(src: string | null, size: number, opts?: { readonly w?: number; readonly h?: number; readonly m?: WsMeasured | null; readonly alt?: string; readonly crop?: number; readonly mesh?: boolean; readonly frame?: { readonly w: number; readonly h: number } | null }): HTMLElement;
   /** A mark (a round glyph): `kind` as standWords names it, with its long form. */
@@ -580,6 +601,8 @@ export interface WsContext {
   offWords(): string;
   /** A lean 3D view of the .glb at `src` (Home's model viewer, loaded on first use), or null where the host has none. */
   readonly modelAt: ((src: string) => ReviewView) | null;
+  /** A sound played at an address: its waveform and its controls. */
+  readonly soundAt: ((src: string) => SoundView) | null;
   /** Look closer: what a run made over the page (./workshop-look.page.mjs), opened on the item `first`. */
   look(items: readonly WsLookItem[], first: string | null): void;
   /** A clip playing with Pause and Play: the approval's player (review-result.page.mjs clipPlayer). */
@@ -670,6 +693,8 @@ export interface WorkshopHost {
   readonly pollMs?: number;
   /** A lean 3D view of the .glb at `src`: three.js loads when the first is made. */
   readonly modelAt?: (src: string) => ReviewView;
+  /** The reviews' sound view, lean. */
+  readonly soundAt?: (src: string) => SoundView;
   /** The note kit the bench writes a note with (null where Home has none). */
   readonly note?: BenchNote | null;
 }

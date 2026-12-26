@@ -5,12 +5,13 @@
 // is named; Looks is met only when the last critic round is met as well (a scene round never stands in for the
 // dimensions it does not score), so with no critic round Looks is never met. A newer critic round decides as before. A
 // scene round's mean is the mean of its lenses against that scene's lead, so the lane names the
-// scene and never turns it into a game-wide look score. A scene counts as met when its latest round has every scored
-// lens at the Game Targets aim; a pass closed or stopped below it (scene-stopped.mts: the user's call to move on) is
-// said, and stays open here: the owner accepting the look is a verdict. Reading only.
+// scene and never turns it into a game-wide look score. A scene counts as met when its latest round's lenses meet the
+// Game Targets aim, the default one with none set (game-targets.mts lensStanding); a pass closed or stopped below it
+// (scene-stopped.mts: the user's call to move on) is said, and stays open here: the owner accepting the look is a
+// verdict. Reading only.
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { readTargets } from './game-targets.mts';
+import { lensStanding, readTargets } from './game-targets.mts';
 import { stopVerdict } from './scene-record.mts';
 import { readScenes } from './scene-store.mts';
 import type { SceneRound } from './scene-store.mts';
@@ -43,18 +44,16 @@ export function criticRoundAt(root: string, n: number): string | null {
 }
 
 /**
- * Each scene's latest scored round, newest first: `{ scene, n, mean, at, scored, below, aim, met, why }`. `met`: every
- * scored lens of the latest round at the aim; `why` says so, and whether the pass was closed or stopped by a decision.
+ * Each scene's latest scored round, newest first: `{ scene, n, mean, at, scored, below, met, why }`. `met`: its lenses
+ * meet the aim (lensStanding); `why` says so, and whether the pass was closed or stopped by a decision.
  * @param [opts] `decisions:
  *   false` skips the stop-decision read of the wiki, `git: false` only its commit reads (computeLanes: the status line's budget)
  */
-export function sceneLooks(root: string, { aim, decisions = true, git = true }: { aim?: { min: number; importance?: number } | null; decisions?: boolean; git?: boolean } = {}) {
+export function sceneLooks(root: string, { decisions = true, git = true }: { decisions?: boolean; git?: boolean } = {}) {
   const read = readScenes(root);
   if (!read.ok || !read.data) return [];
-  const a = aim !== undefined ? aim : (() => {
-    const t = readTargets(root);
-    return t.ok && t.data?.aim && typeof t.data.aim.min === 'number' ? t.data.aim : null;
-  })();
+  const t = readTargets(root);
+  const aim = t.ok ? t.data?.aim ?? null : null;
   const out = [];
   for (const [id, s] of Object.entries(read.data.scenes)) {
     // the filter keeps the rounds whose mean is a number and whose at is a time (a string Date.parse reads)
@@ -62,15 +61,13 @@ export function sceneLooks(root: string, { aim, decisions = true, git = true }: 
     const last = rounds.at(-1);
     if (!last) continue;
     const scores = Object.values(last.lenses ?? {}).filter((v) => typeof v === 'number');
-    const below = a ? scores.filter((v) => v < a.min).length : null;
     // met by the measured look only: a pass closed or stopped below its aim ended its waves, it did not reach the aim
     // (the owner's acceptance of the look is a verdict, the Owner lane's)
-    const met = Boolean(a) && below === 0;
+    const { below, met, text: state } = lensStanding(aim, scores);
     const stopped = !s.closed && decisions ? safeStop(root, id, s, git) : null;
-    const state = !a ? 'no aim set (pixelriver targets aim)' : below ? `${below} of ${scores.length} lenses below the aim ${a.min.toFixed(1)}` : `every scored lens at the aim ${a.min.toFixed(1)}`;
     const ended = s.closed ? `closed ${String(field(s.closed, 'at') ?? '').slice(0, 10)}` : stopped ? `stopped (decision ${stopped.ref})` : null;
     const why = ended ? `${ended}, ${state}` : state;
-    out.push({ scene: id, n: last.n, mean: Math.round(last.mean * 100) / 100, at: new Date(last.at).toISOString(), scored: scores.length, below, aim: a, met, why, ended: s.closed ? 'closed' : stopped ? 'stopped' : null });
+    out.push({ scene: id, n: last.n, mean: Math.round(last.mean * 100) / 100, at: new Date(last.at).toISOString(), scored: scores.length, below, met, why, ended: s.closed ? 'closed' : stopped ? 'stopped' : null });
   }
   return out.sort((x, y) => Date.parse(y.at) - Date.parse(x.at));
 }

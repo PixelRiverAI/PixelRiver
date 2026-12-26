@@ -24,7 +24,7 @@ terms. † marks years from general knowledge.
 - **feel:** calm, airy, elegant
 - **tree:** parent — · sub-styles —
 - **tier:** core
-- **tells:** large silhouette-like hills and simple tree and rock glyphs; no outlines; each layer one flat fill tinted toward the sky with distance; 2-3 stop gradient skies; a soft sun or moon disc with glow; sparse particles (snow, dust, fireflies); thin widely tracked sans type
+- **tells:** large silhouette-like hills and simple tree and rock glyphs; no outlines; each layer one flat fill tinted toward the sky with distance; 2-3 stop gradient skies; a soft sun or moon disc with glow; sparse particles (snow, dust, fireflies); richness from the number of layers, varied silhouettes along each ridge, small lit landmarks and weather, never from texture; thin widely tracked sans type
 - **cameras:** side
 - **genres:** endless-runner, exploration, platformer, narrative
 - **tones:** melancholic, cozy
@@ -35,7 +35,7 @@ terms. † marks years from general knowledge.
 - **needs:** none
 - **cook-off:** code-vector only (the hard part is palette and silhouette direction, not drawing)
 - **defaults:** resolution vector, any · dither none · outline none · shading flat layers, aerial perspective · palette 5-8 per time of day · light sky gradient, glowing sun disc
-- **prompt:** 2D side-scrolling game frame as a flat vector landscape: large simple layered hills in flat colours, each farther layer lighter and closer to the sky colour, a soft three-stop dusk gradient sky with a glowing sun disc, simple tree glyphs, a few drifting fireflies, no outlines, a limited palette of about six colours.
+- **prompt:** 2D side-scrolling game frame as a flat vector landscape: large simple layered hills in flat colours, each farther layer lighter and closer to the sky colour, a soft three-stop dusk gradient sky with a glowing sun disc, varied tree and rock silhouettes along every ridge, a small lit cabin, birds and drifting mist, a few fireflies, no outlines, a limited palette of about six colours.
 - **avoid:** detailed, realistic, photoreal, painterly, brush texture, watercolour, low poly, cartoon, vector icon, logo
 - **sample:** Side view at dusk: a tiny traveller with a glowing lantern on a long slope toward a gate silhouette, a small creature, fireflies, 5 layers. Must show: flat layered fills, aerial perspective, gradient sky.
 - **confidence:** high (code recipe), medium on prompt words
@@ -68,7 +68,7 @@ terms. † marks years from general knowledge.
 - **feel:** minimal, witty, heartfelt
 - **tree:** parent — · sub-styles `transit-diagram`
 - **tier:** core
-- **tells:** rectangles and polygons as characters, no faces; saturated primary accents on a grey or black world; soft cast shadows and a light vignette (common modern addition); narration captions; squash and stretch, character-specific jump arcs
+- **tells:** rectangles and polygons as characters, no faces; saturated primary accents on a grey or black world; soft cast shadows and a light vignette (common modern addition); narration captions; squash and stretch, character-specific jump arcs; richness from light and motion: moving shadows, dust in the beam, depth in the grey, parts of the level that react
 - **cameras:** side, front
 - **genres:** puzzle, platformer, arcade, narrative
 - **tones:** melancholic, whimsical
@@ -90,7 +90,7 @@ terms. † marks years from general knowledge.
 - **feel:** serene, puzzling, precious
 - **tree:** parent — · sub-styles —
 - **tier:** core
-- **tells:** perfectly parallel lines, no vanishing point; three flat tones per block; thin or no outlines; pastel or jewel palette per level; soft vertical gradient around a floating island; slow eased rotations; Escher-like connections
+- **tells:** perfectly parallel lines, no vanishing point; three flat tones per block; thin or no outlines; pastel or jewel palette per level; soft vertical gradient around a floating island; slow eased rotations; Escher-like connections; richness from architecture: arches, steps, windows, trims, tiny trees and flags, water that falls off the edge
 - **cameras:** iso
 - **genres:** puzzle, city-builder, strategy, tactics
 - **tones:** cozy, melancholic, whimsical
@@ -101,7 +101,7 @@ terms. † marks years from general knowledge.
 - **needs:** none
 - **cook-off:** code-vector; code-3d orthographic
 - **defaults:** resolution vector, any · dither none · outline none · shading three flat tones per block · palette pastel or jewel per level · light fixed top-left, baked into the tones
-- **prompt:** Isometric orthographic puzzle game frame as a flat illustration: a small floating architectural island drawn with perfectly parallel lines and no perspective, each face a single flat tone (light top, mid left, dark right), a pastel palette, a soft vertical gradient background, minimal clean shapes, impossible architecture.
+- **prompt:** Isometric orthographic puzzle game frame as a flat illustration: a small floating architectural island drawn with perfectly parallel lines and no perspective, each face a single flat tone (light top, mid left, dark right), a pastel palette, a soft vertical gradient background, clean shapes with arches, steps, windows and tiny trees, impossible architecture.
 - **avoid:** perspective, wide angle, voxel, low poly render, pixel art, realistic lighting, depth of field
 - **sample:** Iso view: the gate as a floating stone island, the traveller tiny on stairs with a lantern, the creature on a far ledge. Must show: parallel lines, three-tone faces, floating island on a gradient.
 - **confidence:** high; often rendered in 3D with an orthographic camera
@@ -112,7 +112,7 @@ terms. † marks years from general knowledge.
 - **feel:** snappy, clean, satisfying
 - **tree:** parent `glossy-casual` · sub-styles —
 - **tier:** sub
-- **tells:** basic geometry told apart by colour; one hero colour on pastel; smooth simple shading (soft shadow, gentle gradient); confetti and coin bursts; elastic easing; a big central score that pops; chunky rounded type; portrait framing
+- **tells:** basic geometry told apart by colour; one hero colour on pastel; smooth simple shading (soft shadow, gentle gradient); confetti and coin bursts; elastic easing; richness from finish: a soft bevel and highlight on every shape, a shadow that moves with it, a background with slow depth; a big central score that pops; chunky rounded type; portrait framing
 - **cameras:** front, top-down, side
 - **genres:** arcade, puzzle, endless-runner
 - **tones:** cute, whimsical
@@ -156,7 +156,7 @@ terms. † marks years from general knowledge.
 - **feel:** cozy, gentle, tactile
 - **tree:** parent — · sub-styles —
 - **tier:** core
-- **tells:** bright or pastel, low-contrast colour; rounded corners everywhere; thin warm outlines (brown or plum, not black) or none; gentle paper grain; soft drop shadows; plants, mugs, books, pets; rounded or handwritten-feel type; slow bobs and satisfying snaps
+- **tells:** bright or pastel, low-contrast colour; rounded corners everywhere; thin warm outlines (brown or plum, not black) or none; gentle paper grain; soft drop shadows; a full room of small particular things (plants, mugs, books, pets, a rug, notes on the wall), light from a lamp or window falling across them; rounded or handwritten-feel type; slow bobs and satisfying snaps
 - **cameras:** top-down, three-quarter, side, iso, front
 - **genres:** life-sim, puzzle, narrative, farming
 - **tones:** cozy, cute

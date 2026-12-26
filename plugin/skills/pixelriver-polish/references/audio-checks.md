@@ -1,7 +1,7 @@
 # Audio checks: levels, coverage and listening
 
-Three commands turn "the audio is fine" into evidence. Run them in the Audio pass and again at
-Finishing; cite their output on `audio/direction.md` and `tech/verification.md`.
+Run these in the Audio pass and again at Finishing; cite their output on `audio/direction.md` and
+`tech/verification.md`.
 
 ## Contents
 
@@ -26,8 +26,7 @@ Finishing; cite their output on `audio/direction.md` and `tech/verification.md`.
 - Each flagged file gets a trim, in dB and as a volume factor. Multiply that sound's volume where the
   game plays it by the factor (`play('hit', { volume: 0.6 })`), or bake the trim in with
   `ffmpeg -i in.ogg -af volume=-4.5dB out.ogg`. For music, `-af loudnorm=I=-16:TP=-1.5:LRA=11` does both.
-- The template's master limiter only catches runtime overload. It does not fix a +2.7 dBTP file,
-  a variant 9 LU louder than its siblings, or music 5 LU too hot.
+- The template's master limiter only catches runtime overload: it does not fix a file that is too hot.
 - A silent or inaudible file (peak at most -70 dBFS) is flagged with no trim: re-export or replace
   it. A clip meant to be silent (an audio unlock) passes when its name says `silent`, `silence`,
   `blank`, `empty`, `mute`, `muted` or `unlock`.
@@ -65,9 +64,9 @@ No single run reaches every sound. Do not merge reports by hand:
 
 ## 3. One run that fires every sound (a kit action)
 
-Optional, and worth it once a game ships more than about 20 files. Declare a dev-only action that
-plays each registered sound once through the game's real play path. It uses the same function, bus
-and volume as in play, so a file that fails to load, decode or start shows up:
+Worth it once a game ships more than about 20 files. Declare a dev-only action that plays each
+registered sound once through the game's real play path (the same function, bus and volume), so a file
+that fails to load, decode or start shows up:
 
 ```ts
 definePlaytest({
@@ -101,6 +100,8 @@ pixelriver listen sfx/hit-1.wav sfx/hit-2.wav --prompt "Do the hits sound like o
   median and spread per check, plus notes per clip. The cost note is printed first, and every call
   is logged and priced.
 - A spread of 3 or more is a noisy check: listen again, or narrow the question.
+- **Do not choose music by the listener's score.** It is useful for single sounds (is it wheels on asphalt, is there a
+  click); for music its score is weak evidence. Choose a track by the audio direction and let the owner hear it.
 - Record the medians on `audio/direction.md`, with the saved `.pixelriver/listen/<time>.json` as evidence.
 
 ## 5. Fewer variants per sound
@@ -109,7 +110,6 @@ pixelriver listen sfx/hit-1.wav sfx/hit-2.wav --prompt "Do the hits sound like o
   start offset for loops.
 - Add a 2nd or 3rd variant only for the sounds heard most often (footsteps, hits, pickups) and when
   jitter alone sounds mechanical.
-- Every extra file must be covered by a run and level-matched to its siblings. One build shipped 166
-  files and needed eight coverage tours, and 5 of its 26 variant groups differed by more than 6 LU.
+- Every extra file must be covered by a run and level-matched to its siblings.
 
 **The user's ear on a sound or a track:** the look review plays audio as a waveform; they select a range and note it (`pixelriver targets review theme.ogg jump.wav --scope "Audio: the main theme and the jump"`; pixelriver-target-art references/look-review.md, "Any content").

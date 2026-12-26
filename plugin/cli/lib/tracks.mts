@@ -131,6 +131,22 @@ export function excludedPaths(root: string, { track, paths, include = [], now = 
   return out;
 }
 
+/**
+ * Of `paths` (uncommitted, project-relative), the ones a helper still out on a track outside `own` works on, with who:
+ * what another track has not finished says nothing of the own tracks' work, and stays out of their commit
+ * (excludedPaths), also when a finished helper had the same folder before. A path no helper claimed or edited is the
+ * lead's own and never listed; nor is one a helper of an own track shares, or one only finished helpers edited: that
+ * work goes into the next commit, so it is part of the game now.
+ */
+export function othersWork(root: string, paths: string[], { own, now = new Date() }: { own: readonly string[]; now?: Date }): Array<{ path: string; name: string; track: string }> {
+  const owners = pathOwners(root, { now, paths });
+  return paths.flatMap((p) => {
+    const who = owners.get(p) ?? [];
+    const out = who.find((w) => w.out);
+    return out && who.every((w) => !own.includes(w.track)) ? [{ path: p, name: out.name, track: out.track }] : [];
+  });
+}
+
 /** A staged path a track's gate leaves out, and why (excludedPaths). */
 export type ExcludedPath = { path: string; track: string; agents: string[]; dead: DeadOwner[]; shared: boolean; kind: 'out' | 'lead' | 'other'; gated: string };
 /** A helper still out on the ledger whose box ended `boxEndedMin` minutes ago with no done line. */

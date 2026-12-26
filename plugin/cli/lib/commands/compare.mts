@@ -1,5 +1,8 @@
-// `pixelriver compare <capture> <target> [--out sheet.png] [--height N] [--palette <file|hexes>]`: a capture-vs-target sheet for the
-// gradeable axes (see ../compare.mts). Both pictures may be PNG, JPEG, WebP or GIF (../picture.mts: the last three through Chromium). The default sheet goes to .pixelriver/compare/<capture>-vs-<target>.png (git-ignored).
+// `pixelriver compare <capture> <target> [--at <name>=x,y,w,h[/x,y,w,h]]… [--out sheet.png] [--height N] [--palette <file|hexes>]`: a
+// capture-vs-target sheet for the gradeable axes (see ../compare.mts). The sheet and the first line name each axis over
+// its limit (overLimits), and both end by saying that the numbers measure colour, not quality. `--at` compares one thing
+// in both pictures: its box in pixels of the capture and, after a slash, of the target where it sits elsewhere there. Each
+// box gets its median and bright-end colours and its two crops, enlarged, on the sheet (../compare.mts measureBox). Both pictures may be PNG, JPEG, WebP or GIF (../picture.mts: the last three through Chromium). The default sheet goes to .pixelriver/compare/<capture>-vs-<target>.png (git-ignored).
 // The numbers are measured at the game's logical height: --height, else a pixel-art game's own (src/core/constants.ts
 // VIEW, or art/direction.md "Resolution and on-screen sizes", where a fixed framing also cuts off the letterbox bars).
 // The dither and speckle advice is pixel art's only in a pixel-art game or a style that dithers (pixel-tools.mts
@@ -11,7 +14,10 @@
 // nothing) gets neither.
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { ACCENT_NEAR, NEAR_BLACK, PALE_NOTE, STRONG, accentChecks, backgroundNote, comparePictures } from '../compare.mts';
+import { collectRepeated } from '../args.mts';
+import { ACCENT_NEAR, NEAR_BLACK, PALE_NOTE, SHEET_LAST, STRONG, accentChecks, backgroundNote, comparePictures, labOf, measureBox, sheetWithFindings } from '../compare.mts';
+import type { Box, NamedBox } from '../compare.mts';
+import { encodePng } from '../png.mts';
 import { directionAccents, noSignalsLine, pixelArtGame } from '../pixel-tools.mts';
 import type { DirectionAccents, PixelArtGame } from '../pixel-tools.mts';
 import { CliError, usage } from '../output.mts';
@@ -27,7 +33,7 @@ import type { CommandContext } from './index.mts';
 /** The command's context: `env` and `deps` are test seams (the environment Playwright is found in, Chromium itself). */
 type Ctx = CommandContext & { env?: Record<string, string | undefined>; deps?: PictureDeps };
 
-const USAGE = 'usage: pixelriver compare <capture> <target> [--out <sheet.png>] [--height <logical height>] [--palette <file|hexes>] (PNG; a JPEG, WebP or GIF is read by Chromium)';
+const USAGE = 'usage: pixelriver compare <capture> <target> [--at <name>=x,y,w,h[/x,y,w,h]]… [--out <sheet.png>] [--height <logical height>] [--palette <file|hexes>] (PNG; a JPEG, WebP or GIF is read by Chromium)';
 
 /** One line for a lossy capture or target: which numbers carry some of the compression, and which read true. */
 function lossyLines(pictures: { capture: Picture; target: Picture }): string[] {
@@ -35,7 +41,8 @@ function lossyLines(pictures: { capture: Picture; target: Picture }): string[] {
 }
 
 const f3 = (n: number) => n.toFixed(3);
-const pct = (rel: number | null) => (rel === null ? '' : ` (${rel >= 0 ? '+' : ''}${Math.round(rel * 100)}%)`);
+const signedPct = (rel: number) => `${rel >= 0 ? '+' : ''}${Math.round(rel * 100)}%`;
+const pct = (rel: number | null) => (rel === null ? '' : ` (${signedPct(rel)})`);
 
 /** The 3x3 region readout as three lines: capture/target density per region, `!` where the capture is empty and the target busy. */
 function regionLines(regions: ReturnType<typeof comparePictures>['regions']) {
@@ -104,6 +111,79 @@ function accentLines(r: Parameters<typeof accentChecks>[0], direction: Direction
   const lower = a.signals.filter((s) => s.verdict === 'lower');
   if (lower.length) lines.push(`accent lower than the target's: ${lower.map((s) => `${signalShown(s)} ${pc2(s.capture)} against ${pc2(s.target)}`).join('; ')}: fewer of them on screen, or muted (information: compare them on the sheet)`);
   return lines;
+}
+
+/** Brightness, contrast or saturation this far from the target's (of 0 to 1) is a different light at a glance. */
+const LIGHT_LIMIT = 0.1;
+const LIGHT_AXES = ['brightness', 'contrast', 'saturation'] as const;
+/** Density this far from the target's, as a share of it, is over the limit (pixelriver-target-art, Grading the game against the target). */
+const DENSITY_LIMIT = 0.3;
+/** Above this palette distance the palettes visibly differ. */
+const PALETTE_LIMIT = 0.15;
+const signed3 = (gap: number) => `${gap >= 0 ? '+' : ''}${f3(gap)}`;
+
+/**
+ * Each axis over its limit, in a few words with the limit: the ones the text calls out one by one, so a sheet or a log
+ * line cannot show the axes that match and leave out the ones that do not. Dither and speckle count only where they are
+ * the look's to match (`patterns`: not in a lossy picture, dither not in a game whose style dithers nothing).
+ */
+function overLimits(r: ReturnType<typeof comparePictures>, patterns: { dither: boolean; speckle: boolean }): string[] {
+  const axis = (name: string) => r.axes.find((a) => a.axis === name) ?? { gap: 0, rel: null };
+  const density = axis('density');
+  const accents = accentChecks(r);
+  return [
+    ...LIGHT_AXES.filter((name) => Math.abs(axis(name).gap) > LIGHT_LIMIT).map((name) => `${name} ${signed3(axis(name).gap)} (limit ${LIGHT_LIMIT})`),
+    // under a hundredth of the frame there is nothing on either side to compare
+    ...(density.rel !== null && Math.abs(density.rel) > DENSITY_LIMIT && Math.abs(density.gap) >= 0.01 ? [`density ${signedPct(density.rel)} (limit ${DENSITY_LIMIT * 100}%)`] : []),
+    ...(r.paletteDistance > PALETTE_LIMIT ? [`palette distance ${f3(r.paletteDistance)} (limit ${PALETTE_LIMIT})`] : []),
+    ...(patterns.dither && Math.abs(axis('dither').gap) >= DITHER_GAP ? [`dither ${signed3(axis('dither').gap)} (limit ${DITHER_GAP})`] : []),
+    ...(patterns.speckle && axis('speckle').gap >= SPECKLE_GAP ? [`speckle ${signed3(axis('speckle').gap)} (limit ${SPECKLE_GAP})`] : []),
+    ...(r.regions.flagged.length ? [`empty where the target is busy: ${r.regions.flagged.join(', ')}`] : []),
+    ...(accents.strong.verdict === 'gone' || accents.signals.some((s) => s.verdict === 'gone') ? ['accent colour lost'] : []),
+  ];
+}
+
+/** The most boxes one call compares: more do not fit a sheet a person reads. */
+const MAX_BOXES = 12;
+
+/** A `--at` value: `<name>=x,y,w,h` in pixels of the capture, and after a slash the box in the target where it differs. */
+function parseBox(value: string, i: number): NamedBox {
+  const m = /^(?:([\w-]{1,24})=)?([\d,\s]+)(?:\/([\d,\s]+))?$/.exec(value.trim());
+  const box = (text: string | undefined): Box | null => {
+    const n = (text ?? '').split(',').map((s) => (s.trim() === '' ? NaN : Number(s)));
+    return n.length === 4 && n.every(Number.isInteger) && n[2] > 0 && n[3] > 0 ? { x: n[0], y: n[1], width: n[2], height: n[3] } : null;
+  };
+  const capture = m ? box(m[2]) : null;
+  const target = m && m[3] !== undefined ? box(m[3]) : null;
+  if (!m || !capture || (m[3] !== undefined && !target)) usage(`--at takes <name>=x,y,w,h in pixels of the capture, and /x,y,w,h after it in pixels of the target where the thing sits elsewhere there: --at shirt=560,200,100,60/600,160,80,60 (got "${value.slice(0, 60)}")`);
+  return { name: m[1] ?? `box-${i + 1}`, capture, target };
+}
+
+/** The named boxes measured, each refused with its picture's size when it does not lie in it. */
+function measureBoxes(boxes: readonly NamedBox[], pictures: { capture: Picture; target: Picture }) {
+  return boxes.map((b) => {
+    for (const side of ['capture', 'target'] as const) {
+      const box = b[side];
+      const p = pictures[side];
+      if (box && (box.x + box.width > p.width || box.y + box.height > p.height)) usage(`--at ${b.name}: ${box.x},${box.y},${box.width},${box.height} is not inside the ${side}, which is ${p.width}x${p.height}`);
+    }
+    const m = measureBox(pictures.target, pictures.capture, b);
+    return m ?? usage(`--at ${b.name}: the target does not show that place: give its box there after a slash (${b.name}=x,y,w,h/x,y,w,h)`);
+  });
+}
+
+/** How far a colour of the capture is from the target's, in CIE L* and chroma: a sign and a whole number each. */
+function apart(capture: string, target: string): string {
+  const lab = (hex: string) => labOf([1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+  const [c, t] = [lab(capture), lab(target)];
+  const sign = (v: number) => `${v >= 0 ? '+' : ''}${Math.round(v)}`;
+  return `lightness ${sign(c.L - t.L)}, chroma ${sign(c.C - t.C)}`;
+}
+
+/** A line per box: both colours in the capture and the target, and where each box lies. */
+function boxLines(boxes: ReturnType<typeof measureBoxes>): string[] {
+  const at = (b: Box) => `${b.x},${b.y},${b.width},${b.height}`;
+  return boxes.length ? ['boxes, capture | target (bright end: the brightest tenth of the box):', ...boxes.map((b) => `  ${b.name}: median ${b.colours.capture.median} | ${b.colours.target.median} (${apart(b.colours.capture.median, b.colours.target.median)}); bright end ${b.colours.capture.bright} | ${b.colours.target.bright} (${apart(b.colours.capture.bright, b.colours.target.bright)}); at ${at(b.captureRect)} | ${at(b.targetRect)}`)] : [];
 }
 
 /** A resample ratio this close to a whole number is one. */
@@ -179,8 +259,8 @@ export function samePath(a: string, b: string) {
 /** A picture's format, whether its compression loses pixels, and what decoded it. */
 const sourceOf = (p: Picture) => ({ format: p.format, lossy: p.lossy, by: p.by });
 
-export async function run({ argv, flags, cwd, env, deps }: Ctx) {
-  for (const k of Object.keys(flags)) if (!['out', 'height', 'palette', 'json', 'cwd', 'help'].includes(k)) usage(`pixelriver compare does not take --${String(k).slice(0, 40)}: it takes --out <sheet.png>, --height <logical height>, --palette <file|hexes> and --json`);
+export async function run({ argv, rawArgv, flags, cwd, env, deps }: Ctx) {
+  for (const k of Object.keys(flags)) if (!['at', 'out', 'height', 'palette', 'json', 'cwd', 'help'].includes(k)) usage(`pixelriver compare does not take --${String(k).slice(0, 40)}: it takes --at <name>=x,y,w,h[/x,y,w,h], --out <sheet.png>, --height <logical height>, --palette <file|hexes> and --json`);
   const [capture, target, ...extra] = argv;
   if (!capture || !target || extra.length) usage(USAGE);
   if (flags.out !== undefined && typeof flags.out !== 'string') usage('--out needs a file path');
@@ -189,6 +269,10 @@ export async function run({ argv, flags, cwd, env, deps }: Ctx) {
     height = Number(flags.height);
     if (!Number.isInteger(height) || height < 60 || height > 2160) usage('--height must be the game\'s logical height in pixels, a whole number from 60 to 2160 (e.g. 360)');
   }
+  const given = collectRepeated(rawArgv ?? [], 'at');
+  if (flags.at !== undefined && !given.length) usage('--at needs a box: --at <name>=x,y,w,h[/x,y,w,h]');
+  if (given.length > MAX_BOXES) usage(`--at: at most ${MAX_BOXES} boxes a call`);
+  const boxes = given.map(parseBox);
   let palette = null;
   if (flags.palette !== undefined) {
     const value = flags.palette;
@@ -237,6 +321,7 @@ export async function run({ argv, flags, cwd, env, deps }: Ctx) {
   const direction = directionAccents(cwd);
   const accents = direction?.signals ?? [];
   const art = pixelArtGame(cwd);
+  const measured = measureBoxes(boxes, pictures);
   const r = (() => {
     try {
       return comparePictures(pictures.capture, pictures.target, { height, root, palette: palette?.colours ?? null, accents });
@@ -246,13 +331,16 @@ export async function run({ argv, flags, cwd, env, deps }: Ctx) {
     }
   })();
   const lossy = pictures.capture.lossy || pictures.target.lossy;
+  const over = overLimits(r, { dither: !lossy && !(art.pixel === false && (art.dither === null || art.dither === 'none')), speckle: !lossy });
   mkdirSync(path.dirname(out), { recursive: true });
-  writeFileSync(out, r.png);
+  writeFileSync(out, encodePng(sheetWithFindings(r.sheet, over, measured)));
   const shown = toPosix(path.relative(cwd, out)) || out;
   const m = r.measuredAt;
   const background = backgroundNote(r.capture, r.target);
   const lines = [
-    `wrote ${shown}: the capture left, the target right, each with its 8 most common colours below. Open it and compare by eye.`,
+    over.length ? `over the limit: ${over.join('; ')}` : `no axis is over its limit (${r.axes.filter((a) => LIGHT_AXES.some((n) => n === a.axis)).map((a) => `${a.axis} ${signed3(a.gap)}`).join(', ')}): the colours are close, which says nothing of the quality`,
+    `wrote ${shown}: the capture left, the target right, each with its 8 most common colours below${measured.length ? ', then the crops of each box' : ''}. Open it and list the most visible things the target has and the capture lacks: those come first, the numbers after.`,
+    ...boxLines(measured),
     m.source
       ? `measured at ${m.height} px high, the game's logical height (${m.source}): the capture sampled nearest-neighbour, the target box-filtered`
       : `measured at ${m.height} px high (no logical size found${art.pixel === false ? '' : '; for a pixel-art game pass --height <its logical height>, e.g. 360'})`,
@@ -275,13 +363,15 @@ export async function run({ argv, flags, cwd, env, deps }: Ctx) {
     ...(lossy ? [] : [...ditherLine(r.capture.dither, r.target.dither, art), ...speckleLine(r.capture.speckle, r.target.speckle, art)]),
     ...accentLines(r, direction, art),
     "Density counts edges between runs of 2+ pixels: objects and materials. Dither is the share of pixels in an ordered pattern that repeats (the pixel kit's ditherStats where the pattern repeats: a checker, a 25% grid, a Bayer ramp; noise never does): a style's choice, its own axis. Speckle (single pixels, random dots, per-pixel colour jitter that no ordered pattern holds) is noise. An edge beside either does not count, so neither raises density.",
-    'Write the gaps that matter to art/direction.md ## Target match (Axis | Gap | Game change); silhouette, composition, lighting direction and UI legibility are judged on the sheet. Render fidelity is never a gap, except for a hero element (water, fire, smoke, hair: pixelriver scene regions <scene> --hero <region>), whose techniques are judged in its close-up.',
+    'Write the gaps that matter to art/direction.md ## Target match (Axis | Gap | Game change); silhouette, composition, lighting direction and UI legibility are judged on the sheet. Matching an offline render pixel for pixel is not the goal, but bare surfaces, flat light, missing contact shadows, repeated textures, empty distance and still scenery are gaps. A hero element (water, fire, smoke, hair: pixelriver scene regions <scene> --hero <region>) is judged technique by technique in its close-up.',
   ];
   const pointer = scenePointer(root, path.resolve(cwd, target), capture);
   if (pointer) lines.push(pointer);
+  lines.push(`${SHEET_LAST}: the pictures decide.`);
   return {
     data: {
-      sheet: shown, measuredAt: m, axes: r.axes, paletteDistance: r.paletteDistance, background, regions: r.regions, capture: r.capture, target: r.target, accents: r.accents, accentChecks: accentChecks(r), pixelArt: art,
+      sheet: shown, over, measuredAt: m, axes: r.axes, paletteDistance: r.paletteDistance, background, regions: r.regions, capture: r.capture, target: r.target, accents: r.accents, accentChecks: accentChecks(r), pixelArt: art,
+      boxes: measured.map(({ name, colours, captureRect, targetRect, capture: c, target: t, closeness }) => ({ name, colours, captureRect, targetRect, capture: c, target: t, closeness })),
       pictures: { capture: sourceOf(pictures.capture), target: sourceOf(pictures.target) },
     },
     text: lines.join('\n'),

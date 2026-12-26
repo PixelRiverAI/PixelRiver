@@ -1,6 +1,6 @@
 // The PixelRiver gateway MCP server (`pixelriver mcp`). Under Codex's default sandboxes a shell command has no
 // network (and, read-only, no OS key store), but a stdio MCP server that Codex starts can reach both. So the
-// gateway runs PixelRiver's broker in its own process on the agent's behalf, with four tools:
+// gateway runs PixelRiver's broker in its own process on the agent's behalf, with six tools:
 //   - services_status: what the project can use (the `--brief` text plus the rows as JSON); with `setup: true`, the
 //     view of `pixelriver services setup` instead (found, what to ask the user about per need, suggestions);
 //   - service_http: one keyed request, with the arguments and every check of `pixelriver http`; files only inside the
@@ -12,8 +12,14 @@
 //     its token single-use. Elsewhere, for an unreviewed card, or when no browser opens, it answers `needs-user` with
 //     the absolute `keys add` command the user runs in a terminal outside Codex. Every command relayed to the user is
 //     absolute (relay.mts): no bare `pixelriver` or `node`;
-//   - keys_wait: waits for a key page to end and reports the outcome (never its address).
-// There is no command runner and no file tool: the gateway must never become a way around the sandbox.
+//   - keys_wait: waits for a key page to end and reports the outcome (never its address);
+//   - studio_open: opens the game's Studio in the user's browser, at what waits on them or at the new-game interview.
+//     Like keys_add it opens the browser itself on Windows only, and its result never holds the page address: whoever
+//     has it can approve and spend as the user. Elsewhere it answers `needs-user`;
+//   - studio_reply: answers one question the user asked in the Studio interview, from a file in the project.
+// There is no command runner and no file tool: the gateway must never become a way around the sandbox. So there is no
+// tool for `pixelriver play` or `pixelriver playtest`: they build the game with its own Vite config, which is code the
+// agent wrote.
 //
 // Protocol: newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP stdio transport). stdout carries protocol
 // messages only; diagnostics go to stderr, one redacted line each. Calls run concurrently (a polling
@@ -33,6 +39,7 @@ import { fileURLToPath } from 'node:url';
 import { renderHttp } from '../commands/http.mts';
 import { APPROVED_ONLY_FLAG, checkKeyName, keyPageArgs, prepareKeyAdd, ticketGame, waitForKeyPage } from '../commands/keys.mts';
 import { hooksLine, hooksStatus } from '../hooks/index.mts';
+import { tabSeen } from '../listening.mts';
 import { errorCode, errorMessage, field, isRecord } from '../guards.mts';
 import { CliError, count as countOf, escapeLine } from '../output.mts';
 import { getVersion } from '../paths.mts';
@@ -78,6 +85,7 @@ export const instructionsFor = (host: string | null = null): string =>
   'keys_wait. Otherwise it gives an absolute command: relay it exactly (never a bare pixelriver); the user runs it ' +
   `${outsideOf(host)}. Never ask for a key in chat and never put one in a file or a ` +
   'command. Shell commands in this session may have no network: make keyed calls through service_http, not pixelriver http. ' +
+  'Open Studio with studio_open, not pixelriver home. ' +
   'If services_status says no project was found, start this client in the project folder (the one with pixelriver/project.json); under Codex the session workspace must contain the project. ' +
   'PixelRiver skills: reload one by opening its SKILL.md (listed as pixelriver:<name>), and delegate critics, reviews and audits with spawn_agent as pixelriver-build says.';
 /** The instructions of a gateway Codex started. */
@@ -269,6 +277,45 @@ export const toolsFor = (host: string | null = null) => Object.freeze([
     },
     annotations: { title: 'Wait for a key page', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
+  {
+    name: 'studio_open' as const,
+    title: 'Open Studio for the user',
+    description:
+      "Open this game's Studio in the user's default browser: at the first thing that waits on them (else its Home page), or with " +
+      'interview: true at the new-game interview (a later round shows in the tab that is open, if one is). Use it where a shell command cannot (pixelriver home and pixelriver turn say ' +
+      'so). The result holds no page address: tell the user Studio opened. Then wait with pixelriver turn wait --json in the ' +
+      'shell: it hands over what they ask, send and approve there. With interview: true it gives the round. It opens the browser on Windows; on another OS it ' +
+      'answers needs-user.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        interview: { type: 'boolean', description: 'Open the new-game interview (pixelriver home --interview)' },
+        plan: { type: 'string', description: 'With interview: the proposal to send, a file directly under .pixelriver/ (such as .pixelriver/plan.json)' },
+        project: PROJECT,
+      },
+      additionalProperties: false,
+    },
+    // Not read-only: it starts Studio's page server and opens a browser tab. It approves nothing.
+    annotations: { title: 'Open Studio for the user', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'studio_reply' as const,
+    title: 'Answer a Studio question',
+    description:
+      'Answer a question the user asked in the Studio interview (pixelriver turn wait handed it over, state chat): the same as ' +
+      'pixelriver home --reply-to <id> --response <file>. It suggests draft edits only. Then run pixelriver turn wait again.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The id pixelriver turn wait gave with the question' },
+        response: { type: 'string', description: 'The answer, a JSON file directly under .pixelriver/ (such as .pixelriver/reply.json)' },
+        project: PROJECT,
+      },
+      required: ['id', 'response'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Answer a Studio question', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ]);
 /** The tool list of a gateway Codex started. */
 export const TOOLS = toolsFor('codex');
@@ -284,6 +331,8 @@ const ARG_KINDS: Readonly<Record<string, Readonly<Record<string, string>>>> = Ob
   },
   keys_add: { name: 'string', provider: 'string', project: 'string' },
   keys_wait: { name: 'string', timeout: 'duration', project: 'string' },
+  studio_open: { interview: 'boolean', plan: 'string', project: 'string' },
+  studio_reply: { id: 'string', response: 'string', project: 'string' },
 });
 /** A `pairs` argument as checkArgs lets it through: an object of scalars, or a list of k=v strings. */
 type PairsArg = Record<string, string | number | boolean> | string[];
@@ -301,6 +350,8 @@ type ToolArgs = {
   };
   keys_add: { name: string; provider?: string; project?: string };
   keys_wait: { name: string; timeout?: number; project?: string };
+  studio_open: { interview?: boolean; plan?: string; project?: string };
+  studio_reply: { id: string; response: string; project?: string };
 };
 /** A tool handler as startCall calls it: with the arguments checkArgs checked for that tool. */
 type ToolHandler = (args: Record<string, unknown>, meta: unknown, signal: AbortSignal) => Promise<unknown>;
@@ -700,6 +751,22 @@ export function runMcpServer({ input = process.stdin, output = process.stdout, s
 
   // ---- tools
   const home = () => pixelriverHome(env);
+  /** The real path of the call's project, refused when none was found; `why`: what the tool needs it for. */
+  const requireProject = async (project: string | undefined, meta: unknown, why: string): Promise<string> => {
+    const proj = await projectFor(project, meta);
+    if (proj.root) return proj.real; // the pinned REAL path: what is written goes there
+    // When the call carried workspace roots but none contained the project, naming it with `project` (inside a
+    // workspace) is the remedy; without workspaces, the client must start in the project folder.
+    const hasWorkspaces = codexWorkspaces(meta).length > 0;
+    throw new CliError(`no PixelRiver project found for this call, so ${why}`, 1, {
+      error: {
+        code: 'no-project',
+        fix: hasWorkspaces
+          ? 'pass "project": "<absolute path of the game folder with pixelriver/project.json>", inside one of this session\'s workspaces'
+          : 'start the client in the project folder (with pixelriver/project.json; pixelriver init creates it); for Codex the session workspace must contain the project',
+      },
+    });
+  };
   /** What the gateway relays from: the home, the project, the session's workspaces; a home inside them is refused. */
   const relayCtx = (h: string, root: string | null, meta: unknown) => ({ home: h, env, projectRoot: root, workspaces: codexWorkspaces(meta), refuse: true, where: relayWhere });
   /** The absolute approve command for each unreviewed card in the status rows (what the user runs; never a bare pixelriver). */
@@ -766,10 +833,12 @@ export function runMcpServer({ input = process.stdin, output = process.stdout, s
         renderBrief(result),
         where,
         // whether PixelRiver's hooks run under this host in this project (Codex runs plugin hooks only after the user trusts
-        // them in /hooks): only this host's runs count, since another host runs the same hooks.json in a shared project
+        // them in /hooks): only this host's runs count, since another host runs its PixelRiver hooks in a shared project
         // proj.root set: proj is a pin, so root is its real path
         ...(proj.root ? [hooksLine(hooksStatus(root!, host ? { host } : {}))] : []),
-        platform === 'win32'
+        result.rows.some((r) => r.keyIssue)
+          ? 'For keyed requests use service_http. Check services_status with setup: true before opening a key page. Resolve any account conflicts first.'
+          : platform === 'win32'
           ? `In this session: keyed requests with service_http; for a missing or refused key call keys_add (it opens a key page in the user's browser, or gives the absolute command the user runs ${outsideText}), then keys_wait; the rows below are the full status.`
           : `In this session: keyed requests with service_http; for a missing or refused key call keys_add: it gives the absolute command the user runs ${outsideText}; then keys_wait; the rows below are the full status.`,
         ...approveLines(result.rows, h, root, meta),
@@ -778,22 +847,7 @@ export function runMcpServer({ input = process.stdin, output = process.stdout, s
     },
 
     async service_http(args: ToolArgs['service_http'], meta: unknown, signal: AbortSignal) {
-      const proj = await projectFor(args.project, meta);
-      if (!proj.root) {
-        // When the call carried workspace roots but none contained the project, naming it with `project` (inside a
-        // workspace) is the remedy; without workspaces, the client must start in the project folder.
-        const hasWorkspaces = codexWorkspaces(meta).length > 0;
-        throw new CliError('no PixelRiver project found for this call, so service_http does not run: its files, spend ledger and provenance records live in the project', 1, {
-          error: {
-            code: 'no-project',
-            fix: hasWorkspaces
-              ? 'pass "project": "<absolute path of the game folder with pixelriver/project.json>", inside one of this session\'s workspaces'
-              : 'start the client in the project folder (with pixelriver/project.json; pixelriver init creates it); for Codex the session workspace must contain the project',
-          },
-        });
-      }
-      // widened: a pin always has its real path, so the type has no case left for the fallback
-      const root = (proj.real as string | null) ?? proj.root; // the pinned REAL path: writes and the ledger go there
+      const root = await requireProject(args.project, meta, 'service_http does not run: its files, spend ledger and provenance records live in the project');
       const h = home();
       const cards = cardsFor(h, root);
       const backends = deps.backends ?? { os: osBackend({ env, home: h }), env: envBackend({ env }), command: commandBackend({ env }) };
@@ -848,7 +902,7 @@ export function runMcpServer({ input = process.stdin, output = process.stdout, s
           ...(deps.sleep ? { sleep: deps.sleep } : {}),
           ...(deps.now ? { now: deps.now } : {}),
         });
-        let text = renderHttp(result, root);
+        let text = renderHttp(result, root, { env });
         if (capped) text += `\nnote: timeout capped at ${Math.round(limit / 60_000)}m in the gateway (its tool timeout is 15m); call again to keep polling`;
         return httpTextResult(text);
       } finally {
@@ -920,14 +974,14 @@ export function runMcpServer({ input = process.stdin, output = process.stdout, s
         r = await waitForKeyPage({ home: home(), cwd: proj.real ?? proj.root ?? cwd, name, timeoutMs, includeUrl: false, signal });
       } catch (err) {
         if (err instanceof CliError && err.details?.error?.code === 'keys-no-page') {
-          throw new CliError(`no key page for "${name}"`, 1, { error: { code: 'keys-no-page', fix: 'call keys_add first (or, when you relayed the keys add command, check that the user ran it)' } });
+          throw new CliError(`no key page for "${name}"`, 1, { error: { code: 'keys-no-page', fix: 'confirm the account with services_status in the original project (setup: true). If you relayed a command, check whether the user ran it' } });
         }
         throw err;
       }
       const d = r.data;
       const texts: Record<string, string> = {
         pending: `${name}: still waiting for the user to paste the key (${d.opened ? 'the page is open in their browser' : 'the page has not been opened yet'}). Call keys_wait again.`,
-        timeout: `${name}: the key page timed out; nothing was stored. Call keys_add again if the user still wants to connect it.`,
+        timeout: `${name}: the key page timed out. Nothing was stored. If the user still wants to connect, confirm the account with services_status in the original project (setup: true).`,
         superseded: `${name}: this key page was replaced by a newer one; call keys_wait again to wait for that one.`,
         failed: `${name}: the key page failed: ${oneLine(d.error ?? 'unknown error')}`,
       };
@@ -936,6 +990,44 @@ export function runMcpServer({ input = process.stdin, output = process.stdout, s
       // the page's ticket, which a sandboxed agent may read, record it
       const credential = d.credential && typeof d.credential === 'object' ? Object.fromEntries(Object.entries(d.credential).filter(([k]) => k !== 'fingerprint')) : d.credential;
       return textResult(text, safeJson({ ...d, credential }));
+    },
+
+    async studio_open(args: ToolArgs['studio_open'], meta: unknown) {
+      if (args.plan !== undefined && args.interview !== true) throw argError('studio_open: plan needs interview: true');
+      const root = await requireProject(args.project, meta, 'there is no Studio to open');
+      const h = home();
+      homeCheck(relayCtx(h, root, meta)); // a home the agent can write holds Studio's page ticket and the approvals: refused
+      const command = `pixelriver home${args.interview ? ` --interview${args.plan ? ` --plan ${shown(args.plan)}` : ''}` : ''}`;
+      const needsUser = (why: string) =>
+        new CliError(why, 1, { error: { code: 'needs-user', fix: `run ${command} in the shell, outside the sandbox with the user's approval, and end your message with the link line it prints` } });
+      const [{ homeAlive, ownerLink }, { rowName, turnsWatch }] = await Promise.all([import('../home-link.mts'), import('../turns.mts')]);
+      const { interview, startInterview } = await import('../interview.mts');
+      // a round after another shows in the tab that is open: no second tab
+      const alive = args.plan !== undefined && interview(root, { env, home: h }) ? await homeAlive(h, root) : null;
+      const inPlace = alive !== null && alive.running && alive.version === getVersion() && tabSeen(alive.seenSec === null ? null : alive.seenSec * 1000);
+      // The address travels on the browser launch's command line: opened here only where a sandboxed command was verified
+      // unable to read that (Windows), as keys_add does.
+      if (!inPlace && platform !== 'win32') throw needsUser('Studio is opened from the shell on this system.');
+      const round = args.interview ? startInterview(root, args.plan, { env, home: h }) : null;
+      const collect = ` Collect what they ask and send there with pixelriver turn wait in the shell (this round alone: pixelriver home --wait-for ${round} --json).`;
+      if (inPlace) return textResult(`The new round is in the Studio tab the user has open, under New game. Tell them so.${collect}`, safeJson({ studio: 'open', round }));
+      const place = round ? undefined : (await turnsWatch(root, { home: h, env, now: new Date() })).rows.find((r) => r.to && r.state !== 'closed');
+      const to = round ? '/new-game' : place?.to ?? '/';
+      const link = await ownerLink(root, { to, home: h, env, browser: false, entry: 'print-and-launch', deps: { startPage } });
+      const browser = await openPage(link.launchUrl ?? link.url, { env, cwd: root });
+      if (!browser.ok && !(browser.skipped && ticketMayHoldUrl(env))) throw needsUser(`No browser could be opened for Studio (${browser.skipped ? 'PIXELRIVER_NO_BROWSER=1' : oneLine(browser.error)}).`);
+      if (!browser.ok) log('Studio started without a browser (PIXELRIVER_NO_BROWSER=1 in a test run)');
+      const at = round ? 'the new-game interview' : place ? `what waits on them (${shown(rowName(place))})` : 'its Home page';
+      const next = round ? collect : place ? ' Then wait with pixelriver turn wait in the shell.' : '';
+      return textResult(`Studio opened in the user's browser at ${at}. Tell them so${'resumed' in link ? '' : ', and that it closes when this Codex session ends'}.${next}`, safeJson({ studio: 'opened', ...(round ? { round } : {}) }));
+    },
+
+    async studio_reply(args: ToolArgs['studio_reply'], meta: unknown) {
+      const root = await requireProject(args.project, meta, 'there is no Studio interview to answer');
+      const h = home();
+      homeCheck(relayCtx(h, root, meta));
+      const { round } = (await import('../interview.mts')).answerInterviewChat(root, args.id, args.response, { env, home: h });
+      return textResult(`Reply sent to Studio. Continue with pixelriver turn wait in the shell (this round alone: pixelriver home --wait-for ${round} --json).`, safeJson({ round }));
     },
   };
 

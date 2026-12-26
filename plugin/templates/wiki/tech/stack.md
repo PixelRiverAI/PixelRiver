@@ -13,7 +13,7 @@ Part of [{{title}}](/game.md). How to check the game works is on [Verification](
 
 ## Engine and framework
 
-TODO(pixelriver): platform, engine/framework, language and versions (e.g. "web; Phaser 4 + Vite + TypeScript"), with one sentence on why it fits this design and who chose it (user or agent).
+TODO(pixelriver): platform, engine/framework, language and versions (e.g. "web; Phaser 4 + Vite + TypeScript"), with one sentence on why it fits this design and who chose it (user or agent). In a new game this line comes before the build; the rest of the page when milestone 1 closes.
 
 ## Commands
 

@@ -12,13 +12,13 @@ import { writeFileAtomic } from './services/fsutil.mts';
 import { isoDateTime, localStamp } from './dates.mts';
 import { styled, textStyle } from './eol.mts';
 import { normalizeText } from './frontmatter.mts';
-import { readTargets, recordScenePass, SCORE_EVIDENCE, TARGET_ART_REL, wikiRelOf } from './game-targets.mts';
+import { DEFAULT_AIM, lensStanding, readTargets, recordScenePass, SCORE_EVIDENCE, TARGET_ART_REL, wikiRelOf } from './game-targets.mts';
 import type { Target } from './game-targets.mts';
 import { checkReviewHeroes, heroJudgements } from './scene-hero.mts';
 import { sceneTargetIds } from './scene-targets.mts';
 import { errorCode, errorMessage, field, isRecord } from './guards.mts';
 import { CliError, count as countOf } from './output.mts';
-import { isInsideRel, toPosix } from './paths.mts';
+import { QUICK_PICTURE_FIX, isInsideRel, quickPictureIn, toPosix } from './paths.mts';
 import { readProject } from './project.mts';
 import { writeJsonAtomic } from './services/ledger.mts';
 import { appendLog, headCommit, wikiRootFor } from './wiki.mts';
@@ -174,13 +174,14 @@ export const isFull = (r: LensScores) => scoredIds(r).length === LENSES.length;
  * compare): `gain` rounded to 2 decimals (null when they share no lens), `common` the lenses both scored and `same`
  * whether both scored the same set.
  */
-export function gainOf(a: SceneRound, b: SceneRound): { gain: number | null; common: number; same: boolean } {
+export function gainOf(a: LensScores, b: LensScores): { gain: number | null; common: number; same: boolean } {
   const ia = scoredIds(a);
   const ib = scoredIds(b);
   const common = ib.filter((k) => ia.includes(k));
   const same = common.length === ia.length && common.length === ib.length;
   if (!common.length) return { gain: null, common: 0, same };
-  const avg = (r: SceneRound) => common.reduce((s, k) => s + r.lenses[k], 0) / common.length;
+  // A shared ID passed the numeric check in scoredIds for both rounds.
+  const avg = (r: LensScores) => common.reduce((s, k) => s + Number(r.lenses[k]), 0) / common.length;
   return { gain: round2(avg(b) - avg(a)), common: common.length, same };
 }
 
@@ -522,10 +523,10 @@ function leadInWiki(root: string, rel: string) {
   return rel.startsWith(`${wiki}/`) ? rel.slice(wiki.length + 1) : rel;
 }
 
-/** The Game Targets aim (min and importance), or null. */
+/** The Game Targets aim, or null: DEFAULT_AIM stands for it (lensStanding, and an aim that does not read). */
 function aimOf(root: string) {
   const r = readTargets(root);
-  return r.ok && r.data?.aim ? { min: r.data.aim.min, importance: r.data.aim.importance } : null;
+  return r.ok ? r.data?.aim ?? null : null;
 }
 
 /**
@@ -539,6 +540,7 @@ export function renderScenePage(root: string, id: string, scene: Scene, { now = 
   const last = rounds.at(-1) ?? null;
   const stop = stopVerdict(scene, id);
   const aim = aimOf(root);
+  const stands = lensStanding(aim, []);
   const target = sceneTarget(root, scene);
   const gtLink = wikiRoot && existsSync(path.join(wikiRoot, 'targets', 'game-targets.md')) ? ' ([Game Targets](/targets/game-targets.md))' : '';
   const out = [
@@ -558,7 +560,7 @@ export function renderScenePage(root: string, id: string, scene: Scene, { now = 
     // a pass opened before its lead (a feature, or an area whose lead comes later) lost nothing: no lead yet, not missing
     `- **Lead:** ${target ? `\`${leadInWiki(root, target.rel)}\`` : !scene.targetSha && !scene.regions.length ? `none locked yet (\`pixelriver targets lock ${scene.fromState}=<image>\`, or none for a pass that needs none)` : `\`${TARGET_ART_REL}/${scene.fromState}.png\` (missing)`} (${scene.kind}${scene.milestone ? `, ${scene.milestone}` : ''})`,
     `- **Capture:** ${scene.capture?.script ? `\`${scene.capture.script}\`, shot ${scene.capture.shot ?? '(not set)'}` : 'not set (`pixelriver scene set <scene> --script <file> --shot <name>`)'}`,
-    `- **Aim:** ${aim ? `${aim.min.toFixed(1)} on every lens (Game Targets aim, importance ${aim.importance}+)${gtLink}` : 'not set (`pixelriver targets aim`)'}`,
+    `- **Aim:** the lens mean at ${stands.min.toFixed(1)} or more, no lens below ${stands.floor.toFixed(1)} (${aim ? 'the Game Targets aim' : 'the default; the user\'s own words set another: `pixelriver targets aim`'})${gtLink}`,
     ...stopBullets(stop, id),
     '',
     '## Rounds',
@@ -584,9 +586,11 @@ export function renderScenePage(root: string, id: string, scene: Scene, { now = 
     out.push('', 'Closeness runs 0-100, higher is closer (`pixelriver scene regions --help`): a cue for the crop pairs, never a score.');
   }
   out.push('', `## Open gaps${last ? ` (r${last.n}, priority ${HIGH_PRIORITY}+)` : ''}`, '');
-  if (!last?.top?.length) out.push(last ? `None at priority ${HIGH_PRIORITY}+.` : 'None yet.');
+  if (!last?.top?.length) out.push(last ? `None at priority ${HIGH_PRIORITY}+.` : 'Awaiting the first review.');
   else {
-    for (const g of mergedGaps(last.top)) out.push(`- [p${g.priority} · ${g.lenses.length > 1 ? `lenses ${g.lenses.join(', ')}` : `${g.lenses[0]} ${lensById(g.lenses[0])?.title ?? ''}`.trimEnd()}] ${cell(g.part)}: ${cell(g.game)}`);
+    const gaps = mergedGaps(last.top);
+    if (gaps.length < last.top.length) out.push(`${last.top.length} lens observations grouped into ${countOf(gaps.length, 'gap')}.`, '');
+    for (const g of gaps) out.push(`- [p${g.priority} · ${g.lenses.length > 1 ? `lenses ${g.lenses.join(', ')}` : `${g.lenses[0]} ${lensById(g.lenses[0])?.title ?? ''}`.trimEnd()}] ${cell(g.part)}: ${cell(g.game)}`);
     out.push('', `Every gap with its target, technique and method: \`pixelriver scene gaps ${id}\`.`);
   }
   return `${out.join('\n')}\n`;
@@ -704,12 +708,9 @@ export function roundLines(r: RecordedRound, previous: SceneRound | null, { note
   return lines;
 }
 
-/** The aim line: the Game Targets aim against the latest round's lenses. */
+/** The aim line: the Game Targets aim (the default with none set) against the latest round's lenses. */
 export function aimLine(root: string, r: Partial<SceneRound> | null | undefined) {
-  const aim = aimOf(root);
-  if (!aim) return 'aim: none set (pixelriver targets aim records the user\'s)';
-  const below = Object.values(r?.lenses ?? {}).filter((v) => v < aim.min).length;
-  return `aim ${aim.min.toFixed(1)} (Game Targets, importance ${aim.importance}+): ${below} of ${Object.keys(r?.lenses ?? {}).length} lenses below it`;
+  return lensStanding(aimOf(root), Object.values(r?.lenses ?? {})).text;
 }
 
 /** Folders of .pixelriver/ that never hold hand-run lens review rounds. */
@@ -831,7 +832,7 @@ export function lookSummary(root: string, { git = true }: { git?: boolean } = {}
   }
   const unrecorded = unrecordedRounds(root, read.data).map((u) => ({ folder: u.folder, rounds: u.rounds, command: importCommand(root, read.data, u) }));
   if (!scenes.length && !unrecorded.length) return null;
-  return { scenes, aim: aimOf(root), unrecorded };
+  return { scenes, aim: { min: (aimOf(root) ?? DEFAULT_AIM).min }, unrecorded };
 }
 
 /** "7 hand-run review rounds in .pixelriver/review-old are not records: pixelriver scene record harbor-dusk --import …". */
@@ -840,7 +841,7 @@ export const unrecordedText = (u: { rounds: number[]; folder: string; command: s
 /** What lookSummary says when the store reads. */
 type Look = Exclude<NonNullable<ReturnType<typeof lookSummary>>, { invalid: true }>;
 /** "Look: harbor-dusk r8 7.17 (+0.20), 11 gaps at priority 7+, worst region pier 64; aim 9.0 (pixelriver scene status)". */
-export function lookText(s: { invalid: true } | (Omit<Look, 'unrecorded'> & Partial<Pick<Look, 'unrecorded'>>)) {
+export function lookText(s: { invalid: true } | (Omit<Look, 'unrecorded' | 'aim'> & { aim: Look['aim'] | null } & Partial<Pick<Look, 'unrecorded'>>)) {
   if (s.invalid) return `Look: ${SCENES_FILE} does not read (pixelriver scene status says why)`;
   const hand = (s.unrecorded ?? []).slice(0, 2).map(unrecordedText);
   const parts = s.scenes.slice(0, 3).map((x) => {
@@ -918,7 +919,7 @@ const EVIDENCE_OK = new RegExp(`^(${SCORE_EVIDENCE.join('|')}):\\S+`);
 
 /**
  * The Game Target scores of a scene review, checked as `pixelriver targets score` checks them: kept are those of an accepted
- * target, 0-10, with typed evidence and (below 10) a gap; the rest are skipped with why. `capProblems`: hero targets
+ * target, 0-10, with typed evidence (no quick picture) and (below 10) a gap; the rest are skipped with why. `capProblems`: hero targets
  * scored above the cap their techniques set (this round's hero judgement, else the latest round's): a refusal.
  * `unjudged`: hero targets whose techniques nobody judged (the reviewer gave no statuses and no round has): recorded
  * as scored, marked `techniquesUnjudged` as `pixelriver targets score` marks them, so the target stays open until a
@@ -936,11 +937,13 @@ export function checkTargetScores(root: string, id: string, targets: unknown, ro
     const t = byId.get(raw.id);
     const score = typeof raw.score === 'string' && raw.score.trim() !== '' ? Number(raw.score) : raw.score;
     const evidence = (Array.isArray(raw.evidence) ? raw.evidence : typeof raw.evidence === 'string' ? [raw.evidence] : []).filter((e) => typeof e === 'string').map((e) => e.trim());
+    const quick = quickPictureIn(evidence.join(' '));
     let why = null;
     if (!t) why = 'no such target';
     else if (t.state !== 'accepted') why = `it is ${t.state}, not accepted`;
     else if (!(typeof score === 'number' && score >= 0 && score <= 10)) why = 'the score is not 0-10';
     else if (!evidence.length || !evidence.every((e) => EVIDENCE_OK.test(e))) why = `evidence needs typed entries (${SCORE_EVIDENCE.map((k) => `${k}:`).join(' ')})`;
+    else if (quick) why = `${quick} is ${QUICK_PICTURE_FIX}`;
     else if (score < 10 && !(typeof raw.gap === 'string' && raw.gap.trim())) why = 'a score below 10 needs its gap';
     if (why) {
       skipped.push(`${who}: ${why}`);

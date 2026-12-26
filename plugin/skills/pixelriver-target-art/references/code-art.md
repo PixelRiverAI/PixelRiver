@@ -1,26 +1,41 @@
 # Finished art drawn in code
 
-When image generation for in-game assets is refused or unavailable, code is the art pipeline. Done
-well, code-drawn art looks deliberate and cohesive; done lazily it is grey boxes. The difference is
-method, not effort.
+When image generation for in-game assets is refused or unavailable, code is the art pipeline, and what it draws is
+finished art, never a stand-in.
 
-**Pixel-art games** follow [pixel-art.md](pixel-art.md) wherever the two differ: anything below that
+**Pixel-art games** follow [pixel-art.md](pixel-art.md) wherever the two differ, its bar included: anything below that
 scales, rotates, blends, blurs or fades (gradients, soft glows, noise overlays, squash and stretch,
-tweened rotation) has a pixel-true version there, and its detail bar is higher than "details last
-and sparingly". The string-map and animation-frame snippets below are the mechanics; the pixel kit
-([pixel-kit.md](pixel-kit.md), `pixelriver pixel add`) does them on palette-indexed buffers, with light, fog, dither
-and the measurements, and a style's recipe ([style-recipes.md](style-recipes.md)) sets its numbers.
+tweened rotation) has a pixel-true version there. The string-map and animation-frame snippets below are the mechanics;
+the pixel kit ([pixel-kit.md](pixel-kit.md), `pixelriver pixel add`) does them on palette-indexed buffers, with light,
+fog, dither and the measurements, and a style's recipe ([style-recipes.md](style-recipes.md)) sets its numbers.
+
+## The bar
+
+Aim for a store-page screenshot of a finished game: a picture people would share. Not "good for code-drawn art", not
+neat shapes in nice colours. The style or the target frame sets the look; this sets the finish.
+
+- **Specific, lived-in detail** that tells about the place and who uses it: a patched awning, a step worn hollow,
+  whatever this world would have. A box house, a triangle mountain or a ball-on-stick tree fails however clean it is.
+- **Materials you can name at a glance:** planks with grain and nail heads, stone in courses, riveted plate, wet leaves.
+  Each has its own pattern, worn edge and gloss; no large face is one fill.
+- **Light that tells the time and the mood:** a key light with coloured shadows, a second light that spills onto what
+  stands near it, dark contact where things meet the ground, one part of the scene left darker.
+- **Depth:** something near, in the middle and far, each with its own shapes and light, and air between them.
+- **Life:** plants, cloth, water and smoke move by themselves, idles breathe, what is hit or brushed reacts.
+
+A simple or flat style gets there by shape, gloss, seams, clutter and layered light (`pixelriver styles show`). Every
+detail is a thing you can name; speckle and noise are not detail.
 
 ## Contents
 
 1. Method (any engine)
 2. Phaser: canvas textures, pixel art, animation frames, glow, particles, backgrounds, fonts
-3. Three.js: low-poly, toon shading, outlines, emissive bloom, canvas textures
+3. Three.js: models built in code, toon shading, outlines, emissive bloom, canvas textures
 4. DOM / CSS / SVG
 5. Procedural animation
 6. Quality check
 7. Ink drawn in code (Canvas 2D or SVG: the inked styles)
-8. A target frame drawn in code (no image key)
+8. A target frame drawn in code (no image key), or a look brief
 
 ## 1. Method (any engine)
 
@@ -31,22 +46,24 @@ and the measurements, and a style's recipe ([style-recipes.md](style-recipes.md)
    `pixelriver pixel stats <capture> --item hero=x,y,w,h` prints its separation from a ring around it.
    Then each entity is a solid shape at its on-screen size from `art/direction.md`, tellable apart
    in solid black, each family with a shape language (player round, threats angular).
-2. **Three values per material** from the palette: base, shadow, highlight. Light from one
-   direction for everything (pick it once, e.g. top-left). Take the hexes from the target picture:
+2. **Three values per material** from the palette: base, shadow, highlight; then the pattern that names it (grain,
+   courses, rivets, weave), as the style draws it. Light from one direction for everything (pick it once, e.g.
+   top-left). Take the hexes from the target picture:
    `pixelriver pixel sample <target> --at water=30,400 --at outline=1015,150` prints the mean hex of each named point
    (`--rect <name>=x,y,w,h` for an area); the same on a capture checks a drawn colour.
 3. **Outline** in the darkest palette value, the same width everywhere (e.g. 2 px), or no outlines
    anywhere. Consistency reads as style.
-4. **Details last and sparingly**: an eye, a satchel strap, a rim light. Detail density should
-   match the target frame, not exceed it.
-5. **Draw once, reuse:** render to textures at load, not every frame. Draw once per version, not
-   once per game: a look gap found later (a critic round, a target check, a scene review) on an asset
-   is fixed in the script that draws it, never by a tint, overlay or extra layer at runtime: an
-   exported texture is redrawn and re-exported through a run (a fork of the run that shipped it, or a `custom` run
-   to its path, approved with `--replace`); a texture drawn at load (section 2) is redrawn in its
+4. **Detail where the eye rests:** rich at the focal points and in the world around play, calm in the lane the player
+   must read. Big shapes first, then the parts a thing is made of, then wear, seams and glints. A small sprite carries
+   two or three telling marks (an eye, a satchel strap, a rim light); a landmark, the hero up close and the title carry
+   dozens. Reach the target frame's detail, and go past it where the frame itself is plain.
+5. **Draw once per version, reuse:** render to textures at load, not every frame. A look gap found later (a critic
+   round, a target check, a scene review) is fixed in the script that draws the asset, never by a tint, overlay or
+   extra layer at runtime: an exported texture is redrawn and re-exported through a run (a fork of the run that shipped
+   it, or a `custom` run to its path, approved with `--replace`); a texture drawn at load (section 2) is redrawn in its
    draw function (pixelriver-build references/critic-round.md section 4).
-6. **Bring it alive in code:** squash and stretch, bob, lean, blink, flash, glow and particles do
-   more for perceived quality than extra detail.
+6. **Bring it alive in code:** squash and stretch, bob, lean, blink, flash, glow and particles on what acts; sway,
+   ripple, drift and flicker in the world around it. Motion does not replace detail, nor detail motion.
 
 ## 2. Phaser
 
@@ -130,7 +147,7 @@ are gone):
 ```ts
 sprite.enableFilters().filters?.internal.addGlow(0x7fe3ff, 4);         // game objects opt in first
 this.cameras.main.filters.external.addVignette(0.5, 0.5, 0.5, 0.4);    // cameras have filters already
-this.cameras.main.setBackgroundColor(PALETTE.bg);                      // opaque, before any camera filter
+this.cameras.main.setBackgroundColor('#0c1020');                       // opaque, the game's own, before any camera filter
 Phaser.Actions.AddEffectBloom(this.cameras.main, { threshold: 0.6, blurRadius: 2 });  // v4 has no Bloom filter
 ```
 
@@ -153,8 +170,10 @@ sparks.explode(16, enemy.x, enemy.y);
 
 **Backgrounds:** a vertical gradient canvas for the sky; 2-4 parallax layers as generated
 textures on `tileSprite`s scrolled at different speeds; scattered props from a few generated
-textures with random scale, rotation and tint inside the palette; a subtle noise texture overlay
-(low alpha) to kill flatness. All of it lower in contrast and saturation than the gameplay (§1).
+textures with random scale, rotation and tint inside the palette, in clusters with gaps, never evenly spaced. Each
+layer has shapes of its own (a skyline, a tree line, lit windows), haze between it and the next, and something that
+moves; a faint noise overlay does not make a flat layer rich. All of it lower in contrast and saturation than the
+gameplay (§1).
 
 **Fonts:** bundle a font instead of using the default: `npm i @fontsource/<family>`, then
 `import '@fontsource/<family>';` and `await document.fonts.load('32px "<Family>"')` before creating
@@ -162,8 +181,17 @@ Phaser text. Style text with stroke and shadow (`setStroke`, `setShadow`) from t
 
 ## 3. Three.js
 
-- **Low-poly models from primitives:** combine boxes, cylinders, cones, spheres and capsules in a
-  `THREE.Group`; `MeshStandardMaterial({ color, flatShading: true, roughness: 0.8 })` makes facets read.
+First read `pixelriver guide 3d-models --section "What plain 3D looks like"`, and hold every capture against it.
+
+- **Models built in code:** join the parts a thing is really made of in a `THREE.Group` (a door is a frame, planks,
+  hinges and a worn step). Go past the bare primitives: `ExtrudeGeometry` with a bevel, `LatheGeometry` for turned
+  shapes, `TubeGeometry` for branches, pipes and rope, `RoundedBoxGeometry` (`three/examples/jsm/geometries/`) for soft
+  edges, moved vertices for rock and ground. Vary every large face with a canvas texture (a grey one as `bumpMap` and
+  `roughnessMap` gives relief and gloss) or vertex colours, and give glossy materials something to reflect
+  (`scene.environment`: section 3 of that guide).
+- **Low-poly** is one style among many, for a game that chose it: boxes, cylinders, cones, spheres and capsules, where
+  `MeshStandardMaterial({ color, flatShading: true, roughness: 0.8 })` makes facets read. It gets rich from many
+  silhouettes, colour that changes between facets and copies, and dense small things on the ground.
 - **Toon shading** with a 3-step gradient map and tinted shadows. The gradient map is read for its red channel only
   and multiplies the light, so a coloured map or a coloured ambient on a saturated base only darkens toward brown.
   Make the darkest step 0 (the shadow band gets no key light) and light the indirect term with the material's own
@@ -214,7 +242,10 @@ Phaser text. Style text with stroke and shadow (`setStroke`, `setShadow`) from t
   `new LineSegmentsGeometry().fromEdgesGeometry(new THREE.EdgesGeometry(geometry, 40))` and
   `new LineMaterial({ color, linewidth: 3 })` (pixels; `three/examples/jsm/lines/`), or a screen-space edge pass on
   depth and normals for the whole frame. Check every silhouette has its line in a capture at 1x.
-- **Glow:** `emissive` + `emissiveIntensity` on materials, plus bloom:
+- **Glow:** `emissive` with an `emissiveIntensity` above 1 on what glows, plus bloom. The light is HDR here, so the
+  threshold is 1: only what is brighter than white blooms, and a lower one hazes the whole frame. Tune the strength by
+  eye. This uses three's own addons, the default: nothing to install. Move to the `postprocessing` package the lens
+  pages name when a game needs several effects (a LUT, vignette, grain) merged in one pass, and never run both.
 
   ```ts
   import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -222,13 +253,15 @@ Phaser text. Style text with stroke and shadow (`setStroke`, `setShadow`) from t
   import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
   import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
-  const composer = new EffectComposer(renderer);
+  // A target of its own: the composer's default one has no samples, so the renderer's antialiasing would be lost.
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  const composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.8, 0.4, 0.85);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.8, 0.4, 1); // strength, radius, threshold
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
-  // Every resize (and every DPR change, such as a quality setting): the composer copies the renderer's pixel
-  // ratio only when it is created, so set both together or its targets stay at the old DPR and size.
+  // Once now (the target above has no size yet) and on every resize or DPR change, such as a quality setting: the
+  // composer copies the renderer's pixel ratio only when it is created, so set both together.
   function resize(w: number, h: number, dpr = Math.min(devicePixelRatio, 2)) {
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h);
@@ -236,6 +269,7 @@ Phaser text. Style text with stroke and shadow (`setStroke`, `setShadow`) from t
     composer.setSize(w, h);
     bloom.setSize((w * dpr) / 2, (h * dpr) / 2); // after composer.setSize: glow at half size, it is blurred anyway
   }
+  resize(innerWidth, innerHeight);
   // render loop: composer.render() instead of renderer.render(scene, camera)
   ```
 - **Shadows (defaults):** one shadow-casting light (the sun: `castShadow = true`, `shadow.mapSize` 1024, 2048 only
@@ -264,10 +298,9 @@ Phaser text. Style text with stroke and shadow (`setStroke`, `setShadow`) from t
 
 ## 4. DOM / CSS / SVG
 
-Cards, boards and UI: CSS gradients, `box-shadow` for glow and depth, `border-radius` and
-`clip-path` for shapes, inline SVG for icons and characters (paths with palette fills and a shared
-stroke), `filter: drop-shadow()` for lift, CSS keyframes for idle motion, and
-`image-rendering: pixelated` for scaled pixel art.
+For the pieces of a card, board or word game: inline SVG (paths with palette fills and a shared stroke), `clip-path` for a
+cut edge, `filter: drop-shadow()` for lift, CSS keyframes for idle motion, and `image-rendering: pixelated` for scaled
+pixel art. The interface is drawn in the same hand as the world, never from the browser's stock boxes (`pixelriver-ui`).
 
 ## 5. Procedural animation
 
@@ -283,13 +316,15 @@ stroke), `filter: drop-shadow()` for lift, CSS keyframes for idle motion, and
 
 ## 6. Quality check (in a screenshot at game scale)
 
+- Against the bar at the top of this page: name the three weakest areas (flat fills, generic shapes, empty regions,
+  things that stand still) and improve them. The hero, the main scene and the title are worth several rounds.
 - Silhouettes tellable apart in grayscale; the player is findable at a glance.
 - Only palette colors (plus their shades); nothing default-colored, no stray pure black or white
   unless the palette has them.
-- One light direction; consistent outline width; detail density like the target frame.
+- One light direction; consistent outline width; the target frame's detail reached.
 - Sizes match `art/direction.md`; no stretched or blurry scaling (whole-number scale for pixel art).
 - Compared with the target frame on palette, silhouette, scale, composition, contrast, lighting
-  direction, UI legibility and density, with a fix planned for each gap.
+  direction, UI legibility and density, with a fix planned for each gap; with no frame, against the look brief (§8).
 - Measured, for a game that is not pixel art (vector, ink, paint, 3D): `pixelriver pixel stats <capture.png> --style <id>` on a capture at the
   canvas's own size (never `--height auto` for vector or 3D; a 3D pixel look: `--height <its render target's rows>`).
   The value lines gate when a value key applies (the style's, or `- Value key (gameplay): …` on
@@ -330,8 +365,21 @@ figure and prop with it.
 
 With no image service, one gameplay frame you draw as a self-contained SVG is the visual bar: the look review shows it,
 `pixelriver targets lock` locks it and the target check scores the game against it. It is the default when the user
-takes part in the interview; a hands-off one-shot build skips it (a lock adds a target check at Finishing). It is a
-target like any other: the game never imports, copies or traces it, and draws its own art (§1-§7).
+takes part in the interview. It is a target like any other: the game never imports, copies or traces it, and draws its
+own art (§1-§7).
+
+**A hands-off or ordered build with no picture source** draws no frame (a lock adds a target check at Finishing). It
+writes a look brief before any drawing code: five lines under `## Style` on `art/direction.md`.
+
+- **Three scenes of the finished game,** a line each: the opening, the busiest moment, the view players would share. Each
+  names what stands near, in the middle and far, what it is made of and how it is worn, where the light comes from and
+  what it leaves dark, and what moves. Someone who reads only that line could draw it.
+- **The hero:** shape, materials, what moves on it at rest and in action.
+- **What would look plain in this game** (its bare surfaces, empty regions, still things), and what goes there instead.
+
+The brief is the bar: what a scene names and the capture lacks is the next thing to draw.
+
+The frame, for a user who takes part:
 
 1. **Value plan first** (§1, step 1). Give each group its fill's CIE L* and write them on `art/direction.md` as the
    `- Value plan (L*):` line under Silhouettes and readability: background (a band), play lane, player, threats,
@@ -345,7 +393,8 @@ target like any other: the game never imports, copies or traces it, and draws it
 2. **One moment of play at gameplay scale.** The root `<svg xmlns="http://www.w3.org/2000/svg" width="<w>" height="<h>">`
    is the game's view (the first WxH under Resolution and on-screen sizes). It shows the background, the play lane,
    the player, a threat and a pickup at their on-screen sizes, mid-action, and the HUD the game has, in the palette's
-   hexes and the style's tells (`pixelriver styles show <id>`; its agent-built picture shows them drawn in code).
+   hexes and the style's tells (`pixelriver styles show <id>`; its agent-built picture shows them drawn in code). Draw
+   it to the bar at the top of this page: a plain frame makes a plain game.
    A pixel style draws on its art grid ([pixel-art.md](pixel-art.md)): that WxH is its logical resolution, one SVG
    unit per art pixel, `shape-rendering="crispEdges"` on the root and text as `<rect>`s, with no gradient, opacity,
    filter or blur. Otherwise Chromium smooths curves, edges off whole pixels and all `<text>` (crispEdges does not

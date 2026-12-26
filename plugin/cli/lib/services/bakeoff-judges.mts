@@ -13,7 +13,8 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CODEX_LOCKDOWN_CONFIG, CODEX_SANDBOX_OFF, codexWindowsSandbox, trustedPath, unknownOption, windowsSandboxArgs } from '../image.mts';
+import { CODEX_LOCKDOWN_CONFIG, CODEX_SANDBOX_OFF, codexBillsKey, codexWindowsSandbox, trustedPath, unknownOption, windowsSandboxArgs } from '../image.mts';
+import { FRESH_JUDGE } from '../generation-core.mts';
 import { CliError } from '../output.mts';
 import { findCapability } from './cards.mts';
 import { envRedactor } from './connect.mts';
@@ -26,6 +27,8 @@ import { defaultRun } from './keystore.mts';
 import { errorCode, errorMessage, field, isInt, isRecord } from '../guards.mts';
 import { appendSpend } from './ledger.mts';
 import { pageFileType } from './pages.mts';
+import { CODEX, paidWordsFor, unpaidWhy } from './paid-words.mts';
+import { envGet } from './pathutil.mts';
 import { extractPath } from './card-requests.mts';
 import { renderTemplate as renderCardTemplate } from './templates.mts';
 import { AUDIO_KINDS } from '../aspect-names.mts';
@@ -154,7 +157,7 @@ const usable = (rows: unknown) => (Array.isArray(rows) ? rows : []).filter((r) =
  */
 export function judgePlan({ agentJudge = 'auto', rows, cards, kind }: { agentJudge?: string; rows: unknown; cards: Parameters<typeof findCapability>[0]; kind: string | null }): Judge[] {
   const audio = (AUDIO_KINDS as readonly unknown[]).includes(kind);
-  const model = (r): ModelJudge | null => {
+  const model = (r: Row): ModelJudge | null => {
     const cap = findCapability(cards, r.capability)?.capability;
     return cap && isRecord(cap.request) && isRecord(cap.response) ? { type: 'model', id: r.capability, row: r, capability: cap as ModelJudge['capability'] } : null; // request and response: the isRecord tests on this line
   };
@@ -204,7 +207,7 @@ function byVersion(a: string, b: string) {
  */
 export function pickListedModel(json: unknown, spec: unknown): string {
   const where = `GET ${clean(field(spec, 'list'), 160)}`;
-  const fix = `check the card's modelFrom (pixelriver services show <provider>) against what ${where} lists`;
+  const fix = `check the card's modelFrom (pixelriver services show <provider> --json) against what ${where} lists`;
   if (!isRecord(spec) || typeof spec.match !== 'string' || !spec.match || typeof spec.items !== 'string' || typeof spec.id !== 'string') {
     throw judgeFail("the card's modelFrom needs list, items, id and match", 'bakeoff-judge-failed', fix);
   }
@@ -409,6 +412,7 @@ export function judgeInstructions(data: JudgeData, order: string[], packet: Judg
   const audio = (AUDIO_KINDS as readonly unknown[]).includes(kind);
   const lines = [
     'You are an independent judge for a blind bake-off: several sources each made the same part of a game, and you made none of them. Judge only what you are shown.',
+    FRESH_JUDGE.instructions,
     `Aspect: ${data.aspect}${kind ? ` (${kind})` : ''}`,
     `Brief: ${data.brief}`,
     'Criteria (score each from 0 to 10):',
@@ -667,7 +671,7 @@ function failureOf(err: unknown, judge: string, extra: Failure = {}) {
     code: field(field(field(err, 'details'), 'error'), 'code') ?? errorCode(err) ?? 'error',
     ...(field(err, 'judgeOutcome') ? { outcome: field(err, 'judgeOutcome') } : {}),
     error: clean(errorMessage(err), 300),
-    ...(typeof fix === 'string' && fix ? { fix: clean(fix, 300) } : {}),
+    ...(typeof fix === 'string' && fix ? { fix: clean(fix, 600) } : {}),
     ...extra,
   };
 }
@@ -813,6 +817,8 @@ async function discoverModel(judge: ModelJudge, ctx: JudgeCtx, spend: Spender) {
  * A re-judge passes one order and the host that judged first in `hosts`. On Windows, codex without Codex's Windows
  * sandbox is not used at all (as when it is not installed): its read-only sandbox would not hold. When no host judged,
  * that is said with its fix (a `codex-windows-sandbox-missing` host failure, or the fix of `bakeoff-no-session-host`).
+ * Codex that bills an API key (its own sign-in, or CODEX_API_KEY, which the session gets) is paid for each judge, so it
+ * is left out where the owner's words do not let it be paid (paid-words.mts), as a Codex picture is.
  */
 async function runSessionJudge(ctx: JudgeCtx, { orders, first = 1, of = 2, criteria, spend, redact, hosts = SESSION_HOSTS }: { orders: string[][]; first?: number; of?: number; criteria: string[]; spend: Spender; redact: (text: string) => string; hosts?: readonly string[] }): Promise<JudgeDone> {
   const { b, log } = ctx;
@@ -820,6 +826,7 @@ async function runSessionJudge(ctx: JudgeCtx, { orders, first = 1, of = 2, crite
   const hostFailures: Failure[] = [];
   let last: unknown = null;
   let sandboxOff = false;
+  let unpaid: string | null = null;
   for (const host of [...new Set([...hosts, ...SESSION_HOSTS])]) {
     let program: ReturnType<JudgeCtx['resolveHost']>;
     try {
@@ -837,6 +844,12 @@ async function runSessionJudge(ctx: JudgeCtx, { orders, first = 1, of = 2, crite
         continue;
       }
       windowsSandbox = sandbox.mode;
+      const said = paidWordsFor(ctx.root, CODEX, { env: ctx.env, home: ctx.home });
+      if (said.words === 'no' && (envGet(ctx.env, 'CODEX_API_KEY') || await codexBillsKey({ env: ctx.env, cwd: ctx.root }))) {
+        unpaid = `codex: it is signed in with an API key, which would pay for each judge, and ${unpaidWhy(said, 'call')}`;
+        misses.push(unpaid);
+        continue;
+      }
     }
     if (last) {
       hostFailures.push(failureOf(last, 'session', { fallback: host }));
@@ -858,11 +871,15 @@ async function runSessionJudge(ctx: JudgeCtx, { orders, first = 1, of = 2, crite
   }
   if (last) {
     // codex was skipped for its sandbox: say so, with the fix that lets it judge next time
+    if (unpaid) hostFailures.push({ judge: 'session', host: 'codex', code: 'paid-call-unapproved', error: clean(unpaid, 300), fix: JUDGE_UNPAID_FIX });
     if (sandboxOff) hostFailures.push({ judge: 'session', host: 'codex', code: 'codex-windows-sandbox-missing', error: clean(`codex did not judge: ${CODEX_SANDBOX_OFF}`, 300), fix: JUDGE_SANDBOX_FIX });
     throw tag(last, 'hostFailures', hostFailures);
   }
-  throw judgeFail(`no fresh-session judge: ${misses.join('; ')}`, 'bakeoff-no-session-host', sandboxOff ? JUDGE_SANDBOX_FIX : undefined);
+  throw judgeFail(`no fresh-session judge: ${misses.join('; ')}`, 'bakeoff-no-session-host', sandboxOff ? JUDGE_SANDBOX_FIX : unpaid ? JUDGE_UNPAID_FIX : undefined);
 }
+
+/** What lets a review go on where Codex would bill an API key for the judge and nobody said it may. */
+const JUDGE_UNPAID_FIX = 'ask them to run codex login and choose ChatGPT, or let them pick themselves (--reviewer human); never record words they did not say';
 
 /** How to let a codex judge run on Windows. */
 const JUDGE_SANDBOX_FIX = 'turn on Codex\'s Windows sandbox ([windows] sandbox = "elevated" or "unelevated" in ~/.codex/config.toml; see OpenAI\'s Codex docs for Windows) so codex can judge';

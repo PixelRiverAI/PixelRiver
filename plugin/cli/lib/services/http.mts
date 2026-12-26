@@ -21,7 +21,7 @@ import { closeSync, createWriteStream, existsSync, lstatSync, mkdirSync, openSyn
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { AUDIO_KINDS } from '../aspect-names.mts';
+import { AUDIO_KINDS, IMAGE_KIND_RE } from '../aspect-names.mts';
 import { isoDateTime } from '../dates.mts';
 import { errorCode, errorMessage, field, isRecord } from '../guards.mts';
 import { CliError, count as countOf } from '../output.mts';
@@ -36,6 +36,7 @@ import { pixelriverHome } from './home.mts';
 import { allowanceOver, appendSpend, assertNoLinkInChain, creditsText, firstUse, readSpend } from './ledger.mts';
 import type { AllowanceOver } from './ledger.mts';
 import { parseDuration, visibleText } from './pages.mts';
+import { canBill, paidCallError, paidWordsFor } from './paid-words.mts';
 import { testKeystoreFile } from './keystore.mts';
 import { balanceCard, noteKeyUse, snapshotBalanceOnce } from './balances.mts';
 import { acquireSlots, matchRule, rangeProblems, slotPools, vendorConcurrency } from './limits.mts';
@@ -385,7 +386,7 @@ export function allowanceFailure(provider: string, over: AllowanceOver, { altern
   const unpriced = over.unpriced ? ` (${over.unpriced} paid call${over.unpriced === 1 ? '' : 's'} had no price, so more may be used)` : '';
   return brokerError('allowance-used', `${provider}: this game's spending allowance is ${amount(over.budget)} and ${amount(over.used)} of it is used${unpriced}${why}, so nothing was sent`, {
     provider, unit: over.unit, budget: over.budget, used: over.used, left: over.left, ...(over.estimate !== undefined ? { estimate: over.estimate } : {}),
-    fix: `do not retry, and do not get round it with another paid service: tell the user what is used (pixelriver services spend) and ask whether to raise the allowance; with their yes, pixelriver project set services.${provider}.allowance.${over.unit}=<the new total>. Keep building with free sources and code meanwhile${more}`,
+    fix: `do not retry, and do not get round it with another paid service: tell the user what is used (pixelriver services spend) and ask whether to raise the allowance; with their yes, pixelriver project set services.${provider}.allowance.${over.unit}=<the new total> --user-approved "<their words>". Keep building with free sources and code meanwhile${more}`,
   });
 }
 
@@ -405,7 +406,7 @@ export function allowanceUncounted(provider: string, over: AllowanceOver, { capa
   if (called.length) {
     // a price in a currency the budget does not name: the budget to set instead, in the call's own currency
     const noRate = (over.units ?? [over.unit]).includes('usd') && called.includes('credits') ? ' and its card states no dollar price of a credit' : '';
-    return `${provider}: this game's budget for it is in ${units}, and ${provider} prices ${what} in ${called.map(word).join(' or ')}${noRate}, so the budget did not count it. It was sent, and the budget will not stop calls like it: tell the user, and ask whether to set the budget in ${word(called[0])} (pixelriver project set services.${provider}.allowance.${called[0]}=<the amount>)`;
+    return `${provider}: this game's budget for it is in ${units}, and ${provider} prices ${what} in ${called.map(word).join(' or ')}${noRate}, so the budget did not count it. It was sent, and the budget will not stop calls like it: tell the user, and ask whether to set the budget in ${word(called[0])} (pixelriver project set services.${provider}.allowance.${called[0]}=<the amount> --user-approved "<their words>")`;
   }
   return `${provider}: this game has a spending budget for it, and PixelRiver has no price in ${units} for ${what}, so the budget did not count it. It was sent, and pixelriver services spend counts it among the unpriced calls: tell the user; where the card prices calls like it by something the request can say (pixelriver services show ${provider}: the cost note, such as a length asked for), send the next one with that`;
 }
@@ -1998,8 +1999,6 @@ async function writeOut(res: Response, file: string, { ct, needles, redact, reda
 
 /** An --out path for an image: the answer lands beside it and moves in only as an image, decoded from JSON when one holds it (`settleImageOut`). */
 const IMAGE_OUT_RE = /\.(png|webp|jpe?g|gif)$/i;
-/** Capability kinds that generate images. */
-const IMAGE_KIND_RE = /^(?:image-gen|image-edit|sprite|texture)/;
 
 /** PIXELRIVER_IMAGE_SCOPE=targets: only target frames and drafts may be generated (`pixelriver image` reads the same variable). */
 const imageScopeTargets = (env: Env | undefined) => String(env?.PIXELRIVER_IMAGE_SCOPE ?? '').trim().toLowerCase() === 'targets';
@@ -2882,6 +2881,9 @@ export async function answerGuard({ target, cards, home, env = process.env, back
  * non-enumerable `spendLogged: true` (absent when no line was written), so callers can tell without reading the ledger.
  * An error thrown before any request was sent (a refusal: card gate, URL, host, headers, files, body, credential; or,
  * with no response yet, `network-blocked` or `header-invalid`) carries a non-enumerable `notSent: true`.
+ * A call that can be charged is refused before it is sent (`paid-call-unapproved`) where nobody's words let the service
+ * be paid and nobody is there to ask: the game is free only, unattended, hands-off or ordered (paid-words.mts).
+ * `aspect` names the aspect the call is for, where the caller knows it (null: it is for none).
  * After a `no-credits` answer the provider + credential is held (credit-hold.mts): paid calls (keyed, to its apiHosts,
  * not GET or HEAD, not its check or balance endpoint) are refused with a cached `no-credits` (`cached: true`,
  * `holdUntil`) and `notSent`, checked right before the request would leave, and a busy paid call is not sent again (nor
@@ -2909,6 +2911,7 @@ type BrokerOptions = {
   scratchNoLinks?: boolean; signal?: unknown; readFile?: typeof readFileSync; relayOptions?: Partial<RelayContext>;
   snapshotBalance?: boolean; resend?: boolean; replaces?: unknown;
   bodyFiles?: BodyFile[] | null; callerRecords?: boolean; look?: boolean; ledger?: LedgerHint | null; retry?: RetryHint | null;
+  aspect?: string | null;
 };
 /**
  * What an operation's runner knows of a create for the retry guard: `tag`, the attempt and stage it belongs to (the
@@ -2938,7 +2941,7 @@ async function brokerCall({
   backends = {}, fetch: fetchImpl = globalThis.fetch, sleep = defaultSleep, now = Date.now, cwd, maxBytes = MAX_BYTES, maxUploadBytes = MAX_BYTES,
   allowOutside = false, requireApproved = false, denyOutSegments = [], scratchNoLinks = false, signal: extSignal = null,
   readFile = readFileSync, relayOptions = {}, snapshotBalance = false, resend = false, replaces = null,
-  bodyFiles = null, callerRecords = false, look = false, ledger: hint = null, retry = null,
+  bodyFiles = null, callerRecords = false, look = false, ledger: hint = null, retry = null, aspect,
 }: BrokerOptions, stage: { sending: boolean } = { sending: false }) {
   // a receipt's start time: when this call's work starts
   const startedAt = new Date();
@@ -2978,7 +2981,7 @@ async function brokerCall({
     // a problem is found only in the ranges of a capability, so cap is set here
     if (bad.length) {
       const list = bad.slice(0, 5).map((b) => `${oneLine(b.field).slice(0, 80)} is ${b.value} (allowed ${b.min} to ${b.max})`).join('; ');
-      throw usageError('out-of-range', `${oneLine(cap!.id)}: ${list}, so nothing was sent`, `use a value inside the range the card gives (pixelriver services show ${card.id}: capabilities[].limits.ranges, from the vendor's API reference)`);
+      throw usageError('out-of-range', `${oneLine(cap!.id)}: ${list}, so nothing was sent`, `use a value inside the range the card gives (pixelriver services show ${card.id} --json: capabilities[].limits.ranges, from the vendor's API reference)`);
     }
   }
   // --replaces: the task this call regenerates (the spend ledger links them, so each final asset's cost shows)
@@ -3170,11 +3173,30 @@ async function brokerCall({
     }
   }
   const free = stopsJob(method, url) || costsNothing(estimate);
+  const listed: unknown = cap?.endpoints;
+  const named = !(Array.isArray(listed) && listed.length) || endpointMatches(listed, method, url.pathname) || tableNames(field(field(cap, 'cost'), 'table'), { method, path: url.pathname });
+  // The owner's words (paid-words.mts), checked with the budget and again before the request leaves: a call the card names
+  // is what its capability costs, and one it does not name is free only where all the card offers is. A price of nothing
+  // counts as the shipped card gives it: a user or project card's price is outside its approval, as its tier is (canBill).
+  let shipped: Estimate = card.layer === 'seed' ? estimate : null;
+  if (paid && card.layer !== 'seed' && costsNothing(estimate)) {
+    try {
+      shipped = priceCall({ capability: cards.seeds?.get(card.id)?.capabilities.find((c) => c.id === cap?.id), payload, method, path: url.pathname });
+    } catch {
+      shipped = null;
+    }
+  }
+  const bills = paid && !stopsJob(method, url) && !costsNothing(shipped) && (named ? [cap] : card.capabilities).some((c: CardCapability | null) => canBill(card, c, { plan: cred!.plan, seeds: cards.seeds }));
+  const wordsHold = () => {
+    if (!bills) return;
+    const root = isNonEmpty(projectRoot) ? projectRoot : null;
+    const said = paidWordsFor(root, card.id, { env, home }, { kind: named ? cap?.kind ?? null : null, aspect });
+    if (said.words === 'no') throw paidCallError(card, said, { subject: `this ${oneLine(card.name ?? card.id)} call would be paid from the owner's account`, root });
+  };
+  wordsHold();
   let budgetHold: (() => void) | null = null;
   if (paid && !free && isNonEmpty(projectRoot)) {
     const root = projectRoot;
-    const listed: unknown = cap?.endpoints;
-    const named = !(Array.isArray(listed) && listed.length) || endpointMatches(listed, method, url.pathname) || tableNames(field(field(cap, 'cost'), 'table'), { method, path: url.pathname });
     const counted = named ? countedIn(cap, estimate) : null;
     // a dollar budget counts this provider's credits at the dollar price of one its card states, where it states one
     const rate = creditUsd(card);
@@ -3265,7 +3287,8 @@ async function brokerCall({
         throw heldNoCredits(card, cred!.name, hold, now(), credit.policy, credit);
       }
     }
-    // the budget again: what the calls ahead of this one in the slot queue spent while it waited counts
+    // the owner's words and the budget again: what the calls ahead of this one in the slot queue spent while it waited counts
+    wordsHold();
     budgetHold?.();
     // a call answered busy is not sent again on a key that died meanwhile: another call started the no-credits
     // hold (for a paid call), or got the key refused (the stored credential turned invalid after this call read it).
@@ -3701,6 +3724,7 @@ async function respond(ctx: RespondCtx) {
       startedAt: step.startedAt,
     }, { redact, noLinks: scratchNoLinks === true });
     result.receipt = receipt.run;
+    if (cap) result.capability = cap.id;
     if (receipt.note) warnings.push(receipt.note);
     if (wrote.inside) {
       const license = licenseFor(cap, cred?.plan ?? null);

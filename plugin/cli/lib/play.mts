@@ -1,9 +1,9 @@
 // The playtest window's store and builds (`pixelriver play`: ./commands/play.mts; the window: ./play-page.mts).
 // A session is one open window: .pixelriver/play/<id>/ holds session.json (the build it serves, a rebuild in progress or its
 // error), builds/<n>/ (each frozen playtest-mode build the window served; the current one and the one before stay) and
-// notes/<n>/ (what the player sent: note.json, frame.png, marked.png with the marks drawn on; delivered.json once
-// `pixelriver play wait` handed it to the agent; thread.json once the agent answered with `pixelriver play reply`). The page server
-// and the CLI are separate processes: each note file has one writer, and session.json (written by both: a build, the
+// notes/<n>/ (what the player sent: note.json, frame.png, marked.png with the marks drawn on, marked-<rev>.png once
+// edited; delivered.json once `pixelriver play wait` handed it to the agent; thread.json once the agent answered with
+// `pixelriver play reply`). The page server and the CLI are separate processes: each note file has one writer, and session.json (written by both: a build, the
 // end, `pixelriver play` and `stop`) is read fresh and replaced atomically for each change. Beside the sessions,
 // .pixelriver/play/prefs.json holds what the owner chose in the window for this project on this computer (where an
 // object's menu shows): the page server writes the choice, `wait` marks it told.
@@ -14,8 +14,10 @@ import { buildKeyFiles, PREVIEW_BUILD_DIR, sameBuild, snapshotBuild } from './bu
 import { isoDateTime } from './dates.mts';
 import { errorCode, errorMessage, field, isFiniteNumber, isInt, isRecord } from './guards.mts';
 import { CliError, count as countOf } from './output.mts';
+import { takenBackLine } from './owner-hold.mts';
 import { linkOnTheWay, toPosix } from './paths.mts';
 import { viteCommand } from './playtest.mts';
+import { pictureFileInfo, pictureInfo } from './picture-info.mts';
 import { decodePng, encodePng } from './png.mts';
 import { runProcess, scriptRunEnv } from './proc.mts';
 import { promptFields, readAllAssetMeta } from './services/provenance.mts';
@@ -71,8 +73,8 @@ function newSessionId(now = new Date()) {
 }
 
 /**
- * The page name of a project's window of one kind (`game`: the playtest window): one per project
- * and kind, so a new window replaces an open one. Windows and macOS volumes ignore letter case, so there the same folder
+ * The page name of a project's window of one kind (`game`: the playtest window; `latest`: Play latest, which stays open
+ * beside it): one per project and kind, so a new window takes the place of an open one. Windows and macOS volumes ignore letter case, so there the same folder
  * spelled two ways is one window.
  */
 export function projectPageName(prefix: string, root: string) {
@@ -93,6 +95,15 @@ export function sessionIds(root: string) {
   } catch {
     return [];
   }
+}
+
+/** The game's Play latest session (pixelriver play --latest reuses one), or null. */
+export function latestSession(root: string) {
+  for (const id of sessionIds(root)) {
+    const s = readSession(root, id);
+    if (s?.latest === true) return s;
+  }
+  return null;
 }
 
 function readJson(file: string) {
@@ -121,7 +132,9 @@ export function writeJsonAtomic(file: string, value: unknown) {
  * `unchanged` is only on what buildForPlay returns, never in the file: the build came out the same as the one the
  * window plays, so that build stays, number and all.
  */
-export type PlayBuild = { n: number; dir: string; builtAt: string; ms: number; reused: boolean; cacheStale?: true; unchanged?: true; source?: string; restored?: number; inputs?: Record<string, string>; changes?: string[]; request?: string };
+export type PlayBuild = { n: number; dir: string; builtAt: string; ms: number; reused: boolean; cacheStale?: true; unchanged?: true; source?: string; restored?: number; inputs?: Record<string, string>; changes?: string[]; request?: string; version?: BuildVersion };
+/** The kept version a Play latest session's build is (play-versions.mts): its id, label, commit and when it was made. */
+export type BuildVersion = { id: string; label: string; commit: string | null; at: string };
 
 /**
  * A session as readSession gives it: session.json's object, whose `id` is the one asked for. Nothing else in the file is
@@ -143,6 +156,8 @@ export type PlaySession = {
   unchanged?: { since: string | null; at: string; n: number } | null;
   ended?: { at: string; by: string } | null;
   review?: PlayReview;
+  /** The game's one Play latest session (commands/play.mts --latest): it plays kept versions, never the working tree. */
+  latest?: boolean;
   [key: string]: unknown;
 };
 
@@ -162,15 +177,16 @@ export function updateSession<P extends Record<string, unknown>>(root: string, i
 }
 
 /**
- * Drop the builds of every session but `keep` (their notes stay). A project has one window at a time, so once a new
- * window serves its own build, the older sessions' builds serve nobody: `pixelriver play` calls this after its window started.
+ * Drop the builds of every session but those in `keep` (their notes stay). Once a new window serves its own build, the
+ * older sessions' builds serve nobody: `pixelriver play` calls this after its window started, and keeps the newest
+ * session's and Play latest's, whose windows can both be open.
  */
-export function pruneOtherBuilds(root: string, keep: string) {
+export function pruneOtherBuilds(root: string, keep: readonly string[]) {
   // a build a replayable note of that session keeps stays (play-recording.mts pinnedBuilds, read under the builds lock
   // a note's write takes too); while another process holds the lock every build stays until the next prune
   withBuildsLock(path.join(root, PLAY_DIR), () => {
     for (const old of sessionIds(root)) {
-      if (old === keep) continue;
+      if (keep.includes(old)) continue;
       const builds = path.join(root, PLAY_DIR, old, 'builds');
       const pinned = pinnedBuilds(path.join(root, PLAY_DIR, old));
       if (!pinned.size) rmSync(builds, { recursive: true, force: true, maxRetries: 2 });
@@ -271,9 +287,10 @@ const SETUP_RE = /^[\w.-]{1,64}$/;
  * The checkpoint a window opens on (`pixelriver play --checkpoint <area> [--setup <scenario>]`): the area, the question the
  * checkpoint card asks, and the setup the window injects once the kit is ready. `--setup` names a committed scenario
  * (pixelriver/scenarios/<name>.json: its "inject" is the setup) or a setup the game declares (PlaytestDefinition.scenarios).
+ * `at`, when it was asked, is set by the command that asks (an answer given before it is another question's).
  * @param opts `area` already normalized (verdicts.mts normalizeArea)
  */
-export function checkpointFor(root: string, { area, setup = null }: { area: string; setup?: unknown }): { area: string; question: string; setup: string | null; inject: string | null; from: 'scenario' | 'declared' | null } {
+export function checkpointFor(root: string, { area, setup = null }: { area: string; setup?: unknown }): { area: string; question: string; setup: string | null; inject: string | null; from: 'scenario' | 'declared' | null; at?: string } {
   const question = area === 'core-loop' ? 'Is this fun yet? What\'s missing?' : `How is the ${area.replace(/-/g, ' ')} now? What's missing?`;
   if (setup === null || setup === undefined) return { area, question, setup: null, inject: null, from: null };
   const name = String(setup).trim().replace(/\.json$/i, '');
@@ -318,6 +335,16 @@ export function writeWindowVerdict(root: string, id: string, { verdict, words }:
 export function windowVerdicts(root: string, id: string) {
   return numbered(verdictsDir(root, id)).map((n) => readJson(path.join(verdictsDir(root, id), `${n}.json`))).filter(Boolean) as Record<string, unknown>[];
 }
+
+/** The owner's answers to the question the session asks: those on its area since it was asked, oldest first. */
+export function checkpointAnswers(root: string, session: PlaySession | null | undefined) {
+  const cp = session?.checkpoint;
+  if (!session || !cp) return [];
+  const asked = Date.parse(typeof cp.at === 'string' ? cp.at : '');
+  return windowVerdicts(root, session.id).filter((v) => v.area === cp.area && !(Date.parse(String(v.at)) < asked));
+}
+/** Does the session ask a question the owner has not answered ("Not now" is an answer), in a session nobody closed? */
+export const checkpointOpen = (root: string, session: PlaySession | null | undefined) => Boolean(session?.checkpoint && !session.ended) && !checkpointAnswers(root, session).length;
 
 /** The window's verdicts `wait` has not handed over (and recorded), oldest first. */
 export function undeliveredVerdicts(root: string, id: string) {
@@ -417,7 +444,7 @@ export function markDeviceDelivered(root: string, id: string, d: Record<string, 
  * A build whose files are byte for byte the build the window plays brings nothing new: that build stays (no new
  * number, no new folder), session.json `unchanged` says so, and the answer is that build with `unchanged: true`.
  */
-export async function buildForPlay(root: string, id: string, { env = process.env, reuse = true, buildTimeoutMs = 300_000, snapshot = snapshotBuild, history = false, restore = 0 } = {}): Promise<PlayBuild> {
+export async function buildForPlay(root: string, id: string, { env = process.env, reuse = true, buildTimeoutMs = 300_000, snapshot = snapshotBuild, history = false, restore = 0, version = null }: { env?: Record<string, string | undefined>; reuse?: boolean; buildTimeoutMs?: number; snapshot?: typeof snapshotBuild; history?: boolean; restore?: number; version?: BuildVersion | null } = {}): Promise<PlayBuild> {
   const session = readSession(root, id);
   if (!session) throw fail(`playtest session ${id} is gone`, 'play-session-missing', 'open a new window: pixelriver play');
   const buildsDir = path.join(sessionDir(root, id), 'builds');
@@ -449,8 +476,11 @@ export async function buildForPlay(root: string, id: string, { env = process.env
   const playingDir = currentBuildDir(root, playing);
   if (!old && playing?.build && playingDir && sameBuild(snap.servedDir, playingDir)) {
     snap.release();
-    updateSession(root, id, { building: null, buildError: null, unchanged: { since: playing.building?.since ?? null, at: isoDateTime(), n: playing.build.n } });
-    return { ...playing.build, unchanged: true };
+    // a kept version with the same files as the one playing (Play latest: a milestone's commit of an in-between version's
+    // code) is that version now: the window names it and offers it no more
+    const build = version && playing.build.version?.id !== version.id ? { ...playing.build, version } : playing.build;
+    updateSession(root, id, { building: null, buildError: null, unchanged: { since: playing.building?.since ?? null, at: isoDateTime(), n: playing.build.n }, ...(build !== playing.build ? { build } : {}) });
+    return { ...build, unchanged: true };
   }
   // claim the next number by creating its folder: two builders (a window's rebuild and a reopening `pixelriver play`) never
   // write into the same one
@@ -485,8 +515,8 @@ export async function buildForPlay(root: string, id: string, { env = process.env
   // so is one whose inputs moved while it was made, and that one leaves no older entry for the inputs as they are now
   const cacheStale = reuse === false && snap.outdated !== 'moved' && /\.run-/.test(path.basename(snap.servedDir));
   // `source`: the build cache's key, the hash of the inputs it was made from (a replay's source stamp)
-  const build = { n, dir: toPosix(path.relative(root, dest)), builtAt: isoDateTime(), ms: Date.now() - started, reused: Boolean(snap.reused), ...(cacheStale ? { cacheStale } : {}), ...(snap.key ? { source: snap.key } : {}), ...(old ? { restored: old.n } : {}) };
-  // the build a window may still be playing stays (the page server falls back to it for files the new build lacks,
+  const build = { n, dir: toPosix(path.relative(root, dest)), builtAt: isoDateTime(), ms: Date.now() - started, reused: Boolean(snap.reused), ...(cacheStale ? { cacheStale } : {}), ...(snap.key ? { source: snap.key } : {}), ...(old ? { restored: old.n } : {}), ...(old?.version ? { version: old.version } : version ? { version } : {}) };
+  // the builds a window may still be playing stay (the page server falls back to them for files the new build lacks,
   // such as an old build's hashed chunks requested before the window reloads); older ones go, but for those a
   // replayable note keeps (play-recording.mts, under the builds lock its notes' writes take too)
   const prior = readSession(root, id)?.build ?? null;
@@ -559,41 +589,60 @@ function buildEvidence(root: string, id: string, prior: PlayBuild | null, old: P
   } catch { return summary; }
 }
 
-/** The game canvas only, at card size. A local thumbnail is optional, with one slot per playable build. */
-function thumbPath(root: string, id: string, n: number) {
-  const file = path.join(PLAY_DIR, id, 'thumb-' + n + '.png');
-  return linkOnTheWay(root, file) ? null : path.join(root, file);
+/**
+ * The pictures of a build that Home and Build history show, beside its session: `play-<n>` from a moment the owner was
+ * playing it, else `thumb-<n>` from its first frame. The window makes them from the game's canvas, large enough for where
+ * they are shown; one of an older PixelRiver is a PNG of 240 pixels, and still shows.
+ */
+const PICTURE_TYPES = Object.freeze({ webp: 'webp', jpeg: 'jpg', png: 'png' });
+const MAX_PICTURE_SIDE = 1600;
+const MAX_PICTURE_BYTES = 1_500_000;
+export type BuildPicture = { file: string; at: string; w: number; play: boolean };
+
+function pictureOf(root: string, id: string, n: number, play: boolean): BuildPicture | null {
+  for (const ext of Object.values(PICTURE_TYPES)) {
+    const rel = path.join(PLAY_DIR, id, `${play ? 'play' : 'thumb'}-${n}.${ext}`);
+    try {
+      const file = path.join(root, rel);
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.nlink !== 1 || stat.size > MAX_PICTURE_BYTES || linkOnTheWay(root, rel)) continue;
+      const w = pictureFileInfo(file)?.width;
+      if (w) return { file: toPosix(rel), at: new Date(stat.mtimeMs).toISOString(), w, play };
+    } catch { /* being written, or no picture */ }
+  }
+  return null;
 }
-export function rememberBuildFrame(root: string, session: PlaySession, n: number, data: unknown) {
-  if (typeof data !== 'string' || data.length > 200000 || !/^data:image\/png;base64,[a-zA-Z0-9+/=]+$/.test(data)
-    || !playableBuilds(root, session).some((b) => b.n === n)) return false;
+/** The picture of a session's build `n`: a moment of play, else its first frame, else null. */
+const buildPicture = (root: string, id: string, n: number) => pictureOf(root, id, n, true) ?? pictureOf(root, id, n, false);
+
+/** Keep the window's picture of a build. A moment of play takes the place of the one before; a first frame only that of a smaller one. */
+export function rememberBuildFrame(root: string, session: PlaySession, n: number, data: unknown, play = false): boolean {
+  if (typeof data !== 'string' || data.length > MAX_PICTURE_BYTES * 1.4) return false;
+  const m = /^data:image\/(png|webp|jpeg);base64,([a-zA-Z0-9+/]+=*)$/.exec(data);
+  if (!m || !playableBuilds(root, session).some((b) => b.n === n)) return false;
   try {
-    const file = thumbPath(root, session.id, n);
-    if (!file) return false;
-    const bytes = Buffer.from(data.slice(22), 'base64');
-    if (!bytes.subarray(0, 8).equals(PNG_SIG) || bytes.readUInt32BE(16) !== 240 || bytes.readUInt32BE(20) !== 135) return false;
-    const frame = decodePng(bytes);
-    if (frame.width !== 240 || frame.height !== 135) return false;
-    writeFileSync(file, bytes, { flag: 'wx' });
+    const bytes = Buffer.from(m[2], 'base64');
+    const info = pictureInfo(bytes);
+    // the group is one of the three formats PICTURE_TYPES names
+    const format = m[1] as keyof typeof PICTURE_TYPES;
+    if (!info || info.format !== format || bytes.length > MAX_PICTURE_BYTES || Math.min(info.width, info.height) < 16 || Math.max(info.width, info.height) > MAX_PICTURE_SIDE) return false;
+    const before = pictureOf(root, session.id, n, play);
+    if (!play && before && before.w >= info.width) return false;
+    const rel = path.join(PLAY_DIR, session.id, `${play ? 'play' : 'thumb'}-${n}.${PICTURE_TYPES[format]}`);
+    if (linkOnTheWay(root, rel)) return false;
+    const tmp = path.join(root, `${rel}.${process.pid}.tmp`);
+    writeFileSync(tmp, bytes, { flag: 'wx' });
+    renameWithRetry(tmp, path.join(root, rel));
+    if (before && before.file !== toPosix(rel)) rmSync(path.join(root, before.file), { force: true });
     return true;
   } catch { return false; }
-}
-function buildThumb(root: string, id: string, n: number) {
-  try {
-    const file = thumbPath(root, id, n);
-    if (!file) return;
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.nlink !== 1 || stat.size > 150000) return;
-    const buf = readFileSync(file);
-    if (buf.subarray(0, 8).equals(PNG_SIG) && buf.readUInt32BE(16) === 240 && buf.readUInt32BE(20) === 135) return 'data:image/png;base64,' + buf.toString('base64');
-  } catch { /* no frame saved */ }
 }
 export function buildCards(root: string, session: PlaySession) {
   const verdicts = session.checkpoint ? windowVerdicts(root, session.id).reverse() : [];
   return playableBuilds(root, session).map(({ n, builtAt, restored, changes, request }) => {
     const verdict = verdicts.find((v) => v.build === n);
-    const thumb = buildThumb(root, session.id, n) ?? (Number.isSafeInteger(restored) && restored ? buildThumb(root, session.id, restored) : undefined);
-    return { n, builtAt, ...(restored ? { restored } : {}), ...(thumb ? { thumb } : {}),
+    const picture = buildPicture(root, session.id, n) ?? (Number.isSafeInteger(restored) && restored ? buildPicture(root, session.id, restored) : null);
+    return { n, builtAt, ...(restored ? { restored } : {}), ...(picture ? { picture } : {}),
       ...(typeof request === 'string' ? { request: request.slice(0, 240) } : {}),
       ...(Array.isArray(changes) ? { changes: changes.filter((name) => typeof name === 'string').slice(0, 30) } : {}),
       ...(verdict && typeof verdict.verdict === 'string' ? { verification: 'Checkpoint · ' + verdict.verdict } : {}) };
@@ -605,9 +654,15 @@ export function currentBuildDir(root: string, session: PlaySession | null | unde
   return buildDirOf(root, session?.build);
 }
 
-/** The folders the window's game is served from: the current build, then the one before it (see buildForPlay). */
-export function servedBuildDirs(root: string, session: PlaySession | null | undefined) {
-  return [currentBuildDir(root, session), buildDirOf(root, session?.previousBuild)].filter(Boolean);
+/**
+ * The folders the window's game is served from: the current build, then the ones before it that are kept, newest first
+ * (see buildForPlay). A tab goes on with the build it loaded, however many were made since. A preview of build `first`
+ * comes first; the others stay for the session's other tabs.
+ */
+export function servedBuildDirs(root: string, session: PlaySession | null | undefined, first = 0) {
+  const builds = [session?.build, session?.previousBuild, ...(Array.isArray(session?.recent) ? session.recent.slice(0, 4) : [])];
+  if (first) builds.sort((a, b) => Number(b?.n === first) - Number(a?.n === first));
+  return [...new Set(builds.map((b) => buildDirOf(root, b)).filter(Boolean))];
 }
 
 function buildDirOf(root: string, build: unknown) {
@@ -1028,25 +1083,26 @@ export function parseEditForm(form: FormData | URLSearchParams, { tags = NOTE_TA
   return { input: { name, items: parsed.items } };
 }
 
+/** The marked frame of a note's revision `rev`, in its folder: an edit's is a file of its own, so note.json never names another revision's. */
+const markedName = (rev: number) => (rev > 1 ? `marked-${rev}.png` : 'marked.png');
+
+/** Whether `rel` is the marked frame a note of revision `rev` may name: its own, or marked.png (where edits once drew too). */
+export const isMarkedFrame = (root: string, id: string, n: number, rev: number, rel: string) =>
+  [markedName(rev), markedName(1)].some((f) => rel === toPosix(path.relative(root, path.join(notesDir(root, id), String(n), f))));
+
 /**
- * marked.png: the frame with each point's mark drawn on, numbered as the point (the target review's drawMarks). Removed
- * when no point has a mark; kept as data only when PixelRiver cannot decode the frame.
+ * The frame with each point's mark drawn on, numbered as the point (the target review's drawMarks), written as `name`.
+ * None when no point has a mark; kept as data only when PixelRiver cannot decode the frame.
  */
-function drawNoteMarks(root: string, dir: string, note: Pick<PlayNote, 'items' | 'frame' | 'size' | 'marked'>) {
-  const out = path.join(dir, 'marked.png');
+function drawNoteMarks(root: string, dir: string, note: Pick<PlayNote, 'items' | 'frame' | 'size' | 'marked'>, name: string) {
+  const out = path.join(dir, name);
   // filter(Boolean) drops exactly the nulls; each mark's kind and shape were checked by markFrom (targets.mts) when
   // itemsFrom made the points (parseNoteForm, parseEditForm), which the types do not carry
   const marks = note.items.map((it, i) => (it.mark ? { ...it.mark, label: i + 1 } : null)).filter(Boolean) as Parameters<typeof drawMarks>[1];
   note.marked = null;
-  if (!note.frame || !marks.length) {
-    rmSync(out, { force: true });
-    return;
-  }
+  if (!note.frame || !marks.length) return;
   // a frame too large to draw on is never decoded (its header gave its size)
-  if (note.size && (note.size.w > MAX_MARKED_SIDE || note.size.h > MAX_MARKED_SIDE)) {
-    rmSync(out, { force: true });
-    return;
-  }
+  if (note.size && (note.size.w > MAX_MARKED_SIDE || note.size.h > MAX_MARKED_SIDE)) return;
   try {
     const img = decodePng(readFileSync(path.join(root, note.frame)));
     if (img.width <= MAX_MARKED_SIDE && img.height <= MAX_MARKED_SIDE) {
@@ -1086,20 +1142,20 @@ const autoName = (items: NoteItem[], subject: unknown) => autoNameText(items.fin
  * field and the build it played), the note's input recording too (play-recording.mts: recording.json and the note's
  * `recording`, the build pinned under the builds lock with the note's own write). Returns the note as `readNote` gives it.
  */
-export function writeNote(root: string, id: string, { name = '', items = [], frame = null, subject = null, context = {}, changes = null, files = null, recording = null }: { name?: string; items?: NoteItem[]; frame?: Buffer | null; subject?: unknown; context?: unknown; changes?: unknown; files?: unknown; recording?: { field: ReturnType<typeof parseRecordingField>; build: number | null } | null }, now = new Date()) {
+export function writeNote(root: string, id: string, { name = '', items = [], frame = null, subject = null, context = {}, changes = null, files = null, recording = null, request = null }: { name?: string; items?: NoteItem[]; request?: string | null; frame?: Buffer | null; subject?: unknown; context?: unknown; changes?: unknown; files?: unknown; recording?: { field: ReturnType<typeof parseRecordingField>; build: number | null } | null }, now = new Date()) {
   const used = noteNumbers(root, id);
   const n = (used.at(-1) ?? 0) + 1;
   if (n > MAX_NOTES) throw fail(`this session already holds ${MAX_NOTES} notes`, 'play-notes-full', 'end the session and open a new window');
   const dir = path.join(notesDir(root, id), String(n));
   mkdirSync(dir, { recursive: true });
-  const note: Pick<PlayNote, 'items' | 'frame' | 'size' | 'marked'> & Record<string, unknown> = { n, session: id, rev: 1, name: name || autoName(items, subject) || `Note ${n}`, named: Boolean(name), sentAt: isoDateTime(now), items, subject, frame: null, marked: null, context, ...(changes ? { changes } : {}), ...(files ? { files } : {}) };
+  const note: Pick<PlayNote, 'items' | 'frame' | 'size' | 'marked'> & Record<string, unknown> = { n, session: id, rev: 1, name: name || autoName(items, subject) || `Note ${n}`, named: Boolean(name), sentAt: isoDateTime(now), items, subject, frame: null, marked: null, context, ...(changes ? { changes } : {}), ...(files ? { files } : {}), ...(request ? { request } : {}) };
   if (frame) {
     const file = path.join(dir, 'frame.png');
     writeFileSync(file, frame);
     note.frame = toPosix(path.relative(root, file));
     if (frame.length >= 24 && frame.toString('latin1', 12, 16) === 'IHDR') note.size = { w: frame.readUInt32BE(16), h: frame.readUInt32BE(20) };
   }
-  drawNoteMarks(root, dir, note);
+  drawNoteMarks(root, dir, note, markedName(1));
   const rec = recording && recording.field.kind !== 'none' ? recording : null;
   if (!rec) writeJsonAtomic(path.join(dir, 'note.json'), note);
   else {
@@ -1119,6 +1175,9 @@ export function writeNote(root: string, id: string, { name = '', items = [], fra
   return readNote(root, id, n)!;
 }
 
+/** Does the note already say what this edit says (an edit sent again because its answer was lost)? */
+export const sameEdit = (note: PlayNote, { name, items }: { name: string; items: NoteItem[] }) => (note.named ? note.name : '') === name && JSON.stringify(notePoints(note)) === JSON.stringify(items);
+
 /** The player edited a sent note: its name and points change (its answers stay), it becomes the next revision (sent to the agent again). */
 export function updateNote(root: string, id: string, n: number, { name = '', items = [] }: { name?: string; items?: NoteItem[] }, now = new Date()) {
   const current = readNote(root, id, n);
@@ -1127,10 +1186,19 @@ export function updateNote(root: string, id: string, n: number, { name = '', ite
   const raw = readJson(path.join(dir, 'note.json'));
   // the edit form carries the points; the player's answers stay as they were, after them
   // raw: the note.json readNote just read and found an object with this n (current, above)
-  const note = { ...raw, rev: current.rev + 1, name: name || autoName(items, raw!.subject) || `Note ${n}`, named: Boolean(name), items: [...items, ...noteAnswers(current)], editedAt: isoDateTime(now) };
-  drawNoteMarks(root, dir, note);
+  const note: Partial<PlayNote> & Pick<PlayNote, 'items' | 'rev'> = { ...raw, rev: current.rev + 1, name: name || autoName(items, raw!.subject) || `Note ${n}`, named: Boolean(name), items: [...items, ...noteAnswers(current)], editedAt: isoDateTime(now) };
+  // the marked frame first, in its own file, then note.json, which names it: an edit cut short between the two leaves the
+  // note as it was. The frame of the words before the edit goes last
+  drawNoteMarks(root, dir, note, markedName(note.rev));
   writeJsonAtomic(path.join(dir, 'note.json'), note);
-  // note.json was written with this n on the line above, so readNote finds it
+  if (current.marked && current.marked !== note.marked && isMarkedFrame(root, id, n, current.rev, current.marked)) {
+    try {
+      rmSync(path.join(root, current.marked), { force: true });
+    } catch {
+      // held open by another program: no note names it any more
+    }
+  }
+  // note.json was written with this n above, so readNote finds it
   return readNote(root, id, n)!;
 }
 
@@ -1195,10 +1263,12 @@ function editChange(c: unknown) {
   };
 }
 
-/**
- * The window's Keep changes, checked: `{ input: { summary, files, changes, notes, agent } }` or `{ error }`. Files are
- * `{ path, data, merge, what }` (data is plain JSON; merge lays its top-level keys over the file's).
- */
+function editNotes(value: unknown) {
+  const notes: unknown[] = Array.isArray(value) ? value : [];
+  return notes.filter((n) => typeof n === 'string').slice(0, 10).map((n) => plain(n, 500));
+}
+
+/** Keep each change's file requirements and instructions beside it, out of the stored change. */
 export function parseEditorPayload(text: FormDataEntryValue | null) {
   let raw: unknown;
   try {
@@ -1209,13 +1279,26 @@ export function parseEditorPayload(text: FormDataEntryValue | null) {
   if (!isRecord(raw)) return { error: 'The changes could not be read. Try again.' as const };
   const files = Array.isArray(raw.files) ? raw.files : [];
   if (files.length > MAX_EDIT_FILES) return { error: `One apply writes at most ${MAX_EDIT_FILES} files.` as const };
-  const changes = (Array.isArray(raw.changes) ? raw.changes : []).slice(0, MAX_EDIT_CHANGES).map(editChange).filter(Boolean);
-  const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter((n) => typeof n === 'string').slice(0, 10).map((n) => plain(n, 500));
+  const candidates: unknown[] = Array.isArray(raw.changes) ? raw.changes : [];
+  if (candidates.length > MAX_EDIT_CHANGES) return { error: `Keep up to ${MAX_EDIT_CHANGES} changes at a time. Undo some edits in Tweaks before saving.` as const };
+  const reports = [];
+  for (const candidate of candidates) {
+    if (!isRecord(candidate)) continue;
+    const change = editChange(candidate);
+    if (!change) continue;
+    const { requires = [] } = candidate;
+    if (!Array.isArray(requires) || requires.length > MAX_EDIT_FILES || !requires.every((p: unknown): p is string => typeof p === 'string' && p.length > 0)) {
+      return { error: 'The files required by a change could not be read.' as const };
+    }
+    reports.push({ change, requires, notes: editNotes(candidate.notes) });
+  }
+  const changes = reports.map((r) => r.change);
   const input = {
     summary: plain(raw.summary, 160),
     files: files.filter(isRecord).map((f) => ({ path: typeof f.path === 'string' ? f.path : '', data: f.data === undefined ? null : f.data, merge: f.merge === true, what: plain(f.what, 80) })),
     changes,
-    notes,
+    reports,
+    notes: editNotes(raw.notes),
     agent: raw.agent === true || changes.length > 0,
   };
   if (!input.files.length && !input.agent) return { error: 'There is nothing to apply.' as const };
@@ -1329,9 +1412,17 @@ export function readPanelFiles(root: string) {
 }
 
 /** The live editor's Keep changes as a note: one point that sums it up, the changes and the files written. */
-export function editorNoteInput({ summary, changes, notes }: NonNullable<ReturnType<typeof parseEditorPayload>['input']>, written: ReturnType<typeof writeEditorFiles>) {
+export function editorNoteInput(input: NonNullable<ReturnType<typeof parseEditorPayload>['input']>, written: ReturnType<typeof writeEditorFiles>) {
   const ok = written.filter((f) => f.ok);
-  const what = summary || `${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`;
+  const paths = new Set(ok.map((f) => f.path));
+  const reports = input.reports.filter((r) => r.requires.every((p) => paths.has(p)));
+  const changes = reports.map((r) => r.change);
+  const notes = [...input.notes];
+  for (const r of reports) for (const n of r.notes) if (notes.length < 10 && !notes.includes(n)) notes.push(n);
+  // An attempted count would include the work still waiting for a retry.
+  const summary = changes.length === input.changes.length && input.files.every((f) => paths.has(f.path)) ? input.summary : '';
+  const single = changes.length === 1 && changes[0]?.kind === 'knob' ? changes[0].label : undefined;
+  const what = single || summary || (!changes.length && ok.length ? `${ok.length} ${ok.length === 1 ? 'file' : 'files'}` : `${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`);
   const text = [`Live edits: ${what}.`, ok.length ? `Written: ${ok.map((f) => f.path).join(', ')}.` : null, ...notes].filter(Boolean).join(' ');
   return {
     name: `Live edits: ${what}`.slice(0, MAX_NOTE_NAME),
@@ -1339,6 +1430,28 @@ export function editorNoteInput({ summary, changes, notes }: NonNullable<ReturnT
     context: { kind: 'editor' },
     changes,
     files: ok.map((f) => ({ path: f.path, bytes: f.bytes, created: f.created, ...(f.merged ? { merged: true } : {}), ...(f.what ? { what: f.what } : {}) })),
+  };
+}
+
+/**
+ * Keep changes in a Play latest session (play-page.mts): nothing is written, since the version is older code than the
+ * agent's; every change goes to the agent as a note with its values, for the current code.
+ */
+export function keptInVersionNote(input: NonNullable<ReturnType<typeof parseEditorPayload>['input']>, version: BuildVersion | null) {
+  const changes = input.changes;
+  const what = (changes.length === 1 && changes[0]?.kind === 'knob' ? changes[0].label : '') || input.summary || `${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`;
+  const paths = input.files.map((f) => f.path).filter(Boolean);
+  const text = [
+    `Live edits: ${what}, kept while playing ${version ? version.label : 'an earlier version'}. Nothing was written to the project.`,
+    paths.length ? `In the current build they would be saved to ${paths.join(', ')}.` : null,
+    ...input.notes,
+  ].filter(Boolean).join(' ');
+  return {
+    name: `Live edits: ${what}`.slice(0, MAX_NOTE_NAME),
+    items: [{ tags: [], text: text.slice(0, MAX_NOTE_TEXT) }],
+    context: { kind: 'editor', kept: 'version' },
+    changes,
+    files: [],
   };
 }
 
@@ -1413,7 +1526,7 @@ function whereLine(ctx: Record<string, unknown>) {
 export const noteLabel = (note: PlayNote) => `note ${note.n}${note.name ? ` ${quoted(note.name, MAX_NOTE_NAME)}` : ''}`;
 
 /** One point as the agent reads it: `2 [Art, Feel] change this, top-left, 4% of the frame: "…"`. */
-function itemLine(it: NoteItem, i: number) {
+export function itemLine(it: NoteItem, i: number) {
   const tags = (it.tags ?? []).map((t) => TAG_WORDS[t] ?? t);
   const mark = it.mark ? `${it.mark.kind === 'keep' ? 'keep this' : 'change this'}, ${it.mark.where} (${it.mark.shape})` : 'no mark';
   return `  ${i + 1}${tags.length ? ` [${tags.join(', ')}]` : ''} ${mark}${it.text ? `: ${quoted(it.text, MAX_NOTE_TEXT)}` : ''}`;
@@ -1451,14 +1564,22 @@ export function answerText(session: PlaySession, note: PlayNote, answers: Return
  * One note as the agent reads it (`pixelriver play wait`, `pixelriver play notes --full`): its name, its points (tags, words, marks
  * numbered as on marked.png), the player's answers to a question (`note 2 answer: "…"`), the frame, the moment (build, seed, frame, state, events, console), the file it is about
  * (`file`: its Files-tab entry) or the object (a note started from its menu in Edit mode) and, for an edited note, the agent's own replies so far. A deleted note says so.
+ * `settled`: its pause or resume asks nothing any more (turns.mts steerNotes).
  */
-export function noteText(session: PlaySession, note: PlayNote, file: ReturnType<typeof buildFiles>['files'][number] | null = null) {
+export function noteText(session: PlaySession, note: PlayNote, file: ReturnType<typeof buildFiles>['files'][number] | null = null, { settled = false }: { settled?: boolean } = {}) {
   if (note.deleted) return `Playtest ${noteLabel(note)} was DELETED by the player (${field(note.deleted, 'at')}): stop working on it. Changes you already made for it stay unless the player asks otherwise.`;
   const ctx = isRecord(note.context) ? note.context : {};
   const edited = note.rev > 1 ? `, EDITED by the player (revision ${note.rev}, ${note.editedAt ?? 'later'}: read it again in full)` : '';
   const lines = [`Playtest ${noteLabel(note)}, sent ${note.sentAt}${edited} (session ${session.id}, build ${Number.isFinite(ctx.build) ? ctx.build : '?'}, seed ${Number.isFinite(ctx.seed) ? ctx.seed : '?'}).`];
-  if (ctx.steer === 'pause') lines.push('Request to pause development at the next safe checkpoint. Save progress, report where you stopped and wait for a resume request. Leave running jobs and the game alone.');
-  if (ctx.steer === 'resume') lines.push('Request to resume the agreed work from the last safe checkpoint, with any revised direction below.');
+  // the note was written as another session ended, kept in the browser and sent when Play opened again
+  if (typeof ctx.from === 'string' && SESSION_ID_RE.test(ctx.from) && ctx.from !== session.id) lines.push(`Written in the session before (${ctx.from}: its build and frame are that session's), which ended before the player sent it.`);
+  // Play latest: the owner played a kept version, older than the working code
+  const kept = isRecord(ctx.version) ? ctx.version : null;
+  if (kept && typeof kept.label === 'string') lines.push(`Sent while playing ${quoted(kept.label, 120)}${typeof kept.commit === 'string' ? ` (commit ${kept.commit.slice(0, 7)})` : ''}, a kept version (Play latest), not your current code: check it still happens now, and reproduce it on that version if your code moved on. Fix small things now, add bigger ones to the plan, reply on the note with what you will do, and never stop working to wait for more.`);
+  if (settled) lines.push(`Request to ${ctx.steer === 'resume' ? 'resume' : 'pause'} development, settled since: it was carried out, or something newer took its place. Only its words are left to read.`);
+  else if (ctx.steer === 'pause') lines.push('Request to pause development at the next safe checkpoint. Save progress, run pixelriver hold "<their words>" (Home shows the build on hold from then), report where you stopped and wait for a resume request. Leave running jobs and the game alone.');
+  else if (ctx.steer === 'resume') lines.push('Request to resume the agreed work from the last safe checkpoint, with any revised direction below. Run pixelriver hold --end first.');
+  if (!settled && (ctx.steer === 'pause' || ctx.steer === 'resume')) lines.push(takenBackLine({ mode: ctx.steer, session: session.id, n: note.n }));
   if (ctx.steer === 'direction') lines.push('New direction for the game. If work is paused, keep this for when it resumes.');
   if (steeringMode(note)) lines.push('This note grants no new spending or build approvals.');
   const points = notePoints(note);
@@ -1522,14 +1643,17 @@ export function noteText(session: PlaySession, note: PlayNote, file: ReturnType<
 /**
  * What to do with notes, after them in `wait`'s output. `closed`: how the session's window ended (words), when it has:
  * nobody sees a reply there, so the answer goes in chat and there is nothing more to wait for. `answered`: how many of
- * the notes are only the player's answer to a question (nothing to open: act on the answer).
+ * the notes are only the player's answer to a question (nothing to open: act on the answer). `settled`: the notes that ask
+ * nothing any more; `unseen`: a note whose own window shows no reply (what the owner asks of the build may come from another).
  */
-export function nextStepsText(notes: PlayNote[], { closed = null, answered = 0 }: { closed?: unknown; answered?: number } = {}) {
-  const live = notes.filter((n) => !n.deleted);
-  const one = live.length === 1 ? live[0].n : '<n>';
+export function nextStepsText(notes: PlayNote[], { closed = null, answered = 0, latest = null, settled = () => false, unseen = () => Boolean(closed) }: { closed?: unknown; answered?: number; latest?: string | null; settled?: (n: PlayNote) => boolean; unseen?: (n: PlayNote) => boolean } = {}) {
+  const live = notes.filter((n) => !n.deleted && !settled(n));
+  // Play latest (`latest`: its session): every command names it, since a bare one keeps to the agent's own session
+  const one = `${live.length === 1 ? live[0].n : '<n>'}${latest ? ` --session ${latest}` : ''}`;
   const lines = [];
   if (live.some(steeringMode)) {
-    const reply = closed ? 'Reply in chat because the playtest window closed.' : `Acknowledge each request with pixelriver play reply ${one} --status working --say "<what you will do>". Keep listening with pixelriver play wait.`;
+    const seen = live.filter((n) => !unseen(n)).map((n) => `pixelriver play reply ${n.n} --session ${n.session} --status working --say "<what you will do>"`);
+    const reply = seen.length ? `Acknowledge ${live.length === 1 ? 'it' : 'each'}: ${seen.join(', ')}.${latest ? '' : ' Keep listening with pixelriver play wait.'}` : 'Reply in chat because the playtest window closed.';
     return 'Read development requests in order. The latest pause or resume request governs work, including other fixes in this batch. Keep the player on their current build. ' + reply;
   }
   if (closed) {
@@ -1544,10 +1668,12 @@ export function nextStepsText(notes: PlayNote[], { closed = null, answered = 0 }
   } else if (live.length) {
     lines.push(
       `Next: reply on each note now with what you will do (pixelriver play reply ${one} --status working --say "<plan, a few words>"; --item <k> answers one point). Then open each frame, find the cause (the seed, frame, state and events say where the player was; inject the nearest setup scenario and play it with pixelriver playtest script --preview), fix it, check it, and reply again: pixelriver play reply ${one} --status fixed --say "<what changed>" (also: question, wontfix with why).`,
-      'The player keeps playing their build and presses "Reload with fixes" when they want yours: never reload or close the window for them.',
+      latest
+        ? 'The player plays a kept version (Play latest): your fixes reach them in the next one, kept when a milestone closes or your playtests pass. Never reload or close the window for them.'
+        : 'The player keeps playing their build and presses "Reload with fixes" when they want yours: never reload or close the window for them.',
     );
   }
-  lines.push('Then run pixelriver play wait again (in the background in Claude Code) for the next notes.');
+  lines.push(latest ? 'Do not wait on this session: PixelRiver tells you of the next notes from Play latest as you work.' : 'Then run pixelriver play wait again (in the background in Claude Code) for the next notes.');
   return lines.join('\n');
 }
 

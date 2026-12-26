@@ -1,6 +1,7 @@
 // What a picture's first bytes say (its format, whether its compression loses pixels, its size), with nothing to
 // import but glb.mts's header reader: picture.mts (which reaches for Chromium and the project) re-exports it, and the
 // receipt writer (recipes/facts.mts) imports it from here, so a command that writes a receipt does not load those.
+import { closeSync, openSync, readSync } from 'node:fs';
 import { imageInfo } from './glb.mts';
 
 /** The picture formats read. */
@@ -29,4 +30,15 @@ export function pictureInfo(bytes: Buffer): PictureInfo | null {
   if (format === 'gif') return { format, lossy: false, width: bytes.length >= 10 ? bytes.readUInt16LE(6) : 0, height: bytes.length >= 10 ? bytes.readUInt16LE(8) : 0 };
   const head = imageInfo(bytes, '');
   return { format, lossy: format === 'jpeg' || (format === 'webp' && head.format !== 'webp-lossless'), width: head.width, height: head.height };
+}
+
+/** pictureInfo of a file, from its first 64 KB; null for no picture. Throws where the file cannot be read. */
+export function pictureFileInfo(file: string): PictureInfo | null {
+  const fd = openSync(file, 'r');
+  try {
+    const head = Buffer.alloc(64 * 1024);
+    return pictureInfo(head.subarray(0, readSync(fd, head, 0, head.length, 0)));
+  } finally {
+    closeSync(fd);
+  }
 }

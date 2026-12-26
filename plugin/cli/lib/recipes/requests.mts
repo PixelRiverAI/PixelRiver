@@ -61,7 +61,7 @@
 // take or a thing of the Library) are the owner's references: kept with the request and named in the hand-over as
 // files to read, never as inputs and never in a command (`recipe-request-ref` when one does not resolve).
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isoDateTime } from '../dates.mts';
@@ -108,7 +108,7 @@ import type { RecipeRunHeader } from './run-header.mts';
 import { beforeEntry, readGraph, takesOf, throughRef } from './takes.mts';
 import { partsCut, runsResult } from './run-state.mts';
 import { pathHolds, shipPathProblem } from './shipping.mts';
-import { firstModel, planCost, spendOf, unnamedOf } from './spend.mts';
+import { firstModel, paintKept, planCostOf, planEstimate, stepCanSpend } from './spend.mts';
 import type { PlanCost } from './spend.mts';
 import { pagePrice, pagePriceOf } from './pricing.mts';
 import type { PagePrice, PriceLack } from './pricing.mts';
@@ -119,11 +119,15 @@ import type { Cross, ReadyFacts } from './variants.mts';
 import type { InputWants, TakeRefusal } from './take-files.mts';
 
 export const REQUESTS_DIR = path.join('.pixelriver', 'recipes', 'requests');
-/** A note request's pictures in its folder: as sent, and with its marks drawn. */
+/**
+ * A note request's pictures in its folder: as sent, and with its marks drawn. An edit draws its marks into a file of its
+ * own (marked-<revision>.png), so request.json, written after it, always names the picture its points are on.
+ */
 export const NOTE_FRAME = 'frame.png';
-export const NOTE_MARKED = 'marked.png';
+const NOTE_MARKED = 'marked.png';
+const EDIT_MARKED_RE = /^marked-\d{1,6}\.png$/;
 /** A note request's picture's project path (posix), as the hand-over names it and the Workshop serves it. */
-export const notePicturePath = (n: number, file: typeof NOTE_FRAME | typeof NOTE_MARKED) => `${toPosix(REQUESTS_DIR)}/${n}/${file}`;
+export const notePicturePath = (n: number, p: Pick<NotePicture, 'file'>) => `${toPosix(REQUESTS_DIR)}/${n}/${p.file}`;
 /**
  * What a request asks for: a new run, one more attempt of a step, a fork at a step, a new run that continues from a take,
  * (`approval`) another rule for who approves the art, (`note`) the owner's note on a step of a run, or an asset brief.
@@ -277,8 +281,8 @@ export type RunRequestAsk = {
   /** note: `result` for a note written on the run's result (it is filed there, not on its step's stage); else none. */
   stage?: string | null;
 };
-/** A picture a note request keeps beside request.json: its hash (as the Workshop serves it), size in bytes and pixels. */
-export type NotePicture = { hash: string; bytes: number; w: number; h: number };
+/** A picture a note request keeps beside request.json: its file, its hash (as the Workshop serves it), size in bytes and pixels. */
+export type NotePicture = { file: string; hash: string; bytes: number; w: number; h: number };
 /** A point's mark as drawn, in the picture's fractions (targets.mts markFrom's): kept so an edit opens on it. */
 export type NotePointMark = { shape: string; box: number[]; points?: number[][] };
 /** A point of a note request: change or keep, its tags, its words, and where its mark is (none: a point without a mark). */
@@ -448,7 +452,13 @@ function inputRefusal(inputs: readonly RecipeInput[], err: CliError): never {
   const label = inputLabel(input.name);
   const twice = / names (.+) twice$/.exec(err.message);
   const asked = /^give --input [a-z][A-Za-z0-9-]*=<(.+)>$/.exec(fixText);
+  // A service may accept fewer of a recipe's list choices than the recipe does.
+  const limited = input.type === 'list' && asked?.[1] === 'a value that fits';
+  const unavailable = limited && /; "([a-z][a-z0-9-]{0,39})" is none of them$/.exec(err.message);
+  const count = limited && / has (\d+) items, outside (\d+)\.\.(\d+)$/.exec(err.message);
   const words = cliCode(err) === 'recipe-input-missing' || / is empty, and /.test(err.message) ? `${label}: needed.`
+    : unavailable ? `Remove “${unavailable[1]}” from ${label} or change methods.`
+    : count ? `Choose ${count[2]} to ${count[3]} items for ${label} or change methods.`
     : twice ? `${label}: ${twice[1]} is there twice.`
     : asked && input.type !== 'list' && !(input.type === 'number' && asked[1] === 'a number') ? `${label}: ${asked[1].replace(/^an? [a-z]+: /, '')}.`
     : /^give sizes that are /.test(fixText) ? `${label}: ${fixText.slice('give '.length)}.`
@@ -576,7 +586,7 @@ function sealed(root: string, rec: Readonly<Record<string, unknown>>): boolean {
 }
 
 /** A request.json record with its seal (the page server, the only writer of request.json). */
-function withSeal(root: string, rec: Readonly<Record<string, unknown>>): Record<string, unknown> {
+function withSeal(root: string, rec: Readonly<Record<string, unknown>>): Record<string, unknown> & { seal: string } {
   const key = sealKey(root, true);
   if (key === null) throw fail('the seal key of this game\'s run requests cannot be made', 'recipe-request-seal');
   return { ...rec, seal: sealOf(key, rec) };
@@ -708,7 +718,7 @@ function fromCliError(err: CliError): never {
     'not-a-recipe-run': ['recipe-request-run', 'That is not a recipe run.'],
     'receipt-damaged': ['recipe-request-run', 'That run\'s record does not read.'],
     'recipe-fork-at': ['recipe-request-step', 'A fork cannot start at that step: a step it needs has not finished.'],
-    'recipe-fork-resend': ['recipe-request-step', 'That step\'s paid call may have been billed: ask your agent in chat.'],
+    'recipe-fork-resend': ['recipe-request-step', 'That step\'s paid call may have been billed. Use Agent Chat.'],
     'recipe-fork-reused': ['recipe-request-option', 'That change belongs to an earlier step: fork there instead.'],
     'recipe-fork-set': ['recipe-request-option', 'That change belongs to an earlier step: fork there instead.'],
     'recipe-fork-input': ['recipe-request-input', 'A fork cannot change that input.'],
@@ -726,8 +736,8 @@ function fromCliError(err: CliError): never {
     // the owner's skips and the step a run stops at (entry.mts checkEntry, skipFace; a fork keeps a run's skips)
     'recipe-skip': ['recipe-request-step', 'That step cannot be skipped.'],
     'recipe-stop-at': ['recipe-request-step', 'The run cannot stop at that step.'],
-    'recipe-fork-unskip': ['recipe-request-step', 'That step was skipped in this run: ask your agent in chat to run it.'],
-    'recipe-skip-check': ['recipe-request-step', 'Your agent skipped that check on its own in this run: ask your agent in chat to run it.'],
+    'recipe-fork-unskip': ['recipe-request-step', 'That step was skipped in this run: request a run in Agent Chat.'],
+    'recipe-skip-check': ['recipe-request-step', 'Your agent skipped that check on its own in this run: request a run in Agent Chat.'],
   };
   const [c, w] = Object.hasOwn(words, code) ? words[code] : ['recipe-request-unfit', 'Your agent could not do this as asked.'];
   return refuse(c, w, err.message);
@@ -866,8 +876,10 @@ function keptTake(root: string, word: string, wants: InputWants | null): { file:
   return { file: got.take.file, name: got.take.name, take: { run: from.run, step: from.step, attempt: from.attempt, output: from.output, ...(from.index !== undefined ? { index: from.index } : {}) } };
 }
 
+type Estimate = ReturnType<typeof planEstimate>;
+
 /** The parts of request.json a new run's request (run, continue) fills, checked as `recipe run` checks a run before it is made. */
-function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue', priced: boolean | 'cost', env: Readonly<Record<string, string | undefined>>, things: ThingFinder | null = null, ops?: OperationLookup): Omit<RunRequestFile, 'n' | 'sentAt' | 'note'> & { cost?: PlanCost | null } {
+function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue', priced: boolean | 'cost' | 'offer', env: Readonly<Record<string, string | undefined>>, things: ThingFinder | null = null, ops?: OperationLookup, expectedOffer?: string): Omit<RunRequestFile, 'n' | 'sentAt' | 'note'> & { cost?: PlanCost | null; offer?: string; needsSetup?: boolean } {
   const take = kind === 'continue' ? parseTakeWord(ask.take) : null;
   if (kind === 'continue' && !take) refuse('recipe-request-take', 'Pick a take to continue from.', 'a continue names a take: <run>:<step>[.<output>][:<attempt>[:<index>]]');
   // a new run that starts at a later step, and what it brings there: a take word, or a file the owner brought
@@ -929,6 +941,11 @@ function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue'
     if (!input) return refuse('recipe-request-input', `That recipe has no input ${name.slice(0, 40)}.`, `recipe ${id} has no input ${name.slice(0, 40)}`);
     // a request never names a path: a file input is brought (continue) or given in chat
     if (input.type === 'file' || input.type === 'json') refuse('recipe-request-input', `${name} is set in chat with your agent, not here.`, `input ${name} is a ${input.type}, which a request does not carry`, name);
+    // An explicit blank clears the old value. Used inputs still go through normal required-field checks.
+    if (kind === 'run' && again && value === '' && Object.hasOwn(given, name)) {
+      delete text[name];
+      continue;
+    }
     if (input.type === 'text') {
       const problem = textInputProblem(value);
       if (problem) refuse('recipe-request-input', `${inputLabel(name)} does not read: ${problem}.`, `input ${name}: ${problem}`, name);
@@ -963,7 +980,7 @@ function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue'
   // relay every skip it carries as the owner's (requestCommand)
   const carriedSkip = !skipTyped && again && sourceHeader && skipAsker(sourceHeader).by === 'person' ? askedSkips(sourceHeader) : [];
   const gone = carriedSkip.find((sid) => known(sid) === null);
-  if (gone !== undefined) refuse('recipe-request-step', 'That run skipped a step this recipe no longer has: ask your agent in chat.', `run ${sourceRun ?? ''} skipped step ${gone.slice(0, 40)}, which recipe ${id} as written now has not`);
+  if (gone !== undefined) refuse('recipe-request-step', 'That run skipped a step this recipe no longer has. Use Agent Chat.', `run ${sourceRun ?? ''} skipped step ${gone.slice(0, 40)}, which recipe ${id} as written now has not`);
   // in recipe order, each once (the header's order)
   const skipWanted = recipe.steps.map((x) => x.id).filter((sid) => (skipTyped ? (ask.skip ?? []) : carriedSkip).includes(sid));
   const reach = reachOf({
@@ -971,10 +988,12 @@ function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue'
     entry: from, brought: reachBrought, stopAt: stopAsked ?? (kind === 'run' && again ? known(sourceHeader?.stopAt) : null),
     ...(skipWanted.length ? { skip: skipWanted } : {}),
   }, contracts.operations);
-  const first = chooseVariants(recipe, { preset: plain.preset, asked: { ...again?.variants, ...typedVariants }, answer, reach, contracts });
+  // A different method replaces the source run's choices. Keep explicit variants supplied for this request.
+  const inherited = kind === 'run' && typedPreset !== null && typedPreset !== again?.preset ? {} : again?.variants ?? {};
+  const first = chooseVariants(recipe, { preset: plain.preset, asked: { ...inherited, ...typedVariants }, answer, reach, contracts });
   const before = from === null ? new Set<string>() : ancestorsOf(recipe, first.variants, from);
   const runs = (key: string) => !before.has(key.split('.')[0]);
-  const askedVariants = { ...dict(Object.entries(again?.variants ?? {}).filter(([k]) => runs(k))), ...typedVariants };
+  const askedVariants = { ...dict(Object.entries(inherited).filter(([k]) => runs(k))), ...typedVariants };
   // an option typed empty is one the source run set that the new run leaves out (its recipe's or preset's value runs)
   const typedSet = wordMap(ask.set, 'recipe-request-option', 'option');
   const askedSet = { ...dict(Object.entries(again?.set ?? {}).filter(([k]) => runs(k) && typedSet[k] !== '')), ...dict(Object.entries(typedSet).filter(([, v]) => v !== '')) };
@@ -1035,7 +1054,7 @@ function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue'
         return r?.kind === 'input' && Object.hasOwn(typed, r.name);
       });
       const required = type ? type.inputs.some((i) => i.name === p && !i.optional) : false;
-      if (!bound && required) refuse('recipe-request-step', 'That step needs more than one file to start: ask your agent in chat.', `step ${entry}'s input ${p} has nothing to read in a run that starts there`);
+      if (!bound && required) refuse('recipe-request-step', 'That step needs more than one file to start. Use Agent Chat.', `step ${entry}'s input ${p} has nothing to read in a run that starts there`);
     }
   }
   // a new run that starts at a later step: held to the rule `recipe run --from --bring` is (entry.mts checkEntry), a
@@ -1044,7 +1063,7 @@ function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue'
   // run again of a run stopped early (`--stop-at`) stops at the same step unless another is asked: never a whole run
   // with every paid step
   const stopAt = stopAsked ?? (kind === 'run' && again && sourceHeader?.stopAt ? sourceHeader.stopAt : null);
-  if (stopAt !== null && (!WORD_RE.test(stopAt) || !recipe.steps.some((x) => x.id === stopAt))) refuse('recipe-request-step', 'That run stopped at a step this recipe no longer has: ask your agent in chat.', `run ${sourceRun ?? ''} stopped at step ${stopAt.slice(0, 40)}, which recipe ${id} as written now has not`);
+  if (stopAt !== null && (!WORD_RE.test(stopAt) || !recipe.steps.some((x) => x.id === stopAt))) refuse('recipe-request-step', 'That run stopped at a step this recipe no longer has. Use Agent Chat.', `run ${sourceRun ?? ''} stopped at step ${stopAt.slice(0, 40)}, which recipe ${id} as written now has not`);
   // the owner's skips as `recipe run --skip` holds them (entry.mts checkEntry): a step outside the span needs none
   let skip: string[] = [];
   if (kind === 'run' && (from !== null || stopAt !== null || skipWanted.length)) {
@@ -1069,14 +1088,41 @@ function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue'
     }
   }
   const lost = uncarried.filter((n) => inputUsed(recipe, files, variants, options, entry, Object.keys(brought), n));
-  if (lost.length) refuse('recipe-request-input', `${kind === 'run' ? 'That run' : 'The run you continue from'} has ${lost.join(', ')}, which a request cannot carry: ask your agent in chat.`, `run ${sourceRun ?? ''}'s input ${lost.join(', ')} is a file, JSON or words no command line carries, and the run ${kind === 'run' ? 'asked for again' : 'a continue makes'} would use it`);
+  if (lost.length) refuse('recipe-request-input', `${kind === 'run' ? 'That run' : 'The run you continue from'} has ${lost.join(', ')}, which a request cannot carry. Use Agent Chat.`, `run ${sourceRun ?? ''}'s input ${lost.join(', ')} is a file, JSON or words no command line carries, and the run ${kind === 'run' ? 'asked for again' : 'a continue makes'} would use it`);
   const lostSet = (again?.uncarried ?? []).filter((k) => runs(k) && !Object.hasOwn(askedSet, k));
-  if (lostSet.length) refuse('recipe-request-option', `That run has ${lostSet.join(', ')} set to a value a request cannot carry: ask your agent in chat.`, `run ${sourceRun ?? ''}'s option ${lostSet.join(', ')} holds a value no command line carries`);
+  if (lostSet.length) refuse('recipe-request-option', `That run has ${lostSet.join(', ')} set to a value a request cannot carry. Use Agent Chat.`, `run ${sourceRun ?? ''}'s option ${lostSet.join(', ')} holds a value no command line carries`);
   const missing = recipe.inputs.filter((i) => !i.optional && !Object.hasOwn(typed, i.name) && inputUsed(recipe, files, variants, options, entry, Object.keys(brought), i.name));
   const inChat = missing.filter((i) => i.type === 'file' || i.type === 'json');
+  const estimateFor = (spec: RecipeRunSpec): Estimate => {
+    const plan = requestPlan(root, spec, contracts.operations, facts, env);
+    if (!plan || facts.at !== null) return plan;
+    // An undated service check can divert an automatic choice to a free fallback.
+    // That choice isn't pinned in the request. Keep it unpriced until availability is checked.
+    const provisional = choice.crosses.filter((c) => !c.spends).map((c) => c.step);
+    return provisional.length ? { ...plan, unpriced: [...plan.unpriced, ...provisional] } : plan;
+  };
+  // Compare only the active methods and price decisions. An unused alternative going away can change
+  // "first ready" to "only ready" without changing anything the owner asked to send.
+  const offerOf = (plan: NonNullable<Estimate>, price: PagePrice) => {
+    const active = choice.steps.length ? reach(variants) : null;
+    const methods = choice.steps.filter((c) => active?.steps.get(c.step)?.state !== 'skipped')
+      .map((c) => [c.step, variants[c.step], own(lacks, c.step)]);
+    const held = [...new Set(choice.refused?.map((r) => r.step))];
+    const routes = plan.paid.map((p) => [p.step, p.provider, p.capability, p.unit, p.calls, p.pictures,
+      Boolean(p.blocked), Boolean(p.choose), Boolean(p.untilKey)]);
+    const amounts = price.steps.slice(0, plan.paid.length).map((p) =>
+      [p.step, p.known, p.lack, p.units, p.amount, p.best, p.usd]);
+    const terms = [1, recipe.id, methods, held, routes, amounts, plan.unpriced, plan.free];
+    return createHash('sha256').update(canonical(terms)).digest('hex');
+  };
   // the cost of a plan not filled in yet (the create bench, as it is typed): an input not given stands in by a value of its
   // type, as the first state reads only whether one is given
-  if (priced === 'cost') {
+  if (priced === 'cost' || priced === 'offer') {
+    // Once the other fields are ready, say what the empty selection needs in place of a placeholder price.
+    if (priced === 'offer' && missing.length === 1 && missing[0].type === 'list') {
+      const name = missing[0].name;
+      refuse('recipe-request-input', name === 'clips' ? 'Choose at least one clip.' : `Choose at least one item for ${inputLabel(name)}.`, `recipe ${id} needs ${name}`, name);
+    }
     const standIn = dict(missing.flatMap((i) => {
       try {
         return [[i.name, forInputs(written.inputs, () => inputFromText(i, STAND_IN_TEXT[i.type] ?? 'x', root))] as const];
@@ -1086,10 +1132,16 @@ function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue'
       }
     }));
     const spec: RecipeRunSpec = { recipe: { id: recipe.id, revision: recipe.revision, source: pinnedSource(folder.source), files }, inputs: { ...typed, ...standIn }, preset: plain.preset?.name ?? null, options, variants, entry, brought, stopAt, ...(skip.length ? { skip } : {}) };
-    return { kind, recipe: id, run: null, step: entry, preset: presetName, aspect: null, stopAt, name: null, inputs: text, set: Object.create(null), variants: Object.create(null), crosses: choice.crosses, take: takeAsked, input: port, out: {}, replaces: [], cost: requestCost(root, spec, contracts.operations, facts, env) };
+    const plan = missing.some((i) => i.name === 'tool') ? null : estimateFor(spec);
+    const cost = plan ? planCostOf(plan.paid) : null;
+    // Never offer a price based on a stand-in. A missing field still gets its own explanation on send.
+    const price = priced === 'offer' && plan && kind === 'run' && !missing.length ? priceForPlan(spec, plan, facts, lacks) : null;
+    return { kind, recipe: id, run: null, step: entry, preset: presetName, aspect: null, stopAt, name: null, inputs: text, set: Object.create(null), variants: Object.create(null), crosses: choice.crosses, take: takeAsked, input: port, out: {}, replaces: [],
+      cost: plan?.unpriced.length && cost?.cost !== 'can-spend' ? null : cost,
+      ...(price && plan ? { offer: offerOf(plan, price), price: checkedPrice(price), needsSetup: Boolean(choice.refused) } : {}) };
   }
   if (inChat.length) refuse('recipe-request-input', `This needs ${inChat.map((i) => i.name).join(', ')}, which you give your agent in chat.`, `recipe ${id} needs ${inChat.map((i) => `--input ${i.name}=<${i.type}>`).join(' ')}, which a request does not carry`);
-  if (missing.length) refuse('recipe-request-input', `Fill in ${missing.map((i) => i.name).join(', ')}.`,`recipe ${id} needs ${missing.map((i) => `--input ${i.name}=<${i.type}>`).join(' ')}`);
+  if (missing.length) refuse('recipe-request-input', `Fill in ${missing.map((i) => i.name).join(', ')}.`,`recipe ${id} needs ${missing.map((i) => `--input ${i.name}=<${i.type}>`).join(' ')}`, missing[0].name);
   // a continue keeps the name of the run it comes from, so its run stays with that thing, unless the owner gave another
   const name = nameOf(ask.name) ?? (sourceHeader && sourceHeader.subject !== null && SUBJECT_RE.test(sourceHeader.subject) ? sourceHeader.subject : null);
   const spec: RecipeRunSpec = { recipe: { id: recipe.id, revision: recipe.revision, source: pinnedSource(folder.source), files }, inputs: typed, preset: plain.preset?.name ?? null, options, variants, entry, brought, stopAt, ...(skip.length ? { skip } : {}) };
@@ -1105,7 +1157,13 @@ function newRunFields(root: string, ask: RunRequestAsk, kind: 'run' | 'continue'
   const places = placesOf(root, ask, recipe, sourceRun ?? ofRun, env);
   // the owner's references and the look to match: files to read, never inputs
   const context = kind === 'run' ? { refs: refsOf(root, ask.refs), like: likeOf(root, ask.like, things) } : {};
-  return { kind, recipe: id, run: kind === 'run' ? sourceRun : null, step: entry, preset: presetName, aspect, stopAt, ...(skip.length ? { skip } : {}), name, inputs: text, set: Object.assign(Object.create(null), askedSet), variants: Object.assign(Object.create(null), askedVariants), crosses: choice.crosses, take: takeAsked, input: port, ...places, ...(kind === 'run' && entry !== null ? { bring: bringKept } : {}), ...context, ...(priced ? { price: requestPrice(root, spec, contracts.operations, facts, lacks) } : {}) };
+  // Validate the same estimate used for the saved price, after field checks and before any reservation.
+  const plan = priced ? estimateFor(spec) : null;
+  const price = priced ? priceForPlan(spec, plan, facts, lacks) : null;
+  if (expectedOffer !== undefined && (!plan || !price || expectedOffer !== offerOf(plan, price))) {
+    refuse('recipe-request-offer', 'Method or cost changed. Review before sending.');
+  }
+  return { kind, recipe: id, run: kind === 'run' ? sourceRun : null, step: entry, preset: presetName, aspect, stopAt, ...(skip.length ? { skip } : {}), name, inputs: text, set: Object.assign(Object.create(null), askedSet), variants: Object.assign(Object.create(null), askedVariants), crosses: choice.crosses, take: takeAsked, input: port, ...places, ...(kind === 'run' && entry !== null ? { bring: bringKept } : {}), ...context, ...(price ? { price: checkedPrice(price) } : {}) };
 }
 
 /** Whether a path is an ordinary file (never a link at its end). */
@@ -1189,24 +1247,52 @@ function placesOf(root: string, ask: RunRequestAsk, recipe: Recipe, from: string
 const STAND_IN_TEXT: Readonly<Record<string, string>> = Object.freeze({ text: 'x', size: '16x16', number: '1', integer: '1', list: 'x', boolean: 'true', choice: '' });
 
 /**
- * What a requested run can spend in the words every place says it (spend.mts planCost, as `recipe check --dry-run` with
+ * What a requested run can spend in the words every place says it (spend.mts planEstimate, as `recipe check --dry-run` with
  * the request's words reckons it), by the readiness facts kept: a painting that names no provider goes where they say.
  * Null where the recipe's files do not read.
  */
-function requestCost(root: string, spec: RecipeRunSpec, operations: OperationLookup, facts: ReadyFacts, env: Readonly<Record<string, string | undefined>>): PlanCost | null {
-  return planCost(root, spec, { home: pixelriverHome({ ...env }), env, unnamed: facts.at === null ? undefined : unnamedOf(facts.image), operations });
+function requestPlan(root: string, spec: RecipeRunSpec, operations: OperationLookup, facts: ReadyFacts, env: Readonly<Record<string, string | undefined>>, fork?: Pick<ForkPlan, 'outside' | 'events'>): Estimate {
+  return planEstimate(root, spec, { home: pixelriverHome(env), env, ...paintKept(root, facts, env),
+    operations, reused: fork?.outside, reuse: fork?.events });
 }
 
-/**
- * What a requested run can spend, as the spend door prices it (spend.mts spendOf), for the page, by the readiness facts
- * kept alone (variants.mts readReadyFacts; the page server looks nothing up): none kept prices no step; a painting that
- * names no provider goes where the kept image facts say (Codex spends no money); a step in `lacks` says its lack. No
- * balance is read, so it says "not read"; nothing is refused for it (the command that carries the request out does that).
- */
-function requestPrice(root: string, spec: RecipeRunSpec, operations: OperationLookup, facts: ReadyFacts, lacks: Readonly<Record<string, PriceLack>> = {}, fork?: Pick<ForkPlan, 'outside' | 'events'>): PagePrice {
-  if (facts.at === null) return pagePrice([], { at: null, lacks });
-  const paid = spendOf(root, spec, { home: pixelriverHome(process.env), reused: fork?.outside ?? [], reuse: fork?.events, operations, unnamed: unnamedOf(facts.image) }).paid;
-  return pagePrice(paid, { at: facts.at, lacks });
+/** A fork uses the plan it keeps from its parent, excluding work already done. */
+function forkPrice(root: string, plan: ForkPlan): PagePrice {
+  const facts = readReadyFacts(root);
+  const estimate = requestPlan(root, plan.spec, cardOperations({ projectRoot: root }), facts, process.env, plan);
+  return checkedPrice(priceForPlan(plan.spec, estimate, facts, {}));
+}
+
+/** Compute the estimate once for both the displayed figures and the offer checked on send. */
+function priceForPlan(spec: RecipeRunSpec, estimate: Estimate, facts: ReadyFacts, lacks: Readonly<Record<string, PriceLack>>): PagePrice {
+  if (!estimate) return pagePrice([], { at: null, lacks });
+  if (facts.at === null) {
+    // Check before pagePrice suppresses steps without facts. A tool can cost money later,
+    // and a Codex fallback can become a paid call when a key is added.
+    if (estimate.unpriced.length || estimate.paid.some(stepCanSpend) || (spec.recipe.id === 'custom' && !estimate.free)) {
+      return pagePrice([], { at: null, lacks });
+    }
+    return { ...pagePrice(estimate.paid), at: null, noCharge: true };
+  }
+  const price = pagePrice(estimate.paid, { at: facts.at, lacks });
+  for (const step of estimate.unpriced) {
+    price.steps.push({ step, provider: null, calls: 0, known: false, label: 'cost unknown' });
+  }
+  if (estimate.free && !price.steps.length && spec.recipe.id === 'custom') price.freeTool = true;
+  return price;
+}
+
+/** Show only an estimate the stored request can hold. */
+function checkedPrice(price: PagePrice): PagePrice {
+  return pagePriceOf(price) ?? pagePrice([], { at: null, lacks: {} });
+}
+
+/** An empty Custom estimate can only be shown as free when the tool was checked. */
+function viewPrice(recipe: string | null, kind: RequestKind, price?: PagePrice | null): PagePrice | null {
+  // The page already represents a known plan without a lookup time by omitting the date.
+  if (price?.noCharge) return { steps: price.steps, balance: price.balance };
+  return recipe === 'custom' && (kind === 'run' || kind === 'continue' || kind === 'fork') &&
+    !price?.freeTool && !price?.steps.length ? pagePrice([], { at: null, lacks: {} }) : price ?? null;
 }
 
 /** A preset's variants and option values as a pinned preset file's text holds them (a pinned file passed the checker). */
@@ -1339,7 +1425,7 @@ function forkFields(root: string, ask: RunRequestAsk, priced: boolean, env: Read
   notYet(plan.spec, plan.outside);
   // a fork keeps its parent's name (the command says it), unless the owner gave another
   const name = nameOf(ask.name) ?? (header.subject !== null && SUBJECT_RE.test(header.subject) ? header.subject : null);
-  return { kind: 'fork', recipe: header.recipe.id, run, step: plan.at, preset: null, aspect: null, stopAt: null, name, inputs: given, set, variants, crosses: [], take: null, input: null, ...(priced ? { price: requestPrice(root, plan.spec, cardOperations({ projectRoot: root }), readReadyFacts(root), {}, plan) } : {}) };
+  return { kind: 'fork', recipe: header.recipe.id, run, step: plan.at, preset: null, aspect: null, stopAt: null, name, inputs: given, set, variants, crosses: [], take: null, input: null, ...(priced ? { price: forkPrice(root, plan) } : {}) };
 }
 
 /** The pictures a note request writes beside its request.json: the picture as sent, and with its marks drawn (null: none). */
@@ -1516,12 +1602,12 @@ function keptNoted(noted: NoteSaid): NoteSaid {
 }
 
 /**
- * A picture a note request writes under `name`, as request.json keeps it: its hash (as the Workshop serves the file,
- * hash.mts hashBytes: the same as hashFile of it), bytes and pixels.
+ * A picture a note request writes under `file`, as request.json keeps it: its name, hash (as the Workshop serves the
+ * file, hash.mts hashBytes: the same as hashFile of it), bytes and pixels.
  */
-function notePicture(name: string, buf: Buffer): NotePicture {
+function notePicture(file: string, buf: Buffer): NotePicture {
   const ihdr = buf.length >= 24 && buf.toString('latin1', 12, 16) === 'IHDR';
-  return { hash: hashBytes(buf, name), bytes: buf.length, w: ihdr ? buf.readUInt32BE(16) : 0, h: ihdr ? buf.readUInt32BE(20) : 0 };
+  return { file, hash: hashBytes(buf, file), bytes: buf.length, w: ihdr ? buf.readUInt32BE(16) : 0, h: ihdr ? buf.readUInt32BE(20) : 0 };
 }
 
 /** The name the owner gave: null when none, refused when it is no run name. */
@@ -1630,9 +1716,9 @@ function approvalFields(root: string, ask: RunRequestAsk): Omit<RunRequestFile, 
     if (readsAsValue(words)) refuse('recipe-request-approval', 'Say your rule in a few words: a number, true, false or null alone is not one.', 'the words read as a JSON value, which project set would store as that value and refuse');
   }
   const now = approvalRuleNow(root);
-  if (now.unreadable) refuse('recipe-request-project', 'Home cannot read pixelriver/project.json: ask your agent.', now.problem ?? 'pixelriver/project.json cannot be read');
+  if (now.unreadable) refuse('recipe-request-project', 'Home cannot read pixelriver/project.json. Use Agent Chat.', now.problem ?? 'pixelriver/project.json cannot be read');
   // a rule that does not read leaves nothing to tell a done reply from: the words in it could stay in force unseen
-  if (now.problem !== null) refuse('recipe-request-project', 'Your approval rule cannot be read: ask your agent in chat.', `art.approval in pixelriver/project.json does not read: ${now.problem}`);
+  if (now.problem !== null) refuse('recipe-request-project', 'Your approval rule cannot be read. Use Agent Chat.', `art.approval in pixelriver/project.json does not read: ${now.problem}`);
   const same = now.mode === mode && (mode === 'words' ? now.words === words && now.confirmed : !Object.keys(now.aspects).length);
   if (same) refuse('recipe-request-approval-same', 'That is your rule already.', `art.approval is ${mode} already`);
   const open = listRunRequests(root).find((r) => r.kind === 'approval' && OPEN_STATES.has(r.state));
@@ -1705,7 +1791,7 @@ function safeMap(v: unknown): Record<string, string> | null {
  * quote nothing of the file), null when there is none. Every word that goes into the hand-over's command is checked
  * again here: a request.json changed by hand never carries a word a shell would read into.
  */
-function requestFile(root: string, n: number): { file: RunRequestFile; thread: RequestReply[]; delivered: RunRequest['delivered']; problem?: undefined } | { problem: string; file?: undefined } | null {
+function requestFile(root: string, n: number, receipt?: string): { file: RunRequestFile; thread: RequestReply[]; delivered: RunRequest['delivered']; problem?: undefined } | { problem: string; file?: undefined } | null {
   if (!Number.isSafeInteger(n) || n < 1 || n > MAX_REQUESTS) return null;
   let text: string;
   try {
@@ -1722,6 +1808,12 @@ function requestFile(root: string, n: number): { file: RunRequestFile; thread: R
   }
   if (!isRecord(raw)) return { problem: 'request.json is JSON but no request record' };
   if (!sealed(root, raw)) return { problem: NOT_SEALED };
+  if (receipt !== undefined) {
+    // A withdrawal is the only in-place edit of a run request. Verify the original publication.
+    const { withdrawnAt: _withdrawn, ...sent } = raw;
+    const key = sealKey(root, false);
+    if (key === null || sealOf(key, sent) !== receipt) return { problem: 'the saved request does not match this receipt' };
+  }
   if (raw.n !== n) return { problem: 'request.json carries another number or none' };
   const kind = (REQUEST_KINDS as readonly unknown[]).includes(raw.kind) ? (raw.kind as RequestKind) : null;
   if (kind === null) return { problem: `its kind is none of ${REQUEST_KINDS.join(', ')}` };
@@ -1795,11 +1887,16 @@ function requestFile(root: string, n: number): { file: RunRequestFile; thread: R
   };
 }
 
-/** A note request's picture as request.json keeps it, null when there is none, undefined when it does not read. */
-function notePictureOf(v: unknown): NotePicture | null | undefined {
+/**
+ * A note request's picture as request.json keeps it, null when there is none, undefined when it does not read. `name`:
+ * the file it is in when the request does not say (one written before requests said).
+ */
+function notePictureOf(v: unknown, name: typeof NOTE_FRAME | typeof NOTE_MARKED): NotePicture | null | undefined {
   if (v === null) return null;
+  const file = isRecord(v) ? v.file ?? name : null;
+  if (typeof file !== 'string' || (file !== name && !(name === NOTE_MARKED && EDIT_MARKED_RE.test(file)))) return undefined;
   const nat = (x: unknown) => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
-  return isRecord(v) && typeof v.hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(v.hash) && nat(v.bytes) && nat(v.w) && nat(v.h) ? { hash: v.hash, bytes: Number(v.bytes), w: Number(v.w), h: Number(v.h) } : undefined;
+  return isRecord(v) && typeof v.hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(v.hash) && nat(v.bytes) && nat(v.w) && nat(v.h) ? { file, hash: v.hash, bytes: Number(v.bytes), w: Number(v.w), h: Number(v.h) } : undefined;
 }
 
 /** What a note request says, as request.json keeps it (checked as noteFields made it), undefined when it does not read. */
@@ -1830,8 +1927,8 @@ function notedOf(v: unknown): NoteSaid | undefined {
     if (where === undefined || shape === undefined || mark === undefined) return undefined;
     points.push({ mode: p.mode, tags, text: p.text, where, shape, ...(mark ? { mark } : {}) });
   }
-  const clean = notePictureOf(v.clean);
-  const marked = notePictureOf(v.marked);
+  const clean = notePictureOf(v.clean, NOTE_FRAME);
+  const marked = notePictureOf(v.marked, NOTE_MARKED);
   if (clean === undefined || marked === undefined || (v.named !== undefined && typeof v.named !== 'boolean')) return undefined;
   return { name: v.name, ...(typeof v.named === 'boolean' ? { named: v.named } : {}), stage: v.stage, ...moment, points, clean, marked };
 }
@@ -1968,8 +2065,8 @@ export function damagedRunRequests(root: string): Array<{ n: number; folder: str
 }
 
 /** Request `n` with its delivery, thread and state; null when there is none or it does not read. */
-export function readRunRequest(root: string, n: number): RunRequest | null {
-  const read = requestFile(root, n);
+export function readRunRequest(root: string, n: number, receipt?: string): RunRequest | null {
+  const read = requestFile(root, n, receipt);
   if (!read?.file) return null;
   const { file, thread, delivered } = read;
   // Keep an answer and its revision together in one atomic write to thread.json. The original brief stays intact.
@@ -2118,7 +2215,7 @@ function kindOf(ask: unknown): RequestKind {
 }
 
 /** The fields of request.json for an ask, checked as the command that would carry it out checks it (the one rule). */
-function requestFields(root: string, ask: RunRequestAsk, kind: RequestKind, priced = false, env: Readonly<Record<string, string | undefined>> = process.env, things: ThingFinder | null = null, ops?: OperationLookup): Omit<RunRequestFile, 'n' | 'sentAt' | 'note'> & { pictures?: NoteBuffers } {
+function requestFields(root: string, ask: RunRequestAsk, kind: RequestKind, priced = false, env: Readonly<Record<string, string | undefined>> = process.env, things: ThingFinder | null = null, ops?: OperationLookup, expectedOffer?: string): Omit<RunRequestFile, 'n' | 'sentAt' | 'note'> & { pictures?: NoteBuffers } {
   // `priced`: the request being saved is priced (requestPrice); a probe of whether it would be taken is not
   if (kind === 'approval') return approvalFields(root, ask);
   if (kind === 'note') return noteFields(root, ask);
@@ -2136,7 +2233,7 @@ function requestFields(root: string, ask: RunRequestAsk, kind: RequestKind, pric
     if (art !== undefined && (!validArtRefs(art) || !currentArt(root, art))) return refuse('recipe-request-input', 'Check the pinned art. A reference is missing or has changed.', undefined, 'artRefs');
     return { kind, recipe: null, run: null, step: null, preset: null, aspect: null, stopAt: null, name: null, inputs, set: dict<string>(), variants: dict<string>(), crosses: [], take: null, input: null, refs: refsOf(root, ask.refs, things), ...(objectScope ? { objectScope } : {}), ...(art ? { artRefs: art } : {}) };
   }
-  return kind === 'reroll' ? { ...rerollFields(root, ask), ...(priced ? { price: null } : {}) } : kind === 'fork' ? forkFields(root, ask, priced, env) : newRunFields(root, ask, kind, priced, env, things, ops);
+  return kind === 'reroll' ? { ...rerollFields(root, ask), ...(priced ? { price: null } : {}) } : kind === 'fork' ? forkFields(root, ask, priced, env) : newRunFields(root, ask, kind, priced, env, things, ops, expectedOffer);
 }
 
 /** A refusal as a request's caller gets it: the store's own, or a link in the way; null for any other error. */
@@ -2144,9 +2241,9 @@ function refusalOf(err: unknown): RequestRefusal | null {
   if (err instanceof Refused) return { ok: false, code: err.code, words: err.words, detail: err.detail, ...(err.field !== null ? { field: err.field } : {}) };
   const code = err instanceof CliError ? cliCode(err) : '';
   const detail = err instanceof Error ? err.message : code;
-  if (code === 'recipe-request-link' || code === 'scratch-link') return { ok: false, code: 'recipe-request-link', words: 'A link in the game\'s .pixelriver folder is in the way: ask your agent.', detail };
-  if (code === 'recipe-request-lock-damaged') return { ok: false, code, words: 'Something in the game\'s .pixelriver folder is in the way: ask your agent.', detail };
-  if (code === 'recipe-request-seal') return { ok: false, code, words: 'Home could not seal this request: ask your agent.', detail };
+  if (code === 'recipe-request-link' || code === 'scratch-link') return { ok: false, code: 'recipe-request-link', words: 'A link in the game\'s .pixelriver folder is in the way. Use Agent Chat.', detail };
+  if (code === 'recipe-request-lock-damaged') return { ok: false, code, words: 'Something in the game\'s .pixelriver folder is in the way. Use Agent Chat.', detail };
+  if (code === 'recipe-request-seal') return { ok: false, code, words: 'Home could not seal this request. Use Agent Chat.', detail };
   return null;
 }
 
@@ -2171,16 +2268,19 @@ export function runRequestRefusal(projectRoot: string, ask: RunRequestAsk, env: 
 
 /**
  * What a new run the page is asking for can spend, as the request it becomes would be priced and as `recipe check
- * --dry-run` with its words reckons it (spend.mts planCost): the create bench's cost as it is typed (an input not given
+ * --dry-run` with its words reckons it (spend.mts planEstimate): the create bench's cost as it is typed (an input not given
  * yet stands in). The refusal where the store would not take it for another reason than an input not given yet (the
- * bench keeps Make off for those); null for a request that asks for no new run of a recipe.
+ * bench keeps Make off for those); null for a request that asks for no new run of a recipe. When requested, a complete
+ * new run also gets the price the page would see on its receipt and the offer to echo when sending it.
  */
-export function runRequestCost(projectRoot: string, ask: RunRequestAsk, env: Readonly<Record<string, string | undefined>> = process.env): { ok: true; cost: PlanCost | null } | RequestRefusal {
+export function runRequestCost(projectRoot: string, ask: RunRequestAsk, env: Readonly<Record<string, string | undefined>> = process.env, withOffer = false): { ok: true; cost: PlanCost | null; offer?: string; price?: PagePrice; needsSetup?: boolean } | RequestRefusal {
   const root = path.resolve(projectRoot);
   try {
     const kind = kindOf(ask);
     if (kind !== 'run' && kind !== 'continue') return { ok: true, cost: null };
-    return { ok: true, cost: newRunFields(root, ask, kind, 'cost', env).cost ?? null };
+    const fields = newRunFields(root, ask, kind, withOffer ? 'offer' : 'cost', env);
+    const price = fields.offer && viewPrice(fields.recipe, kind, fields.price);
+    return { ok: true, cost: fields.cost ?? null, ...(fields.offer && price ? { offer: fields.offer, price, needsSetup: fields.needsSetup } : {}) };
   } catch (err) {
     const refusal = refusalOf(err);
     if (refusal) return refusal;
@@ -2195,6 +2295,68 @@ export function runRequestCost(projectRoot: string, ask: RunRequestAsk, env: Rea
  * as the look to match (the Workshop's model; without it such a request is refused).
  */
 export function writeRunRequest(projectRoot: string, ask: RunRequestAsk, now = new Date(), { things = null }: { things?: ThingFinder | null } = {}): { ok: true; n: number; request: RunRequestView } | RequestRefusal {
+  return storeRequest(projectRoot, ask, now, things);
+}
+
+// Keep intent metadata exclusively in Home. The original seal identifies the unchanged request file.
+type Saved = { ok: true; n: number; request: RunRequestView };
+type Reservation = (n: number, seal: string) => void;
+type Decision = 'absent' | 'uncertain' | 'conflict' | 'rejected';
+export type ReceiptResult = (Saved & { prior: boolean }) | (RequestRefusal & { decision: Decision; n?: number });
+const failedReceipt = (decision: Decision, words: string, n?: number): ReceiptResult => ({
+  ok: false, decision, code: 'recipe-request-' + decision, words, detail: words, ...(n === undefined ? {} : { n }),
+});
+const uncertainReceipt = () => failedReceipt('uncertain', 'Delivery is unclear. Check this request before sending another.');
+
+/** Null ask checks only. Create is allowed solely for an explicit send in the originating Home.
+ * The optional estimate check applies only to a new write. It never changes a saved request's identity. */
+export function requestReceipt(projectRoot: string, id: string, ask: RunRequestAsk | null, now: Date, things: ThingFinder | null, create: boolean, offer?: string): ReceiptResult {
+  if (!/^[0-9a-f]{32}\.[0-9a-f]{32}$/.test(id) || (ask && ask.kind !== 'run')) {
+    return failedReceipt('rejected', 'This request identity does not read.');
+  }
+  try {
+    const root = realpathSync.native(projectRoot);
+    const hash = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
+    const folder = path.join(pixelriverHome(process.env), SEALS_DIR, 'receipts');
+    const file = path.join(folder, hash([root, id]));
+    const digest = ask ? hash(ask) : null;
+    const lookup = (): ReceiptResult | null => {
+      let record: unknown;
+      try {
+        record = JSON.parse(readFileSync(file, 'utf8'));
+      } catch (error) {
+        return errCode(error) === 'ENOENT' ? null : uncertainReceipt();
+      }
+      if (!isRecord(record) || typeof record.n !== 'number' || typeof record.seal !== 'string' || !SEAL_RE.test(record.seal) ||
+        typeof record.digest !== 'string' || !/^[a-f0-9]{64}$/.test(record.digest)) return uncertainReceipt();
+      const saved = readRunRequest(root, record.n, record.seal);
+      if (!saved) return uncertainReceipt();
+      if (ask && record.digest !== digest) return failedReceipt('conflict', 'Another copy of this draft was saved. Your edits are still here.', saved.n);
+      return { ok: true, prior: true, n: saved.n, request: runRequestView(saved) };
+    };
+    const prior = lookup();
+    if (prior) return prior;
+    if (!ask || !create) return failedReceipt('absent', 'No receipt found. Check the original game and review your draft.');
+    const reserve: Reservation = (n, seal) => {
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      // Reserve after validation and before publishing a numbered request. Keep even an incomplete
+      // reservation. A crash must never make an ambiguous write eligible for a second submission.
+      writeFileSync(file, JSON.stringify({ n, seal, digest }), { flag: 'wx', mode: 0o600, flush: true });
+    };
+    try {
+      const result = storeRequest(root, ask, now, things, reserve, offer);
+      if (result.ok) return { ...result, prior: false };
+      return lookup() ?? { ...result, decision: 'rejected' };
+    } catch {
+      // Includes a concurrent reservation and interrupted readback.
+      return lookup() ?? uncertainReceipt();
+    }
+  } catch {
+    return uncertainReceipt();
+  }
+}
+
+function storeRequest(projectRoot: string, ask: RunRequestAsk, now: Date, things: ThingFinder | null, reservation?: Reservation, offer?: string): Saved | RequestRefusal {
   const root = path.resolve(projectRoot);
   try {
     const kind = kindOf(ask);
@@ -2202,15 +2364,18 @@ export function writeRunRequest(projectRoot: string, ask: RunRequestAsk, now = n
     // only the requests the agent was not given count: one handed over and never answered can be taken back
     const open = listRunRequests(root).filter((r) => r.state === 'sent').length;
     if (open >= MAX_OPEN_REQUESTS) refuse('recipe-request-full', `${MAX_OPEN_REQUESTS} requests wait for your agent already: take one back, or wait for your agent.`, `${open} requests wait for a hand-over, the most there may be`);
-    const { pictures, ...fields } = requestFields(root, ask, kind, true, process.env, things);
+    const { pictures, ...fields } = requestFields(root, ask, kind, true, process.env, things, undefined, offer);
     // a new request takes the number after the highest folder there (one with no request.json included: a folder of
     // files that came from elsewhere is never a new request's); a folder at the highest number fills the store
     const n = Math.max(requestNumbers(root).at(-1) ?? 0, highestFolder(root)) + 1;
-    if (n > MAX_REQUESTS) refuse('recipe-request-full', `The run requests folder ${toPosix(REQUESTS_DIR)} is full: remove the request folders you no longer need from it (folder ${MAX_REQUESTS} first), or ask your agent.`, `${toPosix(REQUESTS_DIR)}/${MAX_REQUESTS}/ is there, the highest number a request may have, so no new request has a number: remove the folders under ${toPosix(REQUESTS_DIR)}/ of requests no longer needed, ${MAX_REQUESTS} first (a new request takes the number after the highest left)`);
+    if (n > MAX_REQUESTS) refuse('recipe-request-full', `The run requests folder ${toPosix(REQUESTS_DIR)} is full: remove the request folders you no longer need from it (folder ${MAX_REQUESTS} first), or use Agent Chat.`, `${toPosix(REQUESTS_DIR)}/${MAX_REQUESTS}/ is there, the highest number a request may have, so no new request has a number: remove the folders under ${toPosix(REQUESTS_DIR)}/ of requests no longer needed, ${MAX_REQUESTS} first (a new request takes the number after the highest left)`);
     const dir = reqDir(root, n);
     const frameFile = path.join(dir, NOTE_FRAME);
     const markedFile = path.join(dir, NOTE_MARKED);
     writable(root, [path.join(dir, 'request.json'), ...(pictures ? [frameFile, markedFile] : [])]);
+    const rec: RunRequestFile = { n, sentAt: isoDateTime(now), note, ...fields };
+    const original = reservation ? withSeal(root, rec) : null;
+    if (reservation && original) reservation(n, original.seal);
     // a folder of its own, new: never one that holds files already
     mkdirSync(dirOf(root), { recursive: true });
     try {
@@ -2226,11 +2391,10 @@ export function writeRunRequest(projectRoot: string, ask: RunRequestAsk, now = n
         writeFileSync(file, buf, { flag: 'wx' });
         return notePicture(path.basename(file), buf);
       };
-      fields.noted = { ...fields.noted, clean: put(frameFile, pictures.frame), marked: put(markedFile, pictures.marked) };
+      rec.noted = { ...fields.noted, clean: put(frameFile, pictures.frame), marked: put(markedFile, pictures.marked) };
     }
-    const rec: RunRequestFile ={ n, sentAt: isoDateTime(now), note, ...fields };
-    writeJsonAtomic(path.join(dir, 'request.json'), withSeal(root, rec));
-    const read = readRunRequest(root, n);
+    writeJsonAtomic(path.join(dir, 'request.json'), original || withSeal(root, rec));
+    const read = readRunRequest(root, n, original?.seal);
     if (!read) return refuse('recipe-request-unfit', 'That request did not save.', `request ${n} does not read back`);
     return { ok: true, n, request: runRequestView(read) };
   } catch (err) {
@@ -2296,8 +2460,8 @@ function withdrawHeld(root: string, n: number, now: Date, checked: (() => void) 
  * be edited, whatever the agent did with it, but one sent before its points kept their marks (`editable` false in its
  * view) is refused: an edit would drop them. The new note is held to the rule its reader holds request.json to
  * (keptNoted) before anything is written. The picture is drawn before the lock (the picture a note was sent with never
- * changes); the check and the writes are made under the lock a hand-over and a reply take, marked.png by a temporary
- * file and a rename.
+ * changes); the check and the writes are made under the lock a hand-over and a reply take: the marked picture into a file
+ * of its own, then request.json, which names it, so an edit cut short between the two leaves the note as it was.
  */
 export function editNoteRequest(projectRoot: string, n: number, ask: Pick<RunRequestAsk, 'name' | 'items'>, now = new Date(), hooks: { waitMs?: number } = {}): { ok: true; request: RunRequestView } | RequestRefusal {
   const root = path.resolve(projectRoot);
@@ -2364,34 +2528,45 @@ function editable(rec: RunRequest): NoteSaid {
 function editDraft(root: string, rec: RunRequest, ask: Pick<RunRequestAsk, 'name' | 'items'>, now: Date): EditDraft {
   const was = editable(rec);
   const editedAt = isoDateTime(now);
+  const rev = (rec.rev ?? 1) + 1;
   // the reader holds an edit to the time the note was sent: a clock set back would make the note read as changed by hand
   if (editedAt < rec.sentAt) refuse('recipe-request-clock', 'This computer\'s clock reads before the note was sent: check the clock, then save again.', `the clock reads ${editedAt}, before note ${rec.n} was sent (${rec.sentAt}), so nothing was written`);
   // the marks are drawn again on the picture the note was sent with
   const clean = was.clean ? safeRead(path.join(reqDir(root, rec.n), NOTE_FRAME)) : null;
   const { name: said, points, marked } = notePoints({ name: ask.name, items: ask.items }, clean);
   const title = rec.run !== null ? runNow(root, rec.run)?.model.recipe.steps.find((x) => x.id === rec.step)?.title : undefined;
-  const noted = keptNoted({ ...was, ...noteName(said, points, title ? `Note on ${title}` : `Note ${rec.n}`), points, marked: marked ? notePicture(NOTE_MARKED, marked) : null });
-  return { from: rec.rev ?? 1, rev: (rec.rev ?? 1) + 1, editedAt, noted, marked };
+  const noted = keptNoted({ ...was, ...noteName(said, points, title ? `Note on ${title}` : `Note ${rec.n}`), points, marked: marked ? notePicture(`marked-${rev}.png`, marked) : null });
+  return { from: rec.rev ?? 1, rev, editedAt, noted, marked };
 }
 
 /** editNoteRequest's writes, with the store's lock held: refused when the note changed since the draft was made. */
 function editHeld(root: string, n: number, draft: EditDraft): { ok: true; request: RunRequestView } | RequestRefusal {
   const rec = readRunRequest(root, n);
   if (!rec) return { ok: false, code: 'recipe-request-missing', words: 'That note is not here.', detail: `there is no run request ${n}` };
-  editable(rec);
+  const was = editable(rec).marked;
   if ((rec.rev ?? 1) !== draft.from) return { ok: false, code: 'recipe-request-edited', words: 'This note changed meanwhile: open it again.', detail: `run request ${n} is at revision ${rec.rev ?? 1} now, not ${draft.from}` };
   const dir = reqDir(root, n);
   const file = path.join(dir, 'request.json');
-  const markedFile = path.join(dir, NOTE_MARKED);
+  const markedFile = draft.noted.marked ? path.join(dir, draft.noted.marked.file) : null;
   const raw = readJson(file);
   // only the request the read above checked is edited (sealed by this machine's Home): never one changed since
   if (!raw || !sealed(root, raw)) return { ok: false, code: 'recipe-request-missing', words: 'That note is not here.', detail: `run request ${n} does not read` };
-  writable(root, [file, markedFile]);
-  if (draft.marked) writeFileAtomic(markedFile, draft.marked);
-  else rmSync(markedFile, { force: true });
+  writable(root, [file, ...(markedFile ? [markedFile] : [])]);
+  if (markedFile && draft.marked) writeFileAtomic(markedFile, draft.marked);
   writeJsonAtomic(file, withSeal(root, { ...raw, noted: draft.noted, rev: draft.rev, editedAt: draft.editedAt }));
+  // the edit is saved: the picture of the words before it goes, and one still held open only stays behind
+  if (was) dropFile(path.join(dir, was.file));
   const again = readRunRequest(root, n);
   return again ? { ok: true, request: runRequestView(again) } : { ok: false, code: 'recipe-request-missing', words: 'That note is not here.', detail: `run request ${n} does not read` };
+}
+
+/** Remove a file nothing names any more; one another program holds open stays. */
+function dropFile(file: string) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // named by no request
+  }
 }
 
 /** A file's bytes, or null where it does not read. */
@@ -2663,7 +2838,7 @@ export function runRequestView(r: RunRequest) {
     variants: { ...r.variants },
     crosses: r.crosses.map((x) => ({ ...x })),
     // what the run can spend, priced when the request was saved (no balance read on a page): the Run sheet shows it
-    price: r.price ?? null,
+    price: viewPrice(r.recipe, r.kind, r.price),
     // where a new run's results go in the game, and those that replace a file there (null: a request of another kind,
     // or one saved before requests carried paths)
     out: r.out ? { ...r.out } : null,
@@ -2885,14 +3060,14 @@ function noteLines(r: RunRequest): string[] {
     lines.push(`  EDITED by the owner (revision ${rev}, ${r.editedAt ?? 'later'}) since you had revision ${had} (${became}): read it again in full. Your replies on revision ${had} stay on their page; from now on your replies are on revision ${rev}, as on a new note.${going}`);
   }
   if (n?.points.length) {
-    lines.push(`  Points${n.marked ? ` (marks drawn on ${notePicturePath(r.n, NOTE_MARKED)}, numbered as here)` : ''}:`);
+    lines.push(`  Points${n.marked ? ` (marks drawn on ${notePicturePath(r.n, n.marked)}, numbered as here)` : ''}:`);
     n.points.forEach((p, i) => {
       const tags = p.tags.map((t) => NOTE_TAG_WORDS[t] ?? t);
       const mark = p.where !== null ? `${p.mode === 'keep' ? 'keep this' : 'change this'}, ${p.where}${p.shape !== null ? ` (${p.shape})` : ''}` : p.mode === 'keep' ? 'keep' : 'change';
       lines.push(`    ${i + 1}${tags.length ? ` [${tags.join(', ')}]` : ''} ${mark}${p.text ? `: ${quoted(p.text, MAX_NOTE_TEXT)}` : ''}`);
     });
   }
-  if (n?.clean) lines.push(`  The picture the owner marked, as they saw it: ${notePicturePath(r.n, NOTE_FRAME)} (${n.clean.w}x${n.clean.h}). Open it.`);
+  if (n?.clean) lines.push(`  The picture the owner marked, as they saw it: ${notePicturePath(r.n, n.clean)} (${n.clean.w}x${n.clean.h}). Open it.`);
   lines.push(`  ${NOTE_IS_DATA_LINE}`);
   lines.push(`  It names no command: what follows is yours to decide. Fork at the earliest step the note touches (pixelriver recipe fork ${run} --at <step> --set <step>.<option>=<value> …, at ${step} or a step before it), make more takes (pixelriver recipe reroll ${run} <step>), or answer in words. ${NOTE_RUN_RULES_LINE}`);
   lines.push(`  Then pixelriver recipe requests reply ${r.n} --status running --run <the run> (more takes are made in run ${run} itself), so the owner's page links the run, and --status done --say "<what came of it>" once it has; an answer in words: reply ${r.n} --status done --say "<your answer>".`);

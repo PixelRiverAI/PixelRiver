@@ -13,7 +13,7 @@ Part of [{{title}}](/game.md). Commands to build and run are on [Tech stack](/te
 
 ## Playtest commands
 
-TODO(pixelriver): first line `playtest kit: yes`, `playtest kit: n/a (no binding yet)` for a Babylon Lite game, or `playtest kit: n/a: <reason>` when the game has no Vite or an engine owns its loop (on either n/a line, no scenario gate: `pixelriver playtest` plus ad-hoc scripts). Then the exact commands that work for this game: `pixelriver scenario run --quick --commit -m "…"` (commits between milestone closes: the scenarios the change reaches; the rest is owed), `pixelriver scenario run --all --commit -m "…"` (milestone close and Finishing), `pixelriver scenario run --changed` (pays what is owed), `pixelriver playtest script scripts/<name>.json` for exact checks, `pixelriver playtest .` (production build, shipping check), the keys that start and play it (e.g. `--keys "Enter,ArrowRight,Space"`), and where reports land (.pixelriver/scenarios/ and .pixelriver/playtest/<timestamp>/).
+TODO(pixelriver): in a new game fill this page when milestone 1 closes, from what runs. First line `playtest kit: yes`, `playtest kit: n/a (no binding yet)` for a Babylon Lite game, or `playtest kit: n/a: <reason>` when the game has no Vite or an engine owns its loop (on either n/a line, no scenario gate: `pixelriver playtest` plus ad-hoc scripts). Then the exact commands that work for this game: `pixelriver scenario run --quick --commit -m "…"` (commits between milestone closes: the scenarios the change reaches; the rest is owed), `pixelriver scenario run --all --commit -m "…"` (milestone close and Finishing), `pixelriver scenario run --changed` (pays what is owed), `pixelriver playtest script scripts/<name>.json` for exact checks, `pixelriver playtest .` (production build, shipping check), the keys that start and play it (e.g. `--keys "Enter,ArrowRight,Space"`), and where reports land (.pixelriver/scenarios/ and .pixelriver/playtest/<timestamp>/).
 
 ## Playtest state
 
@@ -21,7 +21,7 @@ TODO(pixelriver): the fields the game's `definePlaytest({ state })` returns (`st
 
 ## Editor
 
-TODO(pixelriver): what the game declares to the PixelRiver Editor, as `pixelriver editor` prints it (pixelriver-build references/pixelriver-editor.md §1): the knob sets (every feel row of /design/feel.md and /design/controls.md names a knob), the entity types with their items, the readouts, the labelled test actions, and the committed scenario whose `editor` steps prove they act on play. A game with nothing placed answers lint editor-no-types here with the "entity types" n/a line and its reason, in the form that reference gives. A game without the kit (a "playtest kit: n/a" line above) has no editor: say so in one line.
+TODO(pixelriver): what the game declares to the PixelRiver Editor, as `pixelriver editor` prints it (pixelriver-build references/pixelriver-editor.md §1): the knob sets (every feel row of /design/feel.md and /design/controls.md names a knob) and, where it has them, the entity types, the readouts, the labelled test actions and the scenario whose `editor` steps prove they act on play. A game without the kit (a "playtest kit: n/a" line above) has no editor: say so in one line.
 
 ## Declared objectives
 

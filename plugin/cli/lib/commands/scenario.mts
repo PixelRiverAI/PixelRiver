@@ -4,6 +4,8 @@
 //    [--staged | --track <look|audio|ui|story|other> [--include-track <t>,…]]
 //    [--dev | --url U | --cmd "<dev cmd>" --port N | --preview [--reuse-build]] [--dir <game dir>] [--out dir]`
 // `pixelriver scenario check [<name|file>…]`
+// `pixelriver scenario meant <name> "<what its picture shows>"`: somebody looked at the pictures of a scenario that software
+// was too slow to draw too, and they are meant (scenario-runs.mts recordMeant): the done gate and --changed wait no longer.
 // --staged (or --track <t>, which names the track): the staged-snapshot gate (staged-gate.mts): the run tests only the
 // staged tree, from a snapshot, and --commit commits exactly that tree through a private index on the HEAD there is then;
 // the commit's wiki check reads that same tree. A --commit (no --all-tracked, --url or --cmd) while ledger helpers are
@@ -16,6 +18,10 @@
 // On the staged gate (--staged, --track, or helpers out) the change is classified on the staged tree it gates
 // (change-kind.mts staged), so the kind and the value keys are those of the tree that runs and commits (quickOf).
 // --quick --commit commits on green as any gate does, and counts the quick commit in the owed record.
+// A run in which scenarios only ran out of time (report.unproven) is not green and not failed: it exits TIME_LIMIT_EXIT
+// (3), and --commit takes it as a checkpoint that lists them as not proven (gate-commit.mts checkpointOf), except a
+// commit that closes a milestone and any at Finishing. After a commit, the plan tasks its passing scenarios prove are
+// ticked (tickProven).
 // One `scenario run` at a time per project (gate-run.mts): a second one while a live run holds the record says who
 // holds it and where its report will be, and exits 1 (gate-running) without running anything; a host that moved a
 // timed-out gate to the background would otherwise get two suites starving each other on one machine. A quick check is
@@ -23,14 +29,15 @@
 // a while for another session's, and is refused beside a full gate. A pre-empted run stops starting scenarios, keeps
 // what finished, commits nothing and exits 1 (gate-preempted), its first and last line saying so (preemptedEnd).
 import path from 'node:path';
-import { checkScenarios, compactRun, DEFAULT_MAX_JOBS, defaultJobs, formatScenarioCheck, formatScenarioRun, gateRedText, projectOrNull, runScenarioSuite, scenarioSuiteRefusal, verdictLine } from '../scenarios.mts';
+import { checkScenarios, compactRun, DEFAULT_MAX_JOBS, defaultJobs, formatScenarioCheck, formatScenarioRun, gateRedText, projectOrNull, refreshOwed, runScenarioSuite, scenarioSuiteRefusal, verdictLine } from '../scenarios.mts';
+import { recordMeant } from '../scenario-runs.mts';
 import type { QuickInfo } from '../scenarios.mts';
 import { classifyChange } from '../change-kind.mts';
 import type { ChangeClass } from '../change-kind.mts';
 import { OWED_COMMAND, owedCount, owedDue, writeOwed } from '../owed.mts';
 import type { Owed } from '../owed.mts';
-import { BLOCKING_STAGES } from '../playtest.mts';
-import { afterCommit, commitFiles, commitPrecheck, commitStaged, parseWikiUnchanged, recordGateChecks, wikiCheckLines, withTrailers } from '../gate-commit.mts';
+import { BLOCKING_STAGES, TIME_LIMIT_EXIT } from '../playtest.mts';
+import { afterCommit, checkpointOf, commitFiles, commitPrecheck, commitStaged, parseWikiUnchanged, recordGateChecks, tickProven, wikiCheckLines, withTrailers } from '../gate-commit.mts';
 import { commitStartIndex, nothingStagedText, planStaged, runStagedGate, stagedCommitLine, stagedLaterLine, startIndex } from '../staged-gate.mts';
 import { commitTree } from '../git-tree.mts';
 import { LEAD_TRACK, TRACKS, TRACK_RE } from '../agent-ledger.mts';
@@ -50,6 +57,8 @@ import type { BrowserWaitSeams } from '../browser-run.mts';
 import { envSession } from '../build-lease.mts';
 import { CliError } from '../output.mts';
 import type { CommandContext } from './index.mts';
+import { noJobReason, recordVersions, startVersionJob, versionLabel } from '../play-versions.mts';
+import type { SpawnJob } from '../play-versions.mts';
 
 type Env = Record<string, string | undefined>;
 type Flags = CommandContext['flags'];
@@ -78,7 +87,7 @@ export type GateWaitDeps = { pollMs?: number; waitMs?: number; sleep?: (ms: numb
  * suite and the refusals it makes before the gate's wait, scenarioSuiteRefusal's, which it then has none of;
  * `browserWait`: the gate's wait for the game's other browser runs).
  */
-export type ScenarioContext = CommandContext & { env?: Env; deps?: { runScenarioSuite?: Suite; gateRun?: GateRunDeps; gateWait?: GateWaitDeps; browserWait?: BrowserWaitSeams } };
+export type ScenarioContext = CommandContext & { env?: Env; deps?: { runScenarioSuite?: Suite; gateRun?: GateRunDeps; gateWait?: GateWaitDeps; browserWait?: BrowserWaitSeams; versions?: { spawn?: SpawnJob } } };
 
 /** `pixelriver scenario` flags that never take a value (kept in step with SCENARIO_BOOLEANS in ./index.mts). */
 export const SCENARIO_BOOLEANS = Object.freeze(['changed', 'reuse-build', 'commit', 'all-tracked', 'staged', 'quick', 'dev']);
@@ -410,6 +419,18 @@ function preemptedEnd(report: GateReport, p: NonNullable<GateReport['preempted']
   return { data: { ...report, error: { code: 'gate-preempted', fix } }, text: [line, ...lines, line].join('\n'), exitCode: 1 };
 }
 
+/** `scenario meant <name> "<what its picture shows>"`: a refusal (nothing waits for a look, a picture that is gone) is exit 1. */
+function meant(cwd: string, [name, ...words]: string[], dir: string | null) {
+  const said = words.join(' ').replace(/\s+/g, ' ').trim();
+  if (!name || said.length < 3) usage('pixelriver scenario meant <name> "<what its picture shows>": look at the picture first, then say what is on it');
+  const root = findProjectRoot(cwd);
+  const r = recordMeant(root, name, said);
+  if ('refused' in r) throw new CliError(r.refused, 1);
+  refreshOwed(root, dir === null ? root : path.resolve(cwd, dir));
+  const files = r.pictures.map((p) => p.file);
+  return { data: { name, meant: said, pictures: files }, text: `recorded: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} meant ("${said}"). Nothing waits for ${files.length === 1 ? 'it' : 'them'} until a file that ${name} runs changes`, exitCode: 0 };
+}
+
 /** @param ctx */
 export async function run(ctx: ScenarioContext) {
   const { argv, flags, cwd } = withValueFlags(ctx);
@@ -421,7 +442,8 @@ export async function run(ctx: ScenarioContext) {
     const r = checkScenarios({ cwd, names: selection(extra, flags), dir: typeof flags.dir === 'string' ? flags.dir : null });
     return { data: r, text: formatScenarioCheck(r), exitCode: r.ok ? 0 : 1 };
   }
-  if (sub !== 'run') usage(`pixelriver scenario needs a subcommand: run or check${sub ? ` (got "${sub}")` : ''}`);
+  if (sub === 'meant') return meant(cwd, extra, typeof flags.dir === 'string' ? flags.dir : null);
+  if (sub !== 'run') usage(`pixelriver scenario needs a subcommand: run, check or meant${sub ? ` (got "${sub}")` : ''}`);
   const names = selection(extra, flags);
   let repeat = 1;
   if (flags.repeat !== undefined && flags.repeat !== false) {
@@ -556,9 +578,9 @@ function changeText(c: ChangeClass): string {
  * The quick run's first (and last) line: "quick check (tune: JUMP_V): 2 of 60 scenarios at desktop: PASS in 41 s ·
  * owed: 58 (~6 min)": the change, how many ran of how many, at which size, the outcome, the scenario time, what is owed.
  */
-export function quickHead(q: QuickInfo, report: { ok: boolean; timings?: unknown }, owed: Owed | null): string {
+export function quickHead(q: QuickInfo, report: { ok: boolean; unproven?: string[]; timings?: unknown }, owed: Owed | null): string {
   const ran = timing(report.timings, 'runMs') + timing(report.timings, 'gpuWaitMs');
-  return `quick check (${changeText(q.change)}): ${q.run.length} of ${q.of} scenarios at ${q.size}: ${report.ok ? 'PASS' : 'FAIL'} in ${dur(ran)} · ${owedCount(owed)}`;
+  return `quick check (${changeText(q.change)}): ${q.run.length} of ${q.of} scenarios at ${q.size}: ${report.ok ? 'PASS' : report.unproven?.length ? 'NOT PROVEN (out of time)' : 'FAIL'} in ${dur(ran)} · ${owedCount(owed)}`;
 }
 
 /**
@@ -661,10 +683,10 @@ async function runGate({ ctx, flags, cwd, env, root, names, repeat, jobs, jobsWh
   const lines = [...lead];
   if (gate) lines.push(...gate.lines);
   if (recordsOnly && wiki) lines.push(`note: this commit holds only ${wiki.wikiRel}/ files, so it runs as --changed: no run while the game folder's files and the scenario files match the last green full run`);
-  // a big run's text gives its outcome first and last (below), so a host that shows only part of it still shows that
+  // the outcome goes first (below), and last too in a big run, so a host that shows only part of it still shows that;
   // a quick run's own line goes first and last instead (below)
-  const compact = compactRun(report) && !report.quick;
-  lines.push(formatScenarioRun(report, cwd, { head: !compact }));
+  const big = compactRun(report);
+  lines.push(formatScenarioRun(report, cwd, { head: big && Boolean(report.quick) }));
   if (gate) lines.push(...gate.after);
   // pre-empted by a quick check: not red, not green, never committed (preemptedEnd)
   if (report.preempted) return preemptedEnd(report, report.preempted, lines, { commit: commit !== null, kind });
@@ -673,29 +695,40 @@ async function runGate({ ctx, flags, cwd, env, root, names, repeat, jobs, jobsWh
     const editing = await helpersEditing(root, env).catch(() => []);
     if (editing.length) lines.push(`this run tested the unstaged edits of ${editingText(editing)}; to gate only what you staged: pixelriver scenario run ${flags.changed === true ? '--changed ' : ''}--staged${commit ? ' --commit -m "…"' : ''}`);
   }
-  let exitCode = report.ok ? 0 : 1;
+  // nothing failed, but scenarios ran out of time: neither green nor failed
+  let exitCode = report.ok ? 0 : report.unproven?.length ? TIME_LIMIT_EXIT : 1;
+  const checkpoint = commit && !report.ok ? checkpointOf(report.unproven, { message: commit.message, stage: wiki?.stage ?? 'building' }) : null;
+  // the commit goes in on a green run, or as a checkpoint
+  const taken = report.ok || (checkpoint !== null && checkpoint.refused === null);
+  const redReason = checkpoint?.refused ? 'not every scenario is proven' : 'the gate is not green';
+  const redText = checkpoint?.refused ?? gateRedText(report);
+  const trailers = [...(wiki?.trailers ?? []), ...(checkpoint?.refused === null ? [checkpoint.trailer] : [])];
+  const checkpointNote = checkpoint?.refused === null ? ` (checkpoint, not proven: ${someOf(checkpoint.names, 5)} ran out of time)` : '';
   // a commit after a run that was not the whole gate says so in its line and in .pixelriver/gate/checks.jsonl
   const partial = commit ? partialRun(report, { repeat, sizes, target }) : null;
   const partialNote = report.quick ? ` (quick check: not the full gate; owed: ${report.owed?.count ?? 0})` : partial ? ` (${partial}: not the full gate; pixelriver scenario run --all is)` : '';
   // a quick commit's checks entry says so and what it left owed; the owed record counts it (quickCommitted)
-  const quickExtra = report.quick ? { quick: true, owed: report.owed?.count ?? 0 } : {};
+  const quickExtra = { ...(report.quick ? { quick: true, owed: report.owed?.count ?? 0 } : {}), ...(checkpoint?.refused === null ? { unproven: checkpoint.names } : {}) };
+  // the plan tasks the commit's passing scenarios prove; a run at fewer sizes than they have (--quick, --sizes) proves none
+  const ticksOf = () => (report.quick || sizes ? Promise.resolve([]) : tickProven(root, report.results));
   if (commit && gate && gateMode) {
     let after = null;
-    if (!report.ok) {
-      report.commit = { committed: false, reason: 'the gate is not green' };
-      lines.push(`NOT committed: ${gateRedText(report)}. The staged files stay staged; fix them and run the same command again.`);
+    if (!taken) {
+      report.commit = { committed: false, reason: redReason };
+      lines.push(`NOT committed: ${redText}. The staged files stay staged${checkpoint?.refused ? '' : '; fix them and run the same command again'}.`);
     } else if (!gate.staged.staged.length) {
       report.commit = { committed: false, reason: "nothing of this track is staged" };
       lines.push(`NOT committed: nothing staged is this track's${gate.staged.excluded.length ? ` (every staged file belongs to a track still out: ${[...new Set(gate.staged.excluded.map((x) => x.track))].join(', ')}; --include-track takes them)` : ''}.`);
       exitCode = 1;
     } else {
-      const c = await commitTree({ bin: gate.staged.bin, root, env: commitEnv, tree: gate.staged.tree, baseHead: gate.staged.head, message: withTrailers(commit.message, wiki?.trailers ?? []) });
+      const c = await commitTree({ bin: gate.staged.bin, root, env: commitEnv, tree: gate.staged.tree, baseHead: gate.staged.head, message: withTrailers(commit.message, trailers) });
       report.commit = c.committed
         ? { committed: true, sha: c.sha, track: gateMode.track, tree: gate.staged.tree, ...(c.combinedWith?.length ? { combinedWith: c.combinedWith } : {}), ...(c.redone ? { redone: true } : {}), ...(partial ? { partial } : {}) }
         : { committed: false, error: c.error, ...(c.conflicts ? { conflicts: c.conflicts } : {}) };
-      lines.push(`${stagedCommitLine(c, commit.message)}${c.committed ? partialNote : ''}`);
+      lines.push(`${stagedCommitLine(c, commit.message)}${c.committed ? `${checkpointNote}${partialNote}` : ''}`);
       if (c.committed) {
-        recordTrackGate(root, { track: gateMode.track, tree: gate.staged.tree, committed: c.sha, ok: true, ...(gate.staged.blobs ? { blobs: gate.staged.blobs } : {}) });
+        recordTrackGate(root, { track: gateMode.track, tree: gate.staged.tree, committed: c.sha, ok: report.ok, ...(gate.staged.blobs ? { blobs: gate.staged.blobs } : {}) });
+        lines.push(...(await ticksOf()));
         after = afterCommit({ root, wiki, sha: c.sha, message: commit.message });
         quickCommitted(root, report);
       } else exitCode = 1;
@@ -703,7 +736,7 @@ async function runGate({ ctx, flags, cwd, env, root, names, repeat, jobs, jobsWh
     if (wiki?.applies) {
       report.wiki = wiki;
       lines.push(...wikiCheckLines(wiki));
-      recordGateChecks(root, { wiki, message: commit.message, outcome: !report.ok ? 'red' : report.commit.committed ? 'committed' : 'commit-failed', sha: report.commit.sha ?? null, gpu: report.gpuCheck?.status ?? null, extra: { track: gateMode.track, tree: gate.staged.tree, ...(gateMode.auto ? { auto: true } : {}), ...(report.commit.combinedWith ? { combinedWith: report.commit.combinedWith.map((x) => x.sha) } : {}), ...(partial ? { partial } : {}), ...quickExtra } });
+      recordGateChecks(root, { wiki, message: commit.message, outcome: !taken ? 'red' : report.commit.committed ? 'committed' : 'commit-failed', sha: report.commit.sha ?? null, gpu: report.gpuCheck?.status ?? null, extra: { track: gateMode.track, tree: gate.staged.tree, ...(gateMode.auto ? { auto: true } : {}), ...(report.commit.combinedWith ? { combinedWith: report.commit.combinedWith.map((x) => x.sha) } : {}), ...(partial ? { partial } : {}), ...quickExtra } });
     }
     if (after) {
       if (after.logged.length) report.commit.logged = after.logged;
@@ -714,17 +747,17 @@ async function runGate({ ctx, flags, cwd, env, root, names, repeat, jobs, jobsWh
     let after = null;
     // --all-tracked takes every tracked change as it is now: a file saved during the run is one no scenario ran
     const during = report.changedDuringRun ?? [];
-    const untested = report.ok && commit.allTracked && during.length ? await savedIntoCommit({ bin: git.bin, root, env, changed: during }) : [];
-    if (!report.ok) {
-      report.commit = { committed: false, reason: 'the gate is not green' };
-      lines.push(`NOT committed: ${gateRedText(report)}. Fix it and run the same command again.`);
+    const untested = taken && commit.allTracked && during.length ? await savedIntoCommit({ bin: git.bin, root, env, changed: during }) : [];
+    if (!taken) {
+      report.commit = { committed: false, reason: redReason };
+      lines.push(`NOT committed: ${redText}.${checkpoint?.refused ? '' : ' Fix it and run the same command again.'}`);
     } else if (untested === null || untested.length) {
       const what = untested?.length ? `${untested.slice(0, 3).join(', ')}${untested.length > 3 ? ` and ${untested.length - 3} more` : ''}` : during.slice(0, 3).join(', ');
       report.commit = { committed: false, reason: 'files changed during the run', files: untested ?? during };
       lines.push(`NOT committed: ${what} changed during the run${untested === null ? ' (and git could not list what --all-tracked takes)' : ''}: the scenarios tested the code from before, so --all-tracked would commit an edit no scenario ran. Run the same command again once the edits are done (or stage what you mean to commit and drop --all-tracked).`);
       exitCode = 1;
     } else {
-      const message = withTrailers(commit.message, wiki?.trailers ?? []);
+      const message = withTrailers(commit.message, trailers);
       // files staged during the run: the commit takes the index as it was at the start, and they stay staged
       const later = start ? await commitStartIndex({ bin: git.bin, root, env: commitEnv, start, message }) : null;
       if (later) {
@@ -735,7 +768,8 @@ async function runGate({ ctx, flags, cwd, env, root, names, repeat, jobs, jobsWh
       } else report.commit = await commitStaged({ bin: git.bin, scoped: git.scoped, root, message, allTracked: commit.allTracked, env: commitEnv });
       if (report.commit.committed && partial) report.commit.partial = partial;
       if (report.commit.committed) {
-        lines.push(`committed ${report.commit.sha}: ${commit.message.split(/\r?\n/)[0]}${partialNote}`);
+        lines.push(`committed ${report.commit.sha}: ${commit.message.split(/\r?\n/)[0]}${checkpointNote}${partialNote}`);
+        lines.push(...(await ticksOf()));
         after = afterCommit({ root, wiki, sha: report.commit.sha, message: commit.message });
         quickCommitted(root, report);
       } else {
@@ -747,7 +781,7 @@ async function runGate({ ctx, flags, cwd, env, root, names, repeat, jobs, jobsWh
       report.wiki = wiki;
       lines.push(...wikiCheckLines(wiki));
       const extra = { ...(partial ? { partial } : {}), ...quickExtra };
-      recordGateChecks(root, { wiki, message: commit.message, outcome: !report.ok ? 'red' : report.commit.committed ? 'committed' : 'commit-failed', sha: report.commit.sha ?? null, gpu: report.gpuCheck?.status ?? null, extra: Object.keys(extra).length ? extra : null });
+      recordGateChecks(root, { wiki, message: commit.message, outcome: !taken ? 'red' : report.commit.committed ? 'committed' : 'commit-failed', sha: report.commit.sha ?? null, gpu: report.gpuCheck?.status ?? null, extra: Object.keys(extra).length ? extra : null });
     }
     if (after) {
       if (after.logged.length) report.commit.logged = after.logged;
@@ -757,6 +791,17 @@ async function runGate({ ctx, flags, cwd, env, root, names, repeat, jobs, jobsWh
   }
   // the wave this commit closes (pixelriver wave keep): kept with its sha, or the attempt recorded; the staged gate too
   if (commit && wave) lines.push(...waveGateLines(root, wave, report));
+  // a green run makes what it tested playable for the owner (Play latest, play-versions.mts), built in the background
+  // (ctx.deps.versions is the tests' seam: the spawn of that build)
+  const versionDeps = ctx.deps?.versions;
+  if (report.ok && !noJobReason(env, { injected: Boolean(versionDeps) })) {
+    const sha = report.commit?.committed && typeof report.commit.sha === 'string' ? report.commit.sha : null;
+    const made = recordVersions(root, { ok: true, committed: sha, message: sha ? commit?.message ?? null : null, staged: Boolean(gateMode), changedDuringRun: report.changedDuringRun ?? [], outside: Boolean(asked.url) }, { env });
+    if (made.length) {
+      startVersionJob(root, { env, ...(versionDeps?.spawn ? { spawn: versionDeps.spawn } : {}) });
+      lines.push(`Play latest: ${made.map(versionLabel).join(', ')} recorded; it is built in the background, and the owner can play it from Home.`);
+    }
+  }
   // a quick run: its line first and last, why each scenario ran and what is owed under it
   if (report.quick) {
     const owed = report.owed ?? null;
@@ -764,11 +809,8 @@ async function runGate({ ctx, flags, cwd, env, root, names, repeat, jobs, jobsWh
     const snapshot = gate && !gate.fellBack ? gate.staged.snap : null;
     return { data: report, text: [head, ...quickDetail(report.quick, report, owed, { snapshot }), ...lines, head].join('\n'), exitCode };
   }
-  // compact (a big run): the counts, and with --commit the committed / NOT committed line, first and last
-  if (compact) {
-    const said = commit ? lines.find((l) => /^(?:NOT )?committed\b/.test(l)) : null;
-    const outcome = [verdictLine(report), ...(said ? [said.split(/\r?\n/)[0]] : [])];
-    return { data: report, text: [...outcome, ...lines, ...outcome].join('\n'), exitCode };
-  }
-  return { data: report, text: lines.join('\n'), exitCode };
+  // the counts, and with --commit the committed / NOT committed line, first; in a big run last too
+  const said = commit ? lines.find((l) => /^(?:NOT )?committed\b/.test(l)) : null;
+  const outcome = [verdictLine(report), ...(said ? [said.split(/\r?\n/)[0]] : [])];
+  return { data: report, text: [...outcome, ...lines, ...(big ? outcome : [])].join('\n'), exitCode };
 }

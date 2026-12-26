@@ -21,7 +21,7 @@ appear here or in any file:
 |---|---|---|---|
 | TODO(pixelriver): one row per service in `pixelriver/project.json` `services`, named by its provider id (e.g. `openai`, `kenney`, `blender`, `agent`) | the aspects or tasks it makes | one line: why this source over the others (`pixelriver services suggest`) | paid services: `ask`, `budget` with the amount, or `free-only`; free ones: `free` |
 
-TODO(pixelriver): if the game uses no outside service, say so in one line (for example "None: all art, sound and music are made in code by the agent (`agent.*`)").
+TODO(pixelriver): in a new game fill this page when milestone 1 closes, from `pixelriver/project.json` and what was used. If the game uses no outside service, say so in one line (for example "None: all art, sound and music are made in code by the agent (`agent.*`)").
 
 ## Sourcing
 

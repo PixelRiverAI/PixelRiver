@@ -20,14 +20,15 @@ import path from 'node:path';
 import { fitMap, mapRect } from './compare.mts';
 import { gradeHold } from './hold-math.mts';
 import { gameAim, measureHoldCall } from './hold-probe.mts';
-import { callKit, HMR_FREEZE_SCRIPT, kitUrl, runStep, waitForKit } from './kit-driver.mts';
-import { PAD_INIT_SCRIPT } from './page-watch.mts';
+import { callKit, closeWhenStuck, HMR_FREEZE_SCRIPT, kitUrl, runStep, waitForKit } from './kit-driver.mts';
+import { PAD_INIT_SCRIPT, probeRenderer } from './page-watch.mts';
+import { rendererName } from './picture-browser.mts';
 import { decodePng, encodePng } from './png.mts';
-import { composeWrapped } from './sheet.mts';
+import { composeWrapped, withNote } from './sheet.mts';
 import { parseJsonText, parseScript } from './scenario-spec.mts';
 import { readScenes, sceneTarget } from './scene-store.mts';
 import { cropFrame } from './sprite.mts';
-import { THREE_PROBE_SCRIPT } from './three-probe.mts';
+import { NOT_DRAWN, THREE_PROBE_SCRIPT } from './three-probe.mts';
 import { rigCloseupProbe, rigSummaryProbe } from './closeups.page.mjs';
 import { contextOptions, DEFAULT_VIEWPORT } from './viewports.mts';
 import { count as countOf } from './output.mts';
@@ -77,8 +78,8 @@ type CloseupState = NonNullable<Parameters<typeof captureCloseups>[0]['states']>
 /** One hero's close-up job (heroJobs). */
 type HeroJob = ReturnType<typeof heroJobs>[number];
 
-/** One character close-up: both renders and the share of the frame height the body fills. */
-type Character = { state: string; id: string; label: string; followed: boolean; down?: string; share: number | null; ok: boolean; files: string[]; error?: string; greyError?: string };
+/** One character close-up: both renders and the share of the frame height the body fills; `drawn` false: the body was in neither, so there are none. */
+type Character = { state: string; id: string; label: string; followed: boolean; down?: string; share: number | null; ok: boolean; files: string[]; drawn?: false; error?: string; greyError?: string };
 
 /** One captured hero strip. */
 type HeroStrip = { region: string; scene: string | null | undefined; state: string; crop: string; techniques: string[]; frames: number[]; files: string[]; strip: string; diff: string; still: boolean; motionShare: number };
@@ -356,8 +357,11 @@ export function sceneFramingStates(root: string, scene: { fromState?: unknown; c
   return [scene?.fromState, ...Object.keys(sceneSetups(root, scene))].filter((s): s is string => typeof s === 'string');
 }
 
-/** Open a fresh kit page (seeded, paused) with the probe installed before any game script. */
-async function openPage(browser: Browser, url: string, { viewport, seed, probe, pad = false }: { viewport: Viewport; seed: number; probe: Probe | null; pad?: boolean }) {
+/**
+ * Open a fresh kit page (seeded, paused) with the probe installed before any game script. A page the game's own code holds
+ * for good is closed (`stuck` then says so), so no read of it waits for ever; `close` it when done.
+ */
+async function openPage(browser: Browser, url: string, { viewport, seed, probe, readyMs, pad = false }: { viewport: Viewport; seed: number; probe: Probe | null; readyMs: number; pad?: boolean }) {
   const context = await browser.newContext(contextOptions(viewport));
   await context.addInitScript({ content: HMR_FREEZE_SCRIPT });
   // the stub gamepad, before the game's first getGamepads() read: for a key state whose script has a pad step
@@ -369,15 +373,20 @@ async function openPage(browser: Browser, url: string, { viewport, seed, probe, 
     if (pageErrors.length < 20) pageErrors.push(firstLine(e));
   });
   try {
-    const resp = await page.goto(kitUrl(url, { seed, paused: true }), { waitUntil: 'load', timeout: PAGE_MS });
+    const resp = await page.goto(kitUrl(url, { seed, paused: true }), { waitUntil: 'load', timeout: Math.max(PAGE_MS, readyMs) });
     if (resp && !resp.ok()) throw new Error(`the page answered HTTP ${resp.status()}`);
-    await waitForKit(page, 30_000);
+    await waitForKit(page, readyMs);
     await callKit(page, 'pause');
   } catch (err) {
     await context.close().catch(() => {});
     throw err;
   }
-  return { context, page, pageErrors };
+  const guard = closeWhenStuck(page);
+  const close = async () => {
+    guard.stop();
+    await context.close().catch(() => {});
+  };
+  return { page, pageErrors, close, stuck: guard.stuck };
 }
 
 /** Tick `n` frames in calls of at most 60. */
@@ -483,8 +492,9 @@ async function actorsAt(page: Page, state: CloseupState, { outDir, probe, maxAct
     const shot = await page.evaluate(rigCloseupProbe, [rig.id, CHARACTER_FILL] as const).catch((e): RigCloseupShot => ({ error: String(e?.message ?? e).split('\n')[0] }));
     const base = `char-${slug(state.name)}-${slug(rig.id)}`;
     const files: string[] = [];
-    if (shot?.lit && writeDataUrl(path.join(outDir, `${base}-lit.png`), shot.lit)) files.push(`${base}-lit.png`);
-    if (shot?.grey && writeDataUrl(path.join(outDir, `${base}-grey.png`), shot.grey)) files.push(`${base}-grey.png`);
+    const lost = shot?.drawn === false;
+    if (!lost && shot?.lit && writeDataUrl(path.join(outDir, `${base}-lit.png`), shot.lit)) files.push(`${base}-lit.png`);
+    if (!lost && shot?.grey && writeDataUrl(path.join(outDir, `${base}-grey.png`), shot.grey)) files.push(`${base}-grey.png`);
     const share = typeof shot?.share === 'number' ? shot.share : null;
     out.characters.push({
       state: state.name,
@@ -495,6 +505,7 @@ async function actorsAt(page: Page, state: CloseupState, { outDir, probe, maxAct
       share,
       ok: characterOk({ share, files, down: rig.down }),
       files,
+      ...(lost ? { drawn: false as const } : {}),
       ...(shot?.error ? { error: String(shot.error).slice(0, 200) } : {}),
       ...(shot?.greyError ? { greyError: String(shot.greyError).slice(0, 200) } : {}),
     });
@@ -531,8 +542,8 @@ export function heroBases(heroes: Array<{ region: string; scene?: string | null 
 }
 
 /** One hero's strip on its own page: inject its close-up state, then frames 1, 15 and 30, cropped, with the motion flag. */
-async function heroStrip(browser: Browser, url: string, job: HeroJob & { settleMs?: number; settleTicks?: number }, { outDir, viewport, seed, probe, base = `hero-${slug(job.region)}` }: { outDir: string; viewport: Viewport; seed: number; probe: Probe | null; base?: string }): Promise<{ missing: true; reason: string } | { missing: false; files: string[]; strip: string; diff: string; still: boolean; motionShare: number; pageErrors: string[] }> {
-  const session = await openPage(browser, url, { viewport, seed, probe, pad: Array.isArray(job.steps) && job.steps.some((x) => x.kind === 'pad') });
+async function heroStrip(browser: Browser, url: string, job: HeroJob & { settleMs?: number; settleTicks?: number }, { outDir, viewport, seed, probe, readyMs, base = `hero-${slug(job.region)}` }: { outDir: string; viewport: Viewport; seed: number; probe: Probe | null; readyMs: number; base?: string }): Promise<{ missing: true; reason: string } | { missing: false; files: string[]; strip: string; diff: string; still: boolean; motionShare: number; pageErrors: string[] }> {
+  const session = await openPage(browser, url, { viewport, seed, probe, readyMs, pad: Array.isArray(job.steps) && job.steps.some((x) => x.kind === 'pad') });
   try {
     // job.state is set: captureCloseups, the only caller, sends a job without one to missing instead (closeups.mts:615)
     if (Array.isArray(job.steps)) await setUp(session.page, { name: job.state!, steps: job.steps }, { outDir, viewport });
@@ -562,20 +573,24 @@ async function heroStrip(browser: Browser, url: string, job: HeroJob & { settleM
     const strip = `${base}-strip.png`;
     writeFileSync(path.join(outDir, strip), encodePng(heroStripImage(crops, { region: job.region, share })));
     return { missing: false, files, strip, diff, still: isStill(share), motionShare: share, pageErrors: session.pageErrors.slice(0, 5) };
+  } catch (err) {
+    const held = session.stuck();
+    throw held ? new Error(held) : err;
   } finally {
-    await session.context.close().catch(() => {});
+    await session.close();
   }
 }
 
 /**
  * Capture the close-up set into `outDir`: characters (lit and grey) and holds at each key state, and every hero's
  * strip. Never throws for one state or hero that fails: it is listed with its error. Writes closeups.json and a sheet
- * per kind (sheet-characters.png, sheet-holds.png).
+ * per kind (sheet-characters.png, sheet-holds.png). `readyMs`: how long the game may take to start (kit-driver.mts
+ * startLimit).
  */
-export async function captureCloseups({ browser, url, outDir, states = [], heroes = [], viewport = DEFAULT_VIEWPORT, seed = 1, probe = null, maxActors = MAX_ACTORS, rigWaitMs = RIG_WAIT_MS }: {
+export async function captureCloseups({ browser, url, outDir, states = [], heroes = [], viewport = DEFAULT_VIEWPORT, seed = 1, probe = null, maxActors = MAX_ACTORS, rigWaitMs = RIG_WAIT_MS, readyMs = 30_000 }: {
     browser: any; url: string; outDir: string; states?: Array<{ name: string; steps?: any[]; inject?: string; ticks?: number }>;
     heroes?: ReturnType<typeof heroJobs>; viewport?: Viewport; seed?: number; probe?: Awaited<ReturnType<typeof loadProbe>> | null;
-    maxActors?: number; rigWaitMs?: number;
+    maxActors?: number; rigWaitMs?: number; readyMs?: number;
   }) {
   mkdirSync(outDir, { recursive: true });
   const pr = probe ?? (await loadProbe());
@@ -589,17 +604,19 @@ export async function captureCloseups({ browser, url, outDir, states = [], heroe
     for (const st of keyStates) {
       let session: Awaited<ReturnType<typeof openPage>> | null = null;
       try {
-        session = await openPage(browser, url, { viewport, seed, probe: pr, pad: Array.isArray(st.steps) && st.steps.some((x) => x.kind === 'pad') });
+        session = await openPage(browser, url, { viewport, seed, probe: pr, readyMs, pad: Array.isArray(st.steps) && st.steps.some((x) => x.kind === 'pad') });
         await setUp(session.page, st, { outDir, viewport });
         const got = await actorsAt(session.page, st, { outDir, probe: pr, maxActors, rigWaitMs });
+        const held = session.stuck();
+        if (held) throw new Error(held);
         result.characters.push(...got.characters);
         result.holds.push(...got.holds);
         result.notes.push(...got.notes);
         if (got.noScene) noScene.push(st.name);
       } catch (err) {
-        result.failed.push({ kind: 'state', state: st.name, error: firstLine(err) });
+        result.failed.push({ kind: 'state', state: st.name, error: session?.stuck() ?? firstLine(err) });
       } finally {
-        if (session) await session.context.close().catch(() => {});
+        await session?.close();
       }
     }
   }
@@ -617,7 +634,7 @@ export async function captureCloseups({ browser, url, outDir, states = [], heroe
       continue;
     }
     try {
-      const s = await heroStrip(browser, url, job, { outDir, viewport, seed, probe: pr, base: bases[i] });
+      const s = await heroStrip(browser, url, job, { outDir, viewport, seed, probe: pr, readyMs, base: bases[i] });
       if (s.missing) result.missing.push({ region: job.region, scene: job.scene, state: job.state, reason: s.reason });
       else result.heroes.push({ region: job.region, scene: job.scene, state: job.state, crop: job.crop, techniques: job.techniques, frames: [...HERO_FRAMES], files: s.files, strip: s.strip, diff: s.diff, still: s.still, motionShare: s.motionShare });
     } catch (err) {
@@ -635,12 +652,12 @@ export async function captureCloseups({ browser, url, outDir, states = [], heroe
   };
   const charCells = result.characters.filter((c) => c.files.length).map((c) => c.files.map((f) => ({ img: read(f), label: `${c.id} ${c.state} ${/grey/.test(f) ? 'grey' : 'lit'}${c.share !== null ? ` h${c.share.toFixed(2)}` : ''}` })));
   if (charCells.length) {
-    writeFileSync(path.join(outDir, 'sheet-characters.png'), encodePng(composeWrapped(charCells, { height: 360, maxTileWidth: 480 })));
+    writeFileSync(path.join(outDir, 'sheet-characters.png'), encodePng(withNote(composeWrapped(charCells, { height: 360, maxTileWidth: 480 }), `drawn on ${rendererName(await probeRenderer(browser))}`)));
     result.sheets.push('sheet-characters.png');
   }
   const holdCells = result.holds.filter((h) => h.file).map((h) => [{ img: read(h.file!), label: `${h.grade ? (h.grade.ok ? 'PASS ' : h.grade.unmeasured ? 'UNMEASURED ' : h.grade.fails.length ? 'FAIL ' : 'NO AIM ') : ''}${h.id} ${h.state}${h.gripToPalmCm !== null ? ` grip ${h.gripToPalmCm} cm` : ''}` }]);
   if (holdCells.length) {
-    writeFileSync(path.join(outDir, 'sheet-holds.png'), encodePng(composeWrapped(holdCells, { height: 360, maxTileWidth: 480 })));
+    writeFileSync(path.join(outDir, 'sheet-holds.png'), encodePng(withNote(composeWrapped(holdCells, { height: 360, maxTileWidth: 480 }), `drawn on ${rendererName(await probeRenderer(browser))}`)));
     result.sheets.push('sheet-holds.png');
   }
   writeFileSync(path.join(outDir, 'closeups.json'), `${JSON.stringify(result, null, 2)}\n`);
@@ -680,8 +697,10 @@ export function sameHeroStrips(heroes: Array<{ region: string; scene?: string | 
 export function closeupLines(r: CloseupResult | null | undefined, { dir = 'closeups' }: { dir?: string } = {}) {
   if (!r) return [];
   const lines = [];
-  const small = r.characters.filter((c) => !c.ok);
-  if (r.characters.length) lines.push(`characters: ${countOf(r.characters.length, 'close-up')} lit and grey (${dir}/char-*.png, ${dir}/sheet-characters.png)${small.length ? `; ${small.length} under ${Math.round(MIN_SHARE * 100)}% of the frame height or missing a render: ${small.slice(0, 3).map((c) => `${c.id} at ${c.state}${c.share !== null ? ` ${Math.round(c.share * 100)}%` : ''}`).join(', ')}` : ''}`);
+  const shown = r.characters.filter((c) => c.drawn !== false);
+  const small = shown.filter((c) => !c.ok);
+  if (shown.length) lines.push(`characters: ${countOf(shown.length, 'close-up')} lit and grey (${dir}/char-*.png, ${dir}/sheet-characters.png)${small.length ? `; ${small.length} under ${Math.round(MIN_SHARE * 100)}% of the frame height or missing a render: ${small.slice(0, 3).map((c) => `${c.id} at ${c.state}${c.share !== null ? ` ${Math.round(c.share * 100)}%` : ''}`).join(', ')}` : ''}`);
+  for (const c of r.characters) if (c.drawn === false) lines.push(`character ${c.id} at ${c.state}: ${NOT_DRAWN}`);
   if (r.holds.length) {
     const graded = (h: CloseupResult['holds'][number]) => holdGradeText(h.grade);
     const nums = (h: CloseupResult['holds'][number]) => [h.gripToPalmCm !== null ? `grip to palm ${h.gripToPalmCm} cm` : null, h.palmVsGripDeg !== null ? `palm vs grip ${h.palmVsGripDeg} deg` : null, typeof h.insidePct?.main === 'number' ? `hand inside the held mesh ${h.insidePct.main}%` : null, typeof h.muzzleAngleDeg === 'number' ? `muzzle ${h.muzzleAngleDeg} deg off the game's aim` : null, typeof h.heldLengthM === 'number' ? `held item ${h.heldLengthM} m long` : null].filter(Boolean);

@@ -37,7 +37,7 @@ export type ImageDeps = Pick<ImageRequest, 'fetch' | 'env' | 'home' | 'backends'
  * author it refuses).
  */
 export const UNBILLED_CODES: readonly string[] = Object.freeze([
-  'usage', 'project-invalid', 'allowance-used', 'ref-needs-openai', 'path-not-allowed', 'host-not-allowed',
+  'usage', 'project-invalid', 'image-choice-unreadable', 'image-provider-unset', 'paid-picture-unapproved', 'allowance-used', 'ref-needs-openai', 'path-not-allowed', 'host-not-allowed',
   'not-connected', 'credential-unavailable', 'provider-mismatch', 'unreviewed-card',
   'invalid-key', 'no-credits', 'rate-limited', 'model-unavailable', 'svg-author',
   'codex-not-found', 'codex-bin-relative', 'codex-bin-in-project', 'codex-batch-refused', 'codex-windows-sandbox-missing', 'codex-temp-inside-project', 'codex-start-failed', 'codex-outdated',
@@ -173,7 +173,7 @@ export function imageExecutor(deps: ImageDeps = {}): Executor {
       purpose: textOption(plan, 'purpose'), provider: textOption(plan, 'provider'), model: textOption(plan, 'model'), fast: booleanOption(plan, 'fast'),
       quality: textOption(plan, 'quality'), complexity: textOption(plan, 'complexity'), frames: numberOption(plan, 'frames'), frameMs: numberOption(plan, 'frameMs'), svgModel: textOption(plan, 'svgModel'),
       refs: inputsOf(plan, 'ref').map((i) => i.file), ...(markup !== undefined ? { markup } : {}),
-      signal: ctx.signal,
+      aspect: runNow(ctx.root, plan.run)?.header.aspect ?? null, signal: ctx.signal,
     }, recorder).catch((err: unknown) => {
       const outcome = imageErrorOutcome(err, { ...seen, sent: recorder.sent().length > 0 });
       throw outcomeError(err, outcome, outcome.code === 'request-refused' ? refusedWays(ctx.root, plan, err) : []);

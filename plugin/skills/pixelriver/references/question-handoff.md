@@ -1,12 +1,15 @@
 # Question handoff: how a question waits, and when the turn may end
 
-For every PixelRiver skill (`pixelriver guide question-handoff`). How a question reaches the owner decides how you
-wait for the answer. Go by what the tool's own description says in this session, not by its name alone. This page is
-about the owner's answers; waiting for helpers has its own rule (pixelriver-build references/orchestration.md).
+How a question reaches the owner decides how you wait for the answer. Go by what the tool's own description says in this
+session, not by its name.
+
+**Do this.** Find the row below. A blocking tool waits by itself. Plain text waits by ending your turn. An asynchronous
+card returns at once: its answer is still owed, so take no step that needs it and end on no other final reply (next
+section). Waiting for helpers has its own rule (`pixelriver guide orchestration --section "6. Waiting"`).
 
 | How you asked | What comes back | How you wait |
 |---|---|---|
-| Studio interview or design review | A link and round ID on opening, then a separate reply | `pixelriver home --wait-for <round> --json`. Answer `chat` with `home --reply-to` and resume the same wait. Only `sent` on the matching round supplies answers. Resume from `pixelriver status --json` where the host cannot wait. See `pixelriver-new-game` references/interview-guide.md |
+| Studio interview or design review | A link and round ID on opening, then a separate reply | `pixelriver turn wait --json` (`pixelriver home --wait-for <round> --json` reads that round alone). Answer `chat` with `home --reply-to` and wait again. Only `sent` on the matching round supplies answers. Resume from `pixelriver status --json` where the host cannot wait (`pixelriver guide studio-interview`) |
 | A blocking question tool (Claude Code: AskUserQuestion; Codex: `request_user_input`, in the modes that list it; Copilot: `ask_user`) | The owner's answers, or an explicit failure or dismissal | The call waits by itself. Read the answers before any step that depends on them. A failed or dismissed call approves nothing |
 | An asynchronous question tool (Codex: `request_user_input_async`) | At once, an acknowledgement that the questions were shown (`accepted: true`) and nothing more; or anything else (a refusal, an error, an empty result), which confirms nothing | After an acknowledgement the answers are owed and come later, as a message from the owner: next section. After anything else, ask in plain text |
 | Plain text (no question tool is usable, the tool did not confirm, or the flow asks for plain text: the design read-back, a page's link line) | Nothing | Put the questions in your reply and end the turn. Ending the turn is how a plain-text question waits |

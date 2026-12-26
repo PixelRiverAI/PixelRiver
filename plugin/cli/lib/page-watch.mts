@@ -3,7 +3,7 @@
 // started, music apart from sound effects, before or after the first input, and whether music came back after a
 // pause), the game's named code-made sounds (window.__gameSounds / window.__gameSfx), the WebGL renderer, audio
 // coverage against the audio files the game ships, legibility (the smallest text and tap target on screen), the UI
-// system counts (distinct font sizes, families, button looks, panel radii and animation times of the DOM UI), the stub
+// system counts (distinct font sizes and families of the DOM UI, and what it animates on a layout property), the stub
 // gamepad for pad steps, pixel scale (how crisply a pixel-art canvas is shown), and the GL probe (draws, textures,
 // render targets, the program log and texture uploads) with the capture diagnostics and time split built on it.
 import { existsSync, readdirSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { count as countOf } from './output.mts';
 import { mergeMixReadings, mixLevels, mixLine } from './audio-mix.mts';
 import { installMixProbe } from './mix-probe.mjs';
 import { errorMessage, field } from './guards.mts';
+import { capped } from './three-probe.mts';
 // the probes whose text ships into the page, typed by page-watch.page.d.mts (which also declares the window globals
 // they create)
 import { audioProbe, audioStatsProbe, captureProbe, glProbe, legibilityProbe, padInfo, padStub, rendererProbe, targetProbe, uiSystemProbe } from './page-watch.page.mjs';
@@ -246,15 +247,17 @@ export function crispnessErrors(readings: ReadonlyArray<{ size?: unknown; scale?
   return out;
 }
 
+/** The longest a page is waited on for one reading: a game stuck in its own code answers nothing. */
+const READ_MS = 10_000;
+
 /**
- * Read the in-page audio probe plus the game's named code-made sounds (null when there is neither). The PixelRiver starters
+ * Read the in-page audio probe plus the game's named code-made sounds (null when there is neither, and when the page
+ * does not answer). The PixelRiver starters
  * publish those in production too (no kit needed): `window.__gameSounds` = the declared names, `window.__gameSfx` =
  * { name: times started }; `named` is { sounds: string[] | null, counts }.
  */
 export function readAudioStats(page: Page) {
-  return page
-    .evaluate(audioStatsProbe)
-    .catch(() => null);
+  return capped(page.evaluate(audioStatsProbe).catch(() => null), READ_MS);
 }
 
 /**
@@ -778,6 +781,12 @@ export function mergeLegibility(readings: ReadonlyArray<LegibilityRead | null | 
   if (pt && pt.px < MIN_TEXT_PX) warnings.push(`text under ${MIN_TEXT_PX} px at a phone size: ${pxText(pt.px)} px ("${pt.text}", ${pt.el}, at ${pt.at}, ${pt.size})`);
   const pg = smallest(phone, 'targets');
   if (pg && pg.px < MIN_TARGET_PX) warnings.push(`tap target under ${MIN_TARGET_PX} px at a phone size: ${pg.width}x${pg.height} px (${pg.el}${pg.text ? ` "${pg.text}"` : ''}, at ${pg.at}, ${pg.size})`);
+  const layout = new Set<string>();
+  for (const r of list) for (const issue of r.layout ?? []) {
+    if (layout.has(issue) || layout.size >= 12) continue;
+    layout.add(issue);
+    warnings.push(`UI layout: ${issue} (at ${r.at}, ${r.width}x${r.height})`);
+  }
   return {
     phone: phone.length > 0,
     text: text ? { ...text, under: under('text') } : null,
@@ -799,32 +808,31 @@ export function legibilityLines(b: ReturnType<typeof mergeLegibility> | undefine
 }
 
 // --- UI system ------------------------------------------------------------------------------------------
-// How many different font sizes, font families, button looks, panel radii and animation times the game's own DOM UI
-// shows over a run. Information for the UI pass: a count over a limit is a warning in the report, never a failure.
+// How many different font sizes and font families the game's own DOM UI shows over a run, and what it animates that lays
+// the page out again: what costs reading and frames. It counts nothing about how a control or a box looks: that is the
+// game's own. A count over a limit is a warning in the report, never a failure.
 // Idea adapted from tasteskill (MIT) by Leonxlnx.
 
-/** The most distinct values of each kind a run's DOM UI holds before the report warns. */
-export const UI_SYSTEM_LIMITS = Object.freeze({ sizes: 6, families: 2, buttons: 2, panels: 2, durations: 6 });
+/** Limits for the font sizes on one screen and the font families of the whole UI. */
+export const UI_SYSTEM_LIMITS = Object.freeze({ sizes: 6, families: 2 });
 /** The probe reads at most this many text nodes and this many elements of a screen (`truncated` says it stopped). */
 export const UI_SYSTEM_MAX_ELEMENTS = 5000;
 
 /** A transition or animation on one of these lays the page out again on every frame it runs. */
 const LAYOUT_PROPERTY = /^(width|height|top|left|right|bottom|inset|margin(-.+)?|padding(-.+)?)$/;
-const UI_KINDS: ReadonlyArray<'sizes' | 'families' | 'buttons' | 'panels' | 'motion'> = ['sizes', 'families', 'buttons', 'panels', 'motion'];
+const UI_KINDS: ReadonlyArray<'sizes' | 'families' | 'motion'> = ['sizes', 'families', 'motion'];
 const MAX_NAMED = 10;
 
 /** "a, b, c" of at most MAX_NAMED entries, then how many more. */
 const named = (items: readonly string[]) => `${items.slice(0, MAX_NAMED).join(', ')}${items.length > MAX_NAMED ? `, and ${items.length - MAX_NAMED} more` : ''}`;
 
 /**
- * A run's UI-system block from its readings (readLegibility's `ui`): how many distinct font sizes, font families,
- * button looks, panel radii and transition or animation times its DOM screens showed, each value with the first
- * element and reading (`at`) that showed it, and `warnings` for a count over UI_SYSTEM_LIMITS or motion on a layout
- * property. Sizes, button looks and panel radii are lengths, which may follow the page size (clamp(), vmin): they
- * are counted per page size, and a run that resized mid-way reports the size with the most (`viewport`). Families
- * and times are counted over the whole run; a looping animation's time is listed apart (`looping`), not counted.
- * A button showing a state adds a look only when no button with its class list was read without one at that page
- * size (its value then carries `state: true`).
+ * A run's UI-system block from its readings (readLegibility's `ui`): how many distinct font sizes and font families
+ * its DOM screens showed, each with the first element and reading (`at`) that showed it, the transitions and animations
+ * on a layout property (`layoutMotion`), and `warnings` for a count over UI_SYSTEM_LIMITS or motion on a layout
+ * property. Sizes are lengths, which may follow the page size (clamp(), vmin): they are counted per page size, and a run
+ * that resized mid-way reports the size with the most (`viewport`). They also give the largest count visible together
+ * (`peak`): only that count can warn, and only its elements are named. Families are counted over the whole run.
  * `canvas` when a canvas covered part of a screen (what it draws is not counted). null without a reading.
  */
 export function mergeUiSystem(readings: ReadonlyArray<LegibilityRead | null | undefined> | null | undefined) {
@@ -845,57 +853,24 @@ export function mergeUiSystem(readings: ReadonlyArray<LegibilityRead | null | un
     const k = `${r.width}x${r.height}`;
     bySize.set(k, [...(bySize.get(k) ?? []), r]);
   }
-  const most = <K extends 'sizes' | 'panels'>(kind: K) => {
-    let best = null;
-    for (const [viewport, rs] of bySize) {
-      const values = union(rs, kind);
-      if (!best || values.length > best.values.length) best = { viewport, values };
-    }
-    return best;
-  };
-  const measure = <E extends { v: unknown; el: string; at: string }, F extends object>(m: { viewport: string; values: readonly E[] }, fields: (e: E) => F) => ({ count: m.values.length, ...(bySize.size > 1 ? { viewport: m.viewport } : {}), values: m.values.map((e) => ({ value: e.v, ...fields(e), el: e.el, at: e.at })) });
-  // list is not empty (the return at page-watch.mts:829), so bySize has a size and most finds a best
-  const sizes = most('sizes')!;
-  sizes.values.sort((a, b) => a.v - b.v);
-  // The looks of one page size. A button read without a state gives its look. One read only in a state (the
-  // focused primary button of a menu, a toggle that is on) gives one look for its class list, the first read; where
-  // a button with the same class list was read without a state, its states add nothing.
-  const looksOf = (rs: typeof list) => {
-    const looks = new Map<string, UiSystemReading['buttons'][number] & { at: string }>();
-    const plain = new Set();
-    const states = [];
-    for (const r of rs) {
-      for (const e of r.ui.buttons) {
-        if (e.state) {
-          states.push({ ...e, at: r.at });
-          continue;
-        }
-        plain.add(e.cls ?? '');
-        if (!looks.has(e.v)) looks.set(e.v, { ...e, at: r.at });
-      }
-    }
-    const once = new Set();
-    for (const e of states) {
-      const cls = e.cls ?? '';
-      if (plain.has(cls) || once.has(cls)) continue;
-      once.add(cls);
-      if (!looks.has(e.v)) looks.set(e.v, e);
-    }
-    return [...looks.values()];
-  };
-  let buttons = null;
+  let most: { viewport: string; values: Array<UiSystemReading['sizes'][number] & { at: string }> } | null = null;
   for (const [viewport, rs] of bySize) {
-    const values = looksOf(rs);
-    if (!buttons || values.length > buttons.values.length) buttons = { viewport, values };
+    const values = union(rs, 'sizes');
+    if (!most || values.length > most.values.length) most = { viewport, values };
   }
-  // list is not empty (the return at page-watch.mts:829), so bySize has a size and most finds a best
-  const panels = most('panels')!;
+  // list is not empty (the return above), so bySize has a size
+  const sizes = most!;
+  sizes.values.sort((a, b) => a.v - b.v);
+  // A rotation can put the largest single screen and the largest inventory in different viewports.
+  let screen = { r: list[0], values: union([list[0]], 'sizes') };
+  for (const r of list.slice(1)) {
+    const values = union([r], 'sizes');
+    if (values.length > screen.values.length) screen = { r, values };
+  }
+  screen.values.sort((a, b) => a.v - b.v);
+  const turned = bySize.size > 1;
   const families = union(list, 'families', (e) => String(e.v).toLowerCase());
   const motion = union(list, 'motion', (e) => `${e.kind}|${e.what}|${e.ms}|${e.loop}`);
-  const timed = new Map<number, (typeof motion)[number]>();
-  for (const m of motion) if (!m.loop && !timed.has(m.ms)) timed.set(m.ms, m);
-  const times = [...timed.values()].sort((a, b) => a.ms - b.ms);
-  const looping = [...new Set(motion.filter((m) => m.loop).map((m) => m.ms))].sort((a, b) => a - b);
   const layoutMotion = [];
   for (const m of motion) {
     // a transition names the property as the page wrote it; keyframes list a shorthand's sides, named once
@@ -903,12 +878,12 @@ export function mergeUiSystem(readings: ReadonlyArray<LegibilityRead | null | un
     for (const property of props) layoutMotion.push({ kind: m.kind, property, ...(m.kind === 'animation' ? { name: m.what } : {}), ms: m.ms, ...(m.loop ? { loop: true } : {}), el: m.el, at: m.at });
   }
   const block = {
-    sizes: measure(sizes, (e) => ({ text: e.text })),
+    sizes: {
+      count: sizes.values.length, ...(turned ? { viewport: sizes.viewport } : {}),
+      values: sizes.values.map((e) => ({ value: e.v, text: e.text, el: e.el, at: e.at })),
+      peak: { count: screen.values.length, at: screen.r.at, ...(turned ? { viewport: `${screen.r.width}x${screen.r.height}` } : {}) },
+    },
     families: { count: families.length, values: families.map((e) => ({ value: e.v, text: e.text, el: e.el, at: e.at })) },
-    // list is not empty (the return at page-watch.mts:829), so bySize has a size and the loop above sets buttons
-    buttons: measure(buttons!, (e) => ({ text: e.text, ...(e.state ? { state: true } : {}) })),
-    panels: measure(panels, () => ({})),
-    durations: { count: times.length, values: times.map((m) => ({ value: m.ms, on: `${m.kind} ${m.what}`, el: m.el, at: m.at })), looping },
     layoutMotion,
     canvas: list.some((r) => r.canvas),
     readings: list.length,
@@ -917,20 +892,11 @@ export function mergeUiSystem(readings: ReadonlyArray<LegibilityRead | null | un
   };
   const L = UI_SYSTEM_LIMITS;
   const warn = (rule: string, message: string) => block.warnings.push({ rule, level: 'warning', message });
-  if (block.sizes.count > L.sizes) {
-    warn('ui-system-sizes', `${block.sizes.count} font sizes on screen, more than ${L.sizes}: ${named(block.sizes.values.map((v) => `${v.value} px (${v.el})`))}. Give each kind of text (title, heading, HUD value, body, label) one size, declared once as a variable, and make every font-size read one of them.`);
+  if (block.sizes.peak.count > L.sizes) {
+    warn('ui-system-sizes', `${block.sizes.peak.count} font sizes on screen, more than ${L.sizes}: ${named(screen.values.map((v) => `${v.v} px (${v.el})`))}. Seen at ${peakAt(block.sizes.peak)}. Give each kind of text one size, declared once, and tell the rest apart by weight, place or colour.`);
   }
   if (block.families.count > L.families) {
-    warn('ui-system-families', `${block.families.count} font families on screen, more than ${L.families}: ${named(block.families.values.map((v) => `${v.value} (${v.el})`))}. Keep one display and one body family; a button or form field that shows the browser's own font needs font: inherit.`);
-  }
-  if (block.buttons.count > L.buttons) {
-    warn('ui-system-button-looks', `${block.buttons.count} button looks on screen, more than ${L.buttons}: ${named(block.buttons.values.map((v) => `${v.el} (${v.value})`))}. Keep one button recipe with a primary and a quiet look. A state of a look that is also on screen is left out: the button is disabled, hovered, focused, or carries aria-pressed, aria-selected, aria-checked, aria-current, data-state or an is-selected / is-active class. Buttons that are the game itself (a board, letter keys) are left out when their container has the attribute data-playfield.`);
-  }
-  if (block.panels.count > L.panels) {
-    warn('ui-system-panel-radii', `${block.panels.count} panel radii on screen, more than ${L.panels}: ${named(block.panels.values.map((v) => `${v.value} (${v.el})`))}. Give every panel the one panel radius, read from one variable.`);
-  }
-  if (block.durations.count > L.durations) {
-    warn('ui-system-durations', `${block.durations.count} transition and animation times in use, more than ${L.durations}: ${named(block.durations.values.map((v) => `${v.value} ms (${v.on}, ${v.el})`))}. Reuse a few named times (press, hover, panel, screen), each declared once as a variable; looping animations are not counted.`);
+    warn('ui-system-families', `${block.families.count} font families in use, more than ${L.families}: ${named(block.families.values.map((v) => `${v.value} (${v.el})`))}. Keep one family for display and one for reading; a form control that shows the browser's own font needs font: inherit.`);
   }
   if (layoutMotion.length) {
     warn('ui-system-layout-motion', `${layoutMotion.length === 1 ? 'a layout property is animated' : `${layoutMotion.length} layout properties are animated`}: ${named(layoutMotion.map((m) => `${m.property} over ${m.ms} ms on ${m.el} (${m.kind === 'animation' ? `animation ${m.name}` : 'transition'})`))}. Animate transform or opacity instead (a bar fills with transform: scaleX() and transform-origin: left): width, height, top, left, right, bottom, margin and padding lay the page out again on every frame.`);
@@ -939,13 +905,18 @@ export function mergeUiSystem(readings: ReadonlyArray<LegibilityRead | null | un
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const peakAt = (p: { at: string; viewport?: string }) => p.viewport ? `${p.at} (${p.viewport})` : p.at;
 
 /** The "ui-system:" line of a block (the counts, or "no DOM UI"); `label` names the size. */
 function uiSystemHead(b: NonNullable<ReturnType<typeof mergeUiSystem>>, label: string) {
-  const empty = !b.sizes.count && !b.families.count && !b.buttons.count && !b.panels.count && !b.durations.count && !b.layoutMotion.length;
-  const parts = [empty
+  const parts = [!b.sizes.count && !b.families.count && !b.layoutMotion.length
     ? 'no DOM UI'
-    : [plural(b.sizes.count, 'size', 'sizes'), plural(b.families.count, 'family', 'families'), plural(b.buttons.count, 'button look', 'button looks'), plural(b.panels.count, 'panel radius', 'panel radii'), plural(b.durations.count, 'duration', 'durations')].join(', ')];
+    : `${plural(b.sizes.count, 'font size', 'font sizes')}, ${plural(b.families.count, 'family', 'families')}, ${plural(b.layoutMotion.length, 'animated layout property', 'animated layout properties')}`];
+  const { peak } = b.sizes;
+  if (b.readings > 1 && peak.count) {
+    parts[0] += ' across screens';
+    parts.push(`most on one screen: ${plural(peak.count, 'size', 'sizes')} at ${peakAt(peak)}`);
+  }
   if (b.canvas) parts.push('UI drawn on a canvas is not counted');
   if (b.truncated) parts.push(`a screen has more than ${UI_SYSTEM_MAX_ELEMENTS} elements: the rest were not read`);
   return `ui-system${label ? ` ${label}` : ''}: ${parts.join(' | ')}`;

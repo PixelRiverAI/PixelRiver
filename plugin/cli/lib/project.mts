@@ -2,16 +2,18 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
-  IDLE_AFTER_DONE, IDLE_GAP_MIN, IDLE_REASON, MAX_PAUSES, RECORD_KEYS, budgetClock, budgetOf, clockCut, clockCutNote, clockRefusal, coerceNumber, earlyFinishNote, floorLoweredNote, fmtClock,
-  idlePause, initialStart, lastSessionStart, lastWorkAt, stageGate, startBeforeInit, startBeforeInitRefusal, userApproval, validateBudget, windowLowered, windowOrderRefusal,
-  windowRefusal,
+  HOLD_REASON, IDLE_AFTER_DONE, IDLE_GAP_MIN, IDLE_REASON, MAX_PAUSES, RECORD_KEYS, budgetClock, budgetOf, clockCut, clockCutNote, clockRefusal, coerceNumber,
+  holdMinutes, idlePause, initialStart, lastSessionStart, lastWorkAt, retiredSetting, startBeforeInit, startBeforeInitRefusal, timeLeftNote, userApproval, validateBudget, withHold,
 } from './budget.mts';
 import { isIsoDateTime, isoDateTime } from './dates.mts';
 import { errorMessage, field as fieldOf, isRecord } from './guards.mts';
+import type { Press } from './game-start.mts';
 import { styleProblem } from './game-style.mts';
+import { consentValues, grants, touchesConsent } from './machine-record.mts';
 import { LOCK_DIR, withLock } from './wiki-learn.mts';
 import { writeJsonAtomic } from './services/fsutil.mts';
-import { PROJECT_FILE, notAProject, readProject } from './project-root.mts';
+import { PROJECT_FILE, isDesktopEngine, notAProject, readProject } from './project-root.mts';
+import { holdSince } from './owner-hold.mts';
 
 export { PROJECT_FILE, findProjectRoot, nearestProjectRoot, readProject } from './project-root.mts';
 export const MODES = ['new', 'existing'];
@@ -58,6 +60,13 @@ export function controlOf(project: Record<string, any> | null | undefined): 'han
   return project?.handsOff === true ? 'hands-off' : 'normal';
 }
 
+/** The words of the owner's order to build (`start.order`, game-start.mts), or null: none was given, or it was taken back. */
+export function orderOf(project: Record<string, unknown> | null | undefined): string | null {
+  const order = fieldOf(project?.start, 'order');
+  const words = fieldOf(order, 'userApproved');
+  return fieldOf(order, 'takenBack') === undefined && typeof words === 'string' && words.trim() ? words : null;
+}
+
 /**
  * `control` and `handsOff` stay in step: setting one sets the other (handsOff=false only moves control off
  * hands-off). Both at once must agree.
@@ -86,22 +95,43 @@ function controlInStep(parsed: Assignment[], project: Record<string, any>) {
 export const HANDS_OFF_REFUSAL =
   `handsOff refused: a hands-off build is the owner's to ask for, in their own words that the build runs without them: pixelriver project set handsOff=true --user-approved "<their words>" (words such as "no questions, just build it" or "don't check with me, build it"). A choice they handed you ("you decide", "your call", "pick whichever you like") settles that choice alone: decide it, say it in one line and record it as your assumption. Never your own words, a default, an acknowledgement or a host's approval prompt`;
 
+/** The refusal of a yes to paid calls (`what`: the settings that say it) without the owner's words. */
+const paidRefusal = (what: string, given: string) =>
+  `${what} refused: paying is the owner's to allow, in their own words: pixelriver project set ${given} --user-approved "<their words>" (words such as "use what you need", "paid services are fine" or "up to $10 on Meshy"). Words they already said count, an order that names the service and a sum too: quote them and ask nothing. An order to build, a key they connected, "you decide", an acknowledgement or a host's approval prompt is no such words. Never your own words or a default`;
+
 /** The refusal of a `start` set by hand: it holds the owner's words, quoted through --user-approved. */
-const START_BY_HAND = `start refused: start is PixelRiver's record of the owner's words (pixelriver project set handsOff=true --user-approved "<their words>" writes start.handsOff, pixelriver project set look=waived --user-approved "<their words>" writes start.look, pixelriver project set stage=building --user-approved "<their reply to the read-back>" writes start.build), never set by hand`;
+const START_BY_HAND = `start refused: start is PixelRiver's record of the owner's words (pixelriver project set handsOff=true --user-approved "<their words>" writes start.handsOff, pixelriver project set look=waived --user-approved "<their words>" writes start.look, pixelriver project set build=ordered --user-approved "<their order>" writes start.order, pixelriver project set stage=building --user-approved "<their reply to the read-back>" writes start.build), never set by hand`;
 
 /** The refusal of `look=waived` without the owner's words. */
 export const LOOK_WAIVER_REFUSAL =
   `look refused: building with no target images is the owner's to say, in their own words: pixelriver project set look=waived --user-approved "<their words>" (words such as "no images, just build it" or "skip the look"). Never because image generation is not set up, a round is slow or they have not answered: then make the images, show them and wait. Never your own words, a default or an acknowledgement`;
 
+/** The refusal of `build=ordered` without the owner's words. */
+export const ORDER_REFUSAL =
+  `build refused: starting before the look and the design are approved is the owner's to order, in their own words: pixelriver project set build=ordered --user-approved "<their order, word for word>" (words such as "go make me a game about moths", "build me a tower defence" or "just build it"). "Let's make a game", a vague idea, a choice they handed you ("you decide") or an acknowledgement is no order, nor is a request for the interview or to see the look or the design first. Never your own words or a default`;
+
+/** The refusal of `build=ordered` where no start is left to order. */
+const ORDER_TOO_LATE = 'build refused: there is no start left to order: this game was onboarded, or its build has already started (pixelriver status)';
+
 /**
- * The refusal of one command that would take one sentence of the owner's for two things: the build's start, a
- * hands-off build and the look's waiver are each said in a command of their own, with the owner's words for each.
+ * `look=waived` and `build=ordered` are no keys of project.json: each is the owner's word on the start of a new game,
+ * kept as `start.look` and `start.order`, which game-start.mts reads, and taken back with null.
+ */
+const OWNER_SAYS = Object.freeze({
+  look: { value: 'waived', refusal: LOOK_WAIVER_REFUSAL, said: 'the owner said to build without target images', back: 'the waiver taken back' },
+  build: { value: 'ordered', refusal: ORDER_REFUSAL, said: 'the owner ordered this game built', back: 'the order taken back' },
+});
+
+/**
+ * The refusal of one command that would take one sentence of the owner's for two things: the build's start, an order to
+ * build, a hands-off build, the look's waiver and a yes to paid calls are each said in a command of their own, with the
+ * owner's words for each.
  */
 const apartRefusal = (what: string) =>
-  `${what} refused: the build's start (stage), a hands-off build (handsOff, control) and the look's waiver (look=waived) are each set in a command of their own, with the owner's own words for each: one sentence of theirs never stands for two of them`;
+  `${what} refused: the build's start (stage), an order to build (build=ordered), a hands-off build (handsOff, control), the look's waiver (look=waived) and a yes to paid calls (services.paid=approved, a budget) are each set in a command of their own, with the owner's own words for each: one sentence of theirs never stands for two of them`;
 
-/** Write `start.<key>` (the record of the owner's words for a hands-off build, the look's waiver or the build's start). Mutates both. */
-function recordStart(project: Record<string, any>, key: 'handsOff' | 'build' | 'look', entry: Record<string, unknown>, changed: string[]) {
+/** Write `start.<key>` (the record of the owner's words for a hands-off build, the look's waiver, an order to build or the build's start). Mutates both. */
+function recordStart(project: Record<string, any>, key: 'handsOff' | 'build' | 'look' | 'order', entry: Record<string, unknown>, changed: string[]) {
   if (!isRecord(project.start)) project.start = {};
   project.start[key] = entry;
   if (!changed.includes(`start.${key}`)) changed.push(`start.${key}`);
@@ -269,16 +299,15 @@ const TRAIT_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
 type Assignment = Omit<ReturnType<typeof parseAssignment>, 'malformed'>;
 type Assignments = string[] | ((project: ReturnType<typeof readProject>) => string[]);
-type WindowMove = ReturnType<typeof windowLowered>[number];
-type CriticLast = NonNullable<NonNullable<Parameters<typeof stageGate>[2]>['criticLast']>;
+type CriticLast = NonNullable<NonNullable<Parameters<typeof timeLeftNote>[2]>['criticLast']>;
 /** What setProject takes besides the assignments (see its comment). */
 type SetOptions = {
-  now?: Date; force?: boolean; reason?: string | null; userApproved?: string | null;
+  now?: Date; reason?: string | null; userApproved?: string | null;
   criticLastOf?: ((dir: string, project: ReturnType<typeof readProject>) => CriticLast | null) | null;
   sessionStartOf?: ((dir: string) => string | null) | null; pausesMayDrop?: boolean;
   doneCheckOf?: ((dir: string) => { message: string; what: string } | null) | null;
   styleName?: ((id: string) => string | null) | null;
-  startCheckOf?: ((dir: string, before: ReturnType<typeof readProject>) => { by: 'owner' | 'hands-off' | 'unattended'; refusal: string | null; goAhead: string; first: string; record: Record<string, unknown> } | null) | null;
+  startCheckOf?: ((dir: string, before: ReturnType<typeof readProject>) => { by: 'owner' | 'ordered' | 'hands-off' | 'unattended'; refusal: string | null; goAhead: string; first: string; record: Record<string, unknown>; press?: Press; note?: string } | null) | null;
 };
 
 /** Why `value` is no `traits` value (a list of words), or null; a removed key (null) is fine. */
@@ -353,7 +382,7 @@ function withoutNulls(value: unknown): unknown {
 }
 
 /** `budget.<key>` settings that hold a number (a numeric string from a shell is read as one). */
-const BUDGET_NUMBERS = new Set(['budget.hours', 'budget.playtimeMinutes', 'budget.pausedMinutes', 'budget.floorAt']);
+const BUDGET_NUMBERS = new Set(['budget.hours', 'budget.playtimeMinutes', 'budget.pausedMinutes']);
 /** Settings that hold a time ("now" is the current time). */
 const TIME_KEYS = new Set(['budget.startedAt', 'budget.doneAt', 'orchestration.at', 'orchestration.costNoticeAt']);
 
@@ -396,6 +425,26 @@ function fieldProblem(after: Record<string, any>, roots: Set<string>, styleName:
   return null;
 }
 
+/** What an allowance's `mode` may be: before every paid call, up to its sum, or no paid call. */
+const ALLOWANCE_MODES = Object.freeze(['ask', 'budget', 'free-only']);
+
+/**
+ * Why a service's allowance that the command sets is none (`services.<id>.allowance`, as it will be written), or null: a
+ * mode PixelRiver does not know, a sum with no mode and a budget with no sum above zero would each read as a yes or a no
+ * the owner never gave. Taking something out of one is never refused.
+ */
+function allowanceProblem(after: Record<string, any>, parsed: Assignment[]) {
+  const sets = parsed.filter(({ value }) => value !== null).map(({ key }) => key.join('.'));
+  for (const [key, v] of consentValues(after)) {
+    if (!key.endsWith('.allowance') || !touchesConsent(sets, key) || grants(key, v)) continue;
+    const mode = fieldOf(v, 'mode');
+    if ((mode === 'ask' || mode === 'free-only') && isRecord(v)) continue;
+    const form = `${key}.mode must be one of ${ALLOWANCE_MODES.join(', ')}, and budget needs a sum above zero in the same command (${key}.mode=budget ${key}.usd=5, or .credits=200 for a service that bills in credits)`;
+    return `${form}: no paid calls to it is ${key}.mode=free-only (got ${JSON.stringify(v)?.slice(0, 80)})`;
+  }
+  return null;
+}
+
 /**
  * Why a `paths.wiki` value cannot be the wiki folder (a relative folder inside the project), or null when it can: the
  * one rule for `pixelriver project set paths.wiki=…` and for every reader of the wiki folder.
@@ -415,23 +464,18 @@ export function wikiFolderProblem(value: unknown): string | null {
  * pixelriver-build) is checked as a whole after the assignments; its clock starts with the first `budget.hours` (at pixelriver
  * init's time when that was within the hour, or at a later session's start when init ran in an earlier one, else now),
  * `stage=done` stops it (`budget.doneAt`), and leaving done leaves the time at done out of it (a budget.pauses entry
- * "idle after done"). Under a budget, `stage=finishing|done` before the quality floor is refused (nothing is written)
- * unless the early-finish exception applies (budget.mts floorException), or the user asked for it (`reason` "user: <their words>"
- * or `userApproved`: recorded in budget.forced); `force` alone, or the round cap as the reason, never sets it
- * (budget.mts stageGate). A clock this command starts now (a hand-written budget with no start and no pixelriver init time)
- * is never held: it has no time to go by. Moving the quality window earlier (`budget.floorAt` or
- * `budget.caps.lastRoundAt` below its derived default, `budget.caps.criticRoundMinLeft` raised until the last round's
- * window opens sooner) takes the user's words too (recorded in budget.approvals), and the floor never goes before the
- * last critic round's window. So does cutting a running clock short: fewer `budget.hours`, a cleared budget, an
+ * "idle after done"). `stage=finishing|done` with much of the owner's time left prints a note (budget.mts timeLeftNote).
+ * A budget is the owner's: the agent never sets one itself (`budget.by=agent`: budget.mts retiredSetting), and cutting a
+ * running clock short takes their words (recorded in budget.approvals): fewer `budget.hours`, a cleared budget, an
  * earlier `budget.startedAt`, fewer `budget.pausedMinutes` (budget.mts clockCut), and setting a `budget.startedAt`
  * before pixelriver init (`created`), or a first one before this session's start when init ran in an earlier session,
  * the first start too (budget.mts startBeforeInit); a start set by hand prints the minutes it already counts as used.
- * `budget.forced` and `budget.approvals` are PixelRiver's records: never set by hand. `traits` must be a list of words.
+ * `budget.approvals` is PixelRiver's record: never set by hand. `traits` must be a list of words.
  * @param dir project root
  * @param {string[]|((project: Record<string, any>) => string[])} assignments the assignments, or a function that
  *   returns them from the project as just read under the project lock (a copy): a value worked out from the project
  *   (paused minutes added to the ones there) then cannot lose another writer's change
- * @param {{ now?: Date, force?: boolean, reason?: string|null, userApproved?: string|null,
+ * @param {{ now?: Date, reason?: string|null, userApproved?: string|null,
  *   criticLastOf?: ((dir: string, project: Record<string, any>) => ({ n: number, bar: number, below: any[] }|null))|null,
  *   sessionStartOf?: ((dir: string) => string|null)|null, pausesMayDrop?: boolean,
  *   doneCheckOf?: ((dir: string) => ({ message: string, what: string }|null))|null }} [opts]
@@ -444,9 +488,11 @@ export function wikiFolderProblem(value: unknown): string | null {
  *   passes it; without it the record's shape alone is checked).
  *   startCheckOf: where a new game's start stands (game-start.mts startCheck, from commands/project.mts), or null for
  *   any other project: a stage past the interview is refused with what the start still owes, and takes the owner's
- *   go-ahead in their words (kept as `start.build`) unless the build is hands-off or the run unattended. `handsOff=true`
- *   / `control=hands-off` takes the owner's words whoever calls (kept as `start.handsOff`), as does `look=waived`
- *   (`start.look`); `start` is never set by hand, and the three are never set in one command.
+ *   go-ahead in their words (kept as `start.build`) unless they ordered the build, it is hands-off or the run is
+ *   unattended. `handsOff=true` / `control=hands-off` takes the owner's words whoever calls (kept as `start.handsOff`),
+ *   as do `look=waived` (`start.look`), `build=ordered` (`start.order`) and a yes to paid calls (`services.paid=approved`,
+ *   a service's budget: kept on this machine, commands/project.mts); `start` is never set by hand, and no two of them are
+ *   set in one command. `build=null` takes an order back, and with it the start made on it.
  */
 export function setProject(dir: string, ...rest: [assignments: Assignments, opts?: SetOptions]): { project: Record<string, any>; changed: string[]; notes: string[] } {
   // outside a project nothing is made, not even the lock folder
@@ -455,7 +501,7 @@ export function setProject(dir: string, ...rest: [assignments: Assignments, opts
   return withLock(projectLock(dir), () => setProjectUnlocked(dir, ...rest), { what: PROJECT_FILE });
 }
 
-function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(), force = false, reason = null, userApproved = null, criticLastOf = null, sessionStartOf = lastSessionStart, pausesMayDrop = false, doneCheckOf = null, styleName = null, startCheckOf = null }: SetOptions = {}) {
+function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(), reason = null, userApproved = null, criticLastOf = null, sessionStartOf = lastSessionStart, pausesMayDrop = false, doneCheckOf = null, styleName = null, startCheckOf = null }: SetOptions = {}) {
   const project = readProject(dir);
   const original = structuredClone(project);
   const assignments = typeof given === 'function' ? given(structuredClone(project)) : given;
@@ -475,7 +521,7 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     // checks below see the value as it will be written
     return { key, value: withoutNulls(value) ?? null };
   });
-  // the user's own words, for a window setting lowered or a stage set before the quality floor
+  // the user's own words, for a clock cut short, the start of the build or a done gate's blocker
   const approval = userApproval({ reason, userApproved });
   for (const { key, value } of parsed) {
     if (key.length === 1 && key[0] === 'control' && value !== null && !CONTROL_LEVELS.includes(value)) {
@@ -484,19 +530,25 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
   }
   parsed = controlInStep(parsed, project);
   if (parsed.some(({ key }) => key[0] === 'start')) throw new Error(START_BY_HAND);
-  // `look=waived` is no key of project.json: it is the owner's word to build with no target images (kept as start.look,
-  // which the start of a new game reads: game-start.mts); `look=null` takes it back
-  const lookSets = parsed.filter(({ key }) => key[0] === 'look');
-  const lookSet = lookSets[0] ?? null;
-  if (lookSet && !(lookSets.length === 1 && lookSet.key.length === 1 && (lookSet.value === 'waived' || lookSet.value === null))) {
-    throw new Error(`look must be waived (pixelriver project set look=waived --user-approved "<their words>": the owner said to build without target images) or null (the waiver taken back), once (got ${lookSets.map(({ key, value }) => `${key.join('.')}=${JSON.stringify(value)}`).join(' ')})`);
-  }
+  /** The assignment of one of OWNER_SAYS in this command, checked, or null. */
+  const ownerSays = (name: keyof typeof OWNER_SAYS) => {
+    const own = OWNER_SAYS[name];
+    const sets = parsed.filter(({ key }) => key[0] === name);
+    const set = sets[0] ?? null;
+    if (set && !(sets.length === 1 && set.key.length === 1 && (set.value === own.value || set.value === null))) {
+      throw new Error(`${name} must be ${own.value} (pixelriver project set ${name}=${own.value} --user-approved "<their words>": ${own.said}) or null (${own.back}), once (got ${sets.map(({ key, value }) => `${key.join('.')}=${JSON.stringify(value)}`).join(' ')})`);
+    }
+    if (set?.value === own.value) {
+      if (approval.error) throw new Error(approval.error);
+      if (!approval.words) throw new Error(own.refusal);
+    }
+    return set;
+  };
+  const lookSet = ownerSays('look');
+  const orderSet = ownerSays('build');
   const waivesLook = lookSet?.value === 'waived';
-  if (waivesLook) {
-    if (approval.error) throw new Error(approval.error);
-    if (!approval.words) throw new Error(LOOK_WAIVER_REFUSAL);
-  }
-  parsed = parsed.filter((a) => a !== lookSet);
+  const ordersBuild = orderSet?.value === 'ordered';
+  parsed = parsed.filter((a) => a !== lookSet && a !== orderSet);
   for (const { key, value } of parsed) {
     if (key.length === 1 && key[0] === 'mode' && !MODES.includes(value)) {
       throw new Error(`mode must be one of ${MODES.join(', ')} (got ${JSON.stringify(value)})`);
@@ -560,7 +612,7 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     const why = traitsProblem(after.traits);
     if (why) throw new Error(why);
   }
-  const field = fieldProblem(after, roots, styleName);
+  const field = fieldProblem(after, roots, styleName) ?? allowanceProblem(after, parsed);
   if (field) throw new Error(field);
   // a hands-off build takes the owner's own words (kept as start.handsOff) whenever a command names control or handsOff
   // and leaves the build hands-off: the first set, the same set again (the command this machine's record is written
@@ -572,35 +624,39 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     if (!approval.words) throw new Error(HANDS_OFF_REFUSAL);
     handsOffWords = approval.words;
   }
-  if (waivesLook && turnsHandsOff) throw new Error(apartRefusal('look'));
+  // so does a yes to paid calls, whenever a command names one: paid services approved, or a service's budget
+  const names = parsed.map(({ key }) => key.join('.'));
+  const allows = [...consentValues(after)].filter(([k, v]) => k.startsWith('services.') && grants(k, v) && touchesConsent(names, k)).map(([k]) => k);
+  if (allows.length) {
+    if (approval.error) throw new Error(approval.error);
+    if (!approval.words) throw new Error(paidRefusal(allows.join(' and '), assignments.filter((a) => allows.some((k) => touchesConsent([a.split('=')[0].trim()], k))).join(' ')));
+    if (turnsHandsOff || waivesLook || ordersBuild || roots.has('stage')) throw new Error(apartRefusal(allows[0]));
+  }
+  if (waivesLook && (turnsHandsOff || ordersBuild)) throw new Error(apartRefusal('look'));
+  if (ordersBuild && turnsHandsOff) throw new Error(apartRefusal('build'));
+  if (orderSet && roots.has('stage')) throw new Error(apartRefusal('stage'));
+  if (ordersBuild && startCheckOf && !startCheckOf(dir, original)) throw new Error(ORDER_TOO_LATE);
   // the time budget is checked as a whole, with the values it will have
-  const approvals: Array<{ key: WindowMove['key']; value: number; default: number; userApproved: string; at: string }> = [];
-  const moved: WindowMove[] = []; // the windowLowered entries the user approved, for the notes
   if (roots.has('budget')) {
-    // the stages forced and the approvals hold the user's words, quoted through --reason / --user-approved: a set by
-    // hand (budget.forced=…, or a whole budget object without them) would forge or erase them; clearing the whole
-    // budget is the clock check's (below)
+    for (const { key, value } of parsed) {
+      const why = key[0] === 'budget' ? retiredSetting(key.join('.'), value, { before: fieldOf(original.budget, 'by') }) : null;
+      if (why) throw new Error(why);
+    }
+    // the approvals hold the user's words, quoted through --user-approved: a set by hand (budget.approvals=…, or a
+    // whole budget object without them) would forge or erase them; clearing the whole budget is the clock check's (below)
     if (isRecord(after.budget)) {
       for (const k of RECORD_KEYS) {
         if (JSON.stringify(original.budget?.[k]) !== JSON.stringify(after.budget[k])) {
-          throw new Error(`budget.${k} is written by PixelRiver (${k === 'forced' ? 'pixelriver project set stage=… --reason "user: <the user\'s words>"' : 'pixelriver project set budget.<key>=<value> --user-approved "<the user\'s words>"'} adds an entry), not set by hand; set the other budget keys one by one (budget.<key>=<value>)`);
+          throw new Error(`budget.${k} is written by PixelRiver (pixelriver project set budget.<key>=<value> --user-approved "<the user's words>" adds an entry), not set by hand; set the other budget keys one by one (budget.<key>=<value>)`);
         }
       }
     }
     validateBudget(after.budget, { now });
-    // the quality window (budget.floorAt, budget.caps.lastRoundAt, budget.caps.criticRoundMinLeft) moves earlier only at
-    // the user's request, and the floor never before the last critic round's window
-    for (const w of windowLowered(original, after, parsed.map(({ key }) => key.join('.')))) {
-      if (w.beforeWindow) throw new Error(windowOrderRefusal(w));
-      if (approval.error) throw new Error(approval.error);
-      if (!approval.words) throw new Error(windowRefusal(w));
-      approvals.push({ key: w.key, value: w.value, default: w.default, userApproved: approval.words, at: isoDateTime(now) });
-      moved.push(w);
-    }
   }
   const changed: string[] = [];
   let handsOffNote: string | null = null;
   let lookNote: string | null = null;
+  let orderNote: string | null = null;
   for (const { key, value } of parsed) {
     // `<key>=null` (or an object of nothing but nulls) removes the key and the parent objects it leaves empty, and an
     // object value has lost its null leaves: no null is written in a key's place (an array keeps its items as given)
@@ -616,6 +672,12 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     const last = key[key.length - 1];
     if (JSON.stringify(obj[last]) !== JSON.stringify(value)) changed.push(key.join('.'));
     obj[last] = value;
+  }
+  // an engine named after init takes the platform with it, as init's own --engine does, unless this command sets both
+  const desktop = isDesktopEngine(project.engine);
+  if (roots.has('engine') && !roots.has('platform') && desktop !== isDesktopEngine(original.engine)) {
+    project.platform = desktop ? 'desktop' : 'web';
+    if (project.platform !== original.platform) changed.push('platform');
   }
   for (const k of aliasNotes.keys) changed.push(k);
   if (handsOffWords) {
@@ -635,21 +697,28 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     if (!Object.keys(project.start).length) delete project.start;
     changed.push('start.look');
   }
-  if (approvals.length) appendRecords(project, 'approvals', approvals, changed);
+  if (ordersBuild && approval.words) {
+    recordStart(project, 'order', { userApproved: approval.words, at: isoDateTime(now) }, changed);
+    orderNote = `the owner ordered the build ("${approval.words}"), kept as start.order: it waits for no look and no yes. Write the design pages and the plan, tell them your reading in one message and go on: pixelriver project set stage=building. The order by itself allows no spending: where its own words name a service and a sum, or say paid services are fine, record that from them without asking again, in a command of its own (pixelriver-services rule 5). If they did not order it, take it back now: pixelriver project set build=null`;
+  } else if (orderSet && isRecord(project.start) && isRecord(project.start.order) && project.start.order.takenBack === undefined) {
+    // the record stays, marked: a game whose code has begun is before its build again (game-start.mts beforeBuild)
+    recordStart(project, 'order', { ...project.start.order, takenBack: isoDateTime(now) }, changed);
+    const started = isRecord(project.start.build) && project.start.build.by === 'ordered';
+    if (started) {
+      delete project.start.build;
+      project.stage = 'interviewing';
+      changed.push('start.build', 'stage');
+    }
+    orderNote = `the order to build is taken back${started ? ', and the start made on it: what is built stays, with no more code' : ', with no code'} until the owner approved the look and the design (pixelriver-new-game, the interview)`;
+  }
   let sessionStart: string | null = null;
   try {
     sessionStart = sessionStartOf ? sessionStartOf(dir) : null;
   } catch {
     sessionStart = null; // no heartbeat: the clock starts as before
   }
-  const kept = budgetBookkeeping(project, parsed, changed, now, { hadBudget, approved: approvals.find((a) => a.key === 'floorAt')?.userApproved ?? null, sessionStart });
-  const notes = [...malformedNotes, ...aliasNotes.notes, ...kept.notes, ...(handsOffNote ? [handsOffNote] : []), ...(lookNote ? [lookNote] : [])];
-  for (const a of approvals.filter((x) => x.key === 'caps.lastRoundAt')) {
-    notes.push(`the last critic round may start from ${fmtClock(a.value)} budget time (budget.caps.lastRoundAt; the default is ${fmtClock(a.default)}) with the user's approval ("${a.userApproved}"), recorded in budget.approvals`);
-  }
-  for (const w of moved.filter((x) => x.key === 'caps.criticRoundMinLeft')) {
-    notes.push(`the last critic round may start from ${fmtClock(w.from)} budget time (budget.caps.criticRoundMinLeft=${w.value}; the derived window opens at ${fmtClock(w.windowAt)}) with the user's approval ("${approval.words}"), recorded in budget.approvals`);
-  }
+  const kept = budgetBookkeeping(project, parsed, changed, now, { hadBudget, sessionStart, heldSince: holdSince(dir) });
+  const notes = [...malformedNotes, ...aliasNotes.notes, ...kept.notes, ...(handsOffNote ? [handsOffNote] : []), ...(lookNote ? [lookNote] : []), ...(orderNote ? [orderNote] : [])];
   // a running clock cut short (fewer hours, a cleared budget, an earlier start, fewer paused minutes), checked on the
   // project as it will be written: the user's words only, recorded in budget.approvals
   const cut = clockCut(original, project, { pausesMayDrop });
@@ -674,45 +743,47 @@ function setProjectUnlocked(dir: string, given: Assignments, { now = new Date(),
     const clock = budgetClock(budgetOf(project), now);
     if (clock?.known && clock.elapsed !== undefined && clock.left !== undefined) notes.push(`the budget clock starts at ${project.budget.startedAt}: ${clock.elapsed} of ${clock.total} min already used${clock.left > 0 ? `, ${clock.left} left` : ', none left'} (pixelriver budget shows the schedule)`);
   }
-  // the quality floor (budget mode): checked on the project as it will be written, before anything is
-  if (parsed.some(({ key }) => key.length === 1 && key[0] === 'stage') && !kept.startedNow) {
+  // the owner's time not used up when the stage moves into Finishing: said, never held (their own words end the build)
+  if (parsed.some(({ key }) => key.length === 1 && key[0] === 'stage') && !kept.startedNow && !approval.words) {
     let criticLast: CriticLast | null = null;
     try {
       criticLast = criticLastOf ? criticLastOf(dir, project) : null;
     } catch {
       criticLast = null; // an unreadable critic log counts as none logged
     }
-    const held = stageGate(project, stageBefore, { now, criticLast });
-    if (held) {
-      if (approval.error) throw new Error(approval.error);
-      // --force alone never sets it: only the user's own request does
-      if (!approval.words) throw new Error(force ? `${held.message} (--force alone does not set it)` : held.message);
-      notes.push(held.warning);
-      appendRecords(project, 'forced', [{ stage: held.stage, atMin: held.atMin, reason: `user: ${approval.words}`, userApproved: approval.words }], changed);
-    } else {
-      const early = earlyFinishNote(project, stageBefore, { now, criticLast });
-      if (early) notes.push(early);
-    }
+    const left = timeLeftNote(withHold(project, holdSince(dir), now), stageBefore, { now, criticLast });
+    if (left) notes.push(left);
   }
   // the start of a new game (game-start.mts): a stage past the interview (building, and finishing or done as well)
   // waits for what the start still owes (the design written, the look locked or waived, a sent round answered), and
-  // takes the owner's go-ahead (their reply to the read-back) unless the build was hands-off before this command or
-  // the run is unattended. The start is its own command: its words are not those of a hands-off build or a waiver
+  // takes the owner's go-ahead (their reply to the read-back) unless they ordered the build or it was hands-off before
+  // this command, or the run is unattended. The start is its own command: its words are not those of a hands-off build
+  // or a waiver
   if (startCheckOf && typeof project.stage === 'string' && ['building', 'finishing', 'done'].includes(project.stage) && parsed.some(({ key }) => key.length === 1 && key[0] === 'stage')) {
     const start = startCheckOf(dir, original);
     if (start) {
       if (roots.has('control') || roots.has('handsOff') || lookSet) throw new Error(apartRefusal('stage'));
-      // the start is stage=building and no other: a later stage has nothing to finish, and its own words (a forced
-      // Finishing under a budget) are not the go-ahead
+      // the start is stage=building and no other: a later stage has nothing to finish, and its own words (an accepted
+      // done blocker) are not the go-ahead
       if (project.stage !== 'building') throw new Error(start.first);
       if (start.refusal) throw new Error(start.refusal);
       const at = isoDateTime(now);
       if (start.by === 'owner') {
         if (approval.error) throw new Error(approval.error);
-        if (!approval.words) throw new Error(start.goAhead);
-        recordStart(project, 'build', { userApproved: approval.words, at, ...start.record }, changed);
-        notes.push(`the build starts on the owner's go-ahead, kept as start.build and shown by pixelriver status: "${approval.words}"`);
-      } else recordStart(project, 'build', { by: start.by, at, ...start.record }, changed);
+        // a press of "Approve and build" in Studio is their yes by itself; a reply beside it is quoted, so it was read
+        const press = start.press;
+        const stands = press?.state === 'stands' ? press : null;
+        // the button's own label is no reply of theirs
+        const said = press && /^\W*approve and build\W*$/i.test(approval.words ?? '') ? null : approval.words;
+        if (!said && (!stands || stands.reply)) throw new Error(start.goAhead);
+        const words = stands ? `Approve and build (pressed in Studio)${said ? `: ${said}` : ''}` : said;
+        recordStart(project, 'build', { userApproved: words, at, ...(stands ? { studioRound: stands.round } : {}), ...start.record }, changed);
+        if (start.note) notes.push(start.note);
+        notes.push(`the build starts on the owner's go-ahead, kept as start.build and shown by pixelriver status: "${words}"`);
+      } else {
+        recordStart(project, 'build', { by: start.by, at, ...start.record }, changed);
+        if (start.by === 'ordered') notes.push(`the build starts on the owner's order ("${start.record.words}"), kept as start.build and shown by pixelriver status; the look goes to them beside it (pixelriver guide one-shot)`);
+      }
     }
   }
   // the done gate's playtest part: checked on the stage as it will be written, before anything is
@@ -744,7 +815,7 @@ function cutAssignment(c: ReturnType<typeof clockCut>[number], parsed: Assignmen
   return c.key === 'budget' ? 'budget=null' : `budget.${c.key}=${c.value}`;
 }
 
-/** Push records onto `budget.<key>` (forced, approvals), oldest dropped past 100. Mutates `project` and `changed`. */
+/** Push records onto `budget.<key>` (approvals), oldest dropped past 100. Mutates `project` and `changed`. */
 function appendRecords(project: ReturnType<typeof readProject>, key: string, entries: Record<string, unknown>[], changed: string[]) {
   const b = project.budget;
   if (!isRecord(b)) return;
@@ -786,11 +857,12 @@ const START_FROM = Object.freeze({
  * Leave a stretch nobody worked out of the budget clock: an hour or more with no sign of work before `now`
  * (budget.mts lastWorkAt, idlePause) is added to budget.pausedMinutes, with a budget.pauses entry "nobody at work".
  * Called when work starts again (a session starts, the owner writes), before anything of that run is written. Writes
- * only when there is a stretch to leave out, under the project lock (a second caller at once finds it left out).
+ * only when there is a stretch to leave out, under the project lock (a second caller at once finds it left out). Nothing
+ * while the owner's pause stands: the clock stands still then, and leaveOutHold writes that time off whole.
  * @returns the minutes left out, 0 when none
  */
 export function leaveOutIdle(root: string, { now = new Date() }: { now?: Date } = {}): number {
-  if (!existsSync(path.join(root, PROJECT_FILE))) return 0;
+  if (!existsSync(path.join(root, PROJECT_FILE)) || holdSince(root) !== null) return 0;
   const project = readProject(root);
   const b = budgetOf(project);
   if (!b || !b.startedAt || b.doneAt) return 0; // no clock runs: nothing is read
@@ -804,10 +876,31 @@ export function leaveOutIdle(root: string, { now = new Date() }: { now?: Date } 
     const pause = idlePause(p, lastWork, now);
     if (!pause) return [];
     added = pause.minutes;
-    const total = Math.round(((Number(p.budget.pausedMinutes) || 0) + pause.minutes) * 100) / 100;
-    const had = Array.isArray(p.budget.pauses) ? p.budget.pauses : [];
-    const pauses = [...had, { minutes: pause.minutes, reason: IDLE_REASON, at: isoDateTime(now) }].slice(-MAX_PAUSES);
-    return [`budget.pausedMinutes=${total}`, `budget.pauses=${JSON.stringify(pauses)}`];
+    return pauseSets(p, added, IDLE_REASON, now);
+  }, { now });
+  return added;
+}
+
+/** The assignments that leave `minutes` out of the budget clock of `p`, with their reason. */
+function pauseSets(p: ReturnType<typeof readProject>, minutes: number, reason: string, now: Date): string[] {
+  const total = Math.round(((Number(p.budget.pausedMinutes) || 0) + minutes) * 100) / 100;
+  const had = Array.isArray(p.budget.pauses) ? p.budget.pauses : [];
+  return [`budget.pausedMinutes=${total}`, `budget.pauses=${JSON.stringify([...had, { minutes, reason, at: isoDateTime(now) }].slice(-MAX_PAUSES))}`];
+}
+
+/**
+ * Leave the owner's pause that stands out of the budget clock, as the clock was read meanwhile (budget.mts holdMinutes):
+ * `pixelriver hold --end` calls it before it removes the record, so one cut short between the two counts nothing twice.
+ * @returns the minutes left out, 0 when no clock ran
+ */
+export function leaveOutHold(root: string, { now = new Date() }: { now?: Date } = {}): number {
+  const since = holdSince(root);
+  const minutes = (p: ReturnType<typeof readProject>) => Math.floor(holdMinutes(p, since, now) * 100) / 100;
+  if (since === null || !(minutes(readProject(root)) > 0)) return 0;
+  let added = 0;
+  setProject(root, (p) => {
+    added = minutes(p);
+    return added > 0 ? pauseSets(p, added, HOLD_REASON, now) : [];
   }, { now });
   return added;
 }
@@ -817,11 +910,10 @@ export function leaveOutIdle(root: string, { now = new Date() }: { now?: Date } 
  * session's start, or now); `stage=done` records `budget.doneAt` (the clock stops), and leaving done clears it and
  * leaves the minutes at done out of the clock (budget.pausedMinutes, plus a budget.pauses entry "idle after done"), so
  * time the owner spent away from a finished game is not build time. A budget that was already there without a start
- * (written by hand) starts at pixelriver init's time (`created`), never at this command's time. A `budget.floorAt` below the
- * default (set now, with `approved` words, or under hours changed now) gets a note. Mutates `project` and `changed`;
- * returns the notes to print and whether the clock started now (at this command's time).
+ * (written by hand) starts at pixelriver init's time (`created`), never at this command's time. Mutates `project` and
+ * `changed`; returns the notes to print and whether the clock started now (at this command's time).
  */
-function budgetBookkeeping(project: ReturnType<typeof readProject>, parsed: Assignment[], changed: string[], now: Date, { hadBudget = false, approved = null, sessionStart = null }: { hadBudget?: boolean; approved?: string | null; sessionStart?: string | null } = {}) {
+function budgetBookkeeping(project: ReturnType<typeof readProject>, parsed: Assignment[], changed: string[], now: Date, { hadBudget = false, sessionStart = null, heldSince = null }: { hadBudget?: boolean; sessionStart?: string | null; heldSince?: number | null } = {}) {
   const notes: string[] = [];
   const out = { notes, startedNow: false };
   const b = project.budget;
@@ -844,7 +936,7 @@ function budgetBookkeeping(project: ReturnType<typeof readProject>, parsed: Assi
     if (project.stage === 'done' && !b.doneAt) {
       b.doneAt = isoDateTime(now);
       changed.push('budget.doneAt');
-      const used = Math.max(0, Math.floor((now.getTime() - Date.parse(b.startedAt)) / 60000 - (Number(b.pausedMinutes) || 0)));
+      const used = Math.max(0, Math.floor((now.getTime() - Date.parse(b.startedAt)) / 60000 - (Number(b.pausedMinutes) || 0) - holdMinutes(project, heldSince, now)));
       if (Number.isFinite(used)) notes.push(`the budget clock stopped: done in ${used} of ${Math.round(b.hours * 60)} min (budget.doneAt)`);
     } else if (project.stage !== 'done' && b.doneAt) {
       const idle = Math.floor((now.getTime() - Date.parse(b.doneAt)) / 60000);
@@ -857,10 +949,6 @@ function budgetBookkeeping(project: ReturnType<typeof readProject>, parsed: Assi
         notes.push(`the budget clock runs again (stage is no longer done); the ${idle} min the game stood at done are left out of it (budget.pauses: ${IDLE_AFTER_DONE})`);
       } else notes.push('the budget clock runs again (stage is no longer done)');
     }
-  }
-  if (parsed.some(({ key }) => key[0] === 'budget' && (key.length === 1 || key[1] === 'floorAt' || key[1] === 'hours'))) {
-    const lowered = floorLoweredNote(project, { approved });
-    if (lowered) notes.push(lowered);
   }
   return out;
 }

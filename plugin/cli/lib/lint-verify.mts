@@ -63,7 +63,7 @@ type Layout = (typeof LAYOUTS)[number];
  * picks nothing.
  */
 const LAYOUT_RE = /(?:\blayout\s*:\s*|createTouchControls\(\s*|\btouchLayout\s*=\s*|<html\b[^>]*\bdata-touch-layout\s*=\s*)['"](stick|dpad|direct)['"]/g;
-/** The starters' stick and d-pad elements (ui/touch.ts). */
+/** The stick and d-pad elements of the earlier starters' ui/touch.ts (a toolkit game marks its own with data-touch). */
 const STICK_CLASS = /^touch-(?:zone|stick|knob)$/;
 const DPAD_CLASS = /^touch-dpad(?:-|$)/;
 
@@ -281,7 +281,7 @@ export function auditControlFindings(root: string): Finding[] {
         if (!alts.length || why.some((w) => w === null)) continue;
         const touch = why.some((w) => w?.includes('touch layout'));
         const fix = touch
-          ? `drag or tap on what the ${layout} layout shows instead (${layout === 'direct' ? 'the game itself: "html[data-touch-layout=\\"direct\\"] canvas", or the element the player drags' : `the ${layout === 'stick' ? 'stick zone: ".touch-zone"' : 'd-pad: ".touch-dpad-right"'}`}), as the touch template (templates/audit/touch.json) does with one selector for every layout`
+          ? `drag or tap on what the ${layout} layout shows instead (${layout === 'direct' ? 'the game itself: "html[data-touch-layout=\\"direct\\"] canvas", or the element the player drags' : `the ${layout === 'stick' ? 'stick zone: ".touch-zone", or "[data-touch=\\"stick\\"]" in a toolkit game' : 'd-pad: ".touch-dpad-right", or "[data-touch=\\"right\\"]" in a toolkit game'}`}), as the toolkit's own script (templates/toolkit/audit/touch.json) does with one selector for every layout`
           : 'point the step at an element the game makes (keep the selectors in step with its UI code), or remove the step';
         out.push({
           path: rel,

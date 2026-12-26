@@ -335,7 +335,24 @@ export const modelKit = function modelKit(K, nonce, urlOf) {
     }
     return action;
   }
-  return { loadThree, cssVar, studioScene, loadGltf, frameModel, modelStats, disposeModel, fillThumb, wantThumb, thumbStats, dropThumbs, stopThumbs, keepWeights, skinWeights, weightPaint, weightKey, sentName, noteSeen, startClip };
+  /**
+   * The markers a held model carries: its empties named grip, muzzle, support or fore, the ones `pixelriver model shot`
+   * draws (model-stage.mts markerNodes), each with the name its file gives it.
+   */
+  const MARKER = /grip|muzzle|bore|barrel.?end|support|handguard|^fore$|fore[_.\s-]?end|forehand|off.?hand/i;
+  function markerNodes(gltf) {
+    const { nodes = [], skins = [] } = gltf.parser.json;
+    const joints = new Set(skins.flatMap((s) => s.joints || []));
+    const found = new Map();
+    gltf.scene.traverse((object) => {
+      const at = gltf.parser.associations.get(object)?.nodes;
+      const node = nodes[at];
+      if (!node || found.has(at) || typeof node.name !== 'string' || !MARKER.test(node.name)) return;
+      if (!Number.isInteger(node.mesh) && !Number.isInteger(node.camera) && !joints.has(at)) found.set(at, { object, name: node.name });
+    });
+    return [...found.values()];
+  }
+  return { loadThree, cssVar, studioScene, loadGltf, frameModel, modelStats, disposeModel, fillThumb, wantThumb, thumbStats, dropThumbs, stopThumbs, keepWeights, skinWeights, weightPaint, weightKey, sentName, noteSeen, startClip, markerNodes };
 };
 
 /**
@@ -350,7 +367,7 @@ export const modelKit = function modelKit(K, nonce, urlOf) {
 export const reviewMedia = function reviewMedia(K, M, host) {
   'use strict';
   const { h, ic, fill, vis, clamp, plural } = K;
-  const { loadThree, cssVar, frameModel, modelStats, disposeModel, fillThumb, wantThumb, keepWeights, skinWeights, weightPaint, weightKey, sentName, noteSeen, startClip } = M;
+  const { loadThree, cssVar, frameModel, modelStats, disposeModel, fillThumb, wantThumb, keepWeights, skinWeights, weightPaint, weightKey, sentName, noteSeen, startClip, markerNodes } = M;
   const { url: imageUrl, frameUrl, name: imageName, word: itemWord } = host;
   /** The light and dark grounds a font's game samples are set on: [ground, ink]. */
   const GROUND = host.grounds;
@@ -915,6 +932,54 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     };
   }
 
+  // The markers of a held model (its grip, its muzzle), each a small cross where the hand or the shot goes, seen through
+  // the model, with its name beside it. The crosses are in the scene, so a note's picture shows them, and follow the
+  // nodes as a clip moves them; the names are drawn over the canvas as the front's word is.
+  function markersView(T, scene, gltf, camera, el, canvas, extent, colour, shown) {
+    const marks = markerNodes(gltf);
+    if (!marks.length) return null;
+    const arm = extent * 0.1, thick = extent * 0.006;
+    const mat = new T.MeshBasicMaterial({ color: colour, toneMapped: false, depthTest: false, transparent: true });
+    const bars = [[arm, thick, thick], [thick, arm, thick], [thick, thick, arm]].map((size) => new T.BoxGeometry(...size));
+    const pins = marks.map(({ object, name }) => {
+      const cross = new T.Group();
+      for (const g of bars) {
+        const bar = new T.Mesh(g, mat);
+        bar.renderOrder = 1;
+        cross.add(bar);
+      }
+      scene.add(cross);
+      const word = h('span', { class: 'v3d-marker', text: name });
+      el.append(word);
+      return { object, cross, word };
+    });
+    const p = new T.Vector3();
+    return {
+      /** The crosses at their nodes, for the frame about to be drawn. */
+      place() {
+        for (const { object, cross } of pins) {
+          cross.visible = shown();
+          object.getWorldPosition(cross.position);
+        }
+      },
+      draw() {
+        const w = canvas.clientWidth, height = canvas.clientHeight;
+        for (const { cross, word } of pins) {
+          p.copy(cross.position).project(camera);
+          const x = (p.x + 1) * w / 2, y = (1 - p.y) * height / 2;
+          const inside = cross.visible && Math.abs(p.z) <= 1 && x >= 0 && x <= w && y >= 0 && y <= height;
+          word.style.display = inside ? '' : 'none';
+          // up and right of the cross, inside the stage near its right edge and its top
+          if (inside) word.style.transform = 'translate(' + Math.min(x + 12, w - word.offsetWidth - 4).toFixed(1) + 'px,' + Math.max(y - 28, 4).toFixed(1) + 'px)';
+        }
+      },
+      dispose() {
+        for (const g of bars) g.dispose();
+        mat.dispose();
+      },
+    };
+  }
+
   // The renderer has already updated world matrices for this pose. Project the skin's actual
   // joints over the canvas so a limb behind the mesh remains visible and pickable.
   function skeletonView(T, gltf, camera, el, canvas, pause) {
@@ -1114,9 +1179,46 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     return { toggle, draw, count: joints.length, seen, off: () => setWeights(false) };
   }
 
+  /** Fit the actual silhouette to the opening view. The sphere leaves wide, flat models very small. */
+  function openingFit(T, obj, camera, controls) {
+    const center = controls.target;
+    const eye = camera.position.clone().sub(center).normalize();
+    const side = camera.up.clone().cross(eye).normalize();
+    const up = eye.clone().cross(side);
+    const slope = Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * 0.84;
+    const point = new T.Vector3();
+    let width = 0;
+    let height = 0;
+    let nearest = 0;
+    const include = () => {
+      point.sub(center);
+      const depth = point.dot(eye);
+      width = Math.max(width, Math.abs(point.dot(side)) / slope);
+      height = Math.max(height, Math.abs(point.dot(up)) / slope + depth);
+      nearest = Math.max(nearest, depth);
+    };
+    obj.traverseVisible((mesh) => {
+      if (!mesh.isMesh) return;
+      const count = mesh.geometry.attributes.position?.count;
+      if (!count) return;
+      // Animated, instanced and very large meshes use conservative bounds instead of traversing all vertices.
+      if (mesh.isSkinnedMesh || mesh.isInstancedMesh || count > 200000) {
+        const box = new T.Box3().setFromObject(mesh);
+        if (!box.isEmpty()) for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+          point.set(x, y, z);
+          include();
+        }
+      } else for (let i = 0; i < count; i++) {
+        mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld);
+        include();
+      }
+    });
+    // Keep only three extents. A narrow view fits the widest cross-section at the nearest depth.
+    return (aspect) => Math.max(height, width / aspect + nearest);
+  }
   /** A 3D model in the vendored viewer: orbit, zoom, pinch; turntable; light presets; wireframe; its clips. */
   function modelView(im) {
-    // lean (modelAt): a viewer for a page that is no review: marks without words (each named in its tip), no light
+    // lean (modelAt): a viewer for a page that is no review: compact controls, no light
     // presets, no facts line, no hint; turned by the arrow keys too; it stops itself once its page drops it
     const lean = Boolean(im.lean);
     let review = null;
@@ -1176,15 +1278,39 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       // three light presets, all from environment maps: a studio, flat even light (albedo), and low light
       const LIGHTS = { studio: { env: studio, k: 1, bg: stageBg }, flat: { env: flat, k: 1.1, bg: stageBg }, low: { env: studio, k: 0.22, bg: () => GROUND.dark[0] } };
       let light = 'studio';
+      let contrast = false;
       const setLight = (id) => {
         light = id;
         const l = LIGHTS[id];
         scene.environment = l.env;
         scene.environmentIntensity = l.k;
         scene.background = new T.Color(l.bg());
+        if (contrast) scene.background.set(scene.background.getHSL({}).l > 0.3 ? GROUND.dark[0] : GROUND.light[0]);
         if (lightSeg) for (const b of lightSeg.querySelectorAll('[data-light]')) b.setAttribute('aria-pressed', String(b.getAttribute('data-light') === id));
       };
       const camera = new T.PerspectiveCamera(35, 1, 0.01, 1000);
+      // The asset viewer has no floor or rig overlays. Draw only the visible edges, independent of the
+      // model's materials and lights. The first pass writes the hull's depth to hide the far side.
+      const wireInk = cssVar('--bar-live');
+      const wireDark = cssVar('--bar-fill');
+      const wireLight = cssVar('--bar-strong');
+      const draw = () => {
+        st.markers?.place();
+        if (!scene.overrideMaterial) return renderer.render(scene, camera);
+        const background = scene.background;
+        const edges = scene.overrideMaterial;
+        const dark = background.getHSL({}).l < 0.3;
+        edges.color.set(dark ? wireInk : wireDark);
+        st.hull.color.set(dark ? wireDark : wireLight);
+        scene.overrideMaterial = st.hull;
+        renderer.render(scene, camera);
+        scene.overrideMaterial = edges;
+        scene.background = null;
+        renderer.autoClear = false;
+        renderer.render(scene, camera);
+        renderer.autoClear = true;
+        scene.background = background;
+      };
       const controls = new T.OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
@@ -1215,18 +1341,31 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       Object.assign(renderer.domElement.style, { display: 'block', width: '100%', height: '100%' });
       const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
       fill(el, renderer.domElement, lean ? null : h('div', { class: 'v3d-hint' }, touch ? 'Drag to turn · pinch to zoom · two fingers to pan' : 'Drag to turn · scroll to zoom · right-drag to pan'));
+      let fit = null;
+      // Preserve the user's orbit and relative zoom across resizes. Reset uses the new viewport too.
+      const refit = () => {
+        if (!fit) return;
+        const distance = fit(camera.aspect);
+        const previous = st.home.pos.distanceTo(st.home.target);
+        if (!Number.isFinite(distance) || distance <= camera.near || previous === distance || previous === 0) return;
+        st.home.pos.sub(st.home.target).setLength(distance).add(st.home.target);
+        camera.position.sub(controls.target).multiplyScalar(distance / previous).add(controls.target);
+        controls.update();
+      };
       const size = () => {
         const w = Math.max(1, el.clientWidth);
         const hh = Math.max(1, el.clientHeight);
         renderer.setSize(w, hh, false);
         camera.aspect = w / hh;
         camera.updateProjectionMatrix();
+        if (el.clientWidth && el.clientHeight) refit();
         // A note expanding below the preview resizes the WebGL buffer after the last animation
         // frame. Paint it again before the browser presents the cleared canvas.
         if (st.alive && st.stats) {
-          renderer.render(scene, camera);
+          draw();
           st.rig?.draw();
           st.front?.draw();
+          st.markers?.draw();
         }
       };
       st.ro = new ResizeObserver(size);
@@ -1239,7 +1378,14 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       }
       const dims = frameModel(T, camera, controls, gltf.scene);
       st.home = { pos: camera.position.clone(), target: controls.target.clone() };
+      if (lean && !review) {
+        fit = openingFit(T, gltf.scene, camera, controls);
+        refit();
+      }
       st.stats = modelStats(gltf.scene, gltf, dims);
+      const extent = Math.max(dims?.y || 0, dims?.x || 0, dims?.z || 0) || 1;
+      // with the Workshop's floor, which can hide them, or by themselves where there is none
+      st.markers = markersView(T, scene, gltf, camera, el, renderer.domElement, extent, cssVar('--accent-text'), () => !st.grid || st.grid.visible);
       const clips = gltf.animations || [];
       const first = review && clips.slice(0, CLIP_MOST).find((c) => Number.isFinite(c.duration) && c.duration > 0);
       const rate = first ? h('select', { class: 'rv-sel v3d-rate', 'aria-label': 'Playback speed', title: 'Playback speed' },
@@ -1281,9 +1427,10 @@ export const reviewMedia = function reviewMedia(K, M, host) {
           if (scrub && st.clip) showTime(st.action.time % (st.clip.duration || 1));
         }
         controls.update();
-        renderer.render(scene, camera);
+        draw();
         st.rig?.draw();
         st.front?.draw();
+        st.markers?.draw();
         if (lean && !el.dataset.drawn) el.dataset.drawn = '1';
       };
       let wire = false;
@@ -1386,10 +1533,15 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         ctlToggle('rotate', 'Turntable', false, () => (controls.autoRotate = !controls.autoRotate)),
         ctlToggle('box', 'Wireframe', false, () => {
           wire = !wire;
-          gltf.scene.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material || [])) m.wireframe = wire; });
+          if (lean && !review) {
+            st.hull ??= new T.MeshBasicMaterial({ toneMapped: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+            st.edges ??= new T.MeshBasicMaterial({ wireframe: true, toneMapped: false });
+            scene.overrideMaterial = wire ? st.edges : null;
+          } else gltf.scene.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material || [])) m.wireframe = wire; });
           return wire;
         }),
       ];
+      if (lean) cameraTools[0].append(h('span', { class: 'lbl', text: 'Reset view' }));
       // The Workshop's view of any model, with a clip or none: the camera angles, the floor with the model's front and,
       // on a rigged model, its skeleton and weights above it; with a clip, its actions and the clip's controls too
       if (review) {
@@ -1413,7 +1565,6 @@ export const reviewMedia = function reviewMedia(K, M, host) {
           };
         }
         // The horizontal grid is fixed at model-space y=0 so sliding and floating feet stay visible.
-        const extent = Math.max(dims?.y || 0, dims?.x || 0, dims?.z || 0) || 1;
         const grid = new T.GridHelper(extent * 3, 24, cssVar('--accent-text'), cssVar('--muted'));
         grid.material.transparent = true;
         grid.material.opacity = 0.24;
@@ -1421,7 +1572,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         scene.add(grid);
         st.grid = grid;
         st.front = frontView(T, scene, gltf.scene, camera, el, renderer.domElement, extent, cssVar('--accent-text'), () => grid.visible);
-        const floor = h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': 'Floor', 'aria-pressed': 'true', title: 'Show the ground plane at Y = 0 and the model\'s front (+Z)', on: { click: () => {
+        const floor = h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': 'Floor', 'aria-pressed': 'true', title: 'Show the ground plane at Y = 0' + (st.markers ? ', the model\'s front (+Z) and its markers' : ' and the model\'s front (+Z)'), on: { click: () => {
           grid.visible = !grid.visible;
           floor.setAttribute('aria-pressed', String(grid.visible));
         } } }, ic('grid', 14), h('span', null, 'Floor'));
@@ -1459,7 +1610,11 @@ export const reviewMedia = function reviewMedia(K, M, host) {
           setClip(first, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : null);
           if (st.pose) st.showPose(st.pose.name, st.pose.ms);
         }
-      } else fill(ctl, cameraTools, lightSeg ? [ctlSep(), lightSeg] : null,
+      } else fill(ctl, cameraTools, ctlToggle('circle', 'Contrast ground', false, () => {
+        contrast = !contrast;
+        setLight(light);
+        return contrast;
+      }), lightSeg ? [ctlSep(), lightSeg] : null,
         clipSel ? [ctlSep(), clipSel, clipPlay, scrub] : null,
         lean ? null : h('span', { class: 'grow' }),
         lean ? null : h('span', { class: 'rv-time rv-facts', title: `${s.meshes} ${plural(s.meshes, 'mesh', 'meshes')} · ${s.materials} ${plural(s.materials, 'material')} · ${s.textures} ${plural(s.textures, 'texture')}`, text: `${s.triangles.toLocaleString()} triangles${s.size ? ` · ${s.size.map((v) => +v.toFixed(2)).join(' × ')}` : ''}` }));
@@ -1507,7 +1662,10 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       st.rig?.off();
       if (st.obj) disposeModel(st.obj);
       if (st.grid) st.grid.dispose();
+      st.hull?.dispose();
+      st.edges?.dispose();
       st.front?.dispose();
+      st.markers?.dispose();
       for (const e of st.envs) e.dispose();
       if (st.renderer) {
         st.renderer.dispose();
@@ -1558,13 +1716,14 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     };
   }
 
-  /** A sound: its waveform with a playhead; click to move it, drag to select a range; play, loop, peak level. */
+  /** A sound: its waveform with a playhead; click to move it, drag to select a range; play, loop, peak level. `lean` (soundAt): no words of the range. */
   function audioView(im) {
+    const url = im.src || imageUrl(im.n);
     const wave = h('canvas', { class: 'rv-wave', 'data-noswipe': '', role: 'img', 'aria-label': 'Waveform: click to move the playhead, drag to select a range' });
     const el = h('div', { class: 'rv-view-in rv-audio' }, h('div', { class: 'rv-wavebox' }, wave, h('div', { class: 'empty rv-loading' }, h('span', { class: 'spin' }), 'Reading the sound…')));
     const audio = new Audio();
     audio.preload = 'auto';
-    audio.src = imageUrl(im.n);
+    audio.src = url;
     const st = { alive: true, cols: null, dur: im.duration || 0, peak: null, sel: null, drag: null, loop: false, raf: 0 };
     const timeOut = h('span', { class: 'rv-time' });
     const selOut = h('span', { class: 'rv-sel-out' });
@@ -1576,7 +1735,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     });
     const clearBtn = ctlBtn('x', 'Clear the range', () => setSel(null), 'tbtn');
     const peakOut = h('span', { class: 'rv-time', title: 'The loudest sample, in dB below full scale' });
-    const ctl = h('div', { class: 'rv-ctl-in' }, playBtn, loopBtn, ctlSep(), timeOut, h('span', { class: 'grow' }), selOut, clearBtn, ctlSep(), peakOut);
+    const ctl = h('div', { class: 'rv-ctl-in' }, playBtn, loopBtn, ctlSep(), timeOut, h('span', { class: 'grow' }), im.lean ? null : [selOut, clearBtn, ctlSep()], peakOut);
     const dur = () => st.dur || audio.duration || 0;
     // the kit's waveform keeps a ruler of this height under the sound, and draws a note's picture at this scale
     const RULER = 26;
@@ -1598,8 +1757,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       const dpr = snapshot ? SNAP_SCALE : Math.min(window.devicePixelRatio || 1, 2);
       const band = RULER * dpr;
       const top = H - band;
-      // the stage's own colours (night in a night view), else the page's
-      const css = getComputedStyle(wave.isConnected ? wave : document.body);
+      // the colours of the wave above it (paintWave): where the canvas sits, a snapshot's the page's
+      const css = getComputedStyle(c.isConnected ? c : document.body);
       const v = (name) => css.getPropertyValue(name).trim() || getComputedStyle(document.body).getPropertyValue(name).trim();
       g.setTransform(1, 0, 0, 1, 0, 0);
       if (snapshot) {
@@ -1677,8 +1836,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       st.pending = null;
       applyAt(at);
     }
-    audio.addEventListener('play', () => { fill(playBtn, ic('pause', 16)); playBtn.setAttribute('aria-label', 'Pause (Space)'); cancelAnimationFrame(st.raf); tick(); });
-    audio.addEventListener('pause', () => { fill(playBtn, ic('play', 16)); playBtn.setAttribute('aria-label', 'Play (Space)'); cancelAnimationFrame(st.raf); draw(); });
+    audio.addEventListener('play', () => { el.dispatchEvent(new CustomEvent('viewplay', { bubbles: true })); fill(playBtn, ic('pause', 16)); playBtn.title = 'Pause (Space)'; playBtn.setAttribute('aria-label', 'Pause (Space)'); cancelAnimationFrame(st.raf); tick(); });
+    audio.addEventListener('pause', () => { fill(playBtn, ic('play', 16)); playBtn.title = 'Play (Space)'; playBtn.setAttribute('aria-label', 'Play (Space)'); cancelAnimationFrame(st.raf); draw(); });
     audio.addEventListener('loadedmetadata', () => { if (!st.dur && Number.isFinite(audio.duration)) st.dur = audio.duration; draw(); applyPending(); });
     const timeAt = (ev) => {
       const r = wave.getBoundingClientRect();
@@ -1710,7 +1869,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     wave.addEventListener('pointercancel', () => { st.drag = null; });
     const ro = new ResizeObserver(() => draw());
     ro.observe(wave);
-    fetchBuf(imageUrl(im.n)).then((buf) => {
+    fetchBuf(url).then((buf) => {
       const AC = window.AudioContext || window.webkitAudioContext;
       const ac = new AC();
       return ac.decodeAudioData(buf).finally(() => ac.close().catch(() => {}));
@@ -1745,6 +1904,7 @@ export const reviewMedia = function reviewMedia(K, M, host) {
         audio.removeAttribute('src');
         audio.load();
       },
+      pause: () => audio.pause(),
       key(k) {
         if (k !== ' ') return false;
         toggle();
@@ -1802,8 +1962,8 @@ export const reviewMedia = function reviewMedia(K, M, host) {
       vid.pause();
       vid.currentTime = clamp((vid.currentTime || 0) + d / 30, 0, Number.isFinite(vid.duration) ? vid.duration : 0);
     };
-    vid.addEventListener('play', () => { fill(playBtn, ic('pause', 16)); playBtn.setAttribute('aria-label', 'Pause (Space)'); tick(); });
-    vid.addEventListener('pause', () => { fill(playBtn, ic('play', 16)); playBtn.setAttribute('aria-label', 'Play (Space)'); cancelAnimationFrame(raf); show(); });
+    vid.addEventListener('play', () => { fill(playBtn, ic('pause', 16)); playBtn.title = 'Pause (Space)'; playBtn.setAttribute('aria-label', 'Pause (Space)'); tick(); });
+    vid.addEventListener('pause', () => { fill(playBtn, ic('play', 16)); playBtn.title = 'Play (Space)'; playBtn.setAttribute('aria-label', 'Play (Space)'); cancelAnimationFrame(raf); show(); });
     vid.addEventListener('seeked', show);
     vid.addEventListener('loadedmetadata', show);
     vid.addEventListener('error', () => fill(el, failNote('This video could not be played in this browser (WebM and MP4 with H.264 play almost everywhere). You can still note it.')));
@@ -2198,5 +2358,5 @@ export const reviewMedia = function reviewMedia(K, M, host) {
     if (k === 'palette') return h('span', { class: 'rthumb-pal' }, (im.palette || []).slice(0, 24).map((c) => h('i', { style: `background:${c.hex}` })));
     return h('span', { class: 'rthumb-ico' }, ic('file', 22));
   }
-  return { VIEWS, KIND_WORD, KIND_ICON, kindOf, pngOf, thumbEl, paintWaveThumb, hasWave: (n) => Boolean(waves[n]), soundTimes, clipMost: CLIP_MOST, modelAt: (src) => modelView({ n: -1, kind: 'model', src, lean: true }) };
+  return { VIEWS, KIND_WORD, KIND_ICON, kindOf, pngOf, thumbEl, paintWaveThumb, hasWave: (n) => Boolean(waves[n]), soundTimes, clipMost: CLIP_MOST, modelAt: (src) => modelView({ n: -1, kind: 'model', src, lean: true }), soundAt: (src) => audioView({ n: -1, kind: 'audio', src, lean: true }) };
 };

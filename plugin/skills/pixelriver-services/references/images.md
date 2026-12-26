@@ -55,10 +55,9 @@ capabilities` shows `host … yes`: you can make images on the user's Codex sign
 3. Record it: `pixelriver provenance add <file> --source codex-native-image.host --how "<the prompt>"`; after
    a resize or trim, `pixelriver provenance derive <file> <copy> --processing "<what>"`.
 4. **Art the game ships** goes in through a recipe run, never copied into the asset folder: the picture as the
-   step after a painting (`pixelriver recipe run sprite --from clean --bring image=<file> …`), or made inside a
-   `custom` run's step and handed in with `recipe submit` (`pixelriver guide asset-recipes`, No recipe fits and
-   Under Codex). A picture already in the game with no record: `pixelriver made <file> --tool
-   codex-native-image.host --what "<the prompt>"`.
+   step after a painting (`pixelriver recipe run sprite --from clean --bring image=<file> …`), or handed
+   in to a `custom` run (`pixelriver recipe run custom --file file=<path> --input tool=codex-native-image.host …`:
+   `pixelriver guide asset-recipes`, In short), also one already in the game with no record.
 5. It makes PNGs only, with no size, GIF, SVG or model choice. For those, or for many images, ask the user for
    an OpenAI key (`pixelriver keys add openai`) and use `pixelriver image`.
 

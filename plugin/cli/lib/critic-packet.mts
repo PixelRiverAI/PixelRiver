@@ -1,3 +1,5 @@
+import { FRESH_JUDGE, HANDOFF_LINES } from './generation-core.mts';
+export { HANDOFF_LINES };
 // `pixelriver critic packet --round <n>`: the standard capture set a critic reads, in one predictable folder
 // (.pixelriver/critic/r<n>/): the title and the real-time opening (about 3, 10 and 60 s after Start, from real input with no
 // kit: the playtest-mode build of a Vite game, else the production build; the kit on with its clock running only for the
@@ -13,28 +15,32 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { errorMessage } from './guards.mts';
+import { errorMessage, isRecord } from './guards.mts';
 import { CliError, count } from './output.mts';
+import { holdSince } from './owner-hold.mts';
 import { analyzeFrame, decodePng, diffFrames, encodePng } from './png.mts';
 import { findProjectRoot, readProject } from './project.mts';
-import { budgetReport } from './budget.mts';
+import { budgetReport, criticRoundMinutes, withHold } from './budget.mts';
 import { linkBelowScratch, PLUGIN_ROOT, toPosix } from './paths.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
-import { canvasFiltersOf, canvasInfo, isPixelArt, launchChromium, launchWebgl, pageCostText, playtestProject, prepareTarget, readCanvasFilters, retriedNote, stalledReason, starvedSession, starvedText, WEBGPU_INIT_SCRIPT } from './playtest.mts';
+import { canvasFiltersOf, canvasInfo, isPixelArt, launchChromium, pageCostText, playtestProject, prepareTarget, readCanvasFilters, retriedNote, stalledReason, starvedSession, starvedText, WEBGPU_INIT_SCRIPT } from './playtest.mts';
 import type { CanvasFilter } from './playtest.mts';
-import { isViteProject, kitUrl, openKitPage, runScript, runStep, servePreviewBuild, waitForKit, callKit } from './kit-driver.mts';
+import { closeWhenStuck, isViteProject, kitUrl, loaderOn, LOADER_WAIT_MS, openKitPage, PAGE_LOAD_MS, PAGE_SILENT_MS, runScript, runStep, servePreviewBuild, startLimit, stopsAnswering, stuckText, waitForKit, callKit } from './kit-driver.mts';
+import { isBlank, judgeKeyPictures, launchForPictures, noGameRefusal, pictureFault, rendererName } from './picture-browser.mts';
+import type { KeyPicture } from './picture-browser.mts';
 import { describeStep, fileSafeName } from './scenario-spec.mts';
 import type { parseScript } from './scenario-spec.mts';
 import type { Browser, Page } from 'playwright';
+import { nextCriticUse } from './checks-due.mts';
 import { isBabylonLiteGame } from './kit.mts';
-import { contextOptions, orientationNotes, orientationOf, parseSizes, SizeError, sizeRecord } from './viewports.mts';
-import { AUDIO_PROBE_SCRIPT, crispnessErrors, mergeWarnings, namedSoundCoverage, pixelScale, pixelScaleText, probeRenderer, readAudioStats, SOFTWARE_RENDER_NOTE, summarizeAudio, warningsLine, watchPage } from './page-watch.mts';
+import { contextOptions, orientationNotes, orientationOf, parseSizes, SizeError, sizeRecord, VIEWPORTS } from './viewports.mts';
+import { AUDIO_PROBE_SCRIPT, crispnessErrors, mergeWarnings, namedSoundCoverage, pixelScale, pixelScaleText, readAudioStats, SOFTWARE_RENDER_NOTE, summarizeAudio, warningsLine, watchPage } from './page-watch.mts';
 import { ensureLocalDir } from './build-cache.mts';
-import { composeWrapped, writeSheet } from './sheet.mts';
-import { accentBrief, accentChecks, compareFiles, leadCapture, zoomFrame } from './compare.mts';
+import { composeWrapped, withNote, writeSheet } from './sheet.mts';
+import { accentBrief, accentChecks, byShape, compareFiles, leadCapture, shapeNote, zoomFrame } from './compare.mts';
 import { directionAccents } from './pixel-tools.mts';
 import { LATEST_DIR, readLatest, SCENARIO_RUNS_DIR } from './evidence.mts';
-import { briefCaps, criticLastAt, readBriefText } from './wiki.mts';
+import { briefCaps, criticLastAt, criticLog, isLookRound, readBriefText, readWikiPage, wikiRootFor } from './wiki.mts';
 import { findGit, gitEnv, gitSync, repositoryFiltersOf } from './git-exec.mts';
 import { learningsFor, wikiContext } from './wiki-owners.mts';
 import { hitchBlock, hitchLine, newestGameChange } from './hitch.mts';
@@ -44,9 +50,13 @@ import type { MixLevels } from './audio-mix.mts';
 import type { audioLevels } from './audio-levels.mts';
 import { gameAudioFiles, loadReports, newestDeclared, reportBlocks, runAudioEvidence, scanReports } from './audio-coverage.mts';
 import { capturePages, chromiumProcesses, pool } from './pool.mts';
+import { closesPromptly } from './browser-close.mts';
 import { holdBrowserRun, waitForBrowser } from './browser-run.mts';
+import { imageInfo } from './glb.mts';
 import { CENTER_TARGET, FIND_BUTTON, FIND_MARKER, PLAY_CHECK } from './critic-packet.page.mjs';
 import type { PlayOverlay } from './critic-packet.page.mjs';
+import type { RendererInfo } from './page-watch.mts';
+import { capped } from './three-probe.mts';
 
 export const PACKET_DIR = path.join('.pixelriver', 'critic');
 /** Seconds after Start of the opening captures (critic-round.md: about 3, 10 and 60 s). */
@@ -198,6 +208,10 @@ type OpeningRecord = {
   stalled: string | null; retriedAlone: RetriedAlone | null; error: string | null; lastFrameNonBlank?: boolean | null;
   /** The CSS filters over the canvas the stalled page showed (readCanvasFilters; only when it named any). */
   canvasFilters?: CanvasFilter[];
+  /** The shots (title, play-<n>s) a loader still covered, each with the loader's words (kit-driver.mts loaderOn). */
+  loaders?: Record<string, string>;
+  /** Seconds after the load the title shot was taken at, when a loader or an empty page was waited out before it. */
+  titleAfterS?: number;
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
@@ -205,6 +219,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)))
 // JavaScript, so their text ships as written; critic-packet.page.d.mts types them and declares the packet's marks on
 // the game's page, the __pixelriverPacket* window globals).
 const TEXT_SIG = () => String(document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim().slice(0, 4000);
+
+/** Between two looks at a title that is not there yet. */
+const TITLE_POLL_MS = 1000;
+/** Whether a screenshot shows nothing yet (picture-browser.mts isBlank); one that does not decode is judged later, from its file. */
+const isBlankShot = (png: Buffer) => {
+  try {
+    return isBlank(decodePng(png));
+  } catch {
+    return false;
+  }
+};
 
 const fraction = (a: Buffer, b: Buffer) => {
   try {
@@ -428,17 +453,84 @@ function readJson(file: string) {
 }
 
 /**
- * The capture a target frame is compared with, at the look size: compare.mts leadCapture's rule, the one the target
+ * The capture of one size a target frame is compared with: compare.mts leadCapture's rule, the one the target
  * check packet uses, so both packets compare a frame with the same capture. A frame named like a key state captured
  * at that size goes with that state's first frame, a title-* frame with the title capture, any other with the play
  * capture; null when there is none.
  * @param frame the target frame's file name
- * @param look the opening record of the look size
+ * @param look the opening record of that size
  * @param states the key-state captures
  */
 export function compareCapture(frame: string, look: { size: string; shots: Record<string, string> } | null | undefined, playShot: string | null, states: Array<{ state: string; size: string; ok: boolean; file: string | null }>): string | null {
   const atLook = (states ?? []).filter((s) => s.ok && s.file && s.size === look?.size).map((s): [string, string | null] => [s.state, s.file]);
   return leadCapture(path.parse(frame).name, { title: look?.shots?.title ?? null, play: playShot, states: atLook });
+}
+
+/**
+ * The blind first read has four places. Keep the opening screen, play on desktop and the smallest supported
+ * touch layout, and a consequence. A setup's first frame is the one with a matching HUD snapshot. Use the
+ * remaining places for different states or an event before falling back to a later, changed opening frame.
+ */
+export function uiGlanceFiles(
+  viewports: readonly Viewport[], orientation: string, playKey: string,
+  openings: Pick<OpeningRecord, 'size' | 'shots' | 'start' | 'repeats'>[],
+  states: Pick<CapturedState, 'size' | 'ok' | 'state' | 'file' | 'hud'>[], event?: string,
+): string[] {
+  const supported = viewports.filter((v) => !v.hasTouch || orientation === 'any' || v.orientation === orientation);
+  const sizes = new Map(supported.map((v) => [v.id, v]));
+  const usable = openings.filter((o) => sizes.has(o.size) && o.start.confirmed !== false);
+  const runs = usable.filter((o) => o.shots[playKey]);
+  const desktop = runs.find((o) => !sizes.get(o.size)?.hasTouch);
+  const touch = supported.filter((v) => v.hasTouch).sort((a, b) => a.width * a.height - b.width * b.height);
+  const compact = touch.map((v) => runs.find((o) => o.size === v.id)).find((o) => o !== undefined);
+  const main = desktop ?? compact;
+  const files = new Set<string>();
+  const add = (file?: string | null) => { if (file && files.size < 4) files.add(file); };
+  add(main?.shots.title ?? compact?.shots.title ?? usable.find((o) => o.shots.title)?.shots.title);
+  add(desktop?.shots[playKey]);
+  add(compact?.shots[playKey]);
+
+  // A phone's opening can fail while its independent kit capture succeeds.
+  const held = states.filter((s) => s.ok && s.file && sizes.has(s.size));
+  const outcome = /^(?:result|results|end|ending|gameover|over|win|won|victory|lose|lost|loss|defeat|death)$/;
+  const priority = (s: typeof held[number]) =>
+    (!compact && sizes.get(s.size)?.hasTouch ? 4 : 0) + (s.hud ? 2 : 0) + Number(stateWords(s.state).some((w) => outcome.test(w)));
+  const distinct = new Set<string>();
+  for (const s of held.sort((a, b) => priority(b) - priority(a))) {
+    if (files.size === 4) break;
+    if (!distinct.has(s.state)) add(s.file);
+    distinct.add(s.state);
+  }
+  add(event);
+  if (main && files.size < 4) {
+    const last = Object.keys(main.shots).reverse().find((name) => name.startsWith('play-') && !main.repeats?.[name]);
+    if (last) add(main.shots[last]);
+  }
+  return [...files];
+}
+
+/** The screens of the swap test (`pixelriver guide ui-review`), by the names a scenario gives their screenshots. */
+export const SWAP_SCREENS = Object.freeze(['title', 'pause', 'settings']);
+
+/**
+ * The swap test's pictures, in SWAP_SCREENS order: the newest captures passing scenarios took under those names
+ * (`<scenario>-pause.png`, or with a size behind it), and the opening's title where no scenario shows one. `missing` names
+ * the screens nothing shows.
+ */
+export function uiSwapFiles(root: string, title: string | null): { files: string[]; missing: string[] } {
+  const dir = path.join(root, SCENARIO_RUNS_DIR, LATEST_DIR);
+  const sizes = VIEWPORTS.map((v) => `-${v.id}`);
+  const shown = new Map<string, string>();
+  for (const r of readLatest(root)?.results ?? []) {
+    if (r?.status !== 'pass' || !Array.isArray(r.screenshots)) continue;
+    for (const s of r.screenshots) {
+      const screen = SWAP_SCREENS.find((k) => ['', ...sizes].some((z) => s === `${r.name}-${k}${z}.png`));
+      const file = screen && path.join(dir, path.basename(s));
+      if (file && !shown.has(screen) && existsSync(file)) shown.set(screen, file);
+    }
+  }
+  if (title && !shown.has('title')) shown.set('title', title);
+  return { files: SWAP_SCREENS.flatMap((k) => shown.get(k) ?? []), missing: SWAP_SCREENS.filter((k) => !shown.has(k)) };
 }
 
 /**
@@ -523,9 +615,9 @@ const fileList = (list: string[], kind: string): string => {
  */
 export function artChangesLine(a: ArtChanges | null, round: number): string {
   const prev = round - 1;
-  const patched = 'a tint, an overlay or a second layer drawn over it at runtime is not addressed: score the asset as it looks';
-  const drawnInCode = `The game ships no art files: its art is drawn in code at load. A look flaw round ${prev} named on an art asset (a sprite, a background layer, a prop) is fixed by redrawing it in its draw function: open the draw function the addressed row names (its file should be listed above) and check the drawing itself changed; ${patched}.`;
-  const either = `A look flaw round ${prev} named on an art asset (a sprite, a background layer, a prop) is fixed where the asset is made: an image file is redrawn by its art script and re-exported, so it should be listed as an art file; art drawn in code at load is redrawn in its draw function, whose source file should be listed. A look row marked addressed whose image file is not listed, or whose draw function was not redrawn, was patched at runtime: ${patched}.`;
+  const patched = 'a tint, an overlay or a second layer drawn over it at runtime fixes nothing: score the asset as it looks';
+  const drawnInCode = `The game ships no art files: its art is drawn in code at load. A look flaw round ${prev} named on an art asset (a sprite, a background layer, a prop) is fixed by redrawing it in its draw function: open that draw function (its file should be listed above) and check the drawing itself changed; ${patched}.`;
+  const either = `A look flaw round ${prev} named on an art asset (a sprite, a background layer, a prop) is fixed where the asset is made: an image file is redrawn by its art script and re-exported, so it should be listed as an art file; art drawn in code at load is redrawn in its draw function, whose source file should be listed. One whose image file is not listed, or whose draw function was not redrawn, was patched at runtime: ${patched}.`;
   if (!a) return `- Art changed since round ${prev}: not known (no round ${prev} packet commit or no git history). ${either}`;
   const head = `- Art changed since round ${prev}'s packet (commit ${a.since}, committed or not)`;
   if (a.shipsArt === false) return `${head}: no art file (the game ships none); ${fileList(a.code, 'source file')}. ${drawnInCode}`;
@@ -660,14 +752,6 @@ export function lastRoundBlock(juice: unknown, { before = Infinity } = {}) {
 // ---------------------------------------------------------------------------------------------
 // The critic's handoff: next to the scores, how far the critic got and the one fun issue and one bug that matter
 // most. Two critics scoring 7.5 say little when one beat the boss and one only reached it.
-
-/** The handoff lines every critic ends its scores file with (the brief quotes them; `pixelriver critic record` reads them). */
-export const HANDOFF_LINES = Object.freeze([
-  'Depth: <the furthest point you reached: level, wave, area or boss, and how it ended>; ending: seen | not seen | not seen (injected)',
-  'Top fun issue: <the one thing that most stops it being fun>',
-  'Top bug: <the worst bug you hit, with its capture or state value; "none found" when you hit none>',
-  'Own run: <the pixelriver playtest script you played from Start with real input (the game\'s bot or held keys), how long it ran and what it reached; the word none, unquoted, when you did not play>',
-]);
 
 const HANDOFF_RE = {
   depth: /^\s*(?:[-*+]\s+)?(?:\*\*|__)?depth(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(\S.*)$/i,
@@ -805,9 +889,10 @@ type Steps = ReturnType<typeof parseScript>['steps'];
  * shot late; an input's strip is taken whole or not at all). `kit`: the playtest-mode build with the kit on and its
  * clock running on wall time, for a bot or a script that waits on game events (OPENING_KIT_STEPS); the input stays real
  * input on wall time, and the game events the opening fired are counted. A screenshot step of --start or --play goes
- * through the opening's one screenshot chain. The record packet.json keeps.
+ * through the opening's one screenshot chain. `readyMs`: how long the game may take to start (kit-driver.mts
+ * startLimit). The record packet.json keeps.
  */
-export async function captureOpening(browser: Browser, url: string, vp: Viewport, { shotsDir, opening, start, play = null, motion = false, kit = false, bot = null }: { shotsDir: string; opening: number[]; start: Steps | null; play?: Steps | null; motion?: boolean; kit?: boolean; bot?: string | null }) {
+export async function captureOpening(browser: Browser, url: string, vp: Viewport, { shotsDir, opening, start, play = null, motion = false, kit = false, bot = null, readyMs = 0 }: { shotsDir: string; opening: number[]; start: Steps | null; play?: Steps | null; motion?: boolean; kit?: boolean; bot?: string | null; readyMs?: number }) {
   const rec: OpeningRecord = { size: vp.id, loadOk: false, kit, start: { method: null, detected: false, confirmed: null, text: null, steps: [] }, shots: noShots(), shotAt: noShotAt(), repeats: noRepeats(), play: noPlayRun(), bot: noBot(), events: noEvents(), scriptShots: noScriptShots(), motion: noMotion(), motionErrors: noMotionErrors(), motionCut: noMotionErrors(), captureMs: noCaptureMs(), sounds: noSounds(), consoleErrors: [], consoleWarnings: [], pageErrors: [], failedRequests: [], audio: null, canvas: null, pixelScale: null, stalled: noStall(), retriedAlone: noRetried(), error: null };
   const ctx = await browser.newContext(contextOptions(vp));
   // the --play loop (drivePlay) is told to stop in `finally` too: a shot that throws must not leave it running
@@ -815,21 +900,24 @@ export async function captureOpening(browser: Browser, url: string, vp: Viewport
   let driving: Promise<void> | null = null;
   // the page, for the catch: one that timed out is asked for the CSS filters over its canvas before it closes
   let opened: Page | null = null;
+  // a page the game's own code holds for good is closed, so the opening always ends
+  let guard: ReturnType<typeof closeWhenStuck> | null = null;
   try {
     await ctx.addInitScript({ content: AUDIO_PROBE_SCRIPT });
     const page = await ctx.newPage();
     opened = page;
+    guard = closeWhenStuck(page);
     const watch = watchPage(page);
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     try {
-      const resp = await page.goto(kit ? kitUrl(url, { seed: 1, paused: false }) : url, { waitUntil: 'load', timeout: 30_000 });
+      const resp = await page.goto(kit ? kitUrl(url, { seed: 1, paused: false }) : url, { waitUntil: 'load', timeout: Math.max(PAGE_LOAD_MS, readyMs) });
       rec.loadOk = resp ? resp.ok() : true;
     } catch (err) {
       rec.error = `load failed: ${String(errorMessage(err) ?? err).split('\n')[0]}`;
       return rec;
     }
     // the kit installs with the game: its bots and events are there once it is ready (its clock runs from load)
-    if (kit) await waitForKit(page);
+    if (kit) await waitForKit(page, readyMs || undefined);
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     await sleep(TITLE_SETTLE_MS);
     // Every screenshot of the opening goes through this one chain, one after another (as Playwright takes a page's
@@ -930,7 +1018,20 @@ export async function captureOpening(browser: Browser, url: string, vp: Viewport
       return runStep(step, OPENING_KIT_STEPS.includes(step.kind) ? kctx : sctx);
     };
     const text = () => page.evaluate(TEXT_SIG).catch(() => '');
-    const title = (await shoot('title')).buf;
+    // a title a loader still covers, or an empty page before the first frame, is no picture of the title: waited out
+    const loadedAt = Date.now() - TITLE_SETTLE_MS;
+    const until = Date.now() + LOADER_WAIT_MS;
+    let title = (await shoot('title')).buf;
+    let loader = await loaderOn(page);
+    while ((loader || isBlankShot(title)) && Date.now() < until) {
+      await sleep(TITLE_POLL_MS);
+      rec.titleAfterS = Math.round((Date.now() - loadedAt) / 1000);
+      title = (await shoot('title')).buf;
+      loader = await loaderOn(page);
+    }
+    const loaders: Record<string, string> = {};
+    if (loader) loaders.title = loader;
+    rec.loaders = loaders;
     const titleText = await text();
     await sleep(STEP_SETTLE_MS);
     const ref = await raw();
@@ -1065,6 +1166,8 @@ export async function captureOpening(browser: Browser, url: string, vp: Viewport
       // the second it was taken at: when its screenshot began, after whatever was ahead of it in the chain
       rec.shotAt[`play-${s}s`] = Math.round((shot.began - startedAt) / 100) / 10;
       bufs.set(`play-${s}s`, buf);
+      const covered = await loaderOn(page);
+      if (covered) loaders[`play-${s}s`] = covered;
       // the play check reads the page as the shot showed it, before the strip's frames
       if (rec.start.detected && i < 2) {
         const seen = await page.evaluate(PLAY_CHECK).catch(() => null);
@@ -1124,8 +1227,14 @@ export async function captureOpening(browser: Browser, url: string, vp: Viewport
     } catch {
       rec.lastFrameNonBlank = null;
     }
+    // stuck after its last shot: the game froze all the same
+    const held = guard.stuck();
+    if (held) throw new Error(held);
   } catch (err) {
-    const msg = String(errorMessage(err) ?? err).split('\n')[0];
+    let msg = guard?.stuck() ?? String(errorMessage(err) ?? err).split('\n')[0];
+    // a screenshot gives up before the guard does: a page that then stays silent for the guard's time is stuck, not slow
+    if (opened && !guard?.stuck() && CAPTURE_TIMEOUT.test(msg) && (await stopsAnswering(opened, PAGE_SILENT_MS))) msg = stuckText(PAGE_SILENT_MS);
+    msg = guard?.stuck() ?? msg;
     rec.error = msg;
     // a page that loaded and then timed out (a screenshot on a starved renderer, a page that stopped answering) stalled:
     // its load is fine, and the packet runs it again alone before it counts. A time-out (not a page that stopped
@@ -1139,6 +1248,7 @@ export async function captureOpening(browser: Browser, url: string, vp: Viewport
   } finally {
     stopPlay.done = true;
     if (driving) await driving.catch(() => {});
+    guard?.stop();
     await ctx.close().catch(() => {});
   }
   return rec;
@@ -1312,13 +1422,13 @@ async function drivePlay(play: Steps, stop: { done: boolean }, rec: { play: Play
 
 /**
  * The game's declared setup scenarios and bots (the built-in `idle` bot left out), from the kit in the playtest-mode
- * build, or null without a kit. Untrusted page data: only the strings are kept.
+ * build, or null without a kit. Untrusted page data: only the strings are kept. `readyMs`: kit-driver.mts startLimit.
  */
-async function discoverKit(browser: Browser, base: string): Promise<{ scenarios: string[]; bots: string[] } | null> {
+export async function discoverKit(browser: Browser, base: string, readyMs?: number): Promise<{ scenarios: string[]; bots: string[] } | null> {
   let session = null;
   try {
-    session = await openKitPage(browser, kitUrl(base, { seed: 1, paused: true }));
-    await waitForKit(session.page);
+    session = await openKitPage(browser, kitUrl(base, { seed: 1, paused: true }), { timeoutMs: Math.max(PAGE_LOAD_MS, readyMs ?? 0) });
+    await waitForKit(session.page, readyMs);
     const d: unknown = await callKit(session.page, 'discover');
     return kitDeclared(d);
   } catch {
@@ -1359,14 +1469,14 @@ async function wantsWebgpuWithout(browser: Browser, url: string) {
     const page = await ctx.newPage();
     await page.goto(url, { waitUntil: 'load', timeout: 30_000 }).catch(() => {});
     await sleep(1200);
-    const gpu = await page.evaluate(() => (window.__pixelriverGpu ? { ...window.__pixelriverGpu } : null)).catch(() => null);
+    const gpu = await capped(page.evaluate(() => (window.__pixelriverGpu ? { ...window.__pixelriverGpu } : null)).catch(() => null), 10_000);
     return Boolean(gpu && (gpu.requested > 0 || gpu.probes > 0) && gpu.granted === 0);
   } finally {
     await ctx.close().catch(() => {});
   }
 }
 
-/** The background-agent time box the project's budget derives (no budget: the open-ended 15 min). */
+/** The background-agent time box the project's budget derives (no budget: the open-ended one). */
 function agentMinutesOf(root: string, now: Date) {
   try {
     return budgetReport(readProject(root), { now }).caps.agentMinutes ?? null;
@@ -1376,35 +1486,40 @@ function agentMinutesOf(root: string, now: Date) {
 }
 
 /**
- * The refusal of the last critic round's packet before its window opens: when it opens, the work for the minutes until
- * then (budget.mts windowWork, in the why), and --early. One line: the agent reads its head first.
- */
-export function earlyRefusal(w: { round: number; why: string }) {
-  return `pixelriver critic packet --round ${w.round} refused, nothing built: ${w.why}; build the packet once the window opens, or pass --early to build it now (the round is then early, lint critic-round-early: the changes after it go unrated)`;
-}
-
-/**
  * May critic round `round` start now? budget.mts nextCriticRound over the rounds before it; right after the
  * round cap, the optional scoped extra round (extraCriticRound) scoring only the dimensions below the bar. The packet
- * refuses the last round before its window (`notBefore`; --early builds it anyway) and warns about any other round that
- * does not fit. A round already logged (a re-score) is in its window. Null when the budget is unreadable.
+ * warns about a round that does not fit and builds it all the same. A round already logged (a re-score) fits, and so does
+ * a `look` check (checks-due.mts nextCriticUse), which uses up no round.
+ * `roundMinutes`: how long the last round took (budget.mts criticRoundMinutes). Null when the budget is unreadable.
  */
-export function roundWindow(project: Record<string, any> | null, round: number, { now = new Date(), criticLast = null }: { now?: Date; criticLast?: { n: number; bar: number; below: Array<{ dim: string; score: number | null }> } | null } = {}): { round: number; fits: boolean; why: string; extra?: { dims: string[] }; notBefore?: number; startBy?: number } | null {
-  if (criticLast && criticLast.n >= round) return { round, fits: true, why: `round ${round} is already logged in polish/juice.md: this packet re-scores it` };
+export function roundWindow(project: Record<string, any> | null, round: number, { now = new Date(), criticLast = null, roundMinutes = null, look = false }: { now?: Date; criticLast?: { n: number; bar: number; below: Array<{ dim: string; score: number | null }>; looks?: number } | null; roundMinutes?: number | null; look?: boolean } = {}): { round: number; fits: boolean; why: string; extra?: { dims: string[] }; look?: true } | null {
+  if (criticLast && criticLast.n >= round) return { round, fits: true, why: `round ${round} is already logged in polish/juice.md: this packet re-scores it`, ...(look ? { look } : {}) };
+  if (look) return { round, fits: true, why: `round ${round} is a look check made while the game is being built: it uses up none of the critic rounds`, look };
   let rep;
   try {
-    rep = budgetReport(project, { now, criticRounds: round - 1, criticLast });
+    rep = budgetReport(project, { now, criticRounds: round - 1 - (criticLast?.looks ?? 0), criticLast, roundMinutes });
   } catch {
     return null;
   }
   const c = rep?.critic;
   if (!c) return null;
   if (c.extra?.fits) return { round, fits: true, extra: { dims: c.extra.dims }, why: `round ${round} is the optional scoped extra round after the round cap: ${c.extra.why}` };
-  if (round - 1 >= (rep.caps?.criticMaxRounds ?? Infinity) && !c.fits) {
+  if (c.rounds >= (rep.caps?.criticMaxRounds ?? Infinity) && !c.fits) {
     const extra = rep.set ? `; the scoped extra round does not fit either` : '';
     return { round, fits: false, why: `${c.why}${extra}` };
   }
-  return { round, fits: Boolean(c.fits), why: c.why, ...(c.notBefore !== undefined ? { notBefore: c.notBefore } : {}), ...(c.startBy !== undefined ? { startBy: c.startBy } : {}) };
+  return { round, fits: c.fits, why: c.why };
+}
+
+/** Is critic round `round` a look check: as it is logged, else as the next round of the game counts now (nextCriticUse). */
+function isLookCheck(root: string, project: Record<string, any>, round: number, now: Date): boolean {
+  try {
+    const page = readWikiPage(wikiRootFor(root, project), 'polish/juice.md');
+    const logged = page && !page.error ? criticLog(page.body)?.rounds.find((r) => r.n === round) : undefined;
+    return logged ? isLookRound(root, logged) : nextCriticUse(root, project, { now }).use === 'look';
+  } catch {
+    return false; // a wiki that does not read: the round counts, as one with no mark does
+  }
 }
 
 /**
@@ -1587,6 +1702,17 @@ export function artLearningsText(root: string) {
 /** One key state at one size, as captureState records it. */
 type CapturedState = Awaited<ReturnType<typeof captureState>>;
 
+/** The answer key for the first held frame. Only short readouts, never a dump of the game's state. */
+function hudAnswers(game: unknown) {
+  if (!isRecord(game)) return {};
+  const explicit = isRecord(game.hud) ? game.hud : null;
+  const keys = /^(?:score|lives|health|hp|ammo|charge|stamina|mana|time|timer|fuel|moves|wave|level|combo|coins|ready|objective|goal|cooldown|mode|shield|energy|action|scene|won)$/i;
+  return Object.fromEntries(Object.entries(explicit ?? game).filter(([k, v]) =>
+    (explicit || keys.test(k)) && /^[\w -]{1,32}$/.test(k) &&
+    (typeof v === 'boolean' || typeof v === 'number' || (typeof v === 'string' && v.length <= 64))
+  ).slice(0, 16));
+}
+
 /** A key state's motion strip: after its last capture, frames STATE_BURST_TICKS game frames apart, and a difference tile. */
 type StateMotion = { file: string; fromFrame: number; afterFrames: number[]; share: number; still: boolean };
 
@@ -1596,16 +1722,22 @@ type StateMotion = { file: string; fromFrame: number; afterFrames: number[]; sha
  * after the last, made into a motion strip with a difference tile (motion-state-<name>-<size>.png; the burst's own
  * frames are not kept). The record packet.json keeps.
  */
-export async function captureState(browser: Browser, url: string, vp: Viewport, st: { name: string; frames: number[] }, { shotsDir, burst }: { shotsDir: string; burst: boolean }) {
+export async function captureState(browser: Browser, url: string, vp: Viewport, st: { name: string; frames: number[] }, { shotsDir, burst, readyMs }: { shotsDir: string; burst: boolean; readyMs?: number }) {
   const shot = stateShot(st.name);
   const names = st.frames.map((f) => (st.frames.length > 1 ? `${shot}-f${f}` : shot));
   const steps: Array<Record<string, unknown> & { kind: string }> = [{ kind: 'inject', name: st.name }];
-  st.frames.forEach((f, i) => steps.push({ kind: 'tick', n: f - (i ? st.frames[i - 1] : 0) }, { kind: 'screenshot', name: names[i], settleMs: 250 }));
+  st.frames.forEach((f, i) => {
+    steps.push({ kind: 'tick', n: f - (i ? st.frames[i - 1] : 0) }, { kind: 'screenshot', name: names[i], settleMs: 250 });
+    if (!i) steps.push({ kind: 'state' });
+  });
   const bursts = burst ? Array.from({ length: MOTION_FRAMES - 1 }, (_, k) => `${shot}-burst${k + 1}`) : [];
   for (const b of bursts) steps.push({ kind: 'tick', n: STATE_BURST_TICKS }, { kind: 'screenshot', name: b, settleMs: 0 });
-  const r = await runScript(browser, url, { steps }, { outDir: shotsDir, seed: 1, viewport: vp, shotSuffix: `-${vp.id}`, audio: false });
+  const r = await runScript(browser, url, { steps }, { outDir: shotsDir, seed: 1, viewport: vp, shotSuffix: `-${vp.id}`, audio: false, loaderWaitMs: LOADER_WAIT_MS, readyMs });
   const find = (n: string) => r.screenshots.find((f) => path.basename(f) === `${n}-${vp.id}.png`) ?? null;
   const files = names.map(find);
+  // the loader that still covered a frame once its wait was over (runScript loaderWaitMs), per frame
+  const shotSteps = r.steps.filter((s) => s.kind === 'screenshot');
+  const loaders = names.map((_, i) => (typeof shotSteps[i]?.loader === 'string' ? shotSteps[i].loader : null));
   let motion: StateMotion | null = null;
   let motionError: string | null = null;
   if (bursts.length) {
@@ -1625,11 +1757,15 @@ export async function captureState(browser: Browser, url: string, vp: Viewport, 
     }
     for (const f of burstFiles) if (f) rmSync(f, { force: true });
   }
+  const hud = hudAnswers(r.steps.find((s) => s.kind === 'state')?.state?.game);
+  const layout = r.legibility?.warnings.filter((w) => w.startsWith('UI layout:'));
   return {
+    ...(Object.keys(hud).length ? { hud } : {}), ...(layout?.length ? { layout } : {}),
     state: st.name, size: vp.id, shot, frames: st.frames, ok: r.ok, file: files[0], files, ...(motion ? { motion } : {}), ...(motionError ? { motionError } : {}), retriedAlone: noRetried(),
     ...(r.ok ? {} : { error: r.error ?? r.steps.find((s) => !s.ok)?.error ?? 'failed' }),
     // a step the page ran out of time on (an inject, a screenshot): the CSS filters over its canvas, read then (runScript)
     ...(r.canvasFilters?.length ? { canvasFilters: r.canvasFilters } : {}),
+    ...(loaders.some(Boolean) ? { loaders } : {}),
     pageErrors: r.pageErrors, consoleWarnings: r.consoleWarnings ?? [],
   };
 }
@@ -1676,7 +1812,18 @@ export function packetStartText(root: string, { round, sizes, opening, atOnce, l
 
 function clearManaged(outDir: string) {
   for (const name of ['shots', 'sheets', 'compare', 'zoom', 'closeups']) rmSync(path.join(outDir, name), { recursive: true, force: true });
-  for (const name of ['contact-sheet.png', 'packet.json']) rmSync(path.join(outDir, name), { force: true });
+  for (const name of ['contact-sheet.png', 'packet.json', 'judge.md']) rmSync(path.join(outDir, name), { force: true });
+}
+
+/**
+ * The packet's key pictures and what is wrong with each (picture-browser.mts pictureFault): the title, the timed play
+ * shots and each key state's frames, at each size. A shot that was never taken is a warning of its own, not here.
+ */
+export function keyPictures(openings: ReadonlyArray<Pick<OpeningRecord, 'size' | 'shots' | 'loaders'>>, states: ReadonlyArray<Pick<CapturedState, 'state' | 'size' | 'ok' | 'files' | 'loaders'>>): KeyPicture[] {
+  return [
+    ...openings.flatMap((o) => Object.entries(o.shots).map(([name, file]) => ({ name, size: o.size, group: name === 'title' ? 'title' : 'play', fault: pictureFault(file, o.loaders?.[name]) }))),
+    ...states.flatMap((s) => (s.ok ? s.files.flatMap((file, i) => (file ? [{ name: path.basename(file, '.png').replace(`-${s.size}`, ''), size: s.size, group: `state ${s.state}`, fault: pictureFault(file, s.loaders?.[i]) }] : [])) : [])),
+  ];
 }
 
 /** What criticPacket builds and returns: packet.json, with its brief. */
@@ -1692,8 +1839,7 @@ type PacketBody = Omit<Packet, 'brief'>;
  * plays the opening when there is no `play` (default: the first it declares; `none`: no bot; refused beside `play`).
  * `capture` and `captureState`: test seams for one size's opening (captureOpening) and one key state (captureState).
  * `chromiumCount`: counts the other test-browser Chromium processes when a size's capture stalled (default pool.mts
- * chromiumProcesses), named in the stall warning as `pixelriver playtest` names it. The last critic round before its
- * budget window opens is refused before anything is built (earlyRefusal) unless `early`. Before the build, `say` gets
+ * chromiumProcesses), named in the stall warning as `pixelriver playtest` names it. Before the build, `say` gets
  * the start line (packetStartText) and the packet waits while a scenario gate or another browser run of the game runs
  * (waitForBrowser; `browserWait`: its test seams), then records itself as one (holdBrowserRun) until its browser closes.
  */
@@ -1701,7 +1847,7 @@ export async function criticPacket(opts: {
     cwd: string; round: number; dir?: string; sizes?: string; opening?: number[]; states?: (string | { name: string; frames?: number[] })[] | null;
     stateFrames?: number | number[]; keepBrief?: boolean; reuseBuild?: boolean; env?: Record<string, string | undefined>; now?: Date; resolvePlaywright?: (dir: string) => any;
     start?: ReturnType<typeof parseScript>['steps'] | null; play?: ReturnType<typeof parseScript>['steps'] | null; bot?: string | null;
-    capture?: typeof captureOpening; captureState?: typeof captureState; chromiumCount?: () => Promise<number | null>; early?: boolean;
+    capture?: typeof captureOpening; captureState?: typeof captureState; chromiumCount?: () => Promise<number | null>;
     probe?: Parameters<typeof captureCloseups>[0]['probe'];
     say?: (line: string) => void; browserWait?: Omit<NonNullable<Parameters<typeof waitForBrowser>[1]>, 'say'>;
   }) {
@@ -1719,17 +1865,15 @@ export async function criticPacket(opts: {
   // pixelriver/project.json: its orientation picks the look sizes (no portrait shot of a landscape game's rotate card), its
   // traits the pixel-art checks
   const project = playtestProject(root);
-  // the round's budget window, before anything is built or captured: the last round before its window opens is refused
-  // unless --early (a round with too little time left, or past the cap, is warned about)
+  // whether the round fits the budget (too little time left, past the cap): warned about, never refused
   let criticLast = null;
   try {
     criticLast = project ? criticLastAt(root, project) : null;
   } catch {
     criticLast = null;
   }
-  const roundCheck = project ? roundWindow(project, round, { now, criticLast }) : null;
-  if (roundCheck && !roundCheck.fits && roundCheck.notBefore != null && !opts.early) throw new CliError(earlyRefusal(roundCheck), 2, { error: { code: 'critic-round-early', fix: 'build the packet once the window opens, or pass --early' } });
-  const windowCheck: (NonNullable<typeof roundCheck> & { early?: boolean }) | null = roundCheck && opts.early && !roundCheck.fits ? { ...roundCheck, early: true } : roundCheck;
+    const held = project ? withHold(project, holdSince(root), now) : null;
+    const windowCheck = held ? roundWindow(held, round, { now, criticLast, roundMinutes: criticRoundMinutes(root), look: isLookCheck(root, project!, round, now) }) : null;
   let viewports;
   try {
     viewports = parseSizes(opts.sizes ?? 'auto', { project, purpose: 'look' });
@@ -1782,7 +1926,7 @@ export async function criticPacket(opts: {
     throw err;
   }
   let browser: Browser | null = null;
-  let renderer = null;
+  let renderer: RendererInfo | null = null;
   const openings: OpeningRecord[] = [];
   const states: CapturedState[] = [];
   const stateWarnings = [];
@@ -1792,23 +1936,27 @@ export async function criticPacket(opts: {
   let kitInfo: { scenarios: string[]; bots: string[] } | null = null;
   let openingDrive: { kit: boolean; bot: string | null; kitSteps: string[] } = { kit: false, bot: null, kitSteps: [] };
   try {
-    browser = await launchWebgl(pw.chromium, {}, { pw, dir: gameDir });
+    const drawn = await launchForPictures(pw, { dir: gameDir, env });
+    browser = drawn.browser;
+    renderer = drawn.renderer;
+    if (drawn.note) notes.push(drawn.note);
     if (await wantsWebgpuWithout(browser, target.url).catch(() => false)) {
       try {
-        const gpu = await launchChromium(pw.chromium, 'webgpu');
+        const gpu = closesPromptly(await launchChromium(pw.chromium, 'webgpu'), { root });
         await browser.close().catch(() => {});
         browser = gpu;
+        renderer = { webgl: 'SwiftShader (the WebGPU adapter)', software: true };
         notes.push('The game asked for WebGPU: captured in Chromium new headless with a SwiftShader WebGPU adapter.');
       } catch (err) {
         notes.push(`The game asked for WebGPU, but the WebGPU launch failed (${String(errorMessage(err) ?? err).split('\n')[0]}): captured without WebGPU.`);
       }
     }
-    renderer = await probeRenderer(browser);
     // the browser the openings share (a const: the closures below cannot see it narrowed); a failed launch threw above
     const shared = browser;
+    const readyMs = startLimit(root, renderer.software === false);
     if (!shared) throw new CliError('the browser did not start', 1);
     // what the game's kit declares (setup scenarios, bots), once: the key states and the opening's bot read it
-    kitInfo = vite && !babylon ? await discoverKit(shared, target.url) : null;
+    kitInfo = vite && !babylon ? await discoverKit(shared, target.url, readyMs) : null;
     const chosen = openingBot(kitInfo ? kitInfo.bots : null, { asked: opts.bot ?? null, play: Boolean(opts.play?.length) });
     if (chosen.error) throw new CliError(chosen.error, 2);
     if (kitSteps.length && !kitInfo) throw new CliError(`--start or --play uses ${[...new Set(kitSteps)].join(' and ')}, which run${kitSteps.length === 1 ? 's' : ''} on the playtest kit, and the playtest-mode build has no working kit (pixelriver kit add, then wire startLoop()/startPhaser())`, 1);
@@ -1820,7 +1968,7 @@ export async function criticPacket(opts: {
     mkdirSync(shotsDir, { recursive: true });
     // test seam: the capture of one size's opening
     const captureFn = opts.capture ?? captureOpening;
-    const capture = (vp: Viewport, i: number) => captureFn(shared, target.url, vp, { shotsDir, opening, start: opts.start ?? null, play: opts.play ?? null, motion: i === 0, kit: kitOn, bot: chosen.bot });
+    const capture = (vp: Viewport, i: number) => captureFn(shared, target.url, vp, { shotsDir, opening, start: opts.start ?? null, play: opts.play ?? null, motion: i === 0, kit: kitOn, bot: chosen.bot, readyMs });
     const atOnce = capturePages();
     openings.push(...(await pool(viewports.map((vp, i) => () => capture(vp, i)), atOnce)));
     // a size whose load or capture timed out runs again alone before it counts (a busy machine starves a page on
@@ -1849,7 +1997,7 @@ export async function criticPacket(opts: {
         picked = sel.picked.map((st) => ({ name: st.name, frames: st.frames?.length ? frameList(st.frames) : defaultFrames }));
         // the first size (the opening's motion size) gets each state's motion strip after its last frame
         const stateFn = opts.captureState ?? captureState;
-        const one = (vp: Viewport, st: { name: string; frames: number[] }, i: number) => stateFn(shared, target.url, vp, st, { shotsDir, burst: i === 0 });
+        const one = (vp: Viewport, st: { name: string; frames: number[] }, i: number) => stateFn(shared, target.url, vp, st, { shotsDir, burst: i === 0, readyMs });
         // two sizes at once where the machine has room for them, else in turns (capturePages)
         const atOnce = capturePages();
         const perSize = await pool(
@@ -1883,7 +2031,7 @@ export async function criticPacket(opts: {
       if (keyStates.length || heroes.length) {
         const look = viewports.find((v) => v.id === 'desktop-browser') ?? viewports.find((v) => v.id === 'desktop') ?? viewports[0];
         try {
-          closeups = await captureCloseups({ browser, url: target.url, outDir: path.join(outDir, 'closeups'), states: keyStates, heroes, viewport: look, ...(opts.probe ? { probe: opts.probe } : {}) });
+          closeups = await captureCloseups({ browser, url: target.url, outDir: path.join(outDir, 'closeups'), states: keyStates, heroes, viewport: look, readyMs, ...(opts.probe ? { probe: opts.probe } : {}) });
         } catch (err) {
           notes.push(`close-ups: not captured (${String(errorMessage(err) ?? err).split(/\r?\n/)[0]})`);
         }
@@ -1895,8 +2043,21 @@ export async function criticPacket(opts: {
     releaseRun();
   }
 
+  // a key picture that shows no game (blank, or a loader still up) is no evidence: a judge would score an empty title
+  // or state, so the packet is refused with the reason, its pictures left to look at
+  const drawnOn = rendererName(renderer);
+  const key = judgeKeyPictures(keyPictures(openings, states));
+  if (key.refused.length) {
+    throw noGameRefusal(`pixelriver critic packet --round ${round}`, key.refused, {
+      where: toPosix(path.relative(root, shotsDir)),
+      renderer: drawnOn,
+      leaveOut: 'a state that is meant to be empty: leave it out (--states a,b); a black moment of the opening: move its seconds (--opening 5,12,60)',
+    });
+  }
+
   // Sheets: one per screen with the sizes side by side (a state strip: one row per frame), and one of everything.
   const ids = viewports.map((v) => v.id);
+  const sheetNote = `drawn on ${drawnOn}`;
   const play = opts.play?.length ? opts.play : null;
   // what drove the opening after Start: the --play loop, the bot the packet started, or the bot the --start steps left
   // running (their last bot step, when a size's start script ran through)
@@ -1915,7 +2076,7 @@ export async function criticPacket(opts: {
     return one(name, what, openings.map((o) => o.shots[name] ?? null), labels);
   };
   const screens = [
-    one('title', 'the title screen, about 1.5 s after load', openings.map((o) => o.shots.title ?? null)),
+    one('title', `the title screen, about ${Math.max(TITLE_SETTLE_MS / 1000, ...openings.map((o) => o.titleAfterS ?? 0))} s after load`, openings.map((o) => o.shots.title ?? null)),
     ...[...opening].sort((a, b) => a - b).filter((s) => !idle.dropped.includes(`play-${s}s`)).map(timedShot),
     ...picked.map((st) => {
       const recs = ids.map((id) => states.find((s) => s.state === st.name && s.size === id));
@@ -1937,7 +2098,7 @@ export async function criticPacket(opts: {
     if (!has(s)) continue;
     const file = path.join(outDir, 'sheets', `${s.name}.png`);
     try {
-      writeSheet({ out: file, grid: s.rows, labels: s.labels, height: 480 });
+      writeSheet({ out: file, grid: s.rows, labels: s.labels, height: 480, note: sheetNote });
       sheets.push({ screen: s.name, what: s.what, file });
     } catch (err) {
       notes.push(`sheet ${s.name}: not written (${String(errorMessage(err) ?? err).split('\n')[0]})`);
@@ -1947,7 +2108,7 @@ export async function criticPacket(opts: {
   const rows = screens.filter(has);
   if (rows.length) {
     try {
-      contact = writeSheet({ out: path.join(outDir, 'contact-sheet.png'), grid: rows.flatMap((s) => s.rows), labels: rows.flatMap((s) => s.contactLabels), height: 240 }).out;
+      contact = writeSheet({ out: path.join(outDir, 'contact-sheet.png'), grid: rows.flatMap((s) => s.rows), labels: rows.flatMap((s) => s.contactLabels), height: 240, note: sheetNote }).out;
     } catch (err) {
       notes.push(`contact sheet: not written (${String(errorMessage(err) ?? err).split('\n')[0]})`);
     }
@@ -1960,7 +2121,7 @@ export async function criticPacket(opts: {
   if (events.rows.length) {
     const file = path.join(outDir, 'sheets', 'scenario-events.png');
     try {
-      writeSheet({ out: file, grid: events.rows.map((r) => r.files), labels: events.rows.map((r) => r.files.map((f) => `${r.name}${r.status === 'pass' ? '' : ` ${r.status.toUpperCase()}`}: ${path.basename(f, '.png')}`)), height: 360 });
+      writeSheet({ out: file, grid: events.rows.map((r) => r.files), labels: events.rows.map((r) => r.files.map((f) => `${r.name}${r.status === 'pass' ? '' : ` ${r.status.toUpperCase()}`}: ${path.basename(f, '.png')}`)), height: 360, note: 'taken by the scenario gate, on its own renderer' });
       eventsSheet = { screen: 'scenario-events', what: `the scenario gate's newest captures (pixelriver scenario run, .pixelriver/scenarios/latest), one row per scenario: ${events.rows.map((r) => r.name).join(', ')}`, file };
       sheets.push(eventsSheet);
     } catch (err) {
@@ -1970,12 +2131,39 @@ export async function criticPacket(opts: {
   }
 
   // Target frames: the title capture against title-* frames, a key state's capture against the frame named like it,
-  // the middle opening capture against the others (compareCapture), from the look size (desktop-browser: a real 1080p
-  // window), measured at a pixel-art game's logical height.
+  // the middle opening capture against the others (compareCapture), at the captured size nearest to the frame in shape,
+  // measured at a pixel-art game's logical height.
   const look = openings.find((o) => o.size === 'desktop-browser') ?? openings.find((o) => o.size === 'desktop') ?? openings[0];
   const sorted = [...opening].sort((a, b) => a - b);
   const playKey = `play-${sorted[Math.min(1, sorted.length - 1)]}s`;
   const playShot = look?.shots[playKey] ?? null;
+  // One unlabeled sheet for a fresh reader. Keep the sources and the answers apart from the image.
+  const glanceFile = path.join(outDir, 'sheets', 'ui-glance.png');
+  rmSync(glanceFile, { force: true });
+  const event = events.rows.find((r) => r.status === 'pass')?.files.at(-1);
+  const samples = uiGlanceFiles(viewports, orientationOf(project), playKey, openings, states, event);
+  let uiGlance: string[] = [];
+  if (samples.length) {
+    try {
+      writeSheet({ out: glanceFile, files: samples, cols: 2, height: 540, showLabels: false });
+      uiGlance = samples.map((file) => toPosix(path.relative(root, file)));
+      sheets.push({ screen: 'ui-glance', what: 'read these frames before the brief, then compare with the UI answer key in packet.json', file: glanceFile });
+    } catch (err) {
+      notes.push(`UI glance sheet unavailable (${String(errorMessage(err) ?? err).split('\n')[0]})`);
+    }
+  }
+  const swapFile = path.join(outDir, 'sheets', 'ui-swap.png');
+  rmSync(swapFile, { force: true });
+  const swap = uiSwapFiles(root, look?.shots.title ?? null);
+  if (swap.missing.length) notes.push(`swap test: no picture of the ${swap.missing.join(' and the ')}: a passing scenario that opens it by real input, with a screenshot named ${swap.missing.map((k) => `"${k}"`).join(' and ')}, puts it on sheets/ui-swap.png (pixelriver guide ui-review)`);
+  if (swap.files.length > 1) {
+    try {
+      writeSheet({ out: swapFile, files: swap.files, cols: swap.files.length, height: 540, showLabels: false });
+      sheets.push({ screen: 'ui-swap', what: `the ${SWAP_SCREENS.filter((k) => !swap.missing.includes(k)).join(', ')} alone, for the swap test of \`pixelriver guide ui-review\`: answer it before you read anything else`, file: swapFile });
+    } catch (err) {
+      notes.push(`swap test sheet unavailable (${String(errorMessage(err) ?? err).split('\n')[0]})`);
+    }
+  }
   const wiki = wikiContext(root);
   const targetsDir = path.join(wiki.wikiRoot, 'art', 'targets');
   const comparisons = [];
@@ -1986,13 +2174,21 @@ export async function criticPacket(opts: {
     // art/direction.md's reserved signals: each comparison holds their shares and the strong-colour share
     const accents = directionAccents(root)?.signals ?? [];
     for (const f of frames.slice(0, MAX_TARGETS)) {
-      const capture = compareCapture(f, look, playShot, states);
-      if (!capture) continue;
       try {
+        // the capture at the size nearest to the frame in shape, as the target check packet picks it
+        const frame = imageInfo(readFileSync(path.join(targetsDir, f)));
+        const near = byShape(frame, viewports, (v) => v).flatMap((v) => {
+          const o = openings.find((x) => x.size === v.id);
+          const capture = compareCapture(f, o, o?.shots[playKey] ?? null, states);
+          return capture ? [{ v, capture }] : [];
+        })[0];
+        if (!near) continue;
+        const { capture } = near;
+        const shape = shapeNote(frame, near.v);
         const res = compareFiles(capture, path.join(targetsDir, f), { root, accents });
         const out = path.join(outDir, 'compare', `${path.basename(capture, '.png')}-vs-${f}`);
-        writeFileSync(out, res.png);
-        comparisons.push({ target: toPosix(path.relative(root, path.join(targetsDir, f))), capture, sheet: out, axes: res.axes, paletteDistance: res.paletteDistance, measuredAt: res.measuredAt, regions: res.regions, accents: accentChecks(res) });
+        writeFileSync(out, encodePng(withNote(shape ? withNote(decodePng(res.png), shape) : decodePng(res.png), sheetNote)));
+        comparisons.push({ ...(shape ? { shape } : {}), target: toPosix(path.relative(root, path.join(targetsDir, f))), capture, sheet: out, axes: res.axes, paletteDistance: res.paletteDistance, measuredAt: res.measuredAt, regions: res.regions, accents: accentChecks(res) });
       } catch (err) {
         notes.push(`compare ${f}: ${String(errorMessage(err) ?? err).split('\n')[0]}`);
       }
@@ -2056,7 +2252,9 @@ export async function criticPacket(opts: {
   if (idle.warning) warnings.push(idle.warning);
   else if (!afterStart.play && !afterStart.bot && openings.some((o) => Object.keys(o.shots).some((n) => n.startsWith('play-')))) warnings.push(NO_PLAY_WARNING);
   warnings.push(...stateWarnings);
+  for (const w of key.warned) warnings.push(`${w}: look at it before a judge does`);
   for (const s of states) {
+    for (const issue of s.layout ?? []) warnings.push(`state ${s.state} at ${s.size}: ${issue}`);
     if (s.retriedAlone && s.ok) notes.push(retriedNote(`state ${s.state} at ${s.size}`, { retriedAlone: s.retriedAlone, loadOk: true }));
     if (!s.ok) warnings.push(`state ${s.state} at ${s.size}: ${stateFailText(s)}`);
     if (s.motionError) warnings.push(`state ${s.state} at ${s.size}: its motion strip was not made (${s.motionError})`);
@@ -2067,13 +2265,16 @@ export async function criticPacket(opts: {
   const images = sheets.length + comparisons.length + (contact ? 1 : 0) + (zoom ? 1 : 0);
   const rel = (f: string | null | undefined) => (f ? toPosix(path.relative(outDir, f)) : null);
   const packet = {
+    judging: FRESH_JUDGE,
+    judgeBrief: 'judge.md',
     round,
     at: now.toISOString(),
     // the commit and whether the tree had uncommitted changes when the build started
     git,
     // the critic's time box (pixelriver budget: agentMinutes), filled into the brief
     agentMinutes: agentMinutesOf(root, now),
-    // whether this round starts inside its budget window; `extra`: the scoped extra round after the cap
+    // whether this round starts inside its budget window; `extra`: the scoped extra round after the cap; `look`: a look
+    // check, which uses up no round
     window: windowCheck,
     outDir,
     target: { kind: target.kind, url: target.url, servedDir: target.servedDir, ...(target.build ? { build: target.build } : {}) },
@@ -2092,6 +2293,7 @@ export async function criticPacket(opts: {
     contactSheet: contact ? toPosix(path.relative(outDir, contact)) : null,
     comparisons: comparisons.map((c) => ({ ...c, capture: toPosix(path.relative(outDir, c.capture)), sheet: toPosix(path.relative(outDir, c.sheet)) })),
     // the scenario gate's newest captures on the events sheet (paths in the project)
+    ...(uiGlance.length ? { uiGlance } : {}),
     scenarioEvents: events.rows.map((r) => ({ ...r, files: r.files.map((f) => toPosix(path.relative(root, f))) })),
     crispness,
     zoom: zoom ? { ...zoom, file: rel(zoom.file), from: rel(zoom.from) } : null,
@@ -2134,8 +2336,13 @@ function writeBrief(packet: PacketBody, root: string, { keep, env, wiki }: { kee
   const file = path.join(packet.outDir, 'brief.md');
   const old = existsSync(file) ? readText(file) : null;
   const git = gitRunner(root, env);
+  // Always generate the independent brief from current evidence. The host's editable
+  // brief (even --keep-brief) contributes only its designated genre benchmark.
+  const genre = benchmarkOf(old);
+  const benchmark = genre ? { text: genre, from: null } : benchmarkSource(root, packet.round, wiki);
+  writeFileSync(path.join(packet.outDir, packet.judgeBrief), briefMarkdown(packet, root, { git: null, wiki, benchmark, judge: true }));
   if (old !== null && keep) return { file, written: false, mode: 'kept', benchmark: benchmarkOf(old) ? 'filled' : 'placeholder' };
-  let text = briefMarkdown(packet, root, { git, wiki });
+  let text = briefMarkdown(packet, root, { git, wiki, benchmark });
   let mode = 'new';
   let note = null;
   if (old !== null) {
@@ -2144,11 +2351,9 @@ function writeBrief(packet: PacketBody, root: string, { keep, env, wiki }: { kee
       text = merged;
       mode = 'regenerated';
     } else {
-      const bench = benchmarkOf(old);
-      if (bench) text = briefMarkdown(packet, root, { git, wiki, benchmark: { text: bench, from: null } });
       renameSync(file, path.join(packet.outDir, 'brief.old.md'));
       mode = 'replaced';
-      note = `brief.md had no pixelriver markers (it was written by hand): it is now brief.old.md${bench ? ' (its genre benchmark is carried into the new brief)' : ''}; copy anything else you wrote from it`;
+      note = `brief.md had no pixelriver markers (it was written by hand): it is now brief.old.md${genre ? ' (its genre benchmark is carried into the new brief)' : ''}; copy anything else you wrote from it`;
     }
   }
   writeFileSync(file, text);
@@ -2172,13 +2377,12 @@ function extraDimsOf(p: object): string[] | null {
  * genre benchmark (carried over) and the recipe's brief, in marked blocks a same-round re-run regenerates.
  * @param p the packet
  */
-export function briefMarkdown(p: PacketBody, root: string, { git = gitRunner(root), benchmark, wiki: wikiOf = wikiContext(root) }: { git?: ((args: string[]) => { status: number; stdout: string }) | null; benchmark?: { text: string; from: string | null }; wiki?: ReturnType<typeof wikiContext> } = {}): string {
+export function briefMarkdown(p: PacketBody, root: string, { git = gitRunner(root), benchmark, wiki: wikiOf = wikiContext(root), judge = false }: { judge?: boolean; git?: ((args: string[]) => { status: number; stdout: string }) | null; benchmark?: { text: string; from: string | null }; wiki?: ReturnType<typeof wikiContext> } = {}): string {
   const wiki = wikiOf.wikiRoot;
   const scope = readText(path.join(wiki, 'design', 'scope.md'));
   // the dimensions the user's own words cap (wiki.mts briefCaps): only the lines that hold, each with its words
   const caps = briefCaps(scope, readBriefText(root)).capped;
   const progression = readText(path.join(wiki, 'design', 'progression.md'));
-  const juice = readText(path.join(wiki, 'polish', 'juice.md'));
   const concept = readText(path.join(wiki, 'design', 'concept.md'));
   const direction = readText(path.join(wiki, 'art', 'direction.md'));
   // the comparisons' accents: read from the packet as written, which an older packet lacks
@@ -2196,16 +2400,17 @@ export function briefMarkdown(p: PacketBody, root: string, { git = gitRunner(roo
   const lines = [
     `Made by \`pixelriver critic packet --round ${p.round}\` at ${p.at} from the ${p.target.kind}${commit}. Read the sheets below (${p.images} image${p.images === 1 ? '' : 's'}); the single captures are in \`shots/\` for zooming in, and every number is in \`packet.json\`.`,
     ...droveNothingLines(p),
-    ...(p.window?.extra ? ['', `This is the scoped extra round after the round cap: score only ${p.window.extra.dims.map((d) => `\`${d}\``).join(', ')} (the dimensions below the bar); the others keep their last scores.`] : []),
+    ...(p.window?.extra ? ['', `This is the scoped extra round after the round cap: score only ${p.window.extra.dims.map((d) => `\`${d}\``).join(', ')}${judge ? '.' : ' (the dimensions below the bar); the others keep their last scores.'}`] : []),
     '',
     '## Captures',
     '',
-    ...p.sheets.map((s) => `- \`${s.file}\`: ${s.what}${s.screen === 'scenario-events' ? '' : `, at ${sizes}`}`),
+    ...p.sheets.map((s) => `- \`${s.file}\`: ${s.what}${['scenario-events', 'ui-glance', 'ui-swap'].includes(s.screen) ? '' : `, at ${sizes}`}`),
+    ...(p.uiGlance?.length ? ['', 'For uiUx, follow `pixelriver guide ui-review`. Compare your first impressions with the source files in packet.json uiGlance (row order, relative to the game) and states[].hud for the first frame of each matching state. Unmeasured values need a play check.'] : []),
     ...(p.contactSheet ? [`- \`${p.contactSheet}\`: every screen at every size in one grid`] : []),
     ...(p.closeups ? closeupLines(p.closeups).map((l) => `- close-ups: ${l}`) : []),
     ...motionLines(p),
     ...(p.zoom ? [`- \`${p.zoom.file}\`: a ${p.zoom.scale}x nearest-neighbour crop of \`${p.zoom.from}\` (${p.zoom.rect.width}x${p.zoom.rect.height} px from the middle of the canvas): every art pixel must be the same size here (\`graphicsArt\`)`] : []),
-    ...p.comparisons.map((c) => `- \`${c.sheet}\`: the capture (left) against the target frame \`${c.target}\` (right); palette distance ${c.paletteDistance}; ${c.axes.map((x) => `${x.axis} ${x.gap >= 0 ? '+' : ''}${x.gap}`).join(', ')}${c.measuredAt?.height ? `; measured at ${c.measuredAt.height} px high (capture ${c.measuredAt.capture})` : ''}${c.regions?.flagged?.length ? `; regions busy in the target and empty here: ${c.regions.flagged.join(', ')}` : ''}${c.accents ? `; ${accentBrief(c.accents)}` : ''}`),
+    ...p.comparisons.map((c) => `- \`${c.sheet}\`: the capture (left) against the target frame \`${c.target}\` (right)${c.shape ? `; ${c.shape}` : ''}; palette distance ${c.paletteDistance}; ${c.axes.map((x) => `${x.axis} ${x.gap >= 0 ? '+' : ''}${x.gap}`).join(', ')}${c.measuredAt?.height ? `; measured at ${c.measuredAt.height} px high (capture ${c.measuredAt.capture})` : ''}${c.regions?.flagged?.length ? `; regions busy in the target and empty here: ${c.regions.flagged.join(', ')}` : ''}${c.accents ? `; ${accentBrief(c.accents)}` : ''}`),
     ...(hasAccents ? ['- The palette is scored on the reserved accents and the strong colour too, not on palette distance alone: an accent the target holds and the capture has lost (`reserved accents gone`) is a palette gap however close the distance reads.'] : []),
     '',
     sizesLine(p),
@@ -2216,7 +2421,7 @@ export function briefMarkdown(p: PacketBody, root: string, { git = gitRunner(roo
     '',
     '## Measured',
     '',
-    `- Renderer: ${p.renderer?.webgl ?? 'unknown'}${p.renderer?.software ? ` (software). ${SOFTWARE_RENDER_NOTE}` : ''}`,
+    `- Renderer: ${p.renderer ? rendererName(p.renderer) : 'unknown'}${p.renderer?.software ? `. ${SOFTWARE_RENDER_NOTE}` : ''}`,
     p.target.kind === 'preview-build'
       ? drive?.kit
         ? `- Capture path: the title and opening shots run the playtest-mode build (\`vite build --mode playtest\`) from real input with the kit on and its clock running on wall time (\`?playtest=1\`), for ${drive.bot ? 'the game\'s bot' : 'the steps that wait on game events'}: the game runs its own loop in real time, the kit counts its events${drive.bot ? ' and runs the bot' : ''}; a development-only overlay the game declares (an editor launcher) may show, and code a game gates on its build mode can differ from production. Key states are injected in the same build and stepped by the kit.`
@@ -2252,23 +2457,23 @@ export function briefMarkdown(p: PacketBody, root: string, { git = gitRunner(roo
     '',
     artRulesText(direction) ?? '(no filled Palette, Resolution, Silhouettes, Shading or Avoid section on art/direction.md)',
     '',
-    '## Art learnings (learnings.md)',
-    '',
-    artLearningsText(root) ?? '(no learning names the art area)',
-    '',
+    ...(judge ? [] : ['## Art learnings (learnings.md)', '', artLearningsText(root) ?? '(no learning names the art area)', '']),
     '## Difficulty curve (design/progression.md)',
     '',
     section(progression, 'Difficulty curve'),
   ];
-  const art = artChangesFor(root, p, git);
-  if (p.round > 1) lines.push('', '## Last round (polish/juice.md)', '', lastRoundBlock(juice, { before: p.round }) ?? `(no "### Round" table below round ${p.round} found under "## Critic pass")`, ...(art ? ['', art] : []));
-  const out = [`# Critic packet: round ${p.round}`, '', BRIEF_NOTE, '', ...markBlock('packet', lines), ''];
-  if (p.round > 1) {
+  if (!judge && p.round > 1) {
+    const juice = readText(path.join(wiki, 'polish', 'juice.md'));
+    const art = artChangesFor(root, p, git);
+    lines.push('', '## Last round (polish/juice.md)', '', lastRoundBlock(juice, { before: p.round }) ?? `(no "### Round" table below round ${p.round} found under "## Critic pass")`, ...(art ? ['', art] : []));
+  }
+  const out = [`# Critic packet: round ${p.round}`, '', judge ? FRESH_JUDGE.instructions : BRIEF_NOTE, '', ...markBlock('packet', lines), ''];
+  if (!judge && p.round > 1) {
     const body = [`## Changes built since round ${p.round - 1}`, '', ...changesDraft(root, p.round, { git, current: p.git })];
     out.push(...markBlock('changes', body, ` draft=${hashOf(body.join('\n'))}`), '');
   }
   const bench = benchmark ?? benchmarkSource(root, p.round, wikiOf);
-  const carried = bench.from ? [`<!-- carried from ${bench.from}: check it still fits this build -->`] : [];
+  const carried = !judge && bench.from ? [`<!-- carried from ${bench.from}: check it still fits this build -->`] : [];
   out.push(...markBlock('benchmark', ['## Genre benchmark', '', ...carried, bench.text]), '');
   out.push(
     ...markBlock('brief', [
@@ -2310,7 +2515,7 @@ function motionLines(p: Pick<PacketBody, 'openings' | 'states'>) {
     ...st.flatMap((s) => (s.motion ? [`- \`${s.motion.file}\`: motion in key state "${s.state}" from its frame ${s.motion.fromFrame} (${s.size}, kit-stepped): ${s.motion.afterFrames.length} frames ${STATE_BURST_TICKS} game frames apart, then a difference tile: ${changes(s.motion)}`] : [])),
     ...shots.map((s) => `- \`${s.file}\`: the screenshot "${s.name}" of the --start or --play steps (${s.size}${s.at === null ? ', before Start' : `, ${s.at} s after Start`})`),
     ...(o || st.length ? ['- The strips show the moments after each timed shot, after the first inputs of --start and --play (or the bot\'s start), and after each key state\'s capture (on the first size): a move at another moment is in none of them.'] : []),
-    '- What no capture shows is not absent: a move, a reach or a sound the stills and strips miss may be in the build. Before you mark a change "not addressed", read the code it names, or play it with `pixelriver playtest script <steps.json> --preview` (start the script with `"resume"` so its waits play the game), and lay two or more of its screenshots side by side with what changed between them: `pixelriver diff <a.png> <b.png>`.',
+    '- What no capture shows is not absent: a move, a reach or a sound the stills and strips miss may be in the build. Before you call something missing, read its code, or play it with `pixelriver playtest script <steps.json> --preview` (start the script with `"resume"` so its waits play the game), and lay two or more of its screenshots side by side with what changed between them: `pixelriver diff <a.png> <b.png>`.',
   ];
 }
 
@@ -2403,7 +2608,7 @@ export function formatPacket(p: Packet, cwd: string) {
   const rel = (f: string) => toPosix(path.relative(cwd, f)) || f;
   const lines = [`critic packet r${p.round} -> ${rel(p.outDir)} (${p.target.kind}, ${p.sizes.map((s) => s.id).join(', ')}, ${Math.round(p.durationMs / 1000)} s)`];
   // the round's budget window first: the line an agent must not miss
-  if (p.window && !p.window.fits) lines.push(`warning: critic round ${p.window.round} starts outside its budget window${p.window.early ? ' (--early)' : ''}: ${p.window.why}; pixelriver budget shows the window`);
+  if (p.window && !p.window.fits) lines.push(`warning: critic round ${p.window.round} does not fit the time budget: ${p.window.why}`);
   for (const s of p.sheets) lines.push(`  sheet ${s.file}: ${s.what}`);
   if (p.contactSheet) lines.push(`  contact sheet: ${p.contactSheet}`);
   for (const c of p.comparisons) lines.push(`  compare ${c.sheet}: palette distance ${c.paletteDistance}${c.regions?.flagged?.length ? `; empty vs the target: ${c.regions.flagged.join(', ')}` : ''}${c.accents ? `; ${accentBrief(c.accents)}` : ''}`);
@@ -2417,11 +2622,12 @@ export function formatPacket(p: Packet, cwd: string) {
   }
   const warn = warningsLine(p.consoleWarnings ?? []);
   if (warn) lines.push(warn);
+  if (p.window?.look) lines.push(`note: ${p.window.why}`);
   if (p.window?.fits && p.window.extra) lines.push(`note: ${p.window.why}; the brief asks the critics to score only those`);
   for (const w of p.warnings) lines.push(`warning: ${w}`);
   for (const n of p.notes) lines.push(`note: ${n}`);
   const b = p.brief;
-  const hand = 'then hand it to the critic with the sheets';
+  const hand = 'keep this file for the host';
   const bench = b.benchmark === 'placeholder' ? `fill the genre benchmark, ${hand}` : b.benchmark === 'filled' ? hand : `genre benchmark carried from ${b.benchmark}: check it, ${hand}`;
   const how = b.mode === 'kept'
     ? 'kept as it was: --keep-brief'
@@ -2429,6 +2635,8 @@ export function formatPacket(p: Packet, cwd: string) {
       ? `regenerated: the marked blocks are new; your own text${b.benchmark === 'placeholder' ? '' : ', the filled genre benchmark'} and an edited changes draft stay${b.benchmark === 'placeholder' ? '; fill the genre benchmark' : ''}`
       : `${b.mode === 'replaced' ? 'new, the old one is brief.old.md' : 'new'}; ${bench}`;
   lines.push(`brief: ${rel(b.file)} (${how})`);
+  lines.push(FRESH_JUDGE.instructions);
+  lines.push('Give each critic judge.md and the current evidence. Keep the genre benchmark in both files in sync. For UI, start with sheets/ui-swap.png and sheets/ui-glance.png alone.');
   lines.push(`images for the critic: ${p.images} (sheets and comparisons; keep a packet to about 40)`);
   // the record command the round ends with, every flag it needs, so it is never refused one flag at a time
   lines.push(`then, once the round is logged: pixelriver critic record --round ${p.round} --mode workflow --agents <n> (the workflow's recordCommand), or --mode subagents --agents <n> --fallback "<why not a workflow>", or --mode single --fallback "<why not a workflow>"`);

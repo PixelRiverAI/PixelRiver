@@ -14,6 +14,7 @@
 // - brief.md and one brief-<group>.md per lens group in scope, templated with every path inline;
 // - packet.json and workflow.js (scene-workflow.mts): run it with the Workflow tool's scriptPath, then
 //   `pixelriver scene record <scene> <packet>`.
+import { FRESH_JUDGE } from './generation-core.mts';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ASPECT_TOLERANCE, accentBrief, accentChecks, compareFiles } from './compare.mts';
@@ -22,13 +23,15 @@ import { captureCloseups, closeupLines, heroJobs, loadProbe, MAX_ACTORS, scriptS
 import { gitRunner, gitState } from './critic-packet.mts';
 import { budgetReport } from './budget.mts';
 import { HERO_CAPS } from './hero-rules.mts';
-import { isViteProject, runScript, servePreviewBuild, servesFiles } from './kit-driver.mts';
+import { isViteProject, LOADER_WAIT_MS, runScript, servePreviewBuild, servesFiles, startLimit } from './kit-driver.mts';
 import { CliError, count as countOf } from './output.mts';
 import { PLUGIN_ROOT, toPosix } from './paths.mts';
-import { probeRenderer } from './page-watch.mts';
-import { launchWebgl, prepareTarget, gpuWanted } from './playtest.mts';
+import { prepareTarget } from './playtest.mts';
+import { judgeKeyPictures, launchForPictures, noGameRefusal, pictureFault, wantsCard } from './picture-browser.mts';
+import type { KeyPicture } from './picture-browser.mts';
 import { localDate } from './dates.mts';
-import { decodePng } from './png.mts';
+import { decodePng, encodePng } from './png.mts';
+import { withNote } from './sheet.mts';
 import { findProjectRoot, readProject } from './project.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import { parseJsonText, parseScript, SpecError } from './scenario-spec.mts';
@@ -220,7 +223,7 @@ export function logSince(root: string, id: string, prev: SceneRound | null): { l
   return { lines, found, day };
 }
 
-/** previous.md: the last recorded round's scores, verdicts and open gaps (judge what you see now, not these). */
+/** previous.md: the last recorded round's scores, verdicts and open gaps (host only, after independent scoring). */
 export function previousText(root: string, id: string, prev: SceneRound | null) {
   if (!prev) return `# ${id}: no earlier round\n\nThis is the first recorded round: score from scratch.\n`;
   const out = [`# ${id} r${prev.n}: the last recorded round (mean ${typeof prev.mean === 'number' ? prev.mean.toFixed(2) : '-'}, ${prev.renderer?.label ?? 'renderer unknown'})`, '', 'Context, not an anchor: score what the captures show now.', '', '| lens | score | verdict |', '|---|---|---|'];
@@ -278,6 +281,7 @@ export function groupBrief(p: Packet, g: { group: string; lenses: string[] }, { 
   const out = [
     `# ${p.scene} round ${p.round}: ${g.group === FILL_GROUP ? 'fill' : g.group} reviewer brief${g.group === FILL_GROUP ? '' : ` (${GROUP_TITLES[g.group]})`}`,
     '',
+    FRESH_JUDGE.instructions,
     'You are a fresh reviewer: you did not build this scene. Score it the way a lead of each discipline would, beside the locked target.',
     `Read-only: never edit the game, its wiki or its stores; write only ${P}/lens-${g.group}.json, your notes file ${P}/notes-${g.group}.md and your work folder ${P}/work-${g.group}/.`,
     `The game is at ${p.root}: cd there first; never search for another .pixelriver folder.`,
@@ -299,7 +303,6 @@ export function groupBrief(p: Packet, g: { group: string; lenses: string[] }, { 
     ...(p.accents ? [`- Accents, the capture against the target (numbers.json compare.accents): ${p.accents}. A palette or colour target is scored on them too, not on palette distance alone: a reserved accent gone from the capture is a palette gap however close the rest reads.`] : []),
     `- Close-ups (judge characters, holds and hero elements here, not at play size): ${P}/closeups/`,
     ...closeupLines(p.closeups, { dir: `${P}/closeups` }).map((l) => `  - ${l}`),
-    `- What changed since the last round: ${P}/since.md. The last round's scores and gaps: ${P}/previous.md (context, not an anchor).`,
     ...(g.group === 'play' || g.group === FILL_GROUP ? ['- Audio (lens 15): read the audio code and files and `pixelriver audio levels <dir>`; say plainly what you judged without hearing.'] : []),
     '',
     '## Tools',
@@ -317,7 +320,7 @@ export function groupBrief(p: Packet, g: { group: string; lenses: string[] }, { 
     out.push('', fill ? '## Game Targets (only the groups your prompt names)' : '## Game Targets to score', '', fill
       ? `Score only the targets of the groups your prompt names (their reviewer stopped early or scored none), each as below; when it names none, score no target and write \`"targets": []\`: the other reviewers' scores stand. From ${P}/targets.json, 0.0-10.0 with one typed evidence entry or more (\`capture:<project-relative path>\`, \`compare:\`, \`image:\`) and, below 10, a gap line:`
       : `Score each of these (from ${P}/targets.json) 0.0-10.0 with one typed evidence entry or more (\`capture:<project-relative path>\`, \`compare:\`, \`image:\`) and, below 10, a gap line:`);
-    for (const t of targets) out.push(`- ${t.id} [${fill ? `${reviewerOf(t)}; ` : ''}${t.category}, importance ${t.importance}${t.latest !== null ? `, last ${t.latest}` : ''}]: ${clip(t.statement, 300)}${t.hero ? ` HERO (${t.region}): at most ${t.hero.caps.absent} while any of ${t.hero.techniques.join(', ')} is absent, at most ${t.hero.caps.partial} while one is partial` : ''}`);
+    for (const t of targets) out.push(`- ${t.id} [${fill ? `${reviewerOf(t)}; ` : ''}${t.category}, importance ${t.importance}]: ${clip(t.statement, 300)}${t.hero ? ` HERO (${t.region}): at most ${t.hero.caps.absent} while any of ${t.hero.techniques.join(', ')} is absent, at most ${t.hero.caps.partial} while one is partial` : ''}`);
   }
   if (heroesHere && p.heroes.length) {
     out.push('', fill ? '## Hero elements (only when your prompt names them)' : '## Hero elements', '', `${fill ? 'When your prompt says the hero elements still need a score (else write `"heroes": []`): ' : ''}Judge each technique of each hero in its close-up strip (${P}/closeups/hero-<region>-strip.png, frames ${p.closeups?.heroes?.[0]?.frames?.join(', ') ?? '1, 15, 30'}): present, partial or absent. A technique you cannot see is absent. A hero scores at most ${HERO_CAPS.absent} while a technique is absent and at most ${HERO_CAPS.partial} while one is partial: \`pixelriver scene record\` refuses more. The strip's last tile marks in pink what changes between its frames: rain, particles, ribbons and characters change as much as the hero, so judge whether the hero itself moves (a fog card behind falling rain still changes), never by the share; a strip where nothing changes is a still card.`);
@@ -337,6 +340,9 @@ function indexBrief(p: Packet) {
     `Commit ${p.commit ? p.commit.slice(0, 10) : 'unknown'}${p.dirty ? ' (with uncommitted changes)' : ''}; ${p.renderer?.label ?? 'renderer unknown'}; lenses ${p.lenses.join(', ')} in ${countOf(p.groups.length, 'group')}.`,
     '',
     '## Run it',
+    '',
+    FRESH_JUDGE.instructions,
+    'Keep since.md and previous.md for host comparison after submission.',
     '',
     `- Claude Code: the Workflow tool with scriptPath ${P}/workflow.js (${countOf(p.groups.length, 'reviewer')}, then a Fill reviewer only for unscored lenses; at most ${CAPS.maxAgents} agents).`,
     `- No workflows (Codex, Copilot): give each brief to one fresh reviewer: ${p.groups.map((g) => `${P}/brief-${g.group}.md`).join(', ')}. Each writes ${P}/lens-<group>.json.`,
@@ -426,8 +432,8 @@ export async function scenePacket(opts: {
   const leftover = existsSync(dir) ? readdirSync(dir).filter((f) => /^lens-.*\.json$/.test(f)) : [];
   if (leftover.length && !opts.replace) throw fail(`${toPosix(path.relative(root, dir))} already holds reviewers' files (${leftover.join(', ')}): record them first (pixelriver scene record ${id} ${toPosix(path.relative(root, dir))}), or --replace discards them`, 'scene-packet-exists');
   const started = Date.now();
-  const notes = [];
-  const warnings = [];
+  const notes: string[] = [];
+  const warnings: string[] = [];
   const git = gitRunner(root, env);
   const state = gitState(git);
   const codeDirty = state ? gameCodeDirty(git) : null;
@@ -455,20 +461,22 @@ export async function scenePacket(opts: {
     throw err;
   }
   notes.push(...served.notes);
-  const gpu = Boolean(opts.gpu ?? gpuWanted(env));
+  const gpu = Boolean(opts.gpu ?? wantsCard(env));
   let browser = null;
   let renderer = null;
   const captures: CaptureRecord[] = [];
+  const pictures: KeyPicture[] = [];
   let closeups = null;
   try {
     rmSync(work, { recursive: true, force: true });
     for (const m of CAPTURED) mkdirSync(path.join(work, m), { recursive: true });
     copyFileSync(target.abs, path.join(work, leadFile));
     // a missing or half-written build says why and how to fix it (launchWebgl), never Playwright's own install advice
-    browser = await launchWebgl(pw.chromium, { gpu }, { pw, dir: gameDir });
-    const probe = await probeRenderer(browser);
-    renderer = rendererInfo(probe) ?? (gpu ? rendererInfo('gpu') : null);
-    if (gpu && renderer?.software) warnings.push(`--gpu asked for the GPU but Chromium reports ${probe.webgl}: the captures are software-rendered`);
+    const drawn = await launchForPictures(pw, { dir: gameDir, env, gpu });
+    browser = drawn.browser;
+    renderer = rendererInfo(drawn.renderer);
+    const readyMs = startLimit(root, drawn.renderer.software === false);
+    if (drawn.note) (opts.gpu ? warnings : notes).push(drawn.note);
     for (const s of parsed) {
       const rec: CaptureRecord = { script: s.rel, stem: s.stem, ok: false, attempts: 0, retries: [], finalScene: null, shots: [], error: null };
       const ends = captureEnds(s.script, scene, id);
@@ -476,7 +484,7 @@ export async function scenePacket(opts: {
         rec.attempts = k + 1;
         const runDir = path.join(work, 'runs', `${s.stem}-${k + 1}`);
         mkdirSync(runDir, { recursive: true });
-        const r = await runScript(browser, served.url, s.script, { outDir: runDir, seed: s.script.seed ?? 1, viewport: DEFAULT_VIEWPORT, audio: false, staticBuild: servesFiles({ kind: served.kind }) || served.kind === 'url' });
+        const r = await runScript(browser, served.url, s.script, { outDir: runDir, seed: s.script.seed ?? 1, viewport: DEFAULT_VIEWPORT, audio: false, staticBuild: servesFiles({ kind: served.kind }) || served.kind === 'url', loaderWaitMs: LOADER_WAIT_MS, readyMs });
         const why = wrongScene(r, ends);
         rec.finalScene = finalScene(r);
         if (why) {
@@ -491,6 +499,8 @@ export async function scenePacket(opts: {
           const file = `captures/${s.stem}-${name}.png`;
           copyFileSync(shot, path.join(work, file));
           rec.shots.push({ shot: name, file });
+          const loader = r.steps.find((st) => st.file === shot)?.loader;
+          pictures.push({ name: `${s.stem} ${name}`, size: DEFAULT_VIEWPORT.id, group: s.rel === framing && name === scene.capture?.shot ? 'the framing' : s.rel, fault: pictureFault(shot, typeof loader === 'string' ? loader : null) });
         }
         break;
       }
@@ -498,6 +508,16 @@ export async function scenePacket(opts: {
       else if (rec.retries.length) notes.push(`${s.rel}: retried ${rec.retries.length}x (${rec.retries.join('; ')})`);
       captures.push(rec);
     }
+    // a script whose pictures all show no game (blank, or its loader still up) gives a reviewer nothing to judge: the
+    // round is refused with the reason, its last packet kept, the pictures left beside it to look at
+    const key = judgeKeyPictures(pictures);
+    if (key.refused.length) {
+      const refusedDir = path.join(path.dirname(dir), 'refused');
+      rmSync(refusedDir, { recursive: true, force: true });
+      cpSync(path.join(work, 'captures'), refusedDir, { recursive: true });
+      throw noGameRefusal(`pixelriver scene packet ${id}`, key.refused, { where: toPosix(path.relative(root, refusedDir)), renderer: renderer?.label ?? 'renderer unknown', leaveOut: `a script that is meant to end on an empty screen: leave it out of the capture set (pixelriver scene set ${id} --captures)` });
+    }
+    warnings.push(...key.warned);
     // the close-up set: characters at each capture script's end state, holds, every hero's strip
     let lead = null;
     try {
@@ -507,7 +527,7 @@ export async function scenePacket(opts: {
     }
     const framingStates = parsed.flatMap((s) => injectNames(s.script));
     const states = parsed.filter((s) => captures.find((c) => c.script === s.rel)?.ok).slice(0, opts.closeupStates ?? PACKET_CLOSEUP_STATES).map((s) => ({ name: s.stem, steps: s.script.steps }));
-    closeups = await captureCloseups({ browser, url: served.url, outDir: path.join(work, 'closeups'), states, heroes: heroJobs(scene, { framingStates, lead: lead ? { width: lead.width, height: lead.height } : null, sceneId: id, setups: scriptSetups(parsed.map((s) => s.script)) }), viewport: DEFAULT_VIEWPORT, probe: opts.probe ?? (await loadProbe()), maxActors: MAX_ACTORS });
+    closeups = await captureCloseups({ browser, url: served.url, outDir: path.join(work, 'closeups'), states, heroes: heroJobs(scene, { framingStates, lead: lead ? { width: lead.width, height: lead.height } : null, sceneId: id, setups: scriptSetups(parsed.map((s) => s.script)) }), viewport: DEFAULT_VIEWPORT, probe: opts.probe ?? (await loadProbe()), maxActors: MAX_ACTORS, readyMs });
     const nothing = captureRefusal(id, captures);
     if (nothing) throw nothing;
     // the round's folder, cleared of the last packet's files, takes the lead, the captures and the close-ups
@@ -532,12 +552,12 @@ export async function scenePacket(opts: {
   let compare = null;
   if (frameShot) {
     const cap = path.join(dir, frameShot.file);
-    regions = measureScene(root, id, scene, cap, { out: path.join(dir, 'pairs') });
+    regions = measureScene(root, id, scene, cap, { out: path.join(dir, 'pairs'), drawnOn: renderer?.label ?? 'an unknown renderer' });
     try {
       // art/direction.md's reserved signals: the numbers hold their shares and the strong-colour share
       const c = compareFiles(cap, target.abs, { root, accents: directionAccents(root)?.signals ?? [] });
       mkdirSync(path.join(dir, 'pairs'), { recursive: true });
-      writeFileSync(path.join(dir, 'pairs', 'compare.png'), c.png);
+      writeFileSync(path.join(dir, 'pairs', 'compare.png'), encodePng(withNote(decodePng(c.png), `capture drawn on ${renderer?.label ?? 'an unknown renderer'}`)));
       compare = { axes: c.axes, paletteDistance: c.paletteDistance, regions: c.regions, accents: accentChecks(c), sheet: 'pairs/compare.png' };
     } catch (err) {
       // compareFiles, directionAccents and accentChecks (compare.mts, pixel-tools.mts) throw Errors, the writes Node's
@@ -579,6 +599,7 @@ export async function scenePacket(opts: {
     return { region: r.name, techniques: [...r.hero!.techniques], state: r.hero!.closeup ?? null, ...(got ? { strip: `closeups/${got.strip}`, motionShare: got.motionShare, still: got.still } : {}), ...(miss ? { missing: miss.reason } : {}) };
   });
   const p = {
+    judging: FRESH_JUDGE,
     scene: id,
     round: n,
     at: now.toISOString(),
@@ -668,6 +689,7 @@ export function packetText(p: Packet) {
   for (const c of p.captures.filter((x) => x.retries.length && x.ok)) lines.push(`  ${c.script}: retried ${c.retries.length}x (${c.retries[0]})`);
   lines.push(...closeupLines(p.closeups).map((l) => `  close-ups: ${l}`));
   for (const w of p.warnings) lines.push(`warning: ${w}`);
+  lines.push(FRESH_JUDGE.instructions);
   lines.push(`${noFraming ? 'Only to review the other captures without the framing: run' : 'Run:'} the Workflow tool with scriptPath ${p.abs}/workflow.js; no workflows: give ${p.groups.map((g) => g.brief).join(', ')} to fresh reviewers, each writes its lens-<group>.json.`);
   lines.push(`Cost: ${countOf(p.groups.length, 'reviewer')} of up to ${p.minutes} min each, about 0.2M tokens per reviewer.`);
   lines.push(`Then: ${p.recordCommand}`);

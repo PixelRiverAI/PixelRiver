@@ -11,9 +11,10 @@ declare global {
     /**
      * Home's hooks for checks and tests, set when the page's app boots (homeApp): the open review's controls (what
      * the reviews' `hooks()` returns: null on the page itself), the wiki's (what its viewer's `hooks()` returns), a
-     * move to another of the page's places, and a poll for news now. Absent until then.
+     * move to another of the page's places, a poll for news now, and whether a newer Home tab took over. Absent until
+     * then.
      */
-    __pixelriverHome?: Readonly<{ review: () => ReturnType<ReviewsApi['hooks']>; wiki: () => ReturnType<WikiViewApi['hooks']>; workshop: () => ReturnType<WorkshopApi['hooks']>; go: (to: string) => void; poll: () => Promise<void> }>;
+    __pixelriverHome?: Readonly<{ review: () => ReturnType<ReviewsApi['hooks']>; wiki: () => ReturnType<WikiViewApi['hooks']>; workshop: () => ReturnType<WorkshopApi['hooks']>; go: (to: string) => void; poll: () => Promise<void>; retired: () => boolean }>;
   }
 }
 

@@ -135,9 +135,10 @@ reads dry: target shows lamp streak reflections 60 px long, game shows none at r
 - **Renderer setup (three.js)**: `renderer.outputColorSpace = THREE.SRGBColorSpace`, `renderer.toneMapping =
   THREE.ACESFilmicToneMapping` or `THREE.AgXToneMapping`, `texture.colorSpace = THREE.SRGBColorSpace` on albedo
   and emissive only; `renderer.setPixelRatio(Math.min(devicePixelRatio, 2))`.
-- **Shadows**: `renderer.shadowMap.type = THREE.PCFSoftShadowMap` (or `VSMShadowMap`), `light.shadow.mapSize` 2048
+- **Shadows**: `renderer.shadowMap.type = THREE.PCFShadowMap` (or `VSMShadowMap`), `light.shadow.mapSize` 2048
   (1024 on mobile); cascades with the `CSM` addon (three/addons/csm/CSM.js) for large outdoor spaces.
-- **Post (postprocessing library)**: `EffectComposer` with `multisampling: 4` keeps MSAA through post; `N8AOPostPass`
+- **Post**: three's own addons by default (`code-art.md`, Glow), with a render target of `samples: 4`. In the
+  postprocessing library, `EffectComposer` with `multisampling: 4` keeps MSAA through post; `N8AOPostPass`
   (n8ao) for AO; `SMAAEffect` where MSAA is off; merge effects into one `EffectPass` to save full-screen passes.
 - **Alpha-to-coverage**: `material.alphaToCoverage = true` on foliage and fences, with MSAA on.
 - **Reflections**: `Reflector` (three/addons/objects/Reflector.js) for flat water; `scene.environment` from

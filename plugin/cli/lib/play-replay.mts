@@ -15,7 +15,7 @@ import { toPosix } from './paths.mts';
 import { readNote, sessionDir } from './play.mts';
 import { buildDigest, buildFolder, noteRecording, RECORDING_FILE } from './play-recording.mts';
 import { driveReplay, readTrace } from './replay-drive.mts';
-import { KitUnavailable, launchBrowser, servePreviewBuild, waitForKit } from './kit-driver.mts';
+import { KitUnavailable, launchBrowser, servePreviewBuild, startLimit, waitForKit } from './kit-driver.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import { startStaticServer } from './serve.mts';
 import { SCENARIOS_DIR } from './kit.mts';
@@ -146,7 +146,7 @@ export async function replayNote(root: string, id: string, n: number, { current 
       at.search = `playtest=1&playtest-seed=${trace.manifest.seed}&playtest-paused=1`;
       await page.goto(at.href);
       try {
-        await waitForKit(page, 30_000);
+        await waitForKit(page, startLimit(root));
       } catch (err) {
         if (err instanceof KitUnavailable) return done('unsupported', message(err), `${head}: UNSUPPORTED: ${message(err)}`);
         throw err;

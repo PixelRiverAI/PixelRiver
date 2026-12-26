@@ -19,6 +19,11 @@ Contents: 1. Install and wire · 2. Declare: `definePlaytest` · 3. The `window.
 4. Scripts · 5. Scenarios (the commit gate) · 5b. Feel: the `hit` event, bots and `pixelriver feel check` ·
 5c. Motion: how the game moves, as feel rows · 6. Recipes · 7. Gotchas
 
+**Which command when:** `pixelriver look [<scene or setup>...] [--beside <picture>]` to see a change on the real
+graphics card in one sheet (never evidence); `pixelriver playtest step <session> new [--from <setup scenario>]`, then
+`"<moves>"` again and again, then `end`, to play and look, move by move, in one open browser; `pixelriver playtest
+script` for exact frames; `pixelriver scenario run` for what must stay true.
+
 ## 1. Install and wire
 
 Scaffolded games already have it (`src/playtest/`, wired in `src/main.ts`). Otherwise run
@@ -30,7 +35,7 @@ which prints the snippet for the entry file. Re-running it is safe; never edit t
 import { startLoop, definePlaytest, emit, random, now, setReady } from './playtest/index.js';
 startLoop({ update: (dtMs) => game.update(dtMs / 1000), render: () => game.draw() }); // canvas, three, hand-rolled
 // Phaser: import { startPhaser } from './playtest/phaser.js';
-//         const game = new Phaser.Game(config); setReady(false); startPhaser(game);  // setReady(true) in BootScene
+//         const game = new Phaser.Game(config); setReady(false); startPhaser(game);  // setReady(true) once the title is up
 ```
 
 - `update(dtMs)` runs once per fixed step (1000/60 ms); `render()` paints and must not change game state.
@@ -50,7 +55,7 @@ startLoop({ update: (dtMs) => game.update(dtMs / 1000), render: () => game.draw(
 ## 2. Declare: `definePlaytest`
 
 The PixelRiver Editor (knobs, entity types with handles, readouts, panels, in-game menus, shipped settings and builders:
-`defineKnobs` / `defineEditor`) is in [pixelriver-editor.md](pixelriver-editor.md): from the first playable commit the feel values are knobs and each placed kind an entity type with its items (its §1). Actions declared here become its buttons when they have a `label` (and `group`): give every action a scenario uses one.
+`defineKnobs` / `defineEditor`) is in [pixelriver-editor.md](pixelriver-editor.md): from the first playable commit the feel values are knobs; the rest is for an owner who edits in the play window (its §1). Actions declared here become its buttons when they have a `label` (and `group`): give every action a scenario uses one.
 
 ```ts
 definePlaytest({
@@ -92,14 +97,13 @@ the game still loads waits and acts once the boot is over, or first when other i
 ends the recording) and sends it with each note, so `pixelriver play replay <n>` can run it again on the build the note
 was played on. It needs the game's input adapter: the one place where its keyboard, pointer, touch, pad and menu input
 changes game state (the kit's capability `inputRecording`; without an adapter, or with an older kit, a note says why it
-has no replay). The starters have it: `input: input.recordingAdapter({ fingerprint, tolerance?, settings })` in
-`src/main.ts` (core/input.ts makes it, in dev and playtest builds only; a production build leaves it out). Keep it
-working when you change input:
+has no replay). The starters have it: `input: recording(<fingerprint>, <tolerance>)` in `src/main.ts` (core/testhook.ts and
+core/input.ts make it, in dev and playtest builds only; a production build leaves it out). Keep it working when you
+change input:
 
 - Every input changes the input state in core/input.ts, never in a listener of the game's own: the canvas's taps and
-  hovers through `input.onPointer(canvas, fn)`, touch controls through `input.touchButton` / `input.touchAxis`, the DOM
-  UI's buttons, settings and highlighted row through `input.control(...)` and `input.onControl(fn)` (ui/ui.ts), the
-  pause when the player leaves (the tab hidden, the focus gone) through `input.away()` and `input.onAway(fn)`
+  hovers through `input.onPointer(canvas, fn)`, touch controls through `input.touchButton` / `input.touchAxis`, what the
+  interface presses, sets and focuses through `input.control(...)` and `input.onControl(fn)` (ui/menu.ts), the pause when the player leaves (the tab hidden, the focus gone) through `input.away()` and `input.onAway(fn)`
   (core/flow.ts). A control of your own gets `data-replay="<id>"` and goes through `input.control`; one that changes
   no game state gets `data-replay="none"`. A click on any other control, a key typed into a text field and pointer lock
   end the recording (the note then says why; its text and frame still save). Typed text is never recorded.
@@ -108,15 +112,14 @@ working when you change input:
   with an absolute `tolerance` per number that may drift. An empty fingerprint is no evidence: such a game records
   nothing.
 - `settings` (schema, read, apply) are what a replay gives the game first (the starter: its saved volumes, mute and
-  reduced shake); the player's browser storage is never copied.
+  reduced motion); the player's browser storage is never copied.
 - What a replay cannot reproduce ends the recording: `reset`, `inject`, `act`, a bot, `stage`, `restore`, a live edit, a
   resize, or a limit (36,000 frames, 50,000 inputs, 2 MB, 30 minutes). A game of your own implements the adapter's
   contract (InputAdapter in `src/playtest/playtest-core.d.ts`): `subscribe` (each input before it acts), `seen`,
   `dispatch` (a replayed input into the same handler), `replaying` (live input and pad hardware ignored until the
   replay ends), `reset` (let go of everything held: as a replay starts, and as it ends, so nothing it held steers on).
-- An older game: `pixelriver kit add` refreshes the kit; its input module needs the starter's dispatcher (copy
-  core/input.ts, ui/ui.ts, ui/touch.ts and the `input:` entry of a current starter's main.ts, then re-apply the game's
-  own changes).
+- An older game: `pixelriver kit add` refreshes the kit; its input module needs a dispatcher of this kind (InputAdapter in
+  `src/playtest/playtest-core.d.ts`; the starters' core/input.ts is one to read: plugin/templates/toolkit).
 
 ## 3. The `window.__playtest` API (dev builds; every call returns plain JSON)
 
@@ -163,12 +166,12 @@ Every report has an `audio` block (each file fetched, decoded and started; music
 effects; music after the first input and after a pause), failed requests with their URLs, console
 warnings deduplicated with counts ("N unique (top 3)"; GL driver noise left out; asset and animation
 warnings such as "Texture has no frame" or "Missing texture" block done), the renderer, and `legibility` per size: the smallest DOM text (font-size times its CSS scale) and tap
-target in CSS px, with a warning under 12 px or 44 px at phone sizes (text drawn on a canvas is not
+target in CSS px, with a warning under 12 px or 44 px at phone sizes (the size of text drawn on a canvas is not
 measured: check it on the shots). `pixelriver playtest --sizes` reports the same block per size.
 A scenario file runs as a script (its `inject` first, its `expect` last). Keep steps files
 under `scripts/`, `pixelriver/audit/` or `.pixelriver/`, not in the project root (only config JSON there is a
 build input, so a steps file never forces a rebuild, but the root stays the game's).
-`pixelriver playtest --help` lists every step shape.
+`pixelriver playtest script --help` lists every step shape.
 
 ```json
 { "seed": 7, "steps": [
@@ -217,7 +220,8 @@ drag slower than planned says so: software rendering delivers pointer moves abou
 
 `pixelriver playtest .` also runs two smoke paths beside the keys, each on a fresh page: a stub pad at desktop
 (A starts, the stick moves, Start pauses) and touch at the game's phone size (tap Play, drag
-`.touch-zone`, or the canvas when `<html data-touch-layout="direct">`, press `.touch-action`);
+`[data-touch="stick"]`, or the canvas when `<html data-touch-layout="direct">`, press `[data-touch="action"]`; a game from
+an earlier starter has `.touch-zone` and `.touch-action`);
 `--no-pad` / `--no-touch` skip them. It ends with one line,
 `CLEAN` or `NOT CLEAN: <reasons>` (failed requests, page or console errors, asset warnings, a stored key,
 and for the `pixel-art` trait a pixel scale, CSS width x DPR / backing width, that is not one whole
@@ -228,9 +232,19 @@ warning is refused as evidence, and so is a file directly in `.pixelriver/` (mov
 ## 5. Scenarios: `pixelriver scenario run` (the commit gate)
 
 Committed files `pixelriver/scenarios/<name>.json`, each run on a fresh, seeded, paused page:
-load → ready → `inject` → steps → grade. `PASS` / `FAIL` / `SKIP [environment|game|spec]` per scenario;
-exit 0 only when every one passed. **A skipped scenario is never a pass.** Limits: 60 s per scenario,
-10 s per call (30 s per screenshot). `pixelriver scenario run a b` (names, or files in pixelriver/scenarios/) or `--name a,b` selects;
+load → ready → `inject` → steps → grade. `PASS` / `FAIL` / `SKIP [environment|game|spec]` per scenario. **A skipped
+scenario is never a pass.** Exit 0: every one passed. Exit 3: nothing failed, but some ran out of time on a busy PC
+(`NOT proven: …`, `report.unproven`). Exit 1: anything else.
+
+**Limits.** To start, a game gets three times its own quiet start, 30 to 120 s (a game that is meant to take longer:
+`"perf": { "readyMs": <ms> }` in project.json), here and in scripts, looks and packets; then 60 s per scenario, 10 s per call, 30 s per screenshot. A slow start
+takes nothing from the 60 s; `pixelriver perf hitch` judges how long it takes. **Out of time:** the scenario runs again alone
+at any `--jobs`, with twice the time and on the GPU when there is one. Late again while other programs use half the CPU or
+more, it is `[environment]`, not proven, and stays owed; on a quiet PC it is the game's, and so, on any PC, is a page
+that answers nothing at all. After three such runs the others are not run again alone: not proven too when a busy PC is
+all that made those late, else they keep the gate red.
+
+`pixelriver scenario run a b` (names, or files in pixelriver/scenarios/) or `--name a,b` selects;
 an invalid file prints its error, and a file elsewhere is refused (run it with
 `pixelriver playtest script <file>`). `pixelriver scenario check [a b]` validates the files without a browser (`--dir <game dir>` for a game in another folder). `--repeat N` checks
 flakiness, `--jobs 4` runs four at once (one browser context each, one server: a quarter of the wait);
@@ -262,22 +276,32 @@ GPU, is taken again: each frame is looked at over the page's own wall time (held
 a busy machine moves no fade or card past the looks), until at least 2 s after the step before it and as long as
 SwiftShader took to get there, and only one blank at every look fails (for a GPU-only failure each input or check
 waits until SwiftShader's time there), so a CSS or setTimeout splash, fade, menu or DOM card the GPU reached sooner or
-later is no failure; a frame only one GPU take saw blank, or that the retake did not reach, is `pending` (owed a
+later is no failure; a page that answers nothing there is taken again alone with more time, and only one that answers
+nothing again fails; a frame only one GPU take saw blank, or that the retake did not reach, is `pending` (owed a
 check next run, never a failure, never ok). A scenario that went blank stays not green for `--changed`, keeps the
 Works lane open and refuses stage=done until a check passes it (renaming or deleting the scenario, or removing its
 screenshot, does not clear it: a renamed one with the same file or steps carries it), and `--changed` also runs one
 the check owes a look (never compared, capped, or run with the check off). Without a GPU it is a note. `PIXELRIVER_PLAYTEST_GPU=0` turns it off: only on the
 user's word or for a broken GPU driver (nothing compares with the GPU then, and a done refusal over a GPU blank
-stays); under `PIXELRIVER_PLAYTEST_GPU=1` the run is on the GPU and a SwiftShader replay is compared with it. Each run prints
-its expected duration first and labels a failure `[game bug]`, `[intended change?]` or
-`[environment/capture]`. Any uncaught error during the run fails the
-scenario. `resume` and `dilate` are refused here (wall time).
+stays). Of several sizes the check takes one a run, the next one while the scenario's files stay the same; a note names
+those not compared yet. A scenario too slow for software passes on the GPU, and its software frames are taken alone after
+the run, those whose picture looks blank by itself first; a size with none stays owed, never failed, and `--changed` takes
+it next. The `gpu check:` lines and `pixelriver status` name its picture: **look at it**. Blank by mistake: fix the game.
+Meant (a dark cave, a calm title): `pixelriver scenario meant <name> "<what its picture shows>"`; it is then owed
+nothing until a file the scenario runs changes. stage=done names every scene never compared, and waits for that look at
+one that looks blank by itself. Under `PIXELRIVER_PLAYTEST_GPU=1` the scenarios run on the GPU itself: each frame
+is looked at by itself, and only a scenario with a frame that looks blank, or whose last comparison failed or is owed,
+is replayed in software (alone with more time when that was too slow), which decides. That look misses a blank scene under a HUD, so it is recorded as `looked`, not
+ok, and a run without the variable compares it. A full run at Finishing replays each scenario in software once
+(`"perf": { "softwarePass": false }` for a game that never runs without a graphics card). Each run prints its expected
+duration first and labels a failure `[game bug]`, `[intended change?]` or `[environment/capture]`. Any uncaught error
+during the run fails the scenario. `resume` and `dilate` are refused here (wall time).
 
 **Commit through the gate:** `pixelriver scenario run --all --commit -m "<message>"` at milestone close and Finishing,
 `--quick --commit -m "<message>"` mid-milestone (a quick commit, never the full gate; a commit of wiki pages
 only runs as `--changed` by itself; add `--changed` for other records-only commits, `--all-tracked` for
 `git commit -a`) commits what is staged only when the run is
-green and prints the sha. It commits what was staged when it started: a file staged while it runs stays staged for
+green (or as a checkpoint: commits.md) and prints the sha. It commits what was staged when it started: a file staged while it runs stays staged for
 the next gate. Never pipe a gate into a commit: `… | tail -2 && git commit` commits over a
 FAIL (the pipe's exit code is `tail`'s). In a repository above the project it refuses other staged work
 (and a repository that tracks none of the project), and `--all-tracked` takes only the project's paths.
@@ -289,8 +313,9 @@ bot, or `watch` over real simulation (the runner warns when nothing after the se
 **Hitches.** Every scenario run logs each linked GL program by step: 3+ lit programs relinked at a new light
 count outside a load fail it (a light added or removed mid-play; a load is an inject, goto, a section or level event,
 `game.screen`/`scene` changing, `game.loading` or a visible loading screen: an element matching `[data-loading]` (except
-`data-loading="false"`), `#loading`, `.loading`, `#loader`, `.loader` or `[aria-busy="true"]`; a bare `<progress>` does
-not count, as a health bar is one too; name other load events in project.json `perf.loadEvents`), a lit program
+`data-loading="false"`), `#loading`, `.loading`, `#loader`, `.loader` or `[aria-busy="true"]`, or the toolkit's `boot` screen
+or a screen named `loading` being on, whatever the game shows there (`[data-current="boot"]`, `[data-current="loading"]`);
+a bare `<progress>` does not count, as a health bar is one too; name other load events in project.json `perf.loadEvents`), a lit program
 first linked after play starts is a warning. Give each heavy event (first explosion, barrier break, section exit) a
 scenario with `"hitch": true` (or `{"events": ["explosion"]}`): `pixelriver perf hitch` plays it in real time on the
 GPU, first use and repeat, against the budgets (milestone close needs it green for a WebGL game; the three starter
@@ -335,11 +360,14 @@ Scenario runs print a `kit frames:` note (the kit's `hitches()` ring) for a step
   object against its hand at the end, as `pixelriver hold check` does; a flagged rig adds a `rig:` line (`pixelriver rig check`).
 - Unknown fields are rejected, so a typo cannot quietly weaken a check.
 - **SKIP categories:** `environment` (no Playwright or Chromium, a port in use, a dev server process
-  that fails to start, a dev server that stopped answering: retried once after 2 s, then restart it or
-  use `--preview`) is not a game failure but not green either: it may be committed over by hand with
+  that fails to start, a dev server of the run's own that stopped answering: retried once after 2 s, then restart it or
+  use `--preview`; for one it only shared, the run starts its own and goes on) is not a game failure but not green either: it may be committed over by hand with
   `gate skipped: <reason>` in the commit message, and the machine is fixed before the milestone
-  closes; `game` (the page does not load or answers an HTTP error, the preview build fails, kit absent,
-  never ready) and `spec` (invalid file) are bugs to fix now. **Never commit over a FAIL.**
+  closes; `game` (the page answers an HTTP error, the preview build fails, kit absent, never
+  ready, unless other scenarios started and the PC was busy) and `spec` (invalid file) are bugs to fix now. **Never commit over a FAIL.** What
+  `--commit` does with scenarios that only ran out of time: [commits.md](commits.md), A busy PC.
+- **`"example": true`** marks a starter's own example: it leaves the gate by itself once the running game refuses a name it
+  uses (web-setup.md §2). Any other failure counts. Drop the field from one you made the game's own.
 - **Optional pre-commit hook** (makes git itself refuse a commit while a scenario fails). Write
   `.git/hooks/pre-commit` (not committed; one per clone), and on macOS/Linux `chmod +x` it:
 
@@ -354,7 +382,7 @@ Scenario runs print a `kit frames:` note (the kit's `hitches()` ring) for a step
 
   Git for Windows runs it with its own sh. It adds a full scenario run to every commit (a second one
   after `--commit`, so every `--quick --commit` becomes a full gate); leave it out while commits go through
-  `--quick --commit` or `--commit`. Never bypass a
+  `--quick --commit` or `--commit`. As written it also refuses a run that only ran out of time (exit 3). Never bypass a
   FAIL with `--no-verify`.
 
 ## 5b. Feel: the `hit` event, bots and `pixelriver feel check`
@@ -512,7 +540,7 @@ in the game; never relax the target to turn it green. An older kit says its moti
   without `--keys` the phone sizes tap and press only Enter and Space). Open `sheet.png` (one row per shot,
   one column per size) instead of writing a capture script.
 - **Behaviour checks on the production build** (`--prod`, real input, no kit; a starter game has
-  `pixelriver/audit/behaviour.json` for its screens: extend it): a script that
+  `pixelriver/audit/behaviour.json`, which holds for any screens: add the game's own to it): a script that
   `click`s or `tap`s the real buttons (a click that lands on another element fails, so a button under a
   `pointer-events: none` layer is caught); `"blur"` then one `{"keys": ["Enter"]}` on each end screen and
   on pause, with a `screenshot` after each (one input = one action); a setting changed with real input,
@@ -525,7 +553,7 @@ in the game; never relax the target to turn it green. An older kit says its moti
   which the starters' `core/audio.ts` sets (keep
   it when you replace the player; `musicState()` is in the playtest state as `game.music`).
 - **Every sound once (`play-every-sound`):** the phaser, three and canvas starters declare this dev-only
-  kit action in `main.ts` (every name in `SOUNDS` once through `play()`); keep it, and extend it to the
+  kit action (core/testhook.ts: every name in `SOUNDS` once through `play()`); keep it, and extend it to the
   game's sound files (recipe: pixelriver-polish `references/audio-checks.md` §3). One script, `{"keys":
   ["Space"]}` (unlocks audio), `{"act": {"id": "play-every-sound"}}`, `{"tick": 600}`, run with
   `--preview --audio-coverage`, shows every file that fails to load, decode or start. The babylon starter
@@ -567,19 +595,19 @@ in the game; never relax the target to turn it green. An older kit says its moti
   loads. A game that reads the pad only in its own rAF loop still sees each change (the 2-frame wait).
   The starters expose `window.__gameInput.pollPad()` (production builds too); the step calls it after
   each change, so the game reads the pad on that frame. Keep it when you replace the input module.
-- Controller menus: the starters keep the highlighted row per screen in game state (`ui/menu.ts`, dev state
-  `menu: { screen, selected }`), never in browser focus, and read the pad each game step (`input.stepPad()`), so a
-  held direction repeats inside a tick (400 ms, then every 120 ms) and a hold step's `frames` count. Keep
-  `pixelriver/scenarios/pad-menu-*.json` green (blur then A, held directions, reconnect, held A across a screen change,
-  slider, switch). They run on the emulated standard pad: a report says so, and "real controller: not tested"
-  until `device:` evidence exists.
+- Menus on a pad: the starters keep the focus in game state (`ui/menu.ts`, dev state `menu: { screen, selected }`), never
+  in the browser's, and read the pad each game step (`flow.step()`), so a held direction repeats inside a tick (400 ms,
+  then every 120 ms) and a hold step's `frames` count. Once the game has its own screens, give them a scenario: blur then
+  A, a held direction, a reconnect, a held A across a screen change, every value moved. It runs on the emulated standard
+  pad: a report says so, and "real controller: not tested" until `device:` evidence exists.
 - Snapshots live in one page; each scenario starts on a fresh page.
 - Captures render on SwiftShader (software WebGL; `renderer` in report.json): half-drawn sprites or
   tearing in a kit-stepped dev capture can be the renderer; check a production capture before debugging.
   On a machine with a GPU, `PIXELRIVER_PLAYTEST_GPU=1` runs playtests, scenarios and probes on it (a heavy 3D scene's
-  screenshots go from seconds to tens of milliseconds); captures then differ slightly between machines. Either
-  way `pixelriver scenario run`, `pixelriver playtest` and `pixelriver playtest script` compare a GPU run with a SwiftShader one
-  (`gpu check:`): a game that picks a quality tier from the renderer (MSAA, float targets) runs a path SwiftShader
+  screenshots go from seconds to tens of milliseconds); captures then differ slightly between machines.
+  `pixelriver look`, `playtest step` and the packets for critics, target and scene judges use it whenever there is one (`=0`
+  keeps them in software). `pixelriver playtest` and `playtest script` compare a GPU run with a SwiftShader one either way
+  (`gpu check:`; the gate: section 5): a game that picks a quality tier from the renderer (MSAA, float targets) runs a path SwiftShader
   never shows.
 - Never remove what the look is judged on to fit a capture limit (a "software tier" that drops the crest lamps hid
   them from every look capture): use `PIXELRIVER_PLAYTEST_GPU=1`, or cheaper stand-ins that keep the shape and the light.

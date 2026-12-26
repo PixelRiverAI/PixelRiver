@@ -21,6 +21,8 @@ picks stand in for the checked images.
 
 ## 2. Judges (fresh context, never you)
 
+Use a new isolated session per judge for each state, retry and confirmation (Codex `fork_turns="none"`).
+Keep earlier picks and scores with the host. Use distinct output files for each round.
 Three judges per state, each a fresh context that never saw the prompts and reads only the temp
 folder, each given the candidates in a different order (A B C, then C A B, then B C A) and this
 brief:
@@ -33,7 +35,7 @@ brief:
 > Answer as JSON: {"scores": {"A": {...}}, "reasons": {"A": "..."}, "pick": "A"}.
 
 Give them the art direction text and the brief, never your own ranking. Run the judges in the
-background with a time box (`agentMinutes` in `pixelriver budget`, 10-15 min); each judge's JSON goes to
+background with a time box of 10 minutes; each judge's JSON goes to
 `.pixelriver/judging/<state>-<judge>.json`. Keep writing pages while they run, and decide from the files
 that exist when the box ends.
 

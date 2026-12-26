@@ -54,7 +54,8 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
   /** The same groups as Details. A missing measurement never earns a tick, and a skip names who asked. */
   function inspectButton(lane, result) {
     const groups = checkGroups(lane);
-    const fail = groups.find((g) => g.outcome === 'fail');
+    // the check of another result of the run is not a failure of the one asked about
+    const fail = V.asks && !V.dec.failed ? null : groups.find((g) => g.outcome === 'fail');
     const skip = groups.find((g) => g.outcome === 'skipped');
     const nc = V.dec && V.dec.wait && V.dec.wait.notChecked;
     const failed = fail || (V.dec && V.dec.failed);
@@ -68,8 +69,10 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
       : skipped ? 'Check skipped' + (by ? ' ' + by : '')
       : passed ? (groups.length === 1 ? 'Check passed' : groups.length + ' checks passed') : 'View checks';
     const help = (result && result.failed && result.failed.long) || (nc && nc.say) || (result && result.notChecked) || 'See measurements in Details';
+    const limits = tone === 'pass' && V.on.take?.measured?.faces
+      ? [...new Set(groups.flatMap((g) => g.rows.filter((r) => r.state === 'ok').map((r) => r.label)))] : [];
     return h('button', { class: 'bn-inspect is-' + tone, type: 'button', title: help, 'data-fk': 'bench-inspect', on: { click: inspectChecks } },
-      ic(tone === 'pass' ? 'check-circle' : tone === 'neutral' ? 'info' : 'alert', 15), h('span', { text: words }), ic('right', 13));
+      ic(tone === 'pass' ? 'check-circle' : tone === 'neutral' ? 'info' : 'alert', 15), h('span', { text: [words, ...limits].join(' · ') }), ic('right', 13));
   }
   /** A step's inputs come from its own bindings. A check, for example, need not read the preceding stage. */
   function inputsOf(step, d, lane, cell) {
@@ -157,7 +160,7 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
       : step.kind === 'service' && step.variant ? L.cap(step.variant.replaceAll('-', ' ')) + ' · ' + step.title
       : step.title || L.cap(step.id);
     const picking = step.state === 'pick' && B.waiting(V.dec) === 'pick';
-    const status = original ? 'Reused from ' + L.runTag(original.n) : step.state === 'done' ? 'Completed' : picking ? 'Your turn' : L.cap(step.state);
+    const status = original ? 'Reused from ' + L.runTag(original.n) : step.state === 'done' ? 'Completed' : picking ? 'Your turn' : V.chip.stop ? 'Stopped here' : step.state === 'skip' ? 'Skipped' : L.cap(step.state);
     const inputs = inputsOf(step, d, lane, cell);
     const options = d.rails.find((r) => r.step === step.id);
     const settings = options ? [...options.basic, ...options.advanced].flatMap((o) => {
@@ -175,10 +178,10 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
       const measurements = L.checkRows(cell.check, cell.failed).filter((r) => r.state !== 'info');
       output.push(L.cap(L.checkWords(cell.check, cell.failed).words));
       const failedFrames = [...new Set(Object.values(cell.failed?.frames || {}).flat())];
-      if (failedFrames.length) output.push(h('div', { class: 'bn-fail-frames' }, failedFrames.slice(0, 16).map((n) =>
+      if (failedFrames.length) output.push(h('div', { class: 'bn-fail-frames' }, failedFrames.map((n) =>
         h('button', { class: 'btn btn-sm', type: 'button', on: { click: () => C.seek(n) } }, 'Frame ' + n))));
-      for (const r of measurements.slice(0, 5)) output.push(h('div', { class: 'bn-check-value is-' + r.state, title: r.limit || null },
-        ic(r.state === 'ok' ? 'check' : 'x', 13), r.label, h('b', { text: [r.value, r.where].filter(Boolean).join(' · ') })));
+      for (const r of measurements) output.push(h('div', { class: 'bn-check-value is-' + r.state, title: r.limit || null },
+        ic(r.state === 'ok' ? 'check' : 'x', 13), r.label, h('b', { text: [r.value, r.where, r.state === 'no' && r.limit].filter(Boolean).join(' · ') })));
     } else if (t) {
       const m = t.measured;
       const kind = views ? views.length + ' views' : takes.length > 1 ? takes.length + ' takes' : t.mesh ? 'GLB' : L.cap(t.output || '');
@@ -194,7 +197,7 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
       }
       if (t.label) output.push(t.label);
     }
-    if (!output.length) output.push(step.state === 'failed' ? 'Failed' : step.state === 'done' ? 'No file recorded' : 'Waiting for output');
+    if (!output.length) output.push(step.state === 'failed' ? 'Failed' : step.state === 'done' ? 'No file recorded' : step.state === 'skip' || step.state === 'skipped' ? 'Skipped' : V.chip.stop ? 'Stopped by request' : 'Waiting for output');
     const item = (label, rows) => h('div', { class: 'bn-record-row' }, h('h4', { text: label }), rows.map((v) => h('div', null, v)));
     const tools = editStep(step);
     return h('section', { class: 'bn-record', 'data-step': step.id },
@@ -249,13 +252,18 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     if (!lane) return null;
     const f = V.D && V.D.dock.facts;
     const brief = (f && f.brief) || lane.brief;
-    const result = B.waiting(dec) === 'approval' ? dec.data : null;
+    // the review's own pictures and clip, while the result it is of is the one on show
+    const result = V.asks && V.asks.review === dec.id ? dec.data : null;
     const pick = B.waiting(dec) === 'pick' ? dec.data : null;
-    const face = B.resultTake(T, lane);
+    const face = V.on.take;
     const clip = result?.clip || face?.clip;
     const title = T.recipe ? T.recipe.title : T.kindWord || T.name;
-    const output = [
-      f && f.size ? sizeWords(f) : face?.measured?.faces ? 'GLB · ' + face.measured.faces.toLocaleString() + ' faces' : face && L.measuredWords(face.measured),
+    // on another stage one of several results is not what shows: its line stays off
+    const final = V.chip && V.chip.id === 'result';
+    // one of several results is said by its own measure: the run's size is not every result's
+    const measured = f && f.size && !V.on.title ? (f.labels.size || 'Size') + ' · ' + sizeWords(f) : face?.measured?.faces ? 'GLB · ' + face.measured.faces.toLocaleString() + ' faces' : face && L.measuredWords(face.measured);
+    const output = !final && V.on.title ? '' : [
+      ...B.titled(V.on.title, measured),
       face && face.resampled ? face.resampled.words : lane.entry?.brought?.length ? 'From file' : f && f.way,
     ].filter(Boolean).join(' · ');
     const p = result && result.sprite && result.sprite.src && result.placed;
@@ -263,7 +271,6 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
       clip ? ic('gamepad', 16) : h('img', { src: p.src, alt: '', decoding: 'async', on: { error: () => preview.remove() } }),
       h('span', { text: p.plain ? 'View placement' : 'Preview in game' }), ic('right', 13)) : null;
     const compare = compareButton(true);
-    const final = V.chip && V.chip.id === 'result';
     const again = final ? newRunButton() : null;
     const vary = final && !pick && lane.result && face && B.takeWord(face) && !X.off() ? h('button', { type: 'button', class: 'btn btn-sm bn-vary', 'data-fk': 'bench-vary', title: 'Link this result and its receipt in a new request', on: { click: () => C.vary(face) } }, ic('sparkle', 14), 'Request a variation') : null;
     return h('section', { class: 'bn-review' + (final ? '' : ' is-stage'), 'aria-label': 'Review ' + L.runTag(lane.n) },
@@ -271,10 +278,10 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
       final && clip && f?.action ? h('p', { class: 'bn-brief', title: f.action }, K.vis(f.action, true)) : null,
       final && brief ? h('p', { class: clip && f?.action ? 'bn-subject' : 'bn-brief', title: brief }, K.vis(brief, true)) : null,
       final && clip ? motion(clip, face) : output ? h('p', { class: 'bn-output', text: output }) : null,
-      h('div', { class: 'bn-action-slot' }),
+      h('details', { class: 'bn-action-slot', 'data-fk': 'bench-clip-details' }, h('summary', null, 'Clip lengths and joints')),
       history(lane), preview, inspectButton(lane, result),
-      result && result.says ? h('p', { class: 'bn-destination', title: result.saysLong }, K.vis('Approval · ' + result.says)) : null,
-      pick && pick.next ? h('p', { class: 'bn-destination', title: pick.next, text: 'Only the confirmed take continues.' }) : null,
+      V.dec?.kind === 'approval' && V.dec.data?.ignored ? h('p', { class: 'bn-destination', role: 'status', text: V.dec.data.ignored }) : null,
+      V.asks ? h('p', { class: 'bn-destination', title: dec.data.saysLong }, K.vis('Approval · ' + dec.data.says)) : null,
       compare || again || vary ? h('div', { class: 'bn-review-actions' }, compare, again, vary) : null);
   }
 
@@ -295,6 +302,11 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     return h('a', { href: '#/workshop/bench/' + encodeURIComponent(V.T.id) + '/run/' + encodeURIComponent(run), 'data-ref-run': run }, L.runTag(lane.n));
   }
   const poseName = (q) => q.spriteFrame ? 'Frame ' + q.spriteFrame : q.modelClip ? q.modelClip + ' · ' + (q.modelTimeMs / 1000).toFixed(3) + ' s' : null;
+  /** The part a request is on, by its name, where its step makes one of several parts of one piece of work; else null. */
+  function partOfRequest(q) {
+    const at = V.T.lanes.flatMap((l) => l.cells).flatMap((c) => (c && c.parts) || []).find((p) => p.step === q.step && p.item);
+    return at ? L.sizeFull(at.item) : null;
+  }
   /**
    * A request as the shared panel's card: its title (a note's name, a new run's brief, else the person's words), its
    * state, a quiet line (its kind where the title is the person's words, a new run's recipe, the stage and run it is on,
@@ -314,14 +326,15 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     return P.card({
       n: q.n, name: title, label: 'Note ' + q.n + ': ' + title + ', ' + pill.words,
       state: pill,
-      meta: [chip, recipe, stage ? L.stageName(stage, V.T.stageTitles) : null, jump, parent ? L.runTag(parent.n) : null, P.stamp(q.sentAt, q.kind === 'brief' ? 1 : q.rev || 1, q.editedAt, X.now())],
+      meta: [chip, recipe, stage ? L.stageName(stage, V.T.stageTitles) : null, partOfRequest(q), jump, parent ? L.runTag(parent.n) : null, P.stamp(q.sentAt, q.kind === 'brief' ? 1 : q.rev || 1, q.editedAt, X.now())],
       // Edit (a note, as the Play window's: any not deleted, unless sent before its marks were kept) and Delete, worded and
       // asked as the Play window's (the notes panel's): unread while no hand-over gave the agent any version of it
       actions: X.off() ? [] : [
         q.kind === 'note' && q.editable && C.note ? P.editAction({ n: q.n, fk: 'bench-edit-' + q.n, onClick: () => editNote(q.n) }) : null,
         q.takeBack ? P.deleteAction({ n: q.n, fk: 'bench-takeback-' + q.n, onClick: () => del.ask({ n: q.n, name: title, unread: !q.handed, onDelete: async () => {
+          const route = location.hash;
           const out = await X.send({ action: 'workshop-withdraw', n: String(q.n) });
-          X.say(out.ok ? 'Deleted' : out.error, true);
+          if (route === location.hash && pane.isConnected) X.say('Request ' + q.n + ' · ' + (out.ok ? 'Taken back' : out.error), true);
         } }) }) : null,
       ].filter((a) => a !== null),
       image: q.marked ? { src: q.marked, alt: 'Note ' + q.n + ', marked' } : null,
@@ -339,7 +352,7 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     const list = shownRequests();
     const waiting = list.filter((q) => q.state === 'sent').length;
     const one = waiting === 1;
-    const banner = !V.listening && waiting ? P.banner({ words: 'Agent not listening', help: 'Your agent has not picked up ' + (one ? 'a note' : waiting + ' notes') + ' yet. ' + (one ? 'It is saved, and reaches' : 'They are saved, and reach') + ' your agent when it checks again.', say: 'check my Workshop requests' }) : null;
+    const banner = !V.listening && waiting ? P.banner({ words: waiting + ' awaiting pickup', help: 'Your agent has not picked up ' + (one ? 'a request' : waiting + ' requests') + ' yet. ' + (one ? 'It is saved, and reaches' : 'They are saved, and reach') + ' your agent when it checks again.', say: 'check my Workshop requests' }) : null;
     // the run on show's notes first, then each other run's under its name; where other runs' notes follow, the run on
     // show heads its own (none: said so), so another run's head never reads as this run's
     const groups = B.notesOrder(V.T, V.lane ? V.lane.run : null, list);
@@ -353,7 +366,18 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     // Count this run's notes and those on no run. Other runs' notes follow under their own headings.
     const mine = groups.find((g) => !g.run);
     const count = mine && mine.list.length ? h('span', { class: 'sbadge', text: String(mine.list.length) }) : null;
-    const intro = h('div', { class: 'bn-intro' }, review(), h('h2', { class: 'bn-eyebrow bn-note-head' }, 'Notes', count), banner);
+    const latest = list.filter((q) => q.thread?.length).sort((a, b) => b.thread.at(-1).at.localeCompare(a.thread.at(-1).at))[0];
+    const run = latest?.parentRun ? B.laneOf(V.T, latest.parentRun) : null;
+    const replyName = latest ? ['Latest reply', run && L.runTag(run.n), 'Request ' + latest.n, latest.thread.at(-1).rev && 'Revision ' + latest.thread.at(-1).rev].filter(Boolean).join(' · ') : '';
+    const jump = latest ? h('button', { type: 'button', class: 'btn btn-sm btn-quiet', 'data-fk': 'bench-latest-reply',
+      title: replyName, 'aria-label': replyName, on: { click: () => {
+        const reply = pane.querySelector('.ncard[data-request="' + latest.n + '"] .reply:last-child');
+        if (!reply) return;
+        reply.tabIndex = -1;
+        reply.focus({ preventScroll: true });
+        reply.scrollIntoView({ block: 'nearest' });
+      } } }, 'Latest reply · ' + L.requestPill(latest.thread.at(-1).status, true).words, ic('down', 12)) : null;
+    const intro = h('div', { class: 'bn-intro' }, review(), h('h2', { class: 'bn-eyebrow bn-note-head' }, 'Notes', count, jump), banner);
     P.draw(pane, { cards, banner: intro, empty: h('p', { class: 'bn-note-empty', text: 'No notes yet' }) });
   }
 
@@ -368,14 +392,19 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     if (!f) return null;
     if (f.over) return f.spent && f.spent.length ? [X.paidMark(), ' ' + f.spent.join(', ')] : 'Free';
     const c = L.wayCost(f.cost);
-    if (!c) return f.paid ? [X.paidMark(), ' Can spend'] : 'Free';
-    return c.paid ? [X.paidMark(), ' ' + L.cap(c.words)] : L.cap(c.words);
+    if (!(c ? c.paid : f.paid)) return c ? L.cap(c.words) : 'Free';
+    const tip = costLong(f, d) || 'This run may use a paid service';
+    return h('span', { class: 'bc-paid', 'data-fk': 'details-cost', role: 'img', tabindex: '0', 'aria-label': tip, 'data-tip': tip }, X.paidMark());
   }
   /** Its tip: what was spent, else its sentence and the steps that can spend or use the agent's own tool. */
   function costLong(f, d) {
     if (!f) return null;
     if (f.over) return f.spent && f.spent.length ? 'Spent: called ' + f.spent.join(', ') : null;
     const c = L.wayCost(f.cost);
+    if (c ? c.paid : f.paid) {
+      const steps = d ? d.steps.filter((s) => s.cost === 'can-spend').map((s) => s.title) : [];
+      return [c?.names.join(' and '), steps.join(', '), 'Paid steps need approval in chat'].filter(Boolean).join(' · ');
+    }
     const steps = d ? d.steps.filter((s) => s.cost && s.cost !== 'free').map((s) => s.title + ': ' + L.COST_WORDS[s.cost]) : [];
     return [c ? c.long : null, ...steps].filter(Boolean).join(' · ') || null;
   }
@@ -449,7 +478,7 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
 
   // -------------------------------------------------------------------------------------------- runs
   function newRunButton() {
-    return V.T.recipe && V.D && V.D.dock.newRun ? h('button', { class: 'btn btn-sm btn-quiet bn-newrun', type: 'button', 'data-fk': 'bench-new-run', title: 'Start a new run with these settings', on: { click: () => C.newRun() } }, ic('plus', 13), 'New run') : null;
+    return V.T.recipe && V.D && V.D.dock.newRun ? h('button', { class: 'btn btn-sm btn-quiet bn-newrun', type: 'button', 'data-fk': 'bench-new-run', title: 'Copy these settings to a new request', on: { click: () => C.newRun() } }, ic('plus', 13), 'New from settings') : null;
   }
   const newest = () => V.T.lanes.slice().sort((a, b) => b.n - a.n);
   /** Prefer the version actually in the game, then the parent, then the most recent other run. */
@@ -458,14 +487,14 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     const { T, lane } = V;
     if (!lane || T.lanes.length < 2) return null;
     const picture = (l) => {
-      const face = B.resultTake(T, l) || B.lastTake(T, l);
-      return face && L.tileOf(face).src;
+      const face = l === lane ? V.on.take || B.lastTake(T, l) : B.besideTake(T, l, V.on);
+      return face && (L.tileOf(face).src || face.sound);
     };
     if (review && !cmp && !picture(lane)) return null;
     const choices = newest().filter((l) => l.run !== lane.run && (!review || picture(l)));
     const other = choices.find((l) => l.standing.inGame) || choices.find((l) => lane.parent && l.run === lane.parent.run) || choices[0];
     if (!cmp && !other) return null;
-    const label = cmp ? 'Exit compare' : !review ? 'Compare' : other.standing.inGame ? 'Compare runs' : 'Compare with ' + L.runTag(other.n);
+    const label = cmp ? 'Back to runs' : !review ? 'Compare' : other.standing.inGame ? 'Compare runs' : 'Compare with ' + L.runTag(other.n);
     const title = cmp ? 'Return to ' + L.runTag(lane.n) : 'Compare with ' + L.runTag(other.n) + (other.standing.inGame ? ' in the game' : '');
     return h('button', { class: 'btn btn-sm bn-cmpbtn', type: 'button', 'aria-pressed': String(Boolean(cmp)), 'data-fk': 'bench-compare-btn', title, on: { click: () => C.compare(cmp ? null : other.run) } }, ic('side', 13), label);
   }
@@ -474,9 +503,9 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     const cmp = C.comparing();
     const toggle = compareButton(false);
     const rows = lanes.map((l) => {
-      // the run's own result (its result step's take, kept from another run included), else the last picture it made,
-      // else the picture it was started with
-      const face = B.resultTake(V.T, l) || B.lastTake(V.T, l);
+      // the part on show as each run made it; else the run's own result (its result step's take, kept from another run
+      // included), else the last picture it made, else the picture it was started with
+      const face = (l === V.lane ? V.on.take : V.lane && B.besideTake(V.T, l, V.on)) || B.resultTake(V.T, l) || B.lastTake(V.T, l);
       const br = !face && l.entry && l.entry.brought ? l.entry.brought.find((b) => b.src) || null : null;
       const sw = L.standWords(l.standing);
       const on = V.lane && l.run === V.lane.run;
@@ -490,7 +519,7 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
       const long = L.runTag(l.n) + (by ? ': ' + repWords : sw.long ? ': ' + sw.long : '') + (cmp && !on ? '. Compare with it' : '');
       const row = h('button', { class: 'bn-rrow' + (on ? ' is-on' : '') + (ab === 'A' ? ' is-a' : ''), type: 'button', 'aria-current': on ? 'true' : null, 'aria-label': long, title: long, 'data-run': l.run, on: { click: () => (cmp && !on ? C.compare(l.run) : C.showRun(l.run)) } },
         cmp ? h('span', { class: 'bn-ab' + (ab === 'B' ? ' is-b' : '') + (ab ? '' : ' is-off'), 'aria-hidden': 'true', text: ab || 'A' }) : null,
-        h('span', { class: 'bn-rthumb' }, X.pic(face ? L.tileOf(face).src : br ? br.src : null, 40, { m: face ? face.measured : null, mesh: Boolean(face && face.mesh) })),
+        h('span', { class: 'bn-rthumb' }, X.face(face ? L.takeKind(face) : 'image', face ? L.tileOf(face).src : br ? br.src : null, 40, { m: face ? face.measured : null })),
         h('span', { class: 'bn-rmain' },
           h('span', { class: 'bn-rname' }, h('b', { text: L.runTag(l.n) }), by ? null : sw.words && sw.tone === 'warn' ? h('span', { class: 'pill k-warn' }, ic('flag', 11), sw.words) : sw.words ? h('span', { class: 'bn-rstate t-' + (sw.tone || 'none'), text: sw.words }) : null),
           h('span', { class: 'bn-rsub' }, l.remake ? h('span', { class: 'bn-rchip', text: 'remake' }) : null, chips.chips.map((c) => h('span', { class: 'bn-rchip', title: c.long, text: c.label + (c.value ? ' ' + c.value : '') })), !chips.chips.length && (l.presetTitle || l.preset) ? h('span', { class: 'bn-rchip', title: l.preset ? 'The ' + l.preset + ' preset' : null, text: l.presetTitle || l.preset }) : null)),
@@ -510,7 +539,7 @@ export const benchPanel = function benchPanel(C, notesPanel, stepTools) {
     const tab = C.tab();
     const decision = V.dec && [V.dec.id, V.dec.state, V.dec.open, V.dec.data && V.dec.data.version];
     const stage = tab === 'notes' && V.chip ? V.chip.id : '';
-    const key = JSON.stringify([tab, stage, V.take && V.take.key, V.selection, V.T ? V.T.version : null, V.D ? V.D.version : null, V.lane ? V.lane.run : null, decision, V.asked, V.listening, C.comparing(), X.off()]);
+    const key = JSON.stringify([tab, stage, V.take && V.take.key, V.on ? [V.on.name, V.on.take && V.on.take.key] : null, V.selection, V.T ? V.T.version : null, V.D ? V.D.version : null, V.lane ? V.lane.run : null, decision, V.asked, V.listening, C.comparing(), X.off()]);
     if (key === drawn) return;
     drawn = key;
     const top = pane.scrollTop;

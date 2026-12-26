@@ -1,5 +1,6 @@
 // `pixelriver hook <Event> [--host claude|codex|copilot] [--source <s>]`: the one command every PixelRiver hook runs
-// (hooks/hooks.json for Claude Code and Codex, hooks/copilot-hooks.json).
+// (hooks/hooks.json for Claude Code, which starts node itself, without a shell; hooks/codex-hooks.json for Codex, which
+// takes one command line; hooks/copilot-hooks.json).
 // It reads the host's JSON payload on stdin, finds the PixelRiver project, logs the run's start and end
 // (.pixelriver/hooks/runs.jsonl: a start
 // with no end is a run the host cut off at its timeout, an end marked late one whose handler ran past this dispatcher's
@@ -15,9 +16,9 @@
 // One deadline per event, counted from the start of the process, bounds the stdin read, the handler and the process
 // itself: as the hook process, the command writes its answer and ends the process once it is written (or at the
 // deadline), so a handler's leftover timer, socket or child process never keeps a host waiting.
-// A question tool's PreToolUse (AskUserQuestion, request_user_input, request_user_input_async: hooks.json matches them
+// A question tool's PreToolUse (AskUserQuestion, request_user_input, request_user_input_async: the hook files match them
 // so a pending question card reads as waiting on the owner) only records the activity: no shell guard runs for it. So
-// does the PostToolUse of a notebook, web or MCP tool (hooks.json matches them so the owner's approval of one ends its
+// does the PostToolUse of a notebook, web or MCP tool (the hook files match them so the owner's approval of one ends its
 // wait), and a SessionStart is recorded before its handler when a prompt was left waiting. Before any of that, on
 // every event, the questions an asynchronous question tool asked are kept (question-wait.mts): its result is only an
 // acknowledgement, so the agent is told the answers are owed, and told again with the owner's first message since.
@@ -32,15 +33,17 @@ import type { CommandContext } from './index.mts';
 
 /**
  * How long a hook may take in all, counted from the start of the process (node start-up and the stdin read
- * included). Under the timeouts the hook files give (SessionStart 10 s, the rest 15 s) by FLUSH_WAIT_MS plus at least a
- * second for a shell wrapper to start (copilot-hooks.json runs node from PowerShell or bash). A hook ends in a fraction
+ * included). Far under the timeouts the hook files give (SessionStart 20 s, the hooks that guard or hold 30 s, the ones
+ * that only note what a call did 10-15 s): the host counts from before node starts, which on a busy machine took longer
+ * than the hook itself. A hook ends in a fraction
  * of a second on an idle machine; the room is for a machine busy with gates and browsers, where node alone can take
- * several seconds to start and a host that cuts a hook off runs the tool without its guards.
+ * several seconds to start and a host that cuts a hook off runs the tool without its guards. A call that is over waits
+ * for its PostToolUse, which guards nothing, so that one gets less.
  */
-export const HOOK_DEADLINE_MS: Readonly<Record<string, number> & { default: number }> = Object.freeze({ SessionStart: 8000, default: 13000 });
+export const HOOK_DEADLINE_MS: Readonly<Record<string, number> & { default: number }> = Object.freeze({ SessionStart: 8000, PostToolUse: 8000, PostToolUseFailure: 8000, Notification: 8000, default: 13000 });
 /** How long to wait for the payload on stdin at most (hosts write it and close the pipe at once). */
 export const STDIN_TIMEOUT_MS = 2000;
-/** The tools whose PostToolUse only records the activity: hooks.json's second PostToolUse matcher, the same pattern. */
+/** The tools whose PostToolUse only records the activity: the hook files' second PostToolUse matcher, the same pattern. */
 export const RECORD_ONLY_RESULT_RE = /^(?:NotebookEdit|WebFetch|WebSearch|mcp__.*)$/;
 /** Kept back from the deadline for formatting and writing the answer. */
 const WRITE_RESERVE_MS = 150;
@@ -337,7 +340,7 @@ async function dispatchIn(root: string, { ctx, event, host, payload, raw, env, d
     return asked?.context ? { ...(r ?? {}), context: leadContext(asked.context, r?.context, capFor(event)) } : r;
   };
   // a question card waits on the owner: recorded, and no shell guard is asked about it; a notebook, web or MCP tool's
-  // result (hooks.json's anchored PostToolUse matcher) only ends a wait at its prompt: the edit handler never runs for it
+  // result (the hook files' anchored PostToolUse matcher) only ends a wait at its prompt: the edit handler never runs for it
   if ((event === 'PreToolUse' && isQuestionToolName(tool)) || (event === 'PostToolUse' && RECORD_ONLY_RESULT_RE.test(tool))) {
     noteActivity(root, { event, payload, now });
     return formatHookOutput({ host, event, result: said(null) });

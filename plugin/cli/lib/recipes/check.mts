@@ -1259,7 +1259,7 @@ class Wiring {
       const op = opOptionOf(opt);
       const own = rule === null && op ? optionValueProblem(op, v) : null;
       if (rule !== null) p.add('option-value', where, `${whereWords(where)}: ${echo(v)} is not a value of option ${opt.name} (${rule})`, `give ${rule}`);
-      else if (own !== null) p.add('option-value', where, `${whereWords(where)}: ${echo(v)} is not a value of option ${opt.name} (${own})`, 'give a value the operation takes (pixelriver services show <provider> lists its options)');
+      else if (own !== null) p.add('option-value', where, `${whereWords(where)}: ${echo(v)} is not a value of option ${opt.name} (${own})`, 'give a value the operation takes (pixelriver services show <capability id> lists its options)');
     }
   }
 }

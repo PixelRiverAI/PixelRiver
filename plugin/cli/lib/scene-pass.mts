@@ -12,13 +12,13 @@ import { budgetOf } from './budget.mts';
 import { headingSections } from './brief-blocks.mts';
 import { isoDateTime, localDay, localStamp } from './dates.mts';
 import { normalizeText } from './frontmatter.mts';
-import { ID_RE, checkTargets, countsInScore, readTargets, setTarget } from './game-targets.mts';
+import { ID_RE, aimStanding, aimText, checkTargets, judgedOf, readTargets, setTarget } from './game-targets.mts';
 import type { Target, TargetsData } from './game-targets.mts';
 import { DEFAULT_KIT_DIR } from './kit.mts';
 import { kitStage } from './kit-copy.mts';
 import { CliError, count as countOf } from './output.mts';
 import { toPosix } from './paths.mts';
-import { errorMessage, isRecord } from './guards.mts';
+import { errorMessage, field, isRecord } from './guards.mts';
 import { claimOf, clip } from './progress.mts';
 import { controlOf, readProject } from './project.mts';
 import { grantedProject } from './machine-record.mts';
@@ -337,7 +337,7 @@ const P = {
     const more = !cats && f.citing.length > n ? ` and ${f.citing.length - n} more` : '';
     return part(ids ? `Game Targets that cite it: ${ts.map((t) => t.id).join(', ')}${more}` : ts.map((t) => `${t.id}: ${namingClause(t.statement, f.re)}`).join('; '), ts.map((t) => t.id));
   },
-  aim: (f: Facts) => (f.aim ? part(`the game's aim: every accepted target of importance ≥ ${f.aim.importance} at ${Number(f.aim.min).toFixed(1)}+ ("${clip(f.aim.why, 90)}")`, ['pixelriver/targets/game-targets.json']) : null),
+  aim: (f: Facts) => part(`the game's aim: ${aimText(aimStanding(f.aim, []))} (${f.aim ? `"${clip(f.aim.why, 90)}"` : 'the default, until the user\'s words set another'})`, ['pixelriver/targets/game-targets.json']),
   stop: (f: Facts, s: Scene) => {
     if (s.stop?.gain) return part(`this scene's rule: two rounds in a row each under +${s.stop.gain} ("${clip(s.stop.why, 120)}")`, ['pixelriver/targets/scenes.json']);
     if (f.otherRules.length) {
@@ -356,7 +356,7 @@ const P = {
   aspects: (keys: string[]) => (f: Facts) => {
     const a = f.project?.aspects ?? {};
     const hit = Object.entries(a).filter(([k]) => keys.some((x) => k.startsWith(x)));
-    return hit.length ? part(hit.map(([k, v]) => `${k}: ${v.source ?? v.mode ?? '?'}${v.mode === 'bakeoff' ? ' (a bake-off)' : ''}`).join('; '), ['pixelriver/project.json aspects']) : null;
+    return hit.length ? part(hit.map(([k, v]) => `${k}: ${field(v, 'source') ?? field(v, 'mode') ?? '?'}${field(v, 'mode') === 'bakeoff' ? ' (a bake-off)' : ''}`).join('; '), ['pixelriver/project.json aspects']) : null;
   },
 };
 
@@ -369,12 +369,12 @@ const area: Question[] = [
   { key: 'scope', ask: 'What is in scope?', hint: 'the parts this pass builds and scores, and what only gets the kit and a check capture', parts: [P.caption, P.regions, P.targets(null, 8, { ids: true })] },
   { key: 'light', ask: 'Palette and light?', hint: 'the dominant light and its sources, shadow depth, the accents, the grade', parts: [P.targets(['palette', 'lighting', 'mood', 'sky'], 3), P.mentions(LIGHT_RE, 1, PREFER('art/', 'world/'))] },
   { key: 'stays', ask: 'What stays?', hint: 'layout, gameplay and positions that must not change, and anything ruled out', parts: [P.mentions(STAYS_RE, 3, PREFER('world/levels', 'world/', 'design/', 'decisions/'))] },
-  { key: 'aim', ask: 'The aim?', hint: 'the score that ends the pass: every scene target at N+, the lens mean', parts: [P.aim] },
+  { key: 'aim', ask: 'The aim?', hint: 'the score that ends the pass: the scene targets\' weighted score, the lens mean', parts: [P.aim] },
   { key: 'stop', ask: 'When does it stop?', hint: 'the stop rule in the user\'s words (two rounds each under a gain), else the default', parts: [P.stop] },
   { key: 'budgets', ask: 'Budgets?', hint: 'time, lights, draw calls and frame time; the hitch probe each wave', parts: [P.budget, P.anywhere('tech/', BUDGET_RE, 1)] },
 ];
 const done: Question[] = [
-  { key: 'aim', ask: 'The aim?', hint: 'the score that ends it: its targets at N+', parts: [P.aim] },
+  { key: 'aim', ask: 'The aim?', hint: 'the score that ends it: its targets\' weighted score', parts: [P.aim] },
   { key: 'stop', ask: 'When does it stop?', hint: 'the stop rule in the user\'s words, else the default', parts: [P.stop] },
 ];
 /** The scoped interview by kind: 3-7 questions, each with the facts that prefill it. */
@@ -391,8 +391,8 @@ export const QUESTIONS: Readonly<Record<string, readonly Question[]>> = Object.f
     ...done,
   ],
   screen: [
-    { key: 'purpose', ask: 'What does the screen show, and when?', hint: 'its job, the game state it belongs to, what the player decides there', parts: [P.lead, P.caption, P.mentions(null, 2, PREFER('ui/', 'design/'))] },
-    { key: 'reference', ask: 'What does it match?', hint: 'the lead, or the screens and HUD it must sit with', parts: [P.targets(['ui'], 3)] },
+    { key: 'purpose', ask: 'What does the screen show, and when?', hint: 'its job, the game state it belongs to, what the player decides there, visibility and protected play area', parts: [P.lead, P.caption, P.mentions(null, 2, PREFER('ui/', 'design/'))] },
+    { key: 'reference', ask: 'What does it match?', hint: 'the paired art direction and Menus & HUD mode, its matching screen or gameplay crop', parts: [P.targets(['ui'], 3)] },
     { key: 'inputs', ask: 'How is it driven?', hint: 'keys, pad (the focus order) and touch targets', parts: [P.inputs, P.mentions(/\b(?:focus|button|tap|pad|key|select)\w*/i, 1, PREFER('ui/', 'design/controls'))] },
     { key: 'sizes', ask: 'At which sizes?', hint: 'desktop and the phone sizes of the orientation, safe areas', parts: [P.orientation] },
     ...done,
@@ -862,14 +862,14 @@ export function sceneCheck(data: TargetsData | null, id: string) {
   const passes = [];
   for (const p of data?.passes ?? []) {
     if (!acc.some((t) => t.scores?.some((s) => s.pass === p.n))) continue;
-    // the builder's own choices stay out of the weighted score, as in the game's (game-targets.mts countsInScore)
-    const look = acc.filter(countsInScore);
+    // the builder's own choices stay out of the weighted score, unless the scene has no other target (judgedOf)
+    const look = judgedOf(acc);
     const total = look.reduce((s, t) => s + t.importance, 0);
     const at = (t: Target) => [...(t.scores ?? [])].filter((s) => s.pass <= p.n).at(-1)?.score ?? 0;
     passes.push({ ...p, n: passes.length + 1, weighted: total ? Math.round((look.reduce((s, t) => s + t.importance * at(t), 0) / total) * 100) / 100 : 0 });
   }
   const scoped = { ...(data ?? {}), targets, passes, decisions: data?.decisions ?? [], locks: data?.locks ?? [], aim: data?.aim ?? null };
-  return { check: checkTargets(scoped), data: scoped };
+  return { check: checkTargets(data ? { ...scoped, version: data.version } : null, { scene: true }), data: scoped };
 }
 
 /** A target as regionTargets lists it under its region: its id, importance and latest score. */
@@ -974,7 +974,7 @@ function applyAssets(root: string, data: ScenesData, id: string, { add = null, s
     const bad = f.filter((x) => !names.has(x) && !/^GT-[a-z0-9-]+-\d{2,3}$/.test(x));
     if (bad.length) throw fail(`--for takes regions of ${id} (${[...names].join(', ')}) or target ids: ${bad.join(', ')} is neither`, 'scene-asset-for');
     const kind = src[3] ? 'bakeoff' : src[1];
-    const asp = kind === 'bakeoff' ? (aspect ? kebabName(aspect) : kebabName(need)) : null;
+    const asp = kind === 'bakeoff' ? (aspect ? kebabName(String(aspect)) : kebabName(need)) : null;
     if (kind === 'bakeoff' && !asp) throw fail('--aspect names the bake-off\'s aspect (a slug)', 'scene-asset');
     // scenes.json is committed: key-shaped text in the need, the source or the why is replaced first
     const [n1, s1, w1] = [need, src[2]?.trim() ?? '', why.trim()].map((t) => redact(root, t, env));
@@ -1074,8 +1074,7 @@ export function passState(root: string, id: string, given: { scenes?: Pick<Scene
   const allRounds = (scene.rounds ?? []).length;
   const ownRounds = (scene.rounds ?? []).filter((r) => !(r?.n <= floor)).length;
   const unscored = targets.filter((t) => latest(t) === null);
-  const aim = tdata?.aim ?? null;
-  const failing = aim ? targets.filter((t) => t.importance >= aim.importance && (latest(t) ?? 0) < aim.min) : [];
+  const aim = aimStanding(tdata?.aim ?? null, judgedOf(targets));
   const stop = stopVerdict(scene, id);
   // the user's answer to "move on?" recorded somewhere (a decision page, the log, a targets decision)
   let stopped = null;
@@ -1106,12 +1105,11 @@ export function passState(root: string, id: string, given: { scenes?: Pick<Scene
   const began = scene.reopened ? 'reopened' : 'opened';
   add('reviewed', ownRounds > 0 || reviewedByCritic, ownRounds ? `${countOf(ownRounds, 'scene round')}${before ? ` of this pass (${before} from before it ${began})` : ''}` : reviewedByCritic ? `a critic round since it ${began}` : before ? `no round of this pass yet (its ${countOf(before, 'round')} up to r${floor} came before it ${began}: only the rounds after r${floor} count)` : 'no review round');
   add('scored', targets.length ? !unscored.length : null, targets.length ? `${targets.length - unscored.length} of ${targets.length} targets scored` : 'no targets of its own');
-  const aimMet = Boolean(aim) && targets.length > 0 && !unscored.length && !failing.length;
+  const aimMet = aim.met && !unscored.length;
   const met = aimMet || stop.met || Boolean(decided);
   // met by its stop rule alone: the user is told and asked before it closes (stopVerdict's line, scene-pass.md §7)
   const metBy = aimMet ? 'aim' : decided ? 'decision' : stop.met ? 'stop' : null;
-  // aimMet: an aim is set
-  add('met', met, aimMet ? `aim ${Number(aim!.min).toFixed(1)} met by every target of importance ≥ ${aim!.importance}` : decided ? `the ${decided.by}'s call: ${clip(decided.why, 80)}` : stopped ? `its stop rule is met and ${stoppedText(stopped)}` : stop.met ? 'its stop rule is met (the user is asked before it closes)' : `${!targets.length ? 'no targets yet' : aim ? `${failing.length} of ${countOf(targets.length, 'target')} below the aim ${Number(aim.min).toFixed(1)}${unscored.length ? ` (${unscored.length} unscored)` : ''}` : 'no aim set (pixelriver targets aim)'}; ${stop.wouldMeet ? 'the default stop rule would be met (no rule of its own)' : 'stop rule not met'}`);
+  add('met', met, aimMet ? `aim met: ${aimText(aim)}` : decided ? `the ${decided.by}'s call: ${clip(decided.why, 80)}` : stopped ? `its stop rule is met and ${stoppedText(stopped)}` : stop.met ? 'its stop rule is met (the user is asked before it closes)' : `${!targets.length ? 'no targets yet' : `aim not met: ${aimText(aim)}${aim.failing.length ? `; too low: ${aim.failing.join(', ')}` : ''}${unscored.length ? ` (${unscored.length} unscored)` : ''}`}; ${stop.wouldMeet ? 'the default stop rule would be met (no rule of its own)' : 'stop rule not met'}`);
   // a close as closeScene writes it (scene-pass.mts:1225); validateScenes does not check it
   add('closed', Boolean(scene.closed), scene.closed ? `${localDay((scene.closed as PassClose).at)}: ${clip((scene.closed as PassClose).why ?? (scene.closed as PassClose).how, 80)}` : 'open');
   // `stage`: the furthest stage reached in order (skipped ones pass); `working`: the first one not met yet

@@ -12,6 +12,7 @@
 // copied into the script by their own source text (Function.prototype.toString),
 // so the script and the CLI cannot disagree: no imports, no outer names, and nothing the Workflow runtime forbids
 // (Date.now, Math.random, new Date()).
+import { FRESH_JUDGE } from './generation-core.mts';
 import { LENSES } from './scene-record.mts';
 import { boundGroups, fillLenses, owedGroups, scoredLenses } from './scene-workflow.page.mjs';
 
@@ -44,7 +45,7 @@ const LENS_TITLES = __LENS_TITLES__;
 const RULES = [
   'PixelRiver rules for this job:',
   '- PixelRiver CLI: bare ` + '`pixelriver`' + String.raw` (on PATH in the Bash tool), else in bash ` + '`node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs"`' + String.raw` (in PowerShell ` + '`node "$(if ($env:PIXELRIVER_HOME) { $env:PIXELRIVER_HOME } else { "$HOME/.pixelriver" })/bin/pixelriver.mjs"`' + String.raw`); never a versioned plugin path.',
-  '- Wiki first: run ` + '`pixelriver wiki brief art --for review`' + String.raw` and read what it prints (if the command is unknown, run ` + '`pixelriver wiki brief art`' + String.raw` without --for; never pixelriver/wiki/learnings.md whole).',
+  CONFIG.judging.instructions,
   '- Write each result to your notes file the moment you have it; when your time box ends, stop and return what you have.',
   '- Never sleep-poll and never run a foreground until/while ... sleep loop: run a command once, read its output, move on.',
   '- Read-only: never edit the game, its wiki or its stores; write only your lens file, your notes file and your work folder. Never run git commands that change anything, and start no dev server.',
@@ -149,14 +150,13 @@ if (missing.length || owed.length) {
   if (missing.length) note(missing.length + ' lens(es) no reviewer scored (' + missing.join(', ') + '): one more fresh reviewer for those only');
   if (owed.length) note('Game Targets or hero elements of the ' + owed.map((o) => o.group).join(', ') + ' group(s) were not scored: the Fill reviewer scores those only');
   const fill = Object.assign({}, CONFIG.fill, { lenses: missing });
-  const dead = reviewers.filter((r) => r.status === 'died').map((r) => r.file);
   const owedTargets = owed.filter((o) => o.targets).map((o) => o.group);
   const owedHeroes = owed.some((o) => o.heroes);
   const owedText = owedTargets.length || owedHeroes
     ? (missing.length ? ' Also score ' : 'Score only ') + [owedTargets.length ? 'the Game Targets of the ' + owedTargets.join(', ') + ' group(s)' : '', owedHeroes ? 'the hero elements' : ''].filter(Boolean).join(' and ') + ' in your brief (their reviewer stopped early or scored none), and leave out every other target and hero: the other reviewers scored them.'
     : ' Score no Game Targets and no hero elements: the other reviewers scored them (write "targets": [] and "heroes": []).';
   const label = 'fill reviewer (' + (missing.length ? missing.join(',') : 'targets and heroes only') + ')';
-  const got = await spawn(reviewerPrompt(fill, (missing.length ? 'Score only these lenses; the other reviewers covered the rest.' : '') + owedText + (dead.length ? ' A reviewer that stopped early may have left part of its file: ' + dead.join(', ') + ' (read it for its measurements, then judge for yourself).' : '')), { label, phase: 'Fill', schema: ANSWER_SCHEMA, agentType: CONFIG.agentType });
+  const got = await spawn(reviewerPrompt(fill, (missing.length ? 'Score only these lenses; the other reviewers covered the rest.' : '') + owedText), { label, phase: 'Fill', schema: ANSWER_SCHEMA, agentType: CONFIG.agentType });
   reviewers.push({ group: fill.group, lenses: missing, file: fill.out, status: got ? 'ok' : 'died', scored: got ? scoredLenses([got], LENS_TITLES).filter((x) => missing.includes(x)) : [], owed: owed.map((o) => o.group), problem: got && got.problem ? String(got.problem).slice(0, 300) : '' });
 }
 const scored = [...new Set(reviewers.flatMap((r) => r.scored))].sort();
@@ -196,7 +196,7 @@ export function perRoundScript(config: {
       { title: 'Fill', detail: 'only when a lens in scope has no score: 1 more reviewer, for those lenses only' },
     ],
   };
-  const cfg = { ...config, agentType: REVIEWER_AGENT };
+  const cfg = { ...config, agentType: REVIEWER_AGENT, judging: FRESH_JUDGE };
   return [
     `export const meta = ${JSON.stringify(meta, null, 2)}`,
     '',

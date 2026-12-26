@@ -3,7 +3,7 @@
 A provider card is one JSON file per provider (an account or a source) with one auth setup and any
 number of capabilities. Cards hold facts, never secrets. Validate a draft with
 `pixelriver services add <card.json>` (it lists every problem); `pixelriver services schema` prints the JSON
-Schema this page follows; `pixelriver services show <id>` prints any loaded card to copy from.
+Schema this page follows; `pixelriver services show <id> --json` prints any loaded card to copy from.
 Examples: [examples/](examples/) (an API-key vendor, an OAuth MCP vendor, a desktop app).
 
 ## Contents
@@ -414,8 +414,8 @@ a create means nothing ran, and a 2xx whose `notRun.body` field holds an error, 
 field. A 2xx the card's `limits.bodyError` refuses may have been billed. `answer` says where an answer holds the cost,
 the model and the end of keeping. A new create goes only while the run's copy of the operation is the one the
 approved card holds; an immediate create whose result is a link is not collected again after a failed download.
-`pixelriver services show <id>` lists each operation's inputs, options with their ranges, outputs, and whether it is
-paid, a candidate or unreviewed; status and show say when your copy of a shipped card hides it.
+`pixelriver services show <capability id>` (such as `meshy.3d-gen`) lists each operation's inputs, options with their
+ranges, outputs, and whether it is paid, a candidate or unreviewed; status and show say when your copy of a shipped card hides it.
 
 Refused before anything is sent, so nothing is spent: a file whose extension an input's `formats` does not list, more
 files than a list input's `max`, a text longer than its option's `max`, a number outside its range, and a word a
@@ -425,7 +425,7 @@ stage cost: on one of `values` at `path`, or unless every field of `needs` holds
 "candidate"` marks an operation no live run has proven: `recipe show` says so, the Workshop marks its step
 "untested", and a recipe runs a ready proven variant before a candidate; take it out once a live run proves it. A
 recipe's `job` input reads the job a step of the same card made (a rig for its clips). Trimmed
-from the shipped Tripo card (`pixelriver services show tripo` has it whole):
+from the shipped Tripo card (`pixelriver services show tripo --json` has it whole):
 
 ```json
 "operations": {
@@ -478,7 +478,7 @@ as `DISABLE_TELEMETRY: "true"`), registered after the server name (`claude mcp a
 A key card whose hosted server signs the user in with the vendor account (`mcp.url`, `mcp.auth: "oauth"`) can add a
 **sign-in route**: an `mcp-remote` capability (`<id>.<name>-mcp`, after the http one, with its own license, cost tier
 and notes). Status asks for a login there, never the key; setup offers it beside the key route, on a plan with
-`api: false` too (`pixelriver services show meshy`). Without such a capability the server is only for `connect`.
+`api: false` too (`pixelriver services show meshy --json`). Without such a capability the server is only for `connect`.
 
 ## 3. What needs the user's approval again
 

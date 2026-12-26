@@ -29,6 +29,9 @@ export type {
  */
 export const THREE_PROBE_SCRIPT = `(${installThreeProbe.toString()})(window, (${probeMath.toString()})());`;
 
+/** What is said of a close-up its body is not in (renderFramed `drawn`): its files are not kept, so no judge gets them. */
+export const NOT_DRAWN = 'the close-up shows none of it (the game draws in passes of its own, or something stands in front): judge it from the play pictures, or from a setup that frames it close';
+
 /** A data: URL (PNG) as bytes, or null. */
 export function dataUrlBytes(url: unknown): Buffer | null {
   const m = /^data:image\/png;base64,(.+)$/s.exec(String(url ?? ''));

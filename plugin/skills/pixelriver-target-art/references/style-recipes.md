@@ -1,7 +1,7 @@
 # Style recipes
 
 A style picked in the style round (or one the user names from the atlas, or the closest one to the creator's picture)
-is recorded with `pixelriver styles use <id> --from pick|picture|named` and fills the `Style:` slot of the shared spec
+is recorded with `pixelriver styles use <id> --from pick|picture|named|agent` and fills the `Style:` slot of the shared spec
 block ([prompts.md](prompts.md) §1). Read it with `pixelriver styles show <id>` (with no id: the game's own style),
 never from a file in the plugin. **The game's style wins:** its tells, defaults and recipe override the generic
 defaults of [pixel-art.md](pixel-art.md) (those are the Modern Pixel `hi-bit` look). **The creator's own spec wins
@@ -19,7 +19,10 @@ sizes as shares of the frame (`--item`, item 3). Record the departure from the a
    palette roles, so the user compares styles, not scenes. A style with a value key first gets the value pass and its
    Palette slot ([prompts.md](prompts.md) §1), and so does a game whose art direction names its own key: large areas
    at the key's value, for a dark, mid or bright key.
-2. **The avoid words** join `Avoid:`, minus any studio, game or artist name. The reference games are for a person to
+2. **Say what the surfaces have, not only what they lack.** A style block that reads "clean flat colour, no texture, no
+   dirt" makes every asset bare. For a simple style name where its richness comes from, as its tells do: gloss, seams,
+   bevels, wear, clutter, varied silhouettes, layered light.
+   **The avoid words** join `Avoid:`, minus any studio, game or artist name. The reference games are for a person to
    look up: never put a title or a name in a prompt, and the banned words stay banned.
 3. **The tells** are what the frame must show; check each in the image before the look review, by measurement where
    a number exists. How a frame is measured follows how the style is drawn: the `technique:` line of

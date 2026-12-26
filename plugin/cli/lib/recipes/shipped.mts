@@ -3,7 +3,7 @@
 // but `.pixelriver/`) without `pixelriver/`, which holds records, never game files; a file outside the folders `services
 // licenses` scans is listed with `licenseScan: false`, never dropped. Every such file with a provenance record or a
 // receipt is a row; the asset files with neither, and no run that shipped them, are listed apart (`unrecorded`:
-// unrecordedFiles, which the hooks also ask about the files just made).
+// unrecordedFiles, which the hooks also ask about the files just made), and those a run that is open holds (`waiting`).
 //
 // A row stands against a recipe run when the file is that run's result or was made from it: the run a hand record says
 // it took the place of (`replaced: { receipt, hash }`: that run's line of that hash, else, the run being one here or
@@ -17,7 +17,7 @@
 //   derived       it does not, and a chain of recorded steps joins the two: each a sealed one-step receipt whose input
 //                 hash is the hash of the link before (`chain`, oldest first). A derive link or a hand record alone is
 //                 no recorded step, so a file joined by nothing else is `changed`; but a file joined to the result by
-//                 its record's derive link alone, at a path no run shipped to, is hand work made from it (`by hand`)
+//                 its record's derive link alone, at a path no run shipped to, is work made from it outside any run (`outside a run`)
 //   changed       neither: the file was edited after the run shipped it, with no recorded step between
 //   receipt damaged   the run's log or header does not verify (runProblems): it vouches for nothing, so no approval. A
 //                 run whose header does not read at all is this too for a file a recipe run's record names it for,
@@ -27,7 +27,7 @@
 //                 names the run's receipt yet
 //   not on this machine   the run is neither here nor committed (`pixelriver/receipts/`); `changed` instead when the file
 //                 is not the one its record pins (that needs no receipt)
-// A row against no recipe run is `by hand` (a one-step command's receipt, with whether the file is still what it made,
+// A row against no recipe run is `outside a run` (a one-step command's receipt, with whether the file is still what it made,
 // or a record a person or agent wrote: `provenance add` or `provenance derive`), `no receipt` (a record of a provider's
 // file with no receipt: made before receipts), or `not on this machine` (its record names a receipt that is neither here
 // nor committed). The approval is the run's verdict on that result, with whether the approved thing is this file or an
@@ -50,24 +50,29 @@ import { argWord } from '../output.mts';
 import { foldCase } from '../paths.mts';
 import { loadCards } from '../services/cards.mts';
 import type { findCapability } from '../services/cards.mts';
+import { readCredentials } from '../services/credentials.mts';
 import { pixelriverHome, projectPaths } from '../services/home.mts';
-import { ASSET_DIRS, isAssetMedia, isBrandCopy, isPackageAsset, isShippedAsset, licenseOf, shippedMedia } from '../services/licenses.mts';
-import { readAllAssetMeta, symlinkInChain } from '../services/provenance.mts';
+import { ASSET_DIRS, isAssetMedia, isBrandCopy, isPackageAsset, isShippedAsset, licenseOf, licenseReport, shippedMedia } from '../services/licenses.mts';
+import { readAllAssetMeta, readAssetMeta, symlinkInChain } from '../services/provenance.mts';
 import { lateSetAsides } from './choices.mts';
 import type { FactKind } from './facts.mts';
 import { hashFile } from './hash.mts';
-import { libraryData, runProblems, stepTypeOf } from './library.mts';
+import { libraryData, maybeListed, runProblems, stepTypeOf } from './library.mts';
 import type { LibraryAsset, LibraryData, LibraryProblem } from './library.mts';
+import type { OutsideWork } from './outside-work.mts';
+import { handInWords } from './hand-in-words.mts';
+import { staleGroups } from './stale-records.mts';
+import type { StaleGroup } from './stale-records.mts';
 import { listCommittedOnly, listRuns, readRun, RUN_ID_RE } from './receipts.mts';
 import type { RunState } from './receipts.mts';
 import type { RunEvent, TakeRef } from './run-events.mts';
 import { skipAsker } from './run-header.mts';
-import { agentMaker, answerOnly, CODE_DRAWN, makerEntry, stepsBefore } from './shipping.mts';
+import { agentMaker, answerOnly, CODE_DRAWN, heldByRuns, makerEntry, stepsBefore } from './shipping.mts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Cards = Parameters<typeof findCapability>[0];
 
-export const SHIPPED_MATCHES = Object.freeze(['result', 'derived', 'changed', 'receipt damaged', 'run open', 'record owed', 'no receipt', 'by hand', 'not on this machine'] as const);
+export const SHIPPED_MATCHES = Object.freeze(['result', 'derived', 'changed', 'receipt damaged', 'run open', 'record owed', 'no receipt', 'outside a run', 'not on this machine'] as const);
 export type ShippedMatch = (typeof SHIPPED_MATCHES)[number];
 /** A licence as a receipt (or a record) or a card gives it; `from` says which. */
 export type ShippedLicense = {
@@ -123,8 +128,10 @@ export type ShippedRow = {
   setAsideAfter: ShippedSetAside | null;
   /** The steps that made the run's result, first first, then each link of the chain; a hand receipt's own step. */
   steps: ShippedStep[];
-  /** Hand work whose newest receipt is a one-step command's: the file is no longer what that receipt made. */
+  /** Work outside a run whose newest receipt is a one-step command's: the file is no longer what that receipt made. */
   editedSinceReceipt: boolean;
+  /** What a `pixelriver made` receipt says made it; null for any other row. */
+  work: OutsideWork | null;
   record: ShippedRecord | null;
 };
 export type ShippedData = {
@@ -135,6 +142,10 @@ export type ShippedData = {
   problems: LibraryProblem[];
   /** The asset files in the game that no run, receipt or record names (unrecordedFiles). */
   unrecorded: string[];
+  /** The files with no record, or one they changed since, that are handed in already: an open run holds each, and the answer to its result records it (shipping.mts heldByRuns). They are in neither `unrecorded` nor `stale`. */
+  waiting: Array<{ path: string; run: string }>;
+  /** The files made again since their record, by the receipt they were recorded with (stale-records.mts). */
+  stale: StaleGroup[];
   /**
    * Those of them that are a recorded file moved: each has the content of a recorded file that is gone (`from`), so
    * `pixelriver provenance move` carries its record (looked for only while some recorded file is gone).
@@ -383,7 +394,7 @@ export function shippedFiles(projectRoot: string, { env = process.env, cards, re
   const rowOf = (asset: LibraryAsset, hashNow: () => string | null): ShippedRow | null => {
     const rec = records.get(keyOf(asset.path)) ?? null;
     const record = rec ? recordOf(rec) : null;
-    const base = { path: asset.path, kind: asset.kind, licenseScan: isShippedAsset(asset.path) || isPackageAsset(asset.path), record };
+    const base = { work: null, path: asset.path, kind: asset.kind, licenseScan: isShippedAsset(asset.path) || isPackageAsset(asset.path), record };
     const newest = asset.receipts.at(0);
     // the recipe and revision the record names (for a run whose header is not here to say)
     const recorded = rec && isRecord(rec.recipe) && typeof rec.recipe.id === 'string' && typeof rec.recipe.revision === 'number' ? { id: rec.recipe.id, revision: rec.recipe.revision, source: null, preset: null, aspect: null } : null;
@@ -454,7 +465,7 @@ export function shippedFiles(projectRoot: string, { env = process.env, cards, re
       const hand = newest !== undefined || record?.byHand === true || isRecord(rec?.derivedFrom);
       const now = newest ? hashNow() : asset.hash;
       if (newest && now === null) return null;
-      return { ...base, hash: now, generated: generatedOf(steps, record), match: hand ? 'by hand' : 'no receipt', run: newest?.id ?? null, recipe: null, shipped: null, chain: [], approval: null, steps, setAsideAfter: null, editedSinceReceipt: newest !== undefined && newest.result === undefined && now !== newest.hash };
+      return { ...base, hash: now, generated: generatedOf(steps, record), match: hand ? 'outside a run' : 'no receipt', run: newest?.id ?? null, recipe: null, shipped: null, chain: [], approval: null, steps, setAsideAfter: null, work: newest?.work ?? null, editedSinceReceipt: newest !== undefined && newest.result === undefined && now !== newest.hash };
     }
     // a run's result to compare the file with
     const hash = hashNow();
@@ -477,7 +488,7 @@ export function shippedFiles(projectRoot: string, { env = process.env, cards, re
     const chain = same ? [] : joined && joined.target === line.hash && joined.chain.at(-1)?.to === hash ? joined.chain : (joinBack(hash, (h) => h === line.hash)?.chain ?? null);
     // a file made from the result by hand and recorded with provenance derive at a path no run shipped to: hand work
     if (byDerive && chain === null && !shippedPaths.has(keyOf(asset.path))) {
-      return { ...base, hash, generated: generatedOf([], record), match: 'by hand', run: null, recipe: null, shipped: null, chain: [], approval: null, steps: [], ...none };
+      return { ...base, hash, generated: generatedOf([], record), match: 'outside a run', run: null, recipe: null, shipped: null, chain: [], approval: null, steps: [], ...none };
     }
     // a run whose log or header does not verify vouches for nothing: no approval, no steps, a match of its own
     if (run && runProblems(run).length) return { ...base, hash, ...common, generated: generatedOf([], record), match: 'receipt damaged', chain: [], approval: null, steps: [], ...none };
@@ -499,14 +510,16 @@ export function shippedFiles(projectRoot: string, { env = process.env, cards, re
     const row = rowOf(asset, () => (read === undefined ? (read = readHash(root, asset, problems)) : read));
     if (!row) continue;
     // its fields in the order the type lists them, so --json reads the same way
-    const { path: p, kind, generated, licenseScan, hash, match: m, run, recipe, shipped, chain, approval, setAsideAfter, steps, editedSinceReceipt, record } = row;
-    rows.push({ path: p, kind, generated, licenseScan, hash, match: m, run, recipe, shipped, chain, approval, setAsideAfter, steps, editedSinceReceipt, record });
+    const { path: p, kind, generated, licenseScan, hash, match: m, run, recipe, shipped, chain, approval, setAsideAfter, steps, editedSinceReceipt, work, record } = row;
+    rows.push({ path: p, kind, generated, licenseScan, hash, match: m, run, recipe, shipped, chain, approval, setAsideAfter, steps, editedSinceReceipt, work, record });
   }
   rows.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const match: Record<ShippedMatch, number> = { result: 0, derived: 0, changed: 0, 'receipt damaged': 0, 'run open': 0, 'record owed': 0, 'no receipt': 0, 'by hand': 0, 'not on this machine': 0 };
+  const match: Record<ShippedMatch, number> = { result: 0, derived: 0, changed: 0, 'receipt damaged': 0, 'run open': 0, 'record owed': 0, 'no receipt': 0, 'outside a run': 0, 'not on this machine': 0 };
   for (const r of rows) match[r.match]++;
-  const unrecorded = unrecordedFiles(root, { library: lib });
-  return { rows, counts: { files: rows.length, generated: rows.filter((r) => r.generated).length, standIn: rows.filter((r) => r.approval?.by === 'stand-in').length, match }, problems, unrecorded, moved: movedFiles(root, unrecorded, lib) };
+  const unnamed = unnamedFiles(root, { library: lib });
+  const held = heldByRuns(root, [...unnamed, ...rows.filter((r) => r.match === 'changed' || r.editedSinceReceipt).map((r) => r.path)]);
+  const unrecorded = unnamed.filter((f) => !held.has(f));
+  return { rows, counts: { files: rows.length, generated: rows.filter((r) => r.generated).length, standIn: rows.filter((r) => r.approval?.by === 'stand-in').length, match }, problems, unrecorded, waiting: [...held].map(([at, run]) => ({ path: at, run })), stale: staleGroups(root, lib.assets.filter((a) => !held.has(a.path))), moved: movedFiles(root, unrecorded, lib) };
 }
 
 /**
@@ -537,17 +550,29 @@ export function movedFiles(root: string, unrecorded: readonly string[], lib: Lib
  * The asset files in the game that nothing records: a media file (an image or texture, a sound, a video, a model, a
  * font) under the game's asset folders (services/licenses.mts ASSET_DIRS: public/, src/ and a root assets/, never the
  * build) that no run, no receipt and no provenance record names (the Library's assets, at their paths and the paths they
- * were moved from), other than an unaltered copy of PixelRiver's credit badge or logo and a file an open bake-off holds
- * in the game as a candidate's file or screenshot (bakeoffHeld). Sorted, project-relative. `paths` looks at those files
- * alone (a hook's new files), `library` is the Library when the caller has read it whole already.
+ * were moved from), other than an unaltered copy of PixelRiver's credit badge or logo, a file an open bake-off holds
+ * in the game as a candidate's file or screenshot (bakeoffHeld) and one handed in to a run that is open (shipping.mts
+ * heldByRuns). Sorted, project-relative. `paths` looks at those files
+ * alone (a hook's new files), `library` is the Library when the caller has read it whole already. Without it a file
+ * whose own provenance record names it is recorded, and the Library (every run verified) is read, once, only for the
+ * others that a log names (library.mts maybeListed).
  */
-export function unrecordedFiles(projectRoot: string, { paths, library }: { paths?: readonly string[]; library?: LibraryData } = {}): string[] {
+export function unrecordedFiles(projectRoot: string, given: { paths?: readonly string[]; library?: LibraryData } = {}): string[] {
+  const unnamed = unnamedFiles(projectRoot, given);
+  const held = heldByRuns(projectRoot, unnamed);
+  return unnamed.filter((f) => !held.has(f));
+}
+
+/** unrecordedFiles, with those an open run holds. */
+function unnamedFiles(projectRoot: string, { paths, library }: { paths?: readonly string[]; library?: LibraryData }): string[] {
   const root = path.resolve(projectRoot);
   const media = paths ? [...new Set(paths.map((p) => p.replace(/\\/g, '/').replace(/^(\.\/)+/, '')))].filter((p) => isAssetMedia(p, root) && isFileHere(root, p)) : shippedMedia(root, ASSET_DIRS);
-  if (!media.length) return [];
-  const lib = library ?? libraryData(root, paths ? { only: { paths: media } } : {});
-  const known = new Set(lib.assets.flatMap((a) => [a.path, ...a.movedFrom]).map(keyOf));
-  const bare = media.filter((f) => !known.has(keyOf(f)) && !isBrandCopy(root, f));
+  const unsure = library ? media : media.filter((f) => readAssetMeta(root, f) === null);
+  if (!unsure.length) return [];
+  const maybe = library ? [] : maybeListed(root, unsure);
+  const assets = library?.assets ?? (maybe.length ? libraryData(root, { only: { paths: maybe } }).assets : []);
+  const known = new Set(assets.flatMap((a) => [a.path, ...a.movedFrom]).map(keyOf));
+  const bare = unsure.filter((f) => !known.has(keyOf(f)) && !isBrandCopy(root, f));
   const held = bare.length ? bakeoffHeld(root) : new Set<string>();
   return bare.filter((f) => !held.has(keyOf(f))).sort();
 }
@@ -584,13 +609,14 @@ function bakeoffHeld(root: string): Set<string> {
   return out;
 }
 
-/** A path as a printed command line takes it; a `<placeholder>` as it is. */
-const pathWord = (file: string) => (/^<[^>]*>…?$/.test(file) ? file : argWord(file));
 /**
- * The commands that give a file with no record one: `pixelriver made` with the tool and the words for work just done, or
- * with --brought for a file that was in the game before PixelRiver tracked it.
+ * The ways to give files with no record one: a run of the custom recipe, which the owner can follow, pick from and
+ * compare; and `pixelriver made` for what no run can hold, or `--brought` for files that were in the game before
+ * PixelRiver tracked them.
  */
-export const madeLine = (file: string) => `pixelriver made ${pathWord(file)} --tool <name> --what "<words>" (work just done), or pixelriver made ${pathWord(file)} --brought (in the game before PixelRiver tracked it)`;
+export const recordWays = (files: readonly string[]) => `${handInWords(files)}. ${noRunWays(files)}`;
+/** The ways to give files a record that are no run. */
+export const noRunWays = (files: readonly string[]) => `What no run can hold: pixelriver made <file>… --tool <name> --what "<words>"; there before PixelRiver tracked ${files.length === 1 ? 'it' : 'them'}: pixelriver made <file or folder>… --brought`;
 /** The command that carries a moved file's record to where it is now. */
 export const moveLine = (from: string, to: string) => `pixelriver provenance move ${argWord(from)} ${argWord(to)}`;
 
@@ -646,4 +672,27 @@ function readHash(root: string, asset: LibraryAsset, problems: LibraryProblem[])
     notListed(problems, asset, `it could not be read (${err instanceof Error ? err.message : String(err)})`);
     return null;
   }
+}
+
+/** How a file that is not cleared leaves the game, its record with it. */
+export const TAKE_OUT = 'take it out of the game with its record: pixelriver provenance retire <file>';
+/** The first files of notCleared as a line names them, and how many more there are. */
+export const unclearedText = (list: ReadonlyArray<{ asset: string; reason: string }>) => `${list.slice(0, 3).map((b) => `${b.asset} (${b.reason})`).join('; ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`;
+
+/**
+ * The shipped files not cleared for commercial use, as `pixelriver services licenses` blocks them (licenseReport): the cards
+ * and the plans of the PixelRiver home `env` names, none under a test that names no home. Empty for a game that is not
+ * commercial. A record whose file is gone still blocks, as in that report: its reason says so and what clears it.
+ */
+export function notCleared(projectRoot: string, project: Record<string, unknown>, env: Readonly<Record<string, string | undefined>> = process.env): Array<{ asset: string; reason: string }> {
+  const home = recordWritable({ env: { ...env } }) ? pixelriverHome({ ...env }) : null;
+  let credentials = {};
+  try {
+    if (home !== null) credentials = readCredentials(home);
+  } catch {
+    // the plan on a key is only a fallback: without it the most restrictive terms hold, as in services licenses
+  }
+  const report = licenseReport({ projectRoot, cards: loadCards({ home, projectRoot }), credentials, project });
+  const gone = new Set(report.assets.filter((a) => a.exists === false).map((a) => a.asset));
+  return report.blockers.map((b) => (gone.has(b.asset) ? { ...b, reason: `${b.reason}; the file is gone: delete pixelriver/provenance/${b.asset}.json if it was taken out on purpose` } : b));
 }

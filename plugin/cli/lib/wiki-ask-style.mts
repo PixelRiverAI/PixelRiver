@@ -37,7 +37,7 @@ export const WIKI_ASK_CSS = `<style>
 .wk-where-chip>.ic{flex:none;color:var(--accent-text)}
 .wk-chip-t{min-width:0;padding:5px 0;overflow-wrap:anywhere}
 .wk-where-chip:not(:has(.wk-chip-x)){padding-right:12px}
-.wk-where-chip .wk-chip-x{flex:none;width:26px;min-height:26px;height:26px;border-radius:var(--r-pill);color:var(--muted)}
+.wk-where-chip .wk-chip-x{flex:none;min-height:26px;padding:0 8px;border-radius:var(--r-pill);color:var(--accent-text)}
 .wk-quotebox:empty{display:none}
 .wk-quote{position:relative;padding:var(--sp-2) 40px var(--sp-2) var(--sp-3);border-left:3px solid var(--line-strong);border-radius:0 var(--r-md) var(--r-md) 0;background:var(--surface-2);color:var(--muted);font-size:var(--fs-ui);line-height:1.5}
 .wk-quote p{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
@@ -250,7 +250,8 @@ a.wk-req-where:hover{color:var(--link);text-decoration:underline;text-underline-
 .wk-bubble .tb{height:44px}
 .wk-hx-ask{opacity:1;width:44px;height:44px;margin-left:0}
 .wk-hx-hash{display:none}
-.wk-where-chip .wk-chip-x,.wk-quote .wk-quote-x{width:44px;height:44px;min-height:44px}
+.wk-where-chip .wk-chip-x{min-height:44px}
+.wk-quote .wk-quote-x{width:44px;height:44px;min-height:44px}
 .wk-quote{min-height:calc(var(--h-touch) + 12px);padding-right:calc(var(--h-touch) + 8px)}
 .wk-scope .seg-btn,.wk-kinds .seg-btn{height:var(--h-touch)}
 .wk-quick .chip,.wk-send{min-height:var(--h-touch)}

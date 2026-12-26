@@ -6,193 +6,171 @@ license: PixelRiver License 1.1 (LICENSE at the plugin root)
 
 # Target frames and game art
 
-**Game art goes through recipe runs.** Before making a file the game will load: `pixelriver recipe list`; one fits:
-run it; none: `pixelriver recipe run custom …`; made outside a run: `pixelriver made` (`pixelriver guide
-asset-recipes`).
+Players judge a game by its look first. Make it the best-looking version you can: a picture people would share. Give
+every place its own shapes, light and movement, not a recoloured copy. A plain result that meets the checklist is not
+finished.
+
+What reads as plain, and what owners send back most:
+
+- bare one-colour surfaces, or one texture repeating; edges with no wear, seam or bevel
+- flat even light; nothing dark where things touch the ground or each other
+- props evenly spaced, and nothing between the play area and the horizon
+- plants, cloth, water and idle characters that stand still; things that do not react when hit
+- capsule limbs, ball-on-stick trees, box houses; a character whose joints or feet are off
+- effects in one flat colour, and the same puff for everything
+
+A simple style is no reason to be plain. Its richness comes from shape, gloss, seams, clutter and layered light
+(`pixelriver styles show` says where).
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
-on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
-launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
-`node "<this skill's folder>/../../cli/pixelriver.mjs"`).
-Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
-Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
-name it, never a plugin path.
+Run `pixelriver <command>` in the shell; on Windows use the Bash tool, PowerShell may not have it. Not found: use the
+path on the session-start `PixelRiver CLI:` line, else `node "<this skill's folder>/../../cli/pixelriver.mjs"`.
+`pixelriver guide <name> --section "<heading>"` prints part of a reference page, `--all` a long one whole. Load another
+PixelRiver skill with your host's skill tool; a host with none reads `<this skill's folder>/../<name>/SKILL.md`. In prompts
+for helpers and in committed scripts write bare `pixelriver`, never a versioned plugin path.
 
-## Asset helper prompts
+## Three ways to set the look
 
-Every helper or workflow prompt that makes assets names its
-`pixelriver wiki brief <area> --for assets --out .pixelriver/briefs/<name>.md` path (at least
-`pixelriver wiki brief art --out .pixelriver/briefs/<name>.md`): references/prompts.md §7.
+A sent Studio brief already holds the chosen targets: use those ([game-targets.md §4](references/game-targets.md#4-the-lock)).
+In chat, offer:
 
-## Capabilities first
+- **A picture they have** (free; offer it early): a screenshot of a game whose look they want, a sketch, a photo. Ask
+  what it is for unless they said: how this game should look while running, a character or place reference, or a mood.
+  A shot of another game sets the look, not its characters or HUD: say so. Lock a chosen target with
+  `pixelriver targets lock`.
+- **Straight to target frames**, when they can already describe the look.
+- **Start from the look**: a few mood images to react to, then target frames from what they picked.
 
-`pixelriver capabilities --json` lists this machine's image options (OpenAI, Gemini, Codex, ComfyUI, the
-preferred one) and Playwright/Chromium; a host's own image tool serves a recipe step. Never print or
-ask for keys. **`pixelriver image` itself uses only OpenAI** (the vault key or `OPENAI_API_KEY`) **or
-Codex** (a sandboxed `codex exec` on the user's Codex plan; on Windows only with Codex's Windows
-sandbox on). Every other image source (providers such as PixelLab, Recraft, fal or Gemini, local
-servers such as ComfyUI, desktop apps such as Aseprite) is in
-`pixelriver services status --need image-gen,image-edit,sprite` (under Codex: `services_status` with
-`need`) with its state and how to call it (`pixelriver http`, its MCP server or app: `pixelriver-services`).
-Use the `ready`, `free` and `unverified` ones; `pixelriver services suggest --need sprite` ranks them. A
-missing OpenAI key: `pixelriver keys add openai` opens a page where the user pastes it (under Codex, call
-`keys_add`: on Windows, for an approved card, it opens the page itself, else relay the absolute
-command it gives).
-
-## Pixel art games
-
-When the look is pixel art (the `pixel-art` trait, or a pixel look on `art/direction.md`), read
-[references/pixel-art.md](references/pixel-art.md) before writing the art direction, any image
-prompt or any drawing code: the bar (specific, lived-in detail), the default grid (640x360;
-320x180 only for a retro feel), the crisp rules (one pixel grid, whole-number scale, no blur, hard
-edges), colour ramps, juice on the grid, and where the brief lives. The game's style wins over its defaults
-(`pixelriver styles show`, [references/style-recipes.md](references/style-recipes.md)), and a creator's picture's
-measured art grid and sizes win over the style's default resolution (`styles guess` prints `art grid:`; `pixelriver
-scaffold --pixel-art --short <its rows>`); drawn in code:
-[references/pixel-kit.md](references/pixel-kit.md).
-
-## The visual bar: three ways in
-
-For a sent Studio brief, use [the chosen targets](references/game-targets.md#4-the-lock)
-before offering anything else. In chat offer these routes.
-
-- **A picture they already have** (free, instant; offer it to everyone, early): a screenshot of a
-  game whose look they want, a sketch, a photo. Ask what it is FOR (unless they said): how this game should look while
-  running (a target frame), a character/place reference, or a mood/palette inspiration. Lock a
-  chosen target (`pixelriver targets lock`); a shot of another game sets the look, not a promise
-  to contain its characters or HUD (say so).
-- **Straight to in-game target frames**, when they can already describe the look.
-- **Start from the look**: a few mood or concept images to react to, then target frames from what
-  they picked.
+No image capability: say so once, then offer a picture they have, a target frame drawn in code
+([code-art.md](references/code-art.md) §8) or a written spec, and record it on `art/direction.md`. A decline, in their
+words: `pixelriver project set look=waived --user-approved "<words>"`.
 
 ## Target frames are in-game screenshots, not concept art
 
-**The bar is a screenshot of the game, not a painting of it.** A painting can never be matched by a
-realtime frame, so the fix loop never ends; a synthetic game frame with a HUD (same
-framing, camera and UI as the real game) can be matched.
+A realtime frame can never match a painting, so that fix loop never ends. It can match a synthetic screenshot with the
+game's own framing, camera and HUD.
 
-**Plan frames from the game's states, places and characters**, one frame each: core gameplay
-mid-action (always, and first), the title screen if the game has one, then each that looks
-different (a boss, a shop, game over, a second biome). The count follows the game's type and scale
-(small arcade 3-6, large adventure 12-20). Never invent states to reach a number. Frames that look
-alike are worse than one frame.
+**Plan the frames from the game's states, places and characters:** core gameplay mid-action first, then the title,
+pause and settings, each a picture of this world at that moment (`pixelriver guide interface-design`), then each state
+that looks different (a boss, a shop, a second biome). A small arcade game needs 5-8, a large adventure 12-20.
+Never invent states to reach a number.
 
-**Write each prompt in two parts** (templates and a full example in
-[references/prompts.md](references/prompts.md)):
+**Write each prompt in two parts** (templates and examples: [prompts.md](references/prompts.md)):
 
-1. **The state paragraph first**, one that could only describe THIS state: what is on screen, who
-   is doing what, the dominant colour and light, what the player feels at that instant.
-2. **The shared spec block**, identical across the set (prompts.md section 1): the in-game
-   screenshot wording, the camera, the HUD this game actually has with legible text, the palette
-   hexes with their roles, the style rules (a picked style: [references/style-recipes.md](references/style-recipes.md))
-   and on-screen sizes, the avoid-list and the negatives (no border, callouts, character sheet,
-   watermark or letterboxing; not a poster or key art).
-   Never write "cinematic", "octane render", "8k", "artstation", "highly detailed", "dramatic
-   lighting" or "concept art".
+1. **The state paragraph first**, which could describe only this state: what is on screen, who does what, the dominant
+   colour and light, what the player feels. Read the paragraphs of the set before you generate: rewrite one if two
+   read alike.
+2. **The shared spec block**, identical across the set: the in-game screenshot wording, the camera, the HUD with
+   legible text, palette hexes with their roles, the style rules (a picked style:
+   [style-recipes.md](references/style-recipes.md)), on-screen sizes, the avoid-list, and the negatives (no border,
+   callouts, character sheet, watermark or letterboxing; not a poster or key art). Never "cinematic", "octane render",
+   "8k", "artstation", "highly detailed", "dramatic lighting" or "concept art": say what they stand for.
 
-Before generating, read only the first paragraphs of the set: each must name a different subject,
-dominant colour and action. Rewrite one if two read alike. A style round
-is the exception: one state, the style varies.
+In a style round one state stays the same and only the style changes.
 
 ```bash
 pixelriver image --prompt-file .pixelriver/drafts/prompts/<state>.txt --purpose target --size 1536x864 --out .pixelriver/drafts/images/<state>-1.png
 ```
 
-- The file holds the state paragraph and the spec block (no shell quoting).
-- Sizes: the game's own aspect, so the frame and a capture line up edge to edge: `1536x864` for 16:9,
-  `864x1536` for 9:16 portrait, `1024x1024` square (`pixelriver compare` and `scene regions` match the heights:
-  a 3:2 `1536x1024` frame covers only the middle 84% of a 16:9 capture's width). `--n 2` gives two options of one state.
-- Provenance (the whole prompt) is recorded automatically; copy a prompt you reuse onto the wiki
-  page.
-- **Open each image and look at it.** Right camera? Readable HUD? Reads as a screenshot, not a
-  painting? Palette right? If the "no text" tendency won or it looks painted, regenerate with the
-  fix stated first and insistently.
-- **Scale drift, before the look review:** on each frame compare the player's and key objects'
-  heights (shares of the frame) with what its prompt asked for; where it drifts, regenerate or adopt
-  its scale, and tell the user which ([matching-the-look.md](references/matching-the-look.md) §1).
+- **Size:** the game's own aspect, so frame and capture line up: `1536x864` for 16:9, `864x1536` for 9:16,
+  `1024x1024` square. A 3:2 frame covers only the middle 84% of a 16:9 capture. `--n 2` gives two takes of one state.
+- **Open each image.** Wrong camera, unreadable HUD or a painted look: regenerate with the fix stated first.
+- **Scale drift:** compare the player's and key objects' heights (shares of the frame) with what the prompt asked for.
+  Where they drift, regenerate or adopt the frame's scale, and tell the user which.
 
 ## The look review, the lock, Game Targets
 
-- [Look review](references/look-review.md): a round in the game's Home page, a check, an X
-  or neither per image plus marked notes (also attach the images with your host's file tool, before
-  the link line). "You choose" or unattended: [references/target-frame-judging.md](references/target-frame-judging.md).
-- Each round gets a summary and your decision: a narrower round or the lock, which stores each
-  state's lead at `pixelriver/wiki/art/targets/<state>.png`. Then write Game Targets, the checkable list
-  the plan and the target checks use: [references/game-targets.md](references/game-targets.md).
+- [Look review](references/look-review.md): a round in the game's Home page. "You choose" or an unattended run:
+  [target-frame-judging.md](references/target-frame-judging.md).
+- After each round write a summary, then run a narrower round or lock. The lock stores each state's lead at
+  `pixelriver/wiki/art/targets/<state>.png`. Then write Game Targets, the checkable list the plan and the target checks
+  use: [game-targets.md](references/game-targets.md).
 - Images are candidates until locked (Target frames: "Pending lock (round <r>): <draft paths>").
-- **No capability:** say so once; offer a picture they have, a target frame drawn in code
-  (references/code-art.md §8) or a written spec; record the outcome on `art/direction.md`. A decline, in their words: `pixelriver project set look=waived --user-approved "<words>"`.
 
 ## Matching the look (right after the pick)
 
-Sourcing exists to get the chosen target's look (and the user's reference or cover) into the
-running game, not to try many methods. Right after the pick, do the **Scale read** on the
-core-gameplay frame (its drift from the prompt was checked before the look review): the player's
-and key objects' heights and the layout the camera shows, as shares of the frame, converted to
-logical px under `art/direction.md` Resolution and on-screen sizes; tell the user wherever
-readability forces a different size. Then, per art aspect, break down what makes the
-target look that way and name its deciding features; weigh every usable method, asset recipes
-first; use the one that clearly fits, or bake off only the 2-3 credible ones in the game, judged blind.
-Tell the user each family's method class (reference only, drawn in code, imported model, rigged
-and animated model, textured production model, or other words): a target image does not decide the
-method. Write it on `art/direction.md` `## Look breakdown` (3D: a `- Class:` line), settled by the
-art trial's end; then gaps close inside the method. Method, scale read, record format, worked example:
-[references/matching-the-look.md](references/matching-the-look.md).
+Do the **Scale read** on the core-gameplay frame: the player's and key objects' heights and the layout the camera
+shows, as shares of the frame, converted to logical px under `art/direction.md` Resolution and on-screen sizes. Then,
+per art aspect, name what makes the target look that way, weigh the methods that can reach it (asset recipes first),
+and use the one that clearly fits, or bake off the 2-3 credible ones in the game, judged blind.
+
+Tell the user each family's method class: reference only, drawn in code, imported model, rigged and animated model,
+textured production model, or other words. A target image does not decide the method. Record it on `art/direction.md`
+`## Look breakdown`: [matching-the-look.md](references/matching-the-look.md).
+
+**The hero first.** Before a character family is made, three artists each draw one first draft of the hero from a
+different written brief, in the running game, and the owner picks from one sheet: art-trial.md, "A look-off for the
+hero". [art-trial.md](references/art-trial.md) also says when a family needs a trial.
+
+## Raise the bar from your own capture
+
+The first target frames are free compositions, so a plain game can seem to match them. When the first real art is in,
+and again once content is in:
+
+1. Capture the opening and the busiest moment in the running game (`pixelriver look`).
+2. With an image provider, inside the spending allowance, ask for **the same view, same camera and layout, with much
+   richer materials, light, plants and props**, the capture as `--ref`. With none, write what that picture would show.
+3. Open both full size and list every difference as something to build.
+4. Rebuild towards it, the biggest difference first. Replace what is plain; tuning it is not enough.
+
+These pictures are targets and never ship. Prompt, gap list and the owner's part: matching-the-look.md, "Raise the bar".
 
 ## Grading the game against the target
 
-Gradeable axes only: **palette** (same hues in the same roles and proportions), **silhouettes**
-(tellable apart by outline at the same scale), **scale** (player and key objects the same share of
-the frame), **composition** (same regions busy and clear, same focal point), **contrast**
-separation, **lighting direction**, **UI legibility**, **visual density** (objects and materials,
-never noise: speckle, jitter or grit added to raise the number is a gap). Then every
-technique the target shows (materials, wear, light, VFX, animation) per discipline:
-[references/scene-review.md](references/scene-review.md). Flat shapes with no counterpart
-in the target (hard bands used as light or fog) are gaps. Every finding names an axis and a change
-to the game, never "regenerate the target". Open the target first, then
-`pixelriver compare <capture.png> <target.png>`: a sheet plus numbers at the game's logical height
-(`--height N`), with density, the speckle share and a 3x3 region readout that flags regions empty
-in the capture but busy in the target. Re-measure after each Target-match change; a gap still above
-about 30% on density or composition stays an open item, or a known gap the user accepts, never a
-note. At Finishing the gaps go to `art/direction.md` `## Target match` (Axis | Gap | Game change);
-with Game Targets these axes score the state-frame targets, and once `pixelriver targets check` is
-complete, write only a link to /targets/game-targets.md there; no target frame: "n/a: no target frame".
+**Your eye first.** Open the target and the capture, each full size, and write the five most visible things the target
+has and the game lacks. Fix those. Then judge matching crops of the hero, the main threat, the ground, the backdrop
+and one light: `pixelriver compare <capture.png> <target.png> --at hero=x,y,w,h[/x,y,w,h]` (the second box is the
+target's, where the two differ), or a pair of `pixelriver zoom` crops.
+
+**Numbers check colour and light only.** `pixelriver compare` prints brightness, contrast, saturation, palette distance,
+density, the speckle share and a 3x3 region readout (`--height N`: the game's logical height). Whole-frame numbers
+within about 0.03 say the grade is right. They match on plainly weaker pictures too, so they never show that the look
+matches, and no look task is ticked on them alone.
+
+Name each gap by an axis and a change to the game, never "regenerate the target": **palette** (same hues in the same
+roles), **silhouettes**, **scale** (same share of the frame), **composition** (same regions busy and clear),
+**contrast**, **lighting direction**, **UI legibility**, **visual density** (objects and materials: speckle, jitter or
+grit added to raise the number is a gap). Then each technique the target shows, by discipline:
+[scene-review.md](references/scene-review.md).
+
+Matching an offline render pixel for pixel is not the goal. Bare surfaces, flat light, missing contact shadows,
+repeated textures, an empty distance and still scenery are gaps all the same, and so are flat shapes the target does
+not have, such as hard bands used as light or fog.
+
+At Finishing the open gaps go to `art/direction.md` `## Target match` (Axis | Gap | Game change). With Game Targets
+these axes score the state-frame targets, and once `pixelriver targets check` is complete that section holds only a link
+to /targets/game-targets.md. No target frame: "n/a: no target frame".
 
 ## In-game art
 
-**Target, reference and draft images never go into the game**: not as backgrounds, not cropped,
-not sliced, not traced by a tool. They are the bar.
+**Every art file the game loads comes from a recipe run** (`pixelriver recipe list`). None fits: make it as drafts
+(a sheet in parts) and hand it in: `pixelriver recipe run custom --file …` (`pixelriver guide asset-recipes`).
 
-**Generated assets (when allowed)** are a run's painting step (`--purpose asset`). If it is refused because
-`PIXELRIVER_IMAGE_SCOPE=targets`, or no capability exists, draw the art in code (next point) and do not
-route around the refusal with direct API calls, other tools or another image service. An aspect
-whose source is recorded (`pixelriver/project.json` `aspects`, from the user or a bake-off) keeps that
-source for every later asset of it.
+**Target, reference and draft images never go into the game**: not as backgrounds, not cropped, not sliced, not traced
+by a tool. They are the bar.
 
-- Every prompt carries the shared style block from `art/direction.md`: palette hexes, rendering
-  style, outline, light direction, camera angle (templates in references/prompts.md).
-- Sprites: `--transparent --size 1024x1024`, one object or pose per image, centered, full body.
-  Frames: one character holds in a 3:1 one-row strip or animated `.gif` (services skill,
-  images.md), made by the `animated-sprite` recipe (pixel-art.md, Animation); else animate one
-  key pose in code (tween, squash and stretch, bob, tilt, flash), or make each further pose with
-  `--ref <key pose.png>` (repeatable), then check the clip. Pixel art ships cleaned to its grid by the Sprite
-  recipe's clean step (`pixelriver sprite clean`, its `palette` input; on native-size-mismatch: paint again, or a
-  fork with `clean.fit`; pixel-art.md section 9), checked up close with `pixelriver zoom` and side by side with
-  `pixelriver sheet`.
-- Backgrounds, UI, where an asset goes, its screenshot check and its `assets/<slug>.md` page:
-  references/prompts.md §8.
+- **What can make it:** `pixelriver services suggest --need sprite` (or `image-gen`, `3d-gen`) ranks the usable sources.
+  `pixelriver image` itself uses only OpenAI or Codex; everything else is called as its card says
+  (`pixelriver-services`). No OpenAI key: `pixelriver keys add openai` opens a page where the user pastes it. Never print
+  or ask for keys.
+- **One source per aspect:** an aspect with a recorded source (`pixelriver/project.json` `aspects`) keeps it.
+- **A refusal stands:** when `PIXELRIVER_IMAGE_SCOPE=targets` refuses a generated asset, or no capability exists, draw it
+  in code. Never route around it with direct API calls, other tools or another image service.
+- **Prompts** carry the shared style block from `art/direction.md` (palette hexes, rendering style, outline, light
+  direction, camera angle). Templates, backgrounds, UI and placing a file: prompts.md §4-8.
+- **Sprites:** `--transparent --size 1024x1024`, one object or pose per image. Frames hold one character only in a 3:1
+  one-row strip or an animated `.gif` (the `animated-sprite` recipe); else animate one key pose in code.
+- **Helpers:** every prompt that makes assets names a wiki brief,
+  `pixelriver wiki brief <area> --for assets --out .pixelriver/briefs/<name>.md` (prompts.md §7), and says what finished
+  looks like, as above.
+- **3D:** `pixelriver guide 3d-models` before the first model.
+- **Drawn in code** is finished art, not a placeholder: [code-art.md](references/code-art.md).
 
-**Art drawn in code** (when generation is refused or unavailable, or simply fits the style better)
-is finished art, not a placeholder: silhouettes first, a 3-value ramp from the palette, a
-consistent light direction, outlines, procedural animation, glow and particles. Techniques for
-Phaser, Three.js and DOM/Canvas: [references/code-art.md](references/code-art.md); for pixel art,
-[references/pixel-art.md](references/pixel-art.md) takes precedence where they differ.
+## Pixel art games
 
-When an art trial is needed, and what art drawn in code writes instead:
-[references/art-trial.md](references/art-trial.md); for 3D a rigged hero, `pixelriver model check`
-clean, sized with `fitModel`, idle to hurt in the game camera.
+For a pixel look, read [pixel-art.md](references/pixel-art.md) before the art direction, an image prompt or drawing
+code: the bar, the 640x360 default grid, whole-number scale, colour ramps, three ways to light. Drawn in code:
+[pixel-kit.md](references/pixel-kit.md). The game's style wins over its defaults (`pixelriver styles show`), and the
+measured grid of a creator's picture wins over the style's resolution (`styles guess` prints `art grid:`;
+`pixelriver scaffold --pixel-art --short <its rows>`).

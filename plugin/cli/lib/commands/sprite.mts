@@ -33,7 +33,8 @@ import { decodeGif } from '../gif.mts';
 import { errorCode, errorMessage, field, isRecord } from '../guards.mts';
 import { decodePng, encodePng } from '../png.mts';
 import { CliError, count as countOf, usage } from '../output.mts';
-import { isInsideRel, outsideRunNext, toPosix } from '../paths.mts';
+import { isInsideRel, toPosix } from '../paths.mts';
+import { outsideRunNext } from '../recipes/hand-in-words.mts';
 import { PROJECT_FILE, findProjectRoot } from '../project.mts';
 import { sameFile } from '../same-file.mts';
 import { assetRelPath, deriveAssetMeta, readAllAssetMeta } from '../services/provenance.mts';
@@ -1037,7 +1038,7 @@ async function finishClean({ startedAt, flags, file, frame, outFile, palette, cw
   return { data, text: lines.join('\n') };
 }
 
-/** The `next:` line for a file a command wrote into the game outside a recipe run (paths.mts outsideRunNext), as a list. */
+/** The `next:` line for a file a command wrote into the game outside a recipe run (hand-in-words.mts outsideRunNext), as a list. */
 function outsideRun(project: string | null, receipt: string | null, outFile: string): string[] {
   const next = project && receipt ? outsideRunNext(project, [outFile]) : null;
   return next ? [next] : [];

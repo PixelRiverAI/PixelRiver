@@ -64,9 +64,9 @@ type FeelDeps = { loadTemplates?: typeof loadTemplates; runScenarioSuite?: typeo
  */
 type FeelContext = CommandContext & { env?: Record<string, string | undefined>; deps?: FeelDeps };
 
-/** The check as text: a header naming the logs, one line per row, then the counts and what to do. */
+/** The check as text: the counts and what to do, then a line naming the logs and one line per row. */
 export function formatFeelCheck(r: FeelCheckText) {
-  const lines = [`feel contract (${r.page ?? `pixelriver/wiki/${FEEL_PAGE}`}) over ${r.logs.length} scenario log${r.logs.length === 1 ? '' : 's'}: ${r.logs.map((l) => `${l.name} (${String(l.at ?? '').slice(0, 16).replace('T', ' ')})`).join(', ')}`];
+  const lines: string[] = [`feel contract (${r.page ?? `pixelriver/wiki/${FEEL_PAGE}`}) over ${r.logs.length} scenario log${r.logs.length === 1 ? '' : 's'}: ${r.logs.map((l) => `${l.name} (${String(l.at ?? '').slice(0, 16).replace('T', ' ')})`).join(', ')}`];
   for (const row of r.rows) {
     const mark = MARK[row.kind] ?? 'NOTE';
     if (mark === 'NOTE') {
@@ -88,7 +88,7 @@ export function formatFeelCheck(r: FeelCheckText) {
     c.badUnits ? "fix the target's unit in each row whose note says it does not fit (a time in ms or s, a share in %, a count or rate with none, a motion distance in its signal's wu, px or deg)" : null,
     !c.passed && !c.missed && !c.unmeasured && !c.badUnits ? 'write rows the seed metrics can measure' : null,
   ].filter(Boolean);
-  lines.push(r.ok ? `${tail}: the contract is met` : `${tail}: NOT met: ${todo.join('; ')}`);
+  lines.unshift(`feel check: ${r.ok ? `${tail}: the contract is met` : `${tail}: NOT met: ${todo.join('; ')}`}`);
   if (r.file) lines.push(`written: ${r.file}`);
   return lines.join('\n');
 }
@@ -114,7 +114,7 @@ async function runCheck({ argv, flags, cwd, stderr, env = process.env, deps }: F
     // the event logs are SwiftShader's: no GPU check (a feel run is never the gate)
     const report = await inBrowserTurn(root, { command }, () => suite({ cwd, names, gpuCheck: false }), { say: (line) => stderr?.write(`${line}\n`), inside: env[GATE_RUN_ENV] ?? null, ...deps?.browserWait });
     // a big run prints its counts line first and last: only the last one is kept
-    const kept = formatScenarioRun(report, cwd).split('\n').filter((l) => /^\d+ passed|^report:/.test(l));
+    const kept = formatScenarioRun(report, cwd, { head: false }).split('\n').filter((l) => /^\d+ passed|^report:/.test(l));
     const lastCounts = kept.findLastIndex((l) => /^\d+ passed/.test(l));
     notes.push(...kept.filter((l, i) => i === lastCounts || !/^\d+ passed/.test(l)));
   }
@@ -183,7 +183,7 @@ async function runInit({ argv, flags, cwd, deps }: CommandContext & { deps?: Fee
   const rows = preset ? preset.rows.length : 0;
   return {
     data: { path: rel, preset: preset?.id ?? null, rows, ...(notes.length ? { notes } : {}) },
-    text: [`created ${rel}${preset ? ` with ${rows} ${preset.id} preset rows (genre start values: agree each with the owner)` : ' (empty contract)'}; link it from design/core-loop.md, fill its TODO(pixelriver) markers, then pixelriver scenario run and pixelriver feel check`, ...notes].join('\n'),
+    text: [`created ${rel}${preset ? ` with ${rows} ${preset.id} preset rows (genre start values: settle each, with the owner or by you in a build they ordered)` : ' (empty contract)'}; link it from design/core-loop.md, fill its TODO(pixelriver) markers, then pixelriver scenario run and pixelriver feel check`, ...notes].join('\n'),
   };
 }
 

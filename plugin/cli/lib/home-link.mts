@@ -5,7 +5,7 @@
 //
 //   Home's server                | a tab asked it in the last 150 s | the link                                   | and
 //   not running                  |                                  | a tokened link from a new server           | the browser opens
-//   running                      | yes                              | the plain address with the place           | nothing opens: the tab shows it
+//   running                      | yes                              | plain address for a row, fresh entry for explicit Home | keep the tab
 //   running                      | no                               | a tokened link from a server that replaces | the browser opens
 //   running, another CLI version | any                              | a tokened link from a server that replaces | the browser opens
 //
@@ -20,7 +20,7 @@ import { TAB_SEEN_MS, tabSeen } from './listening.mts';
 import { getVersion } from './paths.mts';
 import { projectPageName } from './play.mts';
 import { pixelriverHome } from './services/home.mts';
-import { openBrowser, readTicketResult, startDetachedPage, ticketFile, updateTicket } from './services/pages.mts';
+import { homeEntry, openBrowser, readTicketResult, startDetachedPage, ticketFile, updateTicket } from './services/pages.mts';
 import { gameHash } from './turns.mts';
 
 /** The Home page's kind (./home-page.mts registers it). */
@@ -87,7 +87,7 @@ function getJson(url: string, timeoutMs: number) {
  * @param root the game's folder
  */
 export async function homeAlive(home: string, root: string, { timeoutMs = ALIVE_TIMEOUT_MS }: { timeoutMs?: number } = {}) {
-  const off = { running: false, port: null, seenSec: null };
+  const off = { running: false as const, port: null, seenSec: null };
   let read;
   try {
     read = readTicketResult(home, HOME_KIND, homePageName(root));
@@ -99,7 +99,7 @@ export async function homeAlive(home: string, root: string, { timeoutMs = ALIVE_
   const got = await getJson(`http://${LOOPBACK}:${t.port}/alive/${t.id}`, timeoutMs);
   if (!got || got.status !== 200 || typeof got.body !== 'object' || got.body === null) return off;
   const seen = field(got.body, 'seen');
-  return { running: true, port: t.port, seenSec: typeof seen === 'number' && Number.isFinite(seen) && seen >= 0 ? seen : null, version: typeof field(t.payload, 'version') === 'string' ? field(t.payload, 'version') : null, id: t.id };
+  return { running: true as const, port: t.port, seenSec: typeof seen === 'number' && Number.isFinite(seen) && seen >= 0 ? seen : null, version: typeof field(t.payload, 'version') === 'string' ? field(t.payload, 'version') : null, id: t.id, entries: Array.isArray(t.homeLinks) };
 }
 
 /**
@@ -180,16 +180,20 @@ export async function ensureHome(root: string, { home, env = process.env, browse
 
 /**
  * The link a command prints for the owner, to a place in the game's Home page (`to`: `/`, `/review/<id>`). See the
- * table at the top of this file: the plain address when a tab is open, else a tokened link from a new server, opened
- * in the browser (unless `browser` is false or the environment opens none).
+ * table at the top of this file. Explicit Home commands request an entry that also works in a different browser.
+ * When the interview launches a browser, it gets a separate entry so it cannot spend the link printed in chat.
  * @param root the game's folder
  */
-export async function ownerLink(root: string, { to = '/', home, env = process.env, browser = true, deps = {} }: { to?: string; home?: string; env?: Record<string, string | undefined>; browser?: boolean; deps?: Record<string, any> } = {}): Promise<{ url: string; tokened: boolean; opened: boolean }> {
+export async function ownerLink(root: string, { to = '/', home, env = process.env, browser = true, entry, deps = {} }: Omit<NonNullable<Parameters<typeof ensureHome>[1]>, 'fresh'> & { to?: string; entry?: 'print' | 'print-and-launch' } = {}): Promise<{ url: string; tokened: boolean; opened: boolean; resumed?: boolean; launchUrl?: string }> {
   const dir = home ?? pixelriverHome(env);
   const alive = await (deps.homeAlive ?? homeAlive)(dir, root);
   // the same rule the Stop hook and turn wait judge an open tab by (listening.mts tabSeen)
   const tabOpen = alive.running && alive.version === getVersion() && tabSeen(alive.seenSec === null ? null : alive.seenSec * 1000);
-  if (tabOpen) {
+  if (tabOpen && entry && alive.entries) {
+    const url = () => `http://${LOOPBACK}:${alive.port}/k/${homeEntry(ticketFile(dir, HOME_KIND, homePageName(root)), alive.id)}${fragment(to)}`;
+    return { url: url(), tokened: true, opened: false, resumed: true, ...(entry === 'print-and-launch' ? { launchUrl: url() } : {}) };
+  }
+  if (tabOpen && !entry) {
     touchHome(root, { home: dir, env });
     return { url: `http://${LOOPBACK}:${alive.port}/${fragment(to)}`, tokened: false, opened: false };
   }

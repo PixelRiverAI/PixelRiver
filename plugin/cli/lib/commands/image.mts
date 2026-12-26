@@ -15,7 +15,9 @@ import type { ImageWarning } from '../image.mts';
 import { errorCode, errorMessage, field } from '../guards.mts';
 import { findProjectRoot } from '../project.mts';
 import { CliError, count as countOf, usage } from '../output.mts';
-import { outsideRunNext, toPosix } from '../paths.mts';
+import { toPosix } from '../paths.mts';
+import { draftsNext, outsideRunNext } from '../recipes/hand-in-words.mts';
+import { handInNeeds } from '../recipes/spend.mts';
 import { ensureScratch } from '../services/ledger.mts';
 import { askedFrom } from '../recipes/recorder.mts';
 import { pixelriverHome } from '../services/home.mts';
@@ -24,7 +26,7 @@ import type { CommandContext } from './index.mts';
 
 type ImageContext = CommandContext & { env?: Record<string, string | undefined>; deps?: Record<string, any> };
 /** One item of a batch as the summary records it. */
-type BatchResult = { name: string; out: string; status: string; files: string[]; provider?: string; model?: string; receipt?: string | null; warnings?: ImageWarning[]; seconds?: number; log?: string; error?: { message: string; code?: string; fix?: string; exit?: number } };
+type BatchResult = { name: string; out: string; status: string; files: string[]; provider?: string; capability?: string; model?: string; receipt?: string | null; warnings?: ImageWarning[]; seconds?: number; log?: string; error?: { message: string; code?: string; fix?: string; exit?: number } };
 
 const USAGE = 'Usage: pixelriver image "<prompt>" --out <file.png|.webp|.jpg|.gif|.svg> [--prompt-file <file.txt> instead of the prompt] [--ref <image> …] [--markup <layer.png>] [--size WxH] [--format png|webp|jpeg|gif|svg] [--transparent] [--quality Q] [--complexity C] [--frames N] [--frame-ms N] [--svg-model M] [--provider openai|codex] [--n N] [--purpose target|asset] [--model M] [--fast]\n       pixelriver image --batch <manifest.json> [--jobs N] [--force]';
 const SIZE_RE = /^(\d{2,5}x\d{2,5}|auto)$/;
@@ -108,7 +110,8 @@ export async function run({ argv, rawArgv, flags, cwd, env, deps }: ImageContext
     ...r.notes.map((x) => `note: ${x}`),
     ...r.warnings.map(warningLine),
   ];
-  const next = r.receipt ? outsideRunNext(root, r.files) : null;
+  const made = { tool: r.capability, needs: handInNeeds(root, r.capability, env ?? process.env) };
+  const next = r.receipt ? (outsideRunNext(root, r.files, made) ?? (opts.purpose === 'asset' ? draftsNext(made) : null)) : null;
   if (next) lines.push(next);
   return { data: { ...r, purpose: opts.purpose }, text: lines.join('\n') };
 }
@@ -223,6 +226,7 @@ export function batchItems(manifest: unknown, { cwd, root, base, shown, home = p
 /** Failure codes of the account or the setup: every item of the batch would fail the same way. */
 const BATCH_FAILURE_CODES = new Set([
   'not-connected', 'invalid-key', 'no-credits', 'provider-mismatch', 'unreviewed-card', 'credential-unavailable', 'rate-limited', 'openai-unreachable', 'host-not-allowed', 'project-invalid',
+  'image-provider-unset', 'paid-picture-unapproved',
   'codex-not-found', 'codex-start-failed', 'codex-timeout', 'codex-outdated', 'codex-batch-refused', 'codex-bin-in-project', 'codex-bin-relative', 'codex-windows-sandbox-missing', 'codex-temp-inside-project',
 ]);
 
@@ -253,7 +257,7 @@ async function pool<T>(items: T[], jobs: number, worker: (item: T, i: number) =>
 }
 
 async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }: { argv: string[]; flags: CommandContext['flags']; cwd: string; root: string; str: (k: string) => string | undefined; shared: ReturnType<typeof sharedOptions>; now: Date | undefined; home: string; env: Record<string, string | undefined> }) {
-  const manifestArg = str('batch');
+  const manifestArg = str('batch') ?? usage('--batch needs the manifest file: pixelriver image --batch <manifest.json>');
   if (argv.length || flags.out !== undefined || flags['prompt-file'] !== undefined || flags.ref !== undefined) {
     usage('--batch takes the prompts, files and refs from the manifest: leave out the prompt, --out, --prompt-file and --ref');
   }
@@ -289,7 +293,7 @@ async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }:
       `options: ${Object.entries(it.opts).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`).join(' ')}${it.refs.length ? ` refs=${it.refs.map(rel).join(',')}` : ''}`, `started: ${new Date(started).toISOString()}`];
     try {
       const r = await generateImage({ prompt: it.prompt, out: it.out, ...it.opts, refs: it.refs, ...shared, asked: it.asked });
-      Object.assign(results[i], { status: 'ok', files: r.files.map(rel), provider: r.provider, model: r.model, receipt: r.receipt, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
+      Object.assign(results[i], { status: 'ok', files: r.files.map(rel), provider: r.provider, capability: r.capability, model: r.model, receipt: r.receipt, ...(r.warnings.length ? { warnings: r.warnings } : {}) });
       log.push(`result: ok: ${countOf(r.files.length, 'image')} with ${r.provider}/${r.model}: ${r.files.map(rel).join(', ')}`, `provenance: ${[...r.provenance, r.meta].map(rel).join(', ')}`, ...(r.receipt ? [`receipt: ${r.receipt}`] : []), ...r.notes.map((x) => `note: ${x}`), ...r.warnings.map(warningLine));
     } catch (err) {
       const error = { message: String(errorMessage(err) ?? err), ...(field(field(field(err, 'details'), 'error'), 'code') ? { code: field(field(field(err, 'details'), 'error'), 'code') } : {}), ...(field(field(field(err, 'details'), 'error'), 'fix') ? { fix: field(field(field(err, 'details'), 'error'), 'fix') } : {}), ...(Number.isInteger(field(field(field(err, 'details'), 'error'), 'exit')) ? { exit: field(field(field(err, 'details'), 'error'), 'exit') } : {}) };
@@ -333,12 +337,16 @@ async function runBatch({ argv, flags, cwd, root, str, shared, now, home, env }:
   };
   const bad = summary.failed + summary.notRun;
   const lines = [
-    `batch ${shown}: ${countOf(items.length, 'item')}, up to ${jobs} at a time after the first; one log per item in ${rel(dir)}/`,
+    `batch ${shown}: ${summary.ok} ok${summary.warned ? ` (${summary.warned} with a warning)` : ''}, ${summary.skipped} skipped, ${summary.failed} failed, ${summary.notRun} not run of ${countOf(items.length, 'item')} (up to ${jobs} at a time after the first)`,
+    ...(bad ? [`next: fix what the failed item's log says, then run the same command again: items whose files exist are skipped`] : []),
     ...results.map(line),
-    `summary: ${rel(summaryFile)}: ${summary.ok} ok${summary.warned ? ` (${summary.warned} with a warning)` : ''}, ${summary.skipped} skipped, ${summary.failed} failed, ${summary.notRun} not run`,
-    ...(bad ? [`Fix what the failed item's log says, then run the same command again: items whose files exist are skipped.`] : []),
+    `logs: one per item in ${rel(dir)}/, and ${path.basename(summaryFile)}`,
   ];
-  const next = outsideRunNext(root, items.flatMap((it, i) => (results[i].status === 'ok' && results[i].receipt ? it.files : [])));
+  const kept = items.flatMap((it, i) => (results[i].status === 'ok' && results[i].receipt ? [{ files: it.files, asset: field(it.opts, 'purpose') === 'asset', tool: results[i].capability ?? null }] : []));
+  const made = (k: (typeof kept)[number]) => ({ tool: k.tool, needs: handInNeeds(root, k.tool, env) });
+  const inGame = kept.find((k) => outsideRunNext(root, k.files) !== null);
+  const asset = kept.find((k) => k.asset);
+  const next = inGame ? outsideRunNext(root, inGame.files, made(inGame)) : asset ? draftsNext(made(asset)) : null;
   if (next) lines.push(next);
   return { data: { ...summary, dir: rel(dir), summary: rel(summaryFile) }, text: lines.join('\n'), exitCode: bad ? 1 : 0 };
 }

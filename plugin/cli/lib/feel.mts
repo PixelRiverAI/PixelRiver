@@ -1157,7 +1157,7 @@ export function feelPageText(template: string, { preset = null, fill }: { preset
   const cell = (s: unknown) => String(s).replace(/\|/g, '\\|');
   lines.splice(sep + 1, 0, ...preset.rows.map((r) => `| ${cell(r[0])} | ${cell(r[1])} | ${cell(r[2] ?? '')} |`));
   if (todo >= 0) {
-    lines[todo] = `Started from the ${preset.label} preset (\`pixelriver feel init --preset ${preset.id}\`): genre start values, not the owner's. TODO(pixelriver): agree each row with the owner (keep, change or drop it, in their words in Why), rename events to the ones the game emits, and add the outcomes this game adds. \`pixelriver scenario run\` measures every row; \`pixelriver feel check\` shows pass, miss or unmeasured.`;
+    lines[todo] = `Started from the ${preset.label} preset (\`pixelriver feel init --preset ${preset.id}\`): genre start values, not the owner's. TODO(pixelriver): settle each row with the owner (keep, change or drop it, in their words in Why), or by yourself in a build they ordered, rename events to the ones the game emits, and add the outcomes this game adds. \`pixelriver scenario run\` measures every row; \`pixelriver feel check\` shows pass, miss or unmeasured.`;
   }
   return lines.join(eol);
 }

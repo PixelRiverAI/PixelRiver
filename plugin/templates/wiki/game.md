@@ -19,11 +19,11 @@ true: every later session trusts it.
 
 ## Pillars
 
-TODO(pixelriver): exactly three pillars: short design commitments that settle trade-offs (e.g. "Every input reacts within one frame"), each with one sentence on what it rules out. The reasoning lives in /design/concept.md.
+TODO(pixelriver): exactly three: short design commitments that settle trade-offs (e.g. "Every input reacts within one frame"), each with one sentence on what it rules out. The reasoning lives in /design/concept.md.
 
 ## Current status
 
-TODO(pixelriver): a first line "Stage: building" (later "Stage: finishing", then "Stage: done", always the same as `pixelriver project set stage=…`; pixelriver wiki lint reads it), then the milestone being built, what is playable right now and how to start it, and what is not there yet. Update at every milestone end.
+TODO(pixelriver): a first line "Stage: building" (later "Stage: finishing", then "Stage: done", as `pixelriver project set stage=…`; lint reads it), then the milestone being built, what is playable now and how to start it, and what is not there yet. `pixelriver milestone close` updates it.
 
 Scaffolded {{date}} (mode: {{mode}}).
 

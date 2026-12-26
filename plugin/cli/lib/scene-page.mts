@@ -13,7 +13,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resizeToHeight } from './compare.mts';
 import { isRecord } from './guards.mts';
-import { checkTargets, readTargets, trendPasses } from './game-targets.mts';
+import { aimText, checkTargets, readTargets, trendPasses } from './game-targets.mts';
 import { CliError } from './output.mts';
 import { isInsideRel, toPosix } from './paths.mts';
 import { decodePng, encodePng } from './png.mts';
@@ -156,7 +156,7 @@ export function pageData(root: string): { title: string; scenes: PageScene[]; ta
     const c = checkTargets(tr.data);
     const checks = trendPasses(tr.data).length;
     const scored = tr.data.targets.filter((t) => t.state === 'accepted' && t.scores?.length).length;
-    targets = c.accepted ? `${c.accepted} accepted targets${c.agentChoices.length ? ` (${c.agentChoices.length} builder's choices, not in the weighted score)` : ''}; ${checks ? `${checks} target check${checks === 1 ? '' : 's'}, weighted ${c.weighted.toFixed(1)} of 10` : scored ? `${scored} scored in scene reviews, no full target check yet` : 'never scored'}${tr.data.aim ? `; aim ${tr.data.aim.min.toFixed(1)} at importance ${tr.data.aim.importance}+${c.aim.failing.length ? `: ${c.aim.failing.length} below it` : ': met'}` : ''}` : null;
+    targets = c.accepted ? `${c.accepted} accepted targets${c.agentChoices.length ? ` (${c.agentChoices.length} builder's choices, not in the weighted score)` : ''}; ${checks ? `${checks} target check${checks === 1 ? '' : 's'}, weighted ${c.weighted.toFixed(1)} of 10` : scored ? `${scored} scored in scene reviews, no full target check yet` : 'never scored'}; aim ${aimText(c.aim)}${tr.data.aim ? '' : ' (the default)'}${!scored ? '' : c.aim.met ? ': met' : `: not met${c.aim.failing.length ? ` (${c.aim.failing.length} too low)` : ''}`}` : null;
   }
   const latest = scenes.map((s) => `${s.id}:${s.rounds.at(-1)?.n ?? 0}`).join(',');
   return { title, scenes, targets, images, latest };
@@ -298,6 +298,15 @@ body.doc::before{content:"";display:block;height:2px;background:var(--strip)}
 .card>h2+p b{font-size:var(--fs-head);font-weight:600;line-height:1;font-variant-numeric:tabular-nums}
 .card[data-scene]>h2+p+p.mute,.why,.meta{font-size:var(--fs-ui)}
 .card p:has(+.why),.why{display:inline}
+.card summary{color:var(--muted);font-size:var(--fs-ui);cursor:pointer;padding-block:5px}
+.card details{font-size:var(--fs-ui)}
+.doc .fresh{position:sticky;top:8px;z-index:1;padding:10px 14px;border:1px solid var(--accent-line);border-radius:var(--r-md);background:var(--surface-1);box-shadow:var(--shadow-md)}
+.doc .fresh button{margin-left:8px}
+.snapshot .strip::before{content:"Round history · static image";grid-column:1/-1;color:var(--muted);font-weight:600}
+.snapshot .strip>button,.snapshot .strip>button[aria-pressed]{padding:0;border:none;border-radius:0;background:none;box-shadow:none}
+.snapshot .strip .cap b,.snapshot .strip .cap>:first-child{font-size:var(--fs-read)}
+.snapshot .strip [aria-pressed=true] .cap{border-bottom:3px solid currentColor}
+.snapshot details{display:none}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3);margin-top:var(--sp-4)}
 .pair figure{margin:0;min-width:0}
 .pair a{display:block;border-radius:var(--r-md);cursor:zoom-in}
@@ -384,25 +393,29 @@ export function renderPage(data: ReturnType<typeof pageData>, { src, nonce = nul
   const lead = [data.scenes.length ? `${data.scenes.length === 1 ? '1 scene reviewed against its target image' : `${data.scenes.length} scenes reviewed against their target images`}.` : '', data.targets ? `Game Targets: ${t(data.targets)}.` : ''].filter(Boolean);
   const parts = [`<h1>${t(data.title)}: look progress</h1>`];
   if (lead.length) parts.push(`<p class="lead">${lead.join(' ')}</p>`);
-  if (!data.scenes.length) parts.push(`<section class="card"><h2>No scene reviewed yet</h2><p>Ask your agent to review a scene against its target image. The first round shows up here.</p>${live ? '<p class="mute">This page refreshes by itself.</p>' : ''}</section>`);
+  if (!data.scenes.length) parts.push(`<section class="card"><h2>No scene reviewed yet</h2><p>Use Agent Chat to review a scene against its target image. The first round shows up here.</p>${live ? '<p class="mute">This page refreshes by itself.</p>' : ''}</section>`);
   for (const s of data.scenes) {
     const last = s.rounds.at(-1) ?? null;
     const prev = s.rounds.at(-2) ?? null;
     const scoped = last && !isFull(asRound(last)) ? ` <span class="mute">· ${scoredCount(last)} of ${LENSES.length} disciplines scored</span>` : '';
     parts.push(`<section class="card" id="${a(sectionId(s.id))}" data-scene="${a(s.id)}"><h2>${t(s.id)}</h2>`);
-    parts.push(`<p>${last ? `Round ${last.n}: <b>${fmt(last.mean, 2)}</b> of 10${t(changeText(prev, last))}${scoped}${last.commit ? ` <span class="mute">· ${t(String(last.commit).slice(0, 7))}</span>` : ''}` : 'No round recorded yet.'}</p>`);
-    // the renderer and what it means for the owner read as one line
-    if (last?.renderer) parts.push(`<p class="mute">Rendered with ${t(last.renderer)}.</p>${Object.hasOwn(RENDERER_WHY, last.rendererKey ?? '') ? `\n<p class="mute why">${RENDERER_WHY[last.rendererKey!]}</p>` : ''}`);
+    parts.push(`<p>${last ? `<span class="mute">Latest · </span>Round ${last.n}: <b>${fmt(last.mean, 2)}</b> of 10${t(changeText(prev, last))}${scoped}${last.commit ? ` <span class="mute">· ${t(String(last.commit).slice(0, 7))}</span>` : ''}` : 'No round recorded yet.'}</p>`);
+    // Keep the renderer available without pushing the comparison below the fold.
+    if (last?.renderer) parts.push(`<details><summary>Renderer</summary><p class="mute">Rendered with ${t(last.renderer)}.</p>${Object.hasOwn(RENDERER_WHY, last.rendererKey ?? '') ? `\n<p class="mute why">${RENDERER_WHY[last.rendererKey!]}</p>` : ''}</details>`);
     const rule = ruleLine(s);
     if (rule) parts.push(`<p class="mute meta">${rule}</p>`);
     // the target beside the newest capture (the latest round's, else the newest round that has one), and a strip of the
     // captures of the rounds the tables show, so a round picked in the strip always has a column
     const cols = s.rounds.slice(-STRIP_ROUNDS);
-    const shown = s.rounds.filter((r) => r.capture).at(-1) ?? null;
-    const withCap = cols.filter((r) => r.capture);
+    const readable = (r: PageRound) => r.capture && src(`${s.id}-r${r.n}-big`);
+    const shown = s.rounds.filter(readable).at(-1) ?? null;
+    const withCap = cols.filter(readable);
     // a shown round means the scene has rounds, so last is its newest
     const shownLabel = shown ? `Game, round ${shown.n}${shown === last ? '' : ` (round ${last!.n} has no capture)`}` : '';
-    parts.push(`<div class="pair"><figure>${closer(`${s.id}-lead`, 'Target')}<figcaption>Target</figcaption></figure><figure>${shown ? closer(`${s.id}-r${shown.n}-big`, shownLabel) : '<div class="ph">No capture yet</div>'}<figcaption data-cap>${t(shownLabel)}</figcaption></figure></div>`);
+    const earlier = shown && shown !== last;
+    const selected = earlier ? `Round ${shown.n}${typeof shown.mean === 'number' ? ': ' + fmt(shown.mean, 2) + ' of 10' : ''}` : '';
+    const selection = withCap.length ? `<p class="mute"${earlier ? '' : ' hidden'}>Selected · <span data-sel aria-live="polite"${earlier ? '' : ' hidden'}>${selected}</span></p>` : '';
+    parts.push(`<div class="pair"><figure>${closer(`${s.id}-lead`, 'Target')}<figcaption>Target</figcaption></figure><figure>${shown ? closer(`${s.id}-r${shown.n}-big`, shownLabel) : '<div class="ph">No capture yet</div>'}<figcaption data-cap>${t(shownLabel)}</figcaption>${selection}</figure></div>`);
     if (withCap.length) {
       // the scene has rounds, so last is its newest
       // a round picked here shows its capture, its line under the strip and its column in the tables; each button is
@@ -416,7 +429,7 @@ export function renderPage(data: ReturnType<typeof pageData>, { src, nonce = nul
         parts.push(`<button type="button" data-big="${a(big ?? src(`${s.id}-r${r.n}`) ?? '')}" data-label="Game, round ${r.n}" aria-pressed="${r === shown ? 'true' : 'false'}" data-n="${r.n}" data-line="Round ${r.n}${typeof r.mean === 'number' ? `: ${fmt(r.mean, 2)} of 10` : ''}">${img(`${s.id}-r${r.n}`, `Round ${r.n}`)}<span class="cap"><span aria-hidden="true">r${r.n}</span><b>${fmt(r.mean, 2)}</b>${isFull(asRound(r)) ? '' : `<i>${scoredCount(r)} of ${LENSES.length} scored</i>`}</span></button>`);
       }
       // the line of an earlier round, and under it what on the page still describes the latest one
-      parts.push('</div>', '<p class="mute" data-sel aria-live="polite" hidden></p>', `<p class="mute" data-back hidden>An earlier round. The summary above and the open gaps below still describe round ${last!.n}, the latest.</p>`);
+      parts.push('</div>', `<p class="mute" data-back${earlier ? '' : ' hidden'}>Open gaps refer to the latest round, ${last!.n}.</p>`);
     }
     if (s.rounds.length) {
       // scores per lens over rounds; a medium screen keeps the newest six rounds, a narrow one the newest three, and
@@ -464,16 +477,19 @@ export function renderPage(data: ReturnType<typeof pageData>, { src, nonce = nul
         for (const g of last.top) parts.push(`<div class="gap"><span class="pill">${t(`priority ${g.priority ?? '?'}`)}</span> <b>${t(LENSES.find((l) => l.id === g.lens)?.title ?? g.lens)}</b>: ${t(clip(g.part, 200))}<br><span class="mute">${t(clip(g.game, 280))}</span></div>`);
         // the gaps the page does not list: where they are
         const rest = last.gaps - last.top.length;
-        if (rest > 0) parts.push(`<p class="mute meta">The other ${rest} ${rest === 1 ? 'is' : 'are'} in round ${last.n}'s review: ask your agent for the full list.</p>`);
+        if (rest > 0) parts.push(`<p class="mute meta">The other ${rest} ${rest === 1 ? 'is' : 'are'} in round ${last.n}'s review. Request the full list in Agent Chat.</p>`);
       }
     }
     parts.push('</section>');
   }
-  // a served page with a scene ends by saying it keeps itself current (the card of a page with no scene says so itself)
-  if (live && data.scenes.length) parts.push('<p class="end"><span class="pill k-live">Live</span> This page refreshes by itself when a new round is recorded.</p>');
+  // Leave a selected capture and keyboard focus alone while new results arrive.
+  if (live && data.scenes.length) {
+    parts.unshift('<div class="fresh" role="status" hidden>New results available <button type="button" class="btn">Refresh</button></div>');
+    parts.push('<p class="end"><span class="pill k-live">Live</span> Checking for new rounds.</p>');
+  }
   // a round picked in the strip: its capture (and the link to it), the caption, its line when it is not the latest
   // round, and its column in the tables
-  const script = `(()=>{for(const sec of document.querySelectorAll('[data-scene]')){const big=sec.querySelector('.pair figure:last-child img');const cap=sec.querySelector('[data-cap]');const line=sec.querySelector('[data-sel]');const back=sec.querySelector('[data-back]');const strip=sec.querySelector('.strip');for(const b of sec.querySelectorAll('.strip button')){b.addEventListener('click',()=>{if(big&&b.dataset.big){big.src=b.dataset.big;big.alt=b.dataset.label;if(big.parentElement.tagName==='A')big.parentElement.href=b.dataset.big;}if(cap)cap.textContent=b.dataset.label;for(const o of sec.querySelectorAll('.strip button'))o.setAttribute('aria-pressed',o===b?'true':'false');const earlier=b.dataset.n!==strip.dataset.last;if(line){line.textContent=b.dataset.line;line.hidden=!earlier;}if(back)back.hidden=!earlier;for(const c of sec.querySelectorAll('[data-r]'))c.classList.toggle('sel',earlier&&c.dataset.r===b.dataset.n);});}}${live ? `const seen=${jsonForScript(data.latest)};setInterval(()=>{if(document.hidden)return;fetch('api/data',{cache:'no-store'}).then((r)=>r.json()).then((d)=>{if(d&&d.latest!==seen)location.reload();}).catch(()=>{});},15000);` : ''}})();`;
+  const script = `(()=>{for(const sec of document.querySelectorAll('[data-scene]')){const big=sec.querySelector('.pair figure:last-child img');const cap=sec.querySelector('[data-cap]');const line=sec.querySelector('[data-sel]');const back=sec.querySelector('[data-back]');const strip=sec.querySelector('.strip');for(const b of sec.querySelectorAll('.strip button')){b.addEventListener('click',()=>{if(!big||!b.dataset.big)return;big.src=b.dataset.big;big.alt=b.dataset.label;if(big.parentElement.tagName==='A')big.parentElement.href=b.dataset.big;if(cap)cap.textContent=b.dataset.label;for(const o of sec.querySelectorAll('.strip button'))o.setAttribute('aria-pressed',o===b?'true':'false');const earlier=b.dataset.n!==strip.dataset.last;if(line){line.textContent=b.dataset.line;line.hidden=line.parentElement.hidden=!earlier;}if(back)back.hidden=!earlier;for(const c of sec.querySelectorAll('[data-r]'))c.classList.toggle('sel',earlier&&c.dataset.r===b.dataset.n);});}}${live ? `const seen=${jsonForScript(data.latest)};const fresh=document.querySelector('.fresh');fresh?.querySelector('button').addEventListener('click',()=>location.reload());setInterval(()=>{if(document.hidden||fresh&&!fresh.hidden)return;fetch('api/data',{cache:'no-store'}).then((r)=>r.json()).then((d)=>{if(d&&typeof d.latest==='string'&&d.latest!==seen){if(fresh)fresh.hidden=false;else location.reload();}}).catch(()=>{});},15000);` : ''}})();`;
   const scriptTag = nonce === false ? '' : `<script${nonce ? ` nonce="${a(nonce)}"` : ''}>${script}</script>`;
   return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${a(`${data.title}: look progress`)}</title><style>${UI_CSS}${SCENE_CSS}</style></head>\n<body class="doc"><main>${parts.join('\n')}</main>${scriptTag}</body></html>\n`;
 }
@@ -576,6 +592,7 @@ export async function screenshotPage(index: string, { pw, out, width = PNG_WIDTH
     // boxes and the fallback face)
     await page.waitForFunction(() => [...document.images].every((i) => i.complete), null, { timeout: 30_000 }).catch(() => {});
     await page.evaluate(() => document.fonts.ready.then(() => true)).catch(() => {});
+    await page.evaluate(() => document.documentElement.classList.add('snapshot'));
     await page.screenshot({ path: out, fullPage: true });
     return out;
   } finally {

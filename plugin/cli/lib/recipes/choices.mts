@@ -113,10 +113,11 @@ export type Choice = {
   /** The result an approve, set-aside or out names; the path it ships to (an approve's `out`, an out's `path`), and whether a file there may be retired; the part of the rule an approval names. */
   result: string | null; out: string | null; replace: boolean; rule: string | null;
   /**
-   * What an approval given on a page that said "replaces Run N" names: that run, and the hash of its shipped file at the
-   * path as the page showed it (the owner's yes to retire that file while it still has that hash); null otherwise.
+   * What an approval given on a page that said it replaces the file at the path names: that file's hash as the page showed
+   * it (the owner's yes to retire it while it still has that hash), and the run that shipped it (null: a file recorded by
+   * hand); null otherwise.
    */
-  replaces: { run: string; hash: string } | null;
+  replaces: { run: string | null; hash: string } | null;
   /**
    * The takes of the result's parts an approval was given for, as shown (null when it names none): a part made again
    * since was never seen, so the approval does not fit then.
@@ -164,7 +165,7 @@ export function choiceOf(v: unknown): { choice: Choice } | { problem: string } {
   if (out !== undefined && !isProjectPath(out)) return { problem: 'its path is not project-relative' };
   if (kind === 'out' && out === undefined) return { problem: 'an out names its path' };
   if (replace !== undefined && replace !== true) return { problem: 'its replace is not true' };
-  if (replaces !== undefined && !(isRecord(replaces) && Object.keys(replaces).length === 2 && typeof replaces.run === 'string' && RUN_ID_RE.test(replaces.run) && typeof replaces.hash === 'string' && HASH_RE.test(replaces.hash))) return { problem: 'its replaces is not { run, hash }' };
+  if (replaces !== undefined && !(isRecord(replaces) && Object.keys(replaces).length === 2 && (replaces.run === null || (typeof replaces.run === 'string' && RUN_ID_RE.test(replaces.run))) && typeof replaces.hash === 'string' && HASH_RE.test(replaces.hash))) return { problem: 'its replaces is not { run, hash }' };
   if (rule !== undefined && (typeof rule !== 'string' || !rule.trim() || rule.length > MAX_WHY || !oneLine(rule))) return { problem: 'its rule is not one short line' };
   if (parts !== undefined && !(Array.isArray(parts) && parts.length <= MAX_PARTS && parts.every((x) => isTakeRef(x)))) return { problem: `its parts are not a list of at most ${MAX_PARTS} takes` };
   let submitted: SubmittedFile[] | null = null;
@@ -177,7 +178,7 @@ export function choiceOf(v: unknown): { choice: Choice } | { problem: string } {
   return { choice: {
     kind, step: typeof step === 'string' ? step : null, take: isTakeRef(take) ? take : null, files: submitted, how: howLines, attempt: kind === 'resend' && isInt(attempt) ? attempt : null, by, why: typeof why === 'string' ? why : null, at, via,
     result: typeof result === 'string' ? result : null, out: isProjectPath(out) ? out : null, replace: replace === true, rule: typeof rule === 'string' ? rule : null,
-    replaces: isRecord(replaces) && typeof replaces.run === 'string' && typeof replaces.hash === 'string' ? { run: replaces.run, hash: replaces.hash } : null,
+    replaces: isRecord(replaces) && typeof replaces.hash === 'string' ? { run: typeof replaces.run === 'string' ? replaces.run : null, hash: replaces.hash } : null,
     parts: Array.isArray(parts) ? parts.filter((x) => isTakeRef(x)) : null,
   } };
 }
@@ -238,7 +239,7 @@ export function pickWho(root: string, env: Env): { by: 'agent' | 'stand-in' | 'p
  * Write a choice for a run: a new file in its choices folder, written once (an exclusive create) and never through a
  * link. Returns its name. Refused for a run that does not exist (`receipt-not-found`) and through a link (`scratch-link`).
  */
-export function writeChoice(projectRoot: string, run: string, choice: Omit<Choice, 'at' | 'step' | 'take' | 'why' | 'files' | 'how' | 'attempt' | 'result' | 'out' | 'replace' | 'rule' | 'replaces' | 'parts'> & { step?: string; take?: TakeRef; parts?: TakeRef[]; why?: string; files?: SubmittedFile[]; how?: string[]; attempt?: number; result?: string; out?: string; path?: string; replace?: true; rule?: string; replaces?: { run: string; hash: string } },{ now = new Date() }: { now?: Date } = {}): string {
+export function writeChoice(projectRoot: string, run: string, choice: Omit<Choice, 'at' | 'step' | 'take' | 'why' | 'files' | 'how' | 'attempt' | 'result' | 'out' | 'replace' | 'rule' | 'replaces' | 'parts'> & { step?: string; take?: TakeRef; parts?: TakeRef[]; why?: string; files?: SubmittedFile[]; how?: string[]; attempt?: number; result?: string; out?: string; path?: string; replace?: true; rule?: string; replaces?: { run: string | null; hash: string } },{ now = new Date() }: { now?: Date } = {}): string {
   const root = path.resolve(projectRoot);
   if (!RUN_ID_RE.test(run)) throw cliErr(`"${run.slice(0, 60)}" is not a run id`, 'receipt-not-found', 'pixelriver recipe status lists the open runs');
   let isDir = false;
@@ -1075,14 +1076,14 @@ export function foldChoices(projectRoot: string, run: string, { lock, attempts =
         continue;
       }
       const by = c.by;
-      // an approval given on a page that said "replaces Run N" is the owner's yes to retire that run's files while they
-      // are as shipped: the main file with the hash the page showed, each part beside it with the bytes that run shipped
-      // there; a file changed since is not replaced (the ship then waits on the path, as without it)
+      // an approval given on a page that said it replaces the file there is the owner's yes to retire it (a run's files
+      // while they are as shipped: the main file with the hash the page showed, each part beside it with the bytes that run shipped
+      // there); a file changed since is not replaced (the ship then waits on the path, as without it)
       let replace = c.replace;
       let note: string | null = null;
       if (c.kind === 'approve' && c.replaces !== null && !replace) {
         const where = c.out ?? cur.view.results.find((x) => x.name === result)?.out ?? null;
-        note = where === null ? `the file at its path is not the one the page showed (run ${c.replaces.run}'s), so it is not replaced` : replacesMisfit(root, cur, result, where, c.replaces);
+        note = where === null ? 'the file at its path is not the one the page showed, so it is not replaced' : replacesMisfit(root, cur, result, where, c.replaces);
         if (note === null) replace = true;
       }
       recordVerdict(root, run, { kind: c.kind === 'approve' ? 'approved' : 'set-aside', result, by, ...(c.rule !== null && c.kind === 'approve' ? { rule: c.rule } : {}), ...(c.why !== null ? { why: c.why } : {}), via: c.via, choice: entry.name, ...(c.take ? { take: c.take } : {}), ...(c.kind === 'approve' && c.out !== null ? { out: c.out } : {}), ...(c.kind === 'approve' && replace ? { replace: true } : {}) }, at());

@@ -27,7 +27,7 @@ TODO(pixelriver): genre anchor first (a mainstream genre, then the niche flavor)
 
 ## Mix rules
 
-TODO(pixelriver): loudness targets: music at -16 LUFS ± 2, no file above -1 dBTP true peak, variants of one sound within 4 LU (measured with `pixelriver audio levels`; the per-sound volume trims it suggests, applied in code); relative levels (music under SFX), ducking, max simultaneous voices, pitch variation on repeated sounds, and the master/music/SFX volume and mute settings players get.
+TODO(pixelriver): loudness targets: music at -16 LUFS ± 2, no file above -1 dBTP true peak, variants of one sound within 4 LU (`pixelriver audio levels` measures them and suggests each sound's volume); music under effects, ducking, how many voices at once, pitch variation on repeated sounds, and the master/music/SFX volume and mute players get.
 
 ## Implementation
 

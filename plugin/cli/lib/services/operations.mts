@@ -33,6 +33,7 @@ import { CliError } from '../output.mts';
 import { OP_KIND_EXTS, hostAllowed, operationProblems, optionSentValue, optionValueProblem, pinMatchesCard } from './cards.mts';
 import type { CardOperation, LoadedCard, OpRequest, OpRule, OpStage } from './cards.mts';
 import { extractPath } from './card-requests.mts';
+import { readOnce } from './credentials.mts';
 import type { Backends } from './credentials.mts';
 import { GATEWAY_DENY_OUT_SEGMENTS, answerGuard, brokerHttp, pathGuard } from './http.mts';
 import type { BodyFile } from './http.mts';
@@ -94,6 +95,8 @@ export type OperationRun = {
    * idempotency header is sent again after an unclear answer.
    */
   resend?: boolean;
+  /** The aspect the files are for (null: none), which the owner may have chosen this provider for (paid-words.mts). */
+  aspect?: string | null;
   purpose?: string;
   cards: BrokerCards;
   home: string;
@@ -285,6 +288,8 @@ export async function runOperation(run: OperationRun): Promise<OperationResult> 
   const sleep = run.sleep ?? ((ms: number) => defaultSleep(ms, signal));
   const label = `${run.capability}:${run.name}`;
   const answersDir = path.join(run.outDir, '.answers');
+  // the key is read once for the whole operation, however many looks its job takes, and again once the provider refused it
+  const key = readOnce(run.backends);
   // what is known so far: every error leaves with it, and once a create was answered (or in a resume) none is notSent
   const resume = run.resume ?? null;
   let committed = resume !== null;
@@ -315,7 +320,7 @@ export async function runOperation(run: OperationRun): Promise<OperationResult> 
 
   async function steps(): Promise<OperationResult> {
     const refuse = (code: string, message: string, fix?: string) => opError(code, `${label}: ${message}`, fix ? { fix } : {}, true);
-    const fail = (message: string) => refuse('operation-invalid', message, "fix the card's operation (pixelriver services show <provider>)");
+    const fail = (message: string) => refuse('operation-invalid', message, "fix the card's operation (pixelriver services show <provider> --json)");
 
     // 1. The pin, the values, the inputs and what every stage's templates read, before anything is sent.
     const card: LoadedCard | undefined = cards.providers.get(run.card);
@@ -422,7 +427,7 @@ export async function runOperation(run: OperationRun): Promise<OperationResult> 
     // the broker's own key checks for what the runner reads itself (answer files, inline images)
     let keys: Awaited<ReturnType<typeof answerGuard>>;
     try {
-      keys = await answerGuard({ target: card.id, cards, home, env, backends: run.backends, projectRoot });
+      keys = await answerGuard({ target: card.id, cards, home, env, backends: key.backends, projectRoot });
     } catch (err) {
       markNotSent(err); // nothing was sent: the key could not be read
       throw err;
@@ -433,7 +438,10 @@ export async function runOperation(run: OperationRun): Promise<OperationResult> 
     const broker = async (opts: Record<string, unknown>) => {
       const res = await brokerHttp({
         target: card.id, capability: run.capability, requireApproved: true, callerRecords: true, denyOutSegments: GATEWAY_DENY_OUT_SEGMENTS, projectRoot, cwd: projectRoot,
-        cards, home, env, backends: run.backends, fetch: run.fetch, sleep: run.sleep, now: run.now, signal, purpose: run.purpose, ...opts,
+        cards, home, env, backends: key.backends, fetch: run.fetch, sleep: run.sleep, now: run.now, signal, purpose: run.purpose, aspect: run.aspect, ...opts,
+      }).catch((err: unknown) => {
+        if ([401, 403].includes(Number(errorField(err, 'status')))) key.drop();
+        throw err;
       });
       for (const note of [res.notice, res.warning]) if (typeof note === 'string' && note && !notices.includes(note)) notices.push(note);
       for (const u of Array.isArray(res.uploads) ? res.uploads : []) {

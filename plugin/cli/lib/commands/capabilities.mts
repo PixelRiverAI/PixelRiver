@@ -2,25 +2,26 @@
 import path from 'node:path';
 import { capabilities, defaultServicesStatus, imagePolicy } from '../capabilities.mts';
 import { codexCliInfo, codexCliLine } from '../host.mts';
-import { MODEL_UNDISCOVERED, codexStatus, imageChoiceOwed } from '../image.mts';
+import { MODEL_UNDISCOVERED, codexBillsKey, codexStatus, paidPicture, pictureYes } from '../image.mts';
 import { usage } from '../output.mts';
 import { findProjectRoot } from '../project.mts';
 import type { PlaywrightScope } from '../resolve-playwright.mts';
+import { unpaidWhy } from '../services/paid-words.mts';
 import { hostProfileResult } from './host.mts';
 import type { CommandContext } from './index.mts';
 
 /** The project's image policy as one line under `preferred`, or null with no policy (the --json shape is pinned). */
-function policyLine(cwd: string) {
-  const p = imagePolicy(findProjectRoot(cwd));
+function policyLine(cwd: string, env: Record<string, string | undefined>) {
+  const p = imagePolicy(findProjectRoot(cwd), { env });
   if (p.error) return `  policy: ${p.error}: pixelriver image refuses without --provider`;
-  const set = [...(p.provider ? [`services.imageProvider=${p.provider}`] : []), ...(p.stop ? [`${p.stopKey ?? 'services.onOutOfCredits'}=stop`] : [])];
+  const set = [...(p.provider ? [p.account ? `the user's ${p.provider === 'codex' ? 'ChatGPT plan' : 'OpenAI API key'} for every game (Studio > Settings > OpenAI)` : `services.imageProvider=${p.provider}`] : []), ...(p.stop ? [`${p.stopKey ?? 'services.onOutOfCredits'}=stop`] : [])];
   if (!set.length) return null;
   return `  policy: ${set.join(', ')}: ${p.provider ? `pixelriver image uses only ${p.provider}` : 'pixelriver image uses OpenAI only, never Codex by itself'}`;
 }
 
-/** What the codex line says after its label: usable, not found, or found but not usable here and why (the text form only). */
-function codexLine(usable: boolean, cwd: string, env: Record<string, string | undefined> = process.env) {
-  if (usable) return 'yes (a sandboxed codex exec that may write only a fresh temp folder of its own; uses your Codex plan)';
+/** What the codex line says after its label: usable (and who pays), not found, or found but not usable here and why (the text form only). */
+function codexLine(usable: boolean, billsKey: boolean, cwd: string, env: Record<string, string | undefined> = process.env) {
+  if (usable) return `yes (a sandboxed codex exec that may write only a fresh temp folder of its own; ${billsKey ? 'signed in with an API key, which pays for each picture: codex login and ChatGPT uses a plan instead' : 'uses your Codex plan'})`;
   const { found, problem } = codexStatus({ cwd, env });
   if (!found || !problem) return 'no';
   if (problem.code === 'codex-windows-sandbox-missing') {
@@ -58,17 +59,24 @@ export async function run(ctx: CommandContext & { env?: Record<string, string | 
   const yn = (b: unknown) => (b ? 'yes' : 'no');
   const i = c.image;
   const models = i.model === MODEL_UNDISCOVERED && i.fastModel === MODEL_UNDISCOVERED ? `model: ${MODEL_UNDISCOVERED} (newest gpt-image-*)` : `model ${i.model}, --fast ${i.fastModel}`;
-  const policy = policyLine(cwd);
+  const policy = policyLine(cwd, env);
+  // no provider chosen and a key usable: whether the owner's words let it pay (image.mts pictureMaker)
+  const said = paidPicture(findProjectRoot(cwd), { env });
+  const { words } = said;
+  const codexKey = i.codex && await codexBillsKey({ env, cwd });
+  const paid = !i.openai || i.preferred === 'openai' || imagePolicy(findProjectRoot(cwd), { env }).provider ? null
+    : words === 'ask' && i.codex ? '  choice: not made: both can make pictures, so pixelriver image asks the user once (image-provider-unset); record it with pixelriver project set services.imageProvider=openai (or codex)'
+      : words === 'no' ? `  paid: the OpenAI key is not used (${unpaidWhy(said, 'picture')}), so pixelriver image ${i.preferred === 'codex' ? 'uses Codex' : 'refuses'}; if they said otherwise: pixelriver project set with ${pictureYes(said)}` : null;
   const lines = [
     'image generation:',
     `  openai  (stored key or OPENAI_API_KEY):  ${yn(i.openai)}`,
-    `  codex   (codex CLI found):               ${codexLine(i.codex, cwd, env)}`,
+    `  codex   (codex CLI found):               ${codexLine(i.codex, codexKey, cwd, env)}`,
     `  host    (this agent's own image tool):   ${own ? `yes, no key needed (${own.capability}; pixelriver services show ${own.provider})` : 'no'}`,
     `  gemini  (GEMINI_API_KEY/GOOGLE_API_KEY): ${yn(i.gemini)}`,
     `  comfyui (127.0.0.1:8188):                ${yn(i.comfyui)}`,
     `  preferred: ${i.preferred ?? 'none'} (pixelriver image supports: ${i.supported.join(', ')}; ${models})`,
     ...(policy ? [policy] : []),
-    ...(i.openai && i.codex && i.preferred === null && imageChoiceOwed(findProjectRoot(cwd), { env }) ? ['  choice: not made: both can make pictures, so pixelriver image asks the user once (image-provider-unset); record it with pixelriver project set services.imageProvider=openai (or codex)'] : []),
+    ...(paid ? [paid] : []),
     `  scope: ${i.scope === 'targets' ? 'targets only (PIXELRIVER_IMAGE_SCOPE=targets): --purpose asset is refused' : 'targets and assets'}`,
     `playwright: ${c.playwright.available ? `available (${playwrightWhere(c.playwright)})` : 'not found'}; chromium installed: ${yn(c.playwright.browserInstalled)}`,
   ];

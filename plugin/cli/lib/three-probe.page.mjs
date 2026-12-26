@@ -1159,11 +1159,38 @@ export const installThreeProbe = function installThreeProbe(win, M) {
       return null;
     }
   };
+  /** The scene's material class drawing nothing at all: a mesh that wears it is gone from the picture, its shadow is not. */
+  const unseenFor = (scene, mesh) => {
+    const g = greyFor(scene, mesh);
+    return g && Object.assign(new g.constructor(), { colorWrite: false, depthWrite: false });
+  };
+  /** A canvas as 320 samples across, taken as they are, or null where the page cannot read one. */
+  const samplesOf = (canvas) => {
+    try {
+      const c = canvas.ownerDocument.createElement('canvas');
+      c.width = 320;
+      c.height = Math.max(1, Math.round((320 * canvas.height) / canvas.width));
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.imageSmoothingEnabled = false;
+      g.drawImage(canvas, 0, 0, c.width, c.height);
+      return g.getImageData(0, 0, c.width, c.height).data;
+    } catch {
+      return null;
+    }
+  };
+  /** The share (0-1) of the samples that differ between two pictures of one canvas; null when either was not read. */
+  const differing = (a, b) => {
+    if (!a || !b || a.length !== b.length) return null;
+    let n = 0;
+    for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 12) n++;
+    return n / (a.length / 4);
+  };
   /**
-   * One frame to a PNG data URL. `grey` with `meshes`: only those meshes wear the grey material (a scene-wide override
-   * turns depth-only occluders, rain and fog cards into opaque slabs in front of the camera).
+   * One frame, read from the canvas by `read` (default: a PNG data URL). `grey` with `meshes`: only those meshes wear the
+   * grey material (a scene-wide override turns depth-only occluders, rain and fog cards into opaque slabs in front of
+   * the camera).
    */
-  const draw = (r, scene, cam, grey, meshes) => {
+  const draw = (r, scene, cam, grey, meshes, read = (canvas) => canvas.toDataURL('image/png')) => {
     const prevTarget = typeof r.getRenderTarget === 'function' ? r.getRenderTarget() : null;
     const prevClear = r.autoClear;
     const prevOverride = scene.overrideMaterial;
@@ -1179,7 +1206,7 @@ export const installThreeProbe = function installThreeProbe(win, M) {
         }
       } else if (grey) scene.overrideMaterial = grey;
       r.render(scene, cam);
-      return r.domElement.toDataURL('image/png');
+      return read(r.domElement);
     } finally {
       for (const [m, mat] of swapped) m.material = mat;
       scene.overrideMaterial = prevOverride === undefined ? null : prevOverride;
@@ -1191,8 +1218,11 @@ export const installThreeProbe = function installThreeProbe(win, M) {
   /**
    * Render the scene with a clone of the game's last perspective camera, looking the same way, moved so `points`
    * (world positions) fill `fill` of the frame height (or width, when wider). Lit, and grey with `grey: true` (an
-   * override material of the scene's own standard-material class). The canvas repaints on the game's next frame.
-   * @returns {{ lit?: string, grey?: string, share?: number, width?: number, height?: number, error?: string }}
+   * override material of the scene's own standard-material class). `body`: the meshes the picture is of; `drawn` then
+   * says whether they are in it, by a second frame without them: this render is the scene by itself, and a game that
+   * draws in passes of its own (depth first, a layer at a time) may show none of them in it, as may a wall in front. The
+   * canvas repaints on the game's next frame.
+   * @returns {{ lit?: string, grey?: string, drawn?: boolean, share?: number, width?: number, height?: number, error?: string }}
    */
   P.renderFramed = (points, opts = {}) => {
     const L = P.last;
@@ -1239,6 +1269,8 @@ export const installThreeProbe = function installThreeProbe(win, M) {
     if (typeof cam.updateMatrixWorld === 'function') cam.updateMatrixWorld(true);
     let ymin = Infinity;
     let ymax = -Infinity;
+    let xmin = Infinity;
+    let xmax = -Infinity;
     for (const p of points) {
       const v = M.sub(p, camPos);
       const z = M.dot(v, fwd);
@@ -1246,11 +1278,23 @@ export const installThreeProbe = function installThreeProbe(win, M) {
       const y = M.dot(v, up) / (z * tanV);
       ymin = Math.min(ymin, y);
       ymax = Math.max(ymax, y);
+      const x = M.dot(v, right) / (z * tanV * aspect);
+      xmin = Math.min(xmin, x);
+      xmax = Math.max(xmax, x);
     }
     const scene = L.scene;
     const out = { share: r2((ymax - ymin) / 2), width: canvas.width, height: canvas.height };
     try {
-      out.lit = draw(r, scene, cam, null);
+      const body = opts.body && opts.body.length ? opts.body : null;
+      let withBody = null;
+      out.lit = draw(r, scene, cam, null, null, (canvas) => {
+        if (body) withBody = samplesOf(canvas);
+        return canvas.toDataURL('image/png');
+      });
+      const unseen = withBody && unseenFor(scene, body[0]);
+      const part = unseen ? differing(withBody, draw(r, scene, cam, unseen, body, samplesOf)) : null;
+      // a body fills at least a tenth of its own box in the frame, whatever its pose: under a fiftieth it is not there
+      if (part !== null) out.drawn = part >= 0.02 * ((xmax - xmin) / 2) * ((ymax - ymin) / 2);
       if (opts.grey) {
         const g = greyFor(scene, opts.mesh);
         if (g) out.grey = draw(r, scene, cam, g, opts.greyMeshes);
@@ -1275,7 +1319,7 @@ export const installThreeProbe = function installThreeProbe(win, M) {
     try {
       if (pose) applyPose(rec.bones, pose);
       const own = skinnedIn(rec.scene).filter((m) => m.skeleton === rec.skeleton);
-      return { id, at: opts.current ? null : rec.worst.at, ...P.renderFramed(skinnedPoints(rec.mesh, { max: 4000 }), { fill: opts.fill ?? 0.75, grey: true, mesh: rec.mesh, greyMeshes: own.length ? own : [rec.mesh] }) };
+      return { id, at: opts.current ? null : rec.worst.at, ...P.renderFramed(skinnedPoints(rec.mesh, { max: 4000 }), { fill: opts.fill ?? 0.75, grey: true, mesh: rec.mesh, greyMeshes: own.length ? own : [rec.mesh], body: own.length ? own : [rec.mesh] }) };
     } finally {
       if (saved) applyPose(rec.bones, saved);
     }

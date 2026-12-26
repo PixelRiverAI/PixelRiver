@@ -7,7 +7,7 @@
 //     recorded under "Answer <time>" with the question; one that also asks for a change ("no, and make the falls
 //     wider") is handed back to prompt-submit.mts, which records it as a request block quoting the question;
 //   - the answers of a question tool (AskUserQuestion, request_user_input) are recorded under "Answer <time>" with each
-//     question and its options. PostToolUse reaches this only when hooks.json's PostToolUse matcher names the question
+//     question and its options. PostToolUse reaches this only when the hook file's PostToolUse matcher names the question
 //     tools; without that entry it never runs. An asynchronous question tool's result holds no answer and records
 //     nothing, and the owner's first message after its questions (question-wait.mts: it may answer all, some or none of
 //     them) is recorded under "Reply while questions were open <time>": neither an answer nor a request, which the

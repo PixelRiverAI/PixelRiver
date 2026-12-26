@@ -1,17 +1,21 @@
 // PostToolUse handler: after an edit, by the Edit/Write tools or a shell patch, name the wiki page that owns
-// each changed file: once per file per session, and again when a tuning constant's value changes. Changes are found by
+// each changed file when it says something the agent needs: tuning values the file holds, a learning or a decision that
+// names it (a page that only maps or cites the file is left to `pixelriver wiki owners`). Once per file per session, and
+// again when a tuning constant's value changes. Changes are found by
 // diffing an mtime snapshot of src/, public/, index.html and a root assets/ (so heredocs, sed and apply_patch count), plus the file the
-// tool names. At most MAX_CHARS characters, at most one message per MIN_GAP_MS (what is held back is said next time),
+// tool names; an Edit or a Write changes only the file it names, so no tree is walked for it. At most MAX_CHARS characters, at most one message per MIN_GAP_MS (what is held back is said next time),
 // silent when nothing the wiki knows changed. The wiki side comes from the cached owner index.
 // Also, once per session per kind, a nudge (hand-nudge.mts) when the agent measures image regions by hand; once per
 // signature (edit-requests.mts, run-requests.mts) the owner's wiki edit requests and run requests no hand-over covered (a
 // take-back the agent is not told of counted apart), with the command that hands them over; when one joins them, the open
 // Play window's notes a wait handed over that the agent never answered (turns.mts unansweredPlayNotes: on a host that
-// does not wake its agent when a background wait ends, a hand-over can sit unread in its output); and once per change the
+// does not wake its agent when a background wait ends, a hand-over can sit unread in its output); once per set the notes
+// the owner sent from Play latest that no wait handed over (turns.mts waitingLatestNotes), and what they ask of the build
+// from any window or Home; once per pause of theirs that stands, that it does (owner-hold.mts); and once per change the
 // wiki requests that no longer read (only on the lead's own calls: a helper's call carries the lead's session id and
-// would spend the lines).
-// hooks.json's PostToolUse matcher also names the question tools (AskUserQuestion|request_user_input|request_user_input_async) and the helper
-// tools (Agent|Task|spawn_agent) and SendMessage. A question tool's answers go to owner-words.mts first. The helper
+// would spend the lines). Those, what waits on the owner, lead the message under a heading of their own (OWNER_HEAD).
+// The hook files' PostToolUse matcher also names the question tools (AskUserQuestion, Codex's request_user_input and
+// request_user_input_async) and the helper tools (Agent|Task, Codex's spawn_agent) and SendMessage. A question tool's answers go to owner-words.mts first. The helper
 // tools fill the helper's ledger run (agent-auto.mts onAgentCall: name, role, time box, notes file) and add no context;
 // a SendMessage that resumes a helper whose run is done opens a new run of it (onResumeCall); Task* lookalikes a matcher may catch do nothing. A
 // helper's own Edit/Write (its payload carries agent_id) is noted in .pixelriver/tracks/touched.jsonl for the track gate.
@@ -19,22 +23,26 @@
 // session, with the ways to give it one (pixelriver made, or the custom recipe), under a heading of its own. A batch (more
 // than BULK files at once) is not one edit, so it names no owners, but its media with no record are still counted: one
 // line per folder, once per session, naming pixelriver audit receipts; the Stop hook counts them too.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+// On Codex, the command that makes the build hands-off is answered with who approves what (codex-approvals.mts), while the
+// user is still there to change it.
+//
+// It runs after every edit and shell call, so what it imports is what most calls need: the wiki, the asset records, the
+// helper ledger, the Play store and the question tools' work are loaded by the call that has something for them.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { linkBelowScratch } from '../paths.mts';
+import { WATCHED, linkBelowScratch, projectRel } from '../paths.mts';
+import { handInWords } from '../recipes/hand-in-words.mts';
 import { ensureScratch } from '../services/ledger.mts';
 import { writeFileAtomic } from '../services/fsutil.mts';
 import { NUDGES, handNudge } from './hand-nudge.mts';
-import { ownerIndex, ownersFrom, feelKeys, fileConstants, projectRel, WATCHED } from '../wiki-owners.mts';
-import { inboxItems } from '../wiki-learn.mts';
 import { damagedEdits, damagedSignature, editsCounts, editsDamagedLine, editsPostToolLine, editsSignature, waitingEdits } from './edit-requests.mts';
 import { runRequestsCounts, runRequestsPostToolLine, runRequestsSignature, waitingRunRequests } from './run-requests.mts';
-import { isQuestionTool, ownerWordsOnQuestionTool } from './owner-words.mts';
-import { unansweredNotesLine, unansweredNotesSignature, unansweredPlayNotes } from '../turns.mts';
-import { isAgentCall, isResumeCall, noteTouched, onAgentCall, onResumeCall } from '../agent-auto.mts';
+import { isQuestionToolName } from '../owner-words.mts';
+import { latestNotesLine, latestNotesSignature, playNotesStamp, unansweredNotesLine, unansweredNotesSignature, unansweredPlayNotes, waitingLatestNotes } from '../turns.mts';
 import { count as countOf } from '../output.mts';
-import { isAssetMedia, shippedMedia } from '../services/licenses.mts';
-import { unrecordedFiles } from '../recipes/shipped.mts';
+import { approvalsNotice } from '../codex-approvals.mts';
+import { holdStepLine, readHold } from '../owner-hold.mts';
+import type { ownersFrom } from '../wiki-owners.mts';
 
 export const STATE_FILE = path.join('.pixelriver', 'hooks', 'post-tool.json');
 export const MAX_CHARS = 700;
@@ -49,6 +57,8 @@ export const BULK = 60;
 /** What the snapshot walks: the folders the wiki owners watch, and a root assets/ (media only: no owner is named there). */
 const SNAPSHOT_ROOTS = Object.freeze([...WATCHED, 'assets']);
 
+/** How long an unchanged set of Play notes is taken as read: time alone makes a handed-over note an unanswered one. */
+const PLAY_AGAIN_MS = 60_000;
 /** A host that sends no session id: a gap this long starts a new "session" for the once-per-file rule. */
 export const IDLE_SESSION_MS = 4 * 3600_000;
 
@@ -100,6 +110,38 @@ export function snapshotTree(root: string) {
  * a backstop: handle() hands them to owner-words.mts and agent-auto.mts before this check. */
 export const RESERVED_TOOLS = /^(?:AskUserQuestion|request_user_input|request_user_input_async|Agent|spawn_agent|SendMessage|Task\w*)$/;
 
+/** The tools that change exactly the file their call names (the host's names, normalized: hooks/index.mts normalizePayload). */
+const NAMED_EDIT_TOOLS = /^(?:Edit|MultiEdit|Write)$/;
+
+/** The snapshot `before` with the files a call named read again: what an Edit or a Write can have changed. */
+function snapshotNamed(root: string, before: Readonly<Record<string, number>>, named: readonly string[]): Record<string, number> {
+  const out = { ...before };
+  for (const rel of named) {
+    try {
+      out[rel] = statSync(path.join(root, rel)).mtimeMs;
+    } catch {
+      delete out[rel]; // gone meanwhile
+    }
+  }
+  return out;
+}
+
+/** Files that are never media: the ones most edits are to, so the asset code is not loaded for them. */
+const TEXT_FILE_RE = /\.(?:[cm]?[jt]sx?|css|s[ac]ss|html?|md|glsl|frag|vert|wgsl)$/i;
+/** The media files among `rels` (services/licenses.mts isAssetMedia). */
+async function mediaAmong(root: string, rels: readonly string[]): Promise<string[]> {
+  const maybe = rels.filter((r) => !TEXT_FILE_RE.test(r));
+  if (!maybe.length) return [];
+  const { isAssetMedia } = await import('../services/licenses.mts');
+  return maybe.filter((r) => isAssetMedia(r, root));
+}
+
+/** Where a subagent's report lines wait (wiki-learn.mts INBOX_FILE, kept in step: a test compares them). */
+export const INBOX_PATH = path.join('.pixelriver', 'wiki-inbox.md');
+
+/** The asset library's lookup (recipes/shipped.mts unrecordedFiles), loaded only for a call that has a media file to ask about. */
+const unrecordedAmong = async (root: string, paths: readonly string[]) => (paths.length ? (await import('../recipes/shipped.mts')).unrecordedFiles(root, { paths }) : []);
+
 /** Is a project-relative path one the hook watches? */
 const watched = (rel: string) => WATCHED.some((w) => rel === w || rel.startsWith(`${w}/`));
 /** Is a project-relative path one the snapshot walks (a watched one, or under a root assets/)? */
@@ -150,12 +192,18 @@ type Session = {
   runsSaid?: string;
   /** The never-answered Play notes said last (turns.mts unansweredNotesSignature: a word per note); absent in an older record. */
   notesSaid?: string;
+  /** The Play latest notes no wait handed over, said last (turns.mts latestNotesSignature); absent in an older record. */
+  latestSaid?: string;
+  /** The owner's pause said last (when it was set); absent in an older record. */
+  holdSaid?: string;
+  /** Where the Play notes stood when the Play store was last read with no news held back, and when (turns.mts playNotesStamp). */
+  playSeen?: { stamp: string; at: number };
   /** Asset files with no record already named to this session, and those waiting for its next message. */
   unrecSaid?: Record<string, number>;
   unrecPending?: string[];
-  /** Those the Stop hook named (unrecordedAtStop): each once per session. */
+  /** Those the Stop hook looked at (unrecordedAtStop), named or found recorded: each once per session. */
   unrecStopSaid?: Record<string, number>;
-  /** Batches: the folders whose media with no record were counted to this session (folder → count), those waiting, and those the Stop hook counted. */
+  /** Batches: the folders whose media with no record were counted to this session (folder → count), those waiting, and those the Stop hook looked at (0: every file had a record). */
   bulkSaid?: Record<string, number>;
   bulkPending?: Record<string, number>;
   bulkStopSaid?: Record<string, number>;
@@ -223,16 +271,28 @@ function fileLine(o: ReturnType<typeof ownersFrom>, change: string) {
 
 /** The heading of the record lines (never the wiki owners'). */
 const RECORDS_HEAD = 'PixelRiver records: media written into the game that no run, receipt or record says how it was made:';
+/**
+ * The heading of what the owner sent that waits on the agent (edit and run requests, Play notes): first in the message,
+ * never under the wiki owners' heading, where it read as wiki upkeep and the agent went on to its next step.
+ */
+export const OWNER_HEAD = 'PixelRiver: the owner is waiting on these. Handle them before your next step:';
 
+/** The longest hand-in command the message holds whole (MAX_CHARS cuts from the end); a longer one is named by the command that prints it. */
+const MAX_HAND_IN = 400;
+/** What to do with art just written into the game: a run, which the owner can follow, pick from and compare; the record alone only for what no run can hold. */
+const RUN_FIRST = (files: readonly string[]) => {
+  const words = files.length ? handInWords(files) : '';
+  return `${words && words.length <= MAX_HAND_IN ? words : 'hand them in as runs the owner can follow: pixelriver audit receipts prints the command for each folder'}. What no run can hold: pixelriver made <file>… --tool … --what "…" (--brought: there before)`;
+};
 /** The line for media written into the game that nothing records: the files and the ways to give them a record. */
 export function unrecordedHookLine(files: readonly string[]): string {
   const shown = files.slice(0, 3).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '');
-  return `- ${shown}: pixelriver made <file> --tool <name> --what "<words>" records work just done (--brought, a file that was there before), or make it through a recipe (pixelriver recipe run custom …)`;
+  return `- ${shown}: ${RUN_FIRST(files)}`;
 }
 
 /** The line for a batch's media with no record under one folder: how many, and the command that lists them. */
 export function bulkLine(dir: string, n: number): string {
-  return `- ${countOf(n, 'media file')} under ${dir}/, written in one batch: pixelriver audit receipts lists them and the line that records each`;
+  return `- ${countOf(n, 'media file')} under ${dir}/, written in one batch: ${RUN_FIRST([])}`;
 }
 
 /** Files counted by the folder that holds them all: their deepest common folder (the game's root as `.`). */
@@ -250,63 +310,95 @@ function byFolder(files: readonly string[]): Record<string, number> {
 
 /**
  * For the Stop hook: the media this session wrote into the game (the files the handler named or held back) that still
- * have no record, as a line, each file once per session; null when there is none. Reads only those files' records.
+ * have no record, as a line, each file once per session; null when there is none. One lookup for all of them, whatever
+ * number of batches they came in, and none for a file or a folder an earlier stop looked at: a new batch into a folder
+ * found clean is looked at again (the handler forgets it).
  */
-export function unrecordedAtStop(root: string, payload: unknown): string | null {
+export async function unrecordedAtStop(root: string, payload: unknown): Promise<string | null> {
   const state = readState(root);
   const id = payload !== null && typeof payload === 'object' && 'session_id' in payload ? payload.session_id : null;
   const ses = state.sessions[id === null || id === undefined ? '' : String(id)];
   if (!ses || typeof ses !== 'object') return null;
   const cand = [...new Set([...Object.keys(ses.unrecSaid ?? {}), ...(ses.unrecPending ?? [])])].filter((f) => !ses.unrecStopSaid?.[f]);
-  const files = cand.length ? unrecordedFiles(root, { paths: cand }) : [];
   // the batches' folders, each counted again as it is now (once per session)
-  const batches = Object.keys({ ...(ses.bulkSaid ?? {}), ...(ses.bulkPending ?? {}) }).filter((d) => !ses.bulkStopSaid?.[d]).sort();
-  const counted: Record<string, number> = {};
-  for (const d of batches) {
-    const n = (d === '.' ? unrecordedFiles(root) : unrecordedFiles(root, { paths: shippedMedia(root, [d]) })).filter((f) => !files.includes(f)).length;
-    if (n) counted[d] = n;
-  }
+  const batches = Object.keys({ ...(ses.bulkSaid ?? {}), ...(ses.bulkPending ?? {}) }).filter((d) => ses.bulkStopSaid?.[d] === undefined).sort();
+  if (!cand.length && !batches.length) return null;
+  const { ASSET_DIRS, shippedMedia } = await import('../services/licenses.mts');
+  const inBatch = new Map(batches.map((d) => [d, shippedMedia(root, d === '.' ? ASSET_DIRS : [d])]));
+  const bare = new Set(await unrecordedAmong(root, [...new Set([...cand, ...[...inBatch.values()].flat()])]));
+  const files = cand.filter((f) => bare.has(f)).sort();
+  const counts = Object.fromEntries([...inBatch].map(([d, media]) => [d, media.filter((f) => bare.has(f) && !files.includes(f)).length]));
+  ses.unrecStopSaid = { ...(ses.unrecStopSaid ?? {}), ...Object.fromEntries(cand.map((f) => [f, 1])) };
+  ses.bulkStopSaid = { ...(ses.bulkStopSaid ?? {}), ...counts };
+  writeState(root, state);
+  const counted = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
   const dirs = Object.keys(counted);
   if (!files.length && !dirs.length) return null;
-  ses.unrecStopSaid = { ...(ses.unrecStopSaid ?? {}), ...Object.fromEntries(files.map((f) => [f, 1])) };
-  ses.bulkStopSaid = { ...(ses.bulkStopSaid ?? {}), ...counted };
-  writeState(root, state);
   const shown = files.slice(0, 3).join(', ') + (files.length > 3 ? ` and ${files.length - 3} more` : '');
   const batch = dirs.map((d) => `${countOf(counted[d], 'media file')} under ${d}/`).join(', ');
   const said = [shown, batch ? `${batch} (written in a batch)` : ''].filter(Boolean).join('; and ');
   const one = files.length + dirs.reduce((n, d) => n + counted[d], 0) === 1;
-  return `PixelRiver: ${said} ${one ? 'was' : 'were'} written into the game this session with no record of how: pixelriver made <file> --tool <name> --what "<words>" records ${one ? 'it' : 'them'} (--brought for a file that was there before), or make ${one ? 'it' : 'them'} again through a recipe (pixelriver recipe run custom …); pixelriver audit receipts lists every such file`;
+  return `PixelRiver: ${said} ${one ? 'was' : 'were'} written into the game this session with no record of how: hand ${one ? 'it in as a run' : 'them in as runs'} the owner can follow (pixelriver audit receipts lists every such file by folder, with the command for each), or, for what no run can hold, pixelriver made <file>… --tool <name> --what "<words>" (--brought for a file that was there before)`;
 }
 
 /**
  * The handler.
  */
-export async function handle(ctx: { event: string; host?: string; payload: any; root: string; project?: any; now?: Date | number }): Promise<null | { context: string }> {
+type PostCtx = { event: string; host?: string; payload: any; root: string; project?: any; now?: Date | number };
+
+/** A command that makes the build hands-off (control=hands-off sets the same). */
+const SETS_HANDS_OFF = /\bhandsOff=["']?true\b|\bcontrol=["']?hands-off\b/;
+
+/** `pixelriver hold "<words>"`, by any path to the CLI: the call that sets the pause. */
+const SETS_HOLD = /\bpixelriver(?:\.mjs|\.cmd)?["']?\s+hold\s+(?!check\b|--end\b)\S/;
+
+/**
+ * The owner's pause while it stands, once to each session that works: another session may have taken it up, and this one
+ * is told of nothing before its turn ends. Only to the lead, and not where its own call set it.
+ */
+function pauseLine({ root, payload, now }: PostCtx): string | null {
+  const hold = root && !payload?.agent_id ? readHold(root) : null;
+  if (!hold) return null;
+  const state = readState(root);
+  const ses = (state.sessions[String(payload?.session_id ?? '')] ??= freshSession());
+  const set = hold.at ?? 'unread';
+  if (ses.holdSaid === set) return null;
+  ses.holdSaid = set;
+  writeState(root, state);
+  return SETS_HOLD.test(String(payload?.tool_input?.command ?? '')) ? null : holdStepLine(hold, new Date(nowMs(now)));
+}
+
+export async function handle(ctx: PostCtx): Promise<null | { context: string; systemMessage?: string }> {
+  const news = await handleResult(ctx);
+  const paused = pauseLine(ctx);
+  const r = paused ? { context: [paused, news?.context].filter(Boolean).join('\n') } : news;
+  const command: unknown = ctx?.payload?.tool_input?.command;
+  if (!ctx?.root || ctx.host !== 'codex' || typeof command !== 'string' || !SETS_HANDS_OFF.test(command)) return r;
+  const notice = approvalsNotice({ root: ctx.root, project: ctx.project, host: ctx.host, payload: ctx.payload, now: new Date(nowMs(ctx.now)) });
+  return notice ? { context: [notice.context, r?.context].filter(Boolean).join('\n'), systemMessage: notice.systemMessage } : r;
+}
+
+async function handleResult(ctx: PostCtx): Promise<null | { context: string }> {
   const root = ctx?.root;
   if (!root) return null;
-  // a question tool's answers (reaches here only when hooks.json's PostToolUse matcher names the question tools)
-  if (isQuestionTool(ctx.payload)) return ownerWordsOnQuestionTool(ctx);
-  if (isAgentCall(ctx.payload)) {
+  const tool = String(ctx.payload?.tool_name ?? '');
+  // a question tool's answers (reaches here only when the hook file's PostToolUse matcher names the question tools)
+  if (isQuestionToolName(tool)) return (await import('./owner-words.mts')).ownerWordsOnQuestionTool(ctx);
+  if (RESERVED_TOOLS.test(tool)) {
     try {
-      onAgentCall(root, ctx.payload, { project: ctx.project ?? null, now: ctx.now });
+      const auto = await import('../agent-auto.mts');
+      const about = { project: ctx.project ?? null, now: ctx.now };
+      if (auto.isAgentCall(ctx.payload)) auto.onAgentCall(root, ctx.payload, about);
+      // a message that resumes a helper whose run is done opens its run again (agent-auto.mts onResumeCall)
+      else if (auto.isResumeCall(ctx.payload)) auto.onResumeCall(root, ctx.payload, about);
     } catch {
       // the ledger is best effort
     }
     return null;
   }
-  // a message that resumes a helper whose run is done opens its run again (agent-auto.mts onResumeCall)
-  if (isResumeCall(ctx.payload)) {
-    try {
-      onResumeCall(root, ctx.payload, { project: ctx.project ?? null, now: ctx.now });
-    } catch {
-      // the ledger is best effort
-    }
-    return null;
-  }
-  if (RESERVED_TOOLS.test(String(ctx.payload?.tool_name ?? ''))) return null;
   if (ctx.payload?.agent_id) {
     try {
-      noteTouched(root, ctx.payload, { now: ctx.now });
+      (await import('../agent-auto.mts')).noteTouched(root, ctx.payload, { now: ctx.now });
     } catch {
       // best effort
     }
@@ -323,39 +415,60 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
   const nudge = handNudge(ctx.payload);
   if (nudge && !ses.nudged?.[nudge]) ses.nudgePending = nudge;
 
-  const snap = snapshotTree(root);
-  let changed = state.snapshot ? Object.keys(snap).filter((r) => snap[r] !== state.snapshot![r]) : [];
+  const named = payloadFiles(ctx.payload, root);
+  const before = state.snapshot;
+  const oneEdit = before !== null && NAMED_EDIT_TOOLS.test(tool);
+  const snap = oneEdit ? snapshotNamed(root, before, named) : snapshotTree(root);
+  let changed = before && !oneEdit ? Object.keys(snap).filter((r) => snap[r] !== before[r]) : [];
   // a batch names no owners; its media with no record are counted by folder, once per session a folder
   const batch = changed.length > BULK ? changed : [];
   if (batch.length) changed = [];
   state.snapshot = snap;
-  const named = payloadFiles(ctx.payload, root);
   const pending = [...new Set([...(ses.pending ?? []), ...changed, ...named])].filter((r) => watched(r) && r in snap);
   // the media just written that nothing records: named once per session (the record may follow in the next call)
-  const unrecCand = [...new Set([...(ses.unrecPending ?? []), ...changed, ...named])].filter((r) => r in snap && isAssetMedia(r, root) && !ses.unrecSaid?.[r]);
+  const unrecCand = await mediaAmong(root, [...new Set([...(ses.unrecPending ?? []), ...changed, ...named])].filter((r) => r in snap && !ses.unrecSaid?.[r]));
   let unrec: string[] = [];
   const bulk: Record<string, number> = { ...(ses.bulkPending ?? {}) };
+  // held back by the rate limit, a file is looked up once it may be named, not at every call until then
+  const heldBack = now - (ses.lastSpokeAt ?? 0) < MIN_GAP_MS;
   try {
-    unrec = unrecCand.length ? unrecordedFiles(root, { paths: unrecCand }) : [];
-    const media = batch.filter((r) => r in snap && isAssetMedia(r, root));
-    for (const [dir, n] of Object.entries(byFolder(media.length ? unrecordedFiles(root, { paths: media }) : []))) if (!ses.bulkSaid?.[dir]) bulk[dir] = n;
+    unrec = heldBack ? unrecCand : await unrecordedAmong(root, unrecCand);
+    const media = await mediaAmong(root, batch.filter((r) => r in snap));
+    for (const [dir, n] of Object.entries(byFolder(await unrecordedAmong(root, media)))) {
+      if (!ses.bulkSaid?.[dir]) bulk[dir] = n;
+      // a stop found every file here recorded: these are new, so the next stop looks again
+      if (ses.bulkStopSaid?.[dir] === 0) delete ses.bulkStopSaid[dir];
+    }
   } catch {
     // the hook never fails the call: a library that cannot be read names nothing
   }
 
-  const index = ownerIndex(root);
-  const feelNames = new Set(index.feel.map((f) => f.name));
-  const keys = feelKeys(index);
-  const speak = [];
-  for (const rel of pending) {
-    const { consts } = fileConstants(root, rel, { keys });
-    const tuned = Object.fromEntries([...consts].filter(([n]) => feelNames.has(n)).map(([n, c]) => [n, c.raw]));
-    const before = state.consts[rel];
-    const moved = before ? [...new Set([...Object.keys(before), ...Object.keys(tuned)])].filter((n) => before[n] !== tuned[n]) : [];
-    if (!ses.spoken[rel] || moved.length) speak.push({ rel, consts, tuned, change: moved.slice(0, 3).map((n) => `${n} ${before[n] ?? 'new'}→${tuned[n] ?? 'gone'}`).join(', ') });
-    else state.consts[rel] = tuned;
+  // the wiki is opened only when a watched file changed
+  const wiki = pending.length ? await import('../wiki-owners.mts') : null;
+  const index = wiki ? wiki.ownerIndex(root) : null;
+  const speak: Array<{ rel: string; owners: ReturnType<typeof ownersFrom>; tuned: Record<string, string>; change: string }> = [];
+  if (wiki && index) {
+    const { feelKeys, fileConstants, ownersFrom } = wiki;
+    const feelNames = new Set(index.feel.map((f) => f.name));
+    const keys = feelKeys(index);
+    for (const rel of pending) {
+      const { consts } = fileConstants(root, rel, { keys });
+      const tuned = Object.fromEntries([...consts].filter(([n]) => feelNames.has(n)).map(([n, c]) => [n, c.raw]));
+      const was = state.consts[rel];
+      const moved = was ? [...new Set([...Object.keys(was), ...Object.keys(tuned)])].filter((n) => was[n] !== tuned[n]) : [];
+      if (!ses.spoken[rel] || moved.length) {
+        const owners = ownersFrom(index, root, rel, { consts });
+        // a page that only maps or cites the file asks nothing of the agent
+        if (moved.length || (owners.owners.length && Object.keys(tuned).length) || owners.learnings.length || owners.decisions.length) {
+          speak.push({ rel, owners, tuned, change: moved.slice(0, 3).map((n) => `${n} ${was[n] ?? 'new'}→${tuned[n] ?? 'gone'}`).join(', ') });
+          continue;
+        }
+        ses.spoken[rel] = 1;
+      }
+      state.consts[rel] = tuned;
+    }
   }
-  const items = inboxItems(root);
+  const items = existsSync(path.join(root, INBOX_PATH)) ? (await import('../wiki-learn.mts')).inboxItems(root) : [];
   const inbox = items.length;
   const inboxSig = inboxSignature(items);
   // mentioned once per session for what it holds now: lines added later, or after `pixelriver wiki inbox` cleared it, count again
@@ -378,51 +491,62 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
   const runsNew = runs.length > 0 && runsSig !== (ses.runsSaid ?? '');
   // the open Play window's notes a wait handed over and the agent never answered: said only to the lead, and again only
   // when a note joins them (an answer to one of them is no news); once none is left the record clears
-  const unansweredNotes = ctx.payload?.agent_id ? null : await unansweredPlayNotes(root, { now: new Date(now) });
+  // (the Play store is read again only once a note's folder changed, or a minute later: a note counts as unanswered some
+  // minutes after its hand-over)
+  const play = ctx.payload?.agent_id ? null : playNotesStamp(root);
+  const playRead = !ctx.payload?.agent_id && (play === null || ses.playSeen?.stamp !== play || !(now - ses.playSeen.at < PLAY_AGAIN_MS));
+  const unansweredNotes = playRead ? await unansweredPlayNotes(root, { now: new Date(now) }) : null;
   const notesSig = unansweredNotesSignature(unansweredNotes);
-  if (!notesSig) ses.notesSaid = '';
+  if (!notesSig && playRead) ses.notesSaid = '';
   const notesHeard = new Set((ses.notesSaid ?? '').split(' '));
   const notesNew = notesSig !== '' && notesSig.split(' ').some((w) => !notesHeard.has(w));
+  // the notes the owner sent from Play latest (a window Home opened while the agent works), or a direction for the build
+  // from Home, that no wait handed over: said only to the lead, again only when a note joins them or changes; once none
+  // waits the record clears
+  const latestNotes = playRead ? await waitingLatestNotes(root, new Date(now)) : null;
+  const latestSig = latestNotesSignature(latestNotes);
+  if (!latestSig && playRead) ses.latestSaid = '';
+  const latestHeard = new Set((ses.latestSaid ?? '').split(' '));
+  const latestNew = latestSig !== '' && latestSig.split(' ').some((w) => !latestHeard.has(w));
+  // news the rate limit holds back is read again at the next call
+  if (play !== null && playRead && !(heldBack && (notesNew || latestNew))) ses.playSeen = { stamp: play, at: now };
   const bulkDirs = Object.keys(bulk).sort();
-  if (!speak.length && !inboxNew && !editsNew && !damagedNew && !runsNew && !notesNew && !unrec.length && !bulkDirs.length && !ses.nudgePending) {
+  if (!speak.length && !inboxNew && !editsNew && !damagedNew && !runsNew && !notesNew && !latestNew && !unrec.length && !bulkDirs.length && !ses.nudgePending) {
     ses.pending = [];
     ses.unrecPending = [];
     ses.bulkPending = {};
     writeState(root, state);
     return null;
   }
-  if (now - (ses.lastSpokeAt ?? 0) < MIN_GAP_MS) {
+  if (heldBack) {
     ses.pending = speak.map((s) => s.rel);
     ses.unrecPending = unrec;
     ses.bulkPending = bulk;
     writeState(root, state);
     return null;
   }
-  const head = `PixelRiver wiki (${index.wikiRel}/): owners of the files just changed; when a fact changed, update the row or section:`;
+  const head = `PixelRiver wiki (${index?.wikiRel ?? 'pixelriver/wiki'}/): owners of the files just changed; when a fact changed, update the row or section:`;
   const inboxLine = inboxNew ? `- wiki inbox: ${countOf(inbox, 'report line')} from subagents ${inbox === 1 ? 'waits' : 'wait'}: pixelriver wiki inbox` : '';
   const { asked, back } = editsCounts(edits);
   const editsLine = editsNew ? editsPostToolLine(asked, back) : '';
   const damagedLine = damagedNew && damaged ? `- ${editsDamagedLine(damaged)}` : '';
   const runCounts = runRequestsCounts(runs);
   const runsLine = runsNew ? runRequestsPostToolLine(runCounts.asked, runCounts.back) : '';
-  const notesLine = notesNew && unansweredNotes ? `- ${unansweredNotesLine(unansweredNotes.notes.length)}` : '';
+  const notesLine = notesNew && unansweredNotes ? `- ${unansweredNotesLine(unansweredNotes.notes.length, unansweredNotes.latest)}` : '';
+  const latestLine = latestNew && latestNotes ? `- ${latestNotesLine(latestNotes.notes.length, latestNotes.session, latestNotes.steer)}` : '';
   const nudgeLine = ses.nudgePending ? NUDGES[ses.nudgePending] ?? '' : '';
   const unrecLine = unrec.length ? unrecordedHookLine(unrec) : '';
   const bulkLines = bulkDirs.map((d) => bulkLine(d, bulk[d]));
   // the record lines stand under a heading of their own, never under the wiki owners'
   const recordLines = [unrecLine, ...bulkLines].filter(Boolean);
   const recordBlock = recordLines.length ? [RECORDS_HEAD, ...recordLines] : [];
-  let room = MAX_CHARS - head.length - [inboxLine, editsLine, damagedLine, runsLine, notesLine, ...recordBlock, nudgeLine].reduce((n, l) => n + (l ? l.length + 1 : 0), 0);
+  const ownerWaits = [editsLine, damagedLine, runsLine, notesLine, latestLine].some(Boolean);
+  let room = MAX_CHARS - head.length - (ownerWaits ? OWNER_HEAD.length + 1 : 0) - [inboxLine, editsLine, damagedLine, runsLine, notesLine, latestLine, ...recordBlock, nudgeLine].reduce((n, l) => n + (l ? l.length + 1 : 0), 0);
   const lines = [];
+  const owner = [];
   const left = [];
   for (const s of speak) {
-    const o = ownersFrom(index, root, s.rel, { consts: s.consts });
-    if (!o.owners.length && !o.learnings.length && !o.decisions.length && !s.change) {
-      ses.spoken[s.rel] = 1;
-      state.consts[s.rel] = s.tuned;
-      continue;
-    }
-    const line = clip(fileLine(o, s.change), Math.min(320, MAX_CHARS - head.length - 1));
+    const line = clip(fileLine(s.owners, s.change), Math.min(320, MAX_CHARS - head.length - 1));
     if (line.length + 1 > room) {
       left.push(s.rel);
       continue;
@@ -437,20 +561,24 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
     ses.inboxSaid = inboxSig;
   }
   if (editsLine) {
-    lines.push(editsLine);
+    owner.push(editsLine);
     ses.editsSaid = editsSig;
   }
   if (damagedLine) {
-    lines.push(damagedLine);
+    owner.push(damagedLine);
     ses.damagedSaid = damagedSig;
   }
   if (runsLine) {
-    lines.push(runsLine);
+    owner.push(runsLine);
     ses.runsSaid = runsSig;
   }
   if (notesLine) {
-    lines.push(notesLine);
+    owner.push(notesLine);
     ses.notesSaid = notesSig;
+  }
+  if (latestLine) {
+    owner.push(latestLine);
+    ses.latestSaid = latestSig;
   }
   if (unrecLine) ses.unrecSaid = { ...(ses.unrecSaid ?? {}), ...Object.fromEntries(unrec.map((f) => [f, 1])) };
   if (bulkDirs.length) ses.bulkSaid = { ...(ses.bulkSaid ?? {}), ...bulk };
@@ -461,12 +589,12 @@ export async function handle(ctx: { event: string; host?: string; payload: any; 
     ses.nudged = { ...(ses.nudged ?? {}), [ses.nudgePending!]: 1 };
     ses.nudgePending = null;
   }
-  if (!lines.length && !recordBlock.length && !nudgeLine) {
+  if (!lines.length && !owner.length && !recordBlock.length && !nudgeLine) {
     writeState(root, state);
     return null;
   }
   ses.lastSpokeAt = now;
   writeState(root, state);
-  // the record block first: the clip to MAX_CHARS takes from the end
-  return { context: clip([...recordBlock, ...(lines.length ? [head, ...lines] : []), ...(nudgeLine ? [nudgeLine] : [])].join('\n'), MAX_CHARS) };
+  // what waits on the owner first, then the record block: the clip to MAX_CHARS takes from the end
+  return { context: clip([...(owner.length ? [OWNER_HEAD, ...owner] : []), ...recordBlock, ...(lines.length ? [head, ...lines] : []), ...(nudgeLine ? [nudgeLine] : [])].join('\n'), MAX_CHARS) };
 }

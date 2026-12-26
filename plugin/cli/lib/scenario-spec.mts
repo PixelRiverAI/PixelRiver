@@ -1,3 +1,4 @@
+import { drivenAfterSetup } from './generation-core.mts';
 // Playtest scripts and committed scenarios: the step grammar, the scenario spec, path resolution
 // and expectation grading. Pure functions (no browser) so the CLI, the runner and the tests agree.
 // Unknown fields are rejected (a typo must not silently weaken a check), every refusal names the
@@ -59,9 +60,10 @@ export type EditorRef = string | number | { type: string; nth: number };
 /** What an editor step's `entity` operation may change (the editor's setEntity patch). */
 const ENTITY_SET_FIELDS = ['x', 'y', 'w', 'h', 'rotation', 'props'];
 const COMPARE_OPS = ['==', '!=', '>=', '<=', '>', '<'];
-const SPEC_FIELDS = ['name', 'proves', 'inject', 'seed', 'sizes', 'steps', 'expect', 'hitch'];
+// example: a starter's own scenario, which leaves the gate by itself once the running game refuses a name it uses (example-scenarios.mts)
+const SPEC_FIELDS = ['name', 'proves', 'inject', 'seed', 'sizes', 'steps', 'expect', 'hitch', 'example'];
 // idle: a behaviour script's reason its player rightly gives no input for a while (pixelriver audit ready, audit-ready.mts)
-const SCRIPT_FIELDS = ['seed', 'sizes', 'steps', 'name', 'proves', 'inject', 'expect', 'hitch', 'idle'];
+const SCRIPT_FIELDS = ['seed', 'sizes', 'steps', 'name', 'proves', 'inject', 'expect', 'hitch', 'example', 'idle'];
 /** A scenario's `hitch` field: true, or { events?: [names], repeat?: boolean } (pixelriver perf hitch plays it in real time). */
 const HITCH_FIELDS = ['events', 'repeat'];
 const EXPECT_FIELDS = ['events', 'objectives', 'counters', 'countersAtMost', 'state', 'holds'];
@@ -73,7 +75,7 @@ const SHOT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const BARE_STEPS = ['pause', 'resume', 'blur', 'reload'];
 
 /**
- * One line per step shape (for `pixelriver playtest --help` and refusals). Kept here so the help, the docs and the
+ * One line per step shape (for `pixelriver playtest script --help` and refusals). Kept here so the help, the docs and the
  * parser agree.
  */
 export const STEP_SHAPES = Object.freeze([
@@ -427,7 +429,7 @@ function editorStep(v: unknown, here: string) {
  */
 export function parseStep(raw: unknown, at = 'step'): { kind: string } & Record<string, any> {
   if (typeof raw === 'string' && BARE_STEPS.includes(raw)) return { kind: raw };
-  if (typeof raw === 'string' && /^(wait|tick|click|tap|screenshot|drag|viewport|visibility|pad|pointer)\b/.test(raw)) fail(`${at}: "${raw}" needs a value: write {"${raw.split(/\W/)[0]}": …} (step shapes: pixelriver playtest --help)`);
+  if (typeof raw === 'string' && /^(wait|tick|click|tap|screenshot|drag|viewport|visibility|pad|pointer)\b/.test(raw)) fail(`${at}: "${raw}" needs a value: write {"${raw.split(/\W/)[0]}": …} (step shapes: pixelriver playtest script --help)`);
   if (!isRecord(raw)) fail(`${at} must be an object with exactly one of: ${STEP_KINDS.join(', ')} (or the bare string ${BARE_STEPS.map((s) => `"${s}"`).join(', ')})`);
   const short = twoKeyShorthand(raw, at);
   if (short) raw = short;
@@ -783,13 +785,17 @@ export function parseScenario(raw: unknown, at = 'scenario') {
   if (!isRecord(raw)) fail(`${at} must be a JSON object`);
   onlyFields(raw, SPEC_FIELDS, at);
   if (!nonEmpty(raw.name) || raw.name !== raw.name.trim() || raw.name.length > 100) fail(`${at}.name must be a non-empty string (no surrounding spaces, up to 100 characters)`);
-  const spec: { name: string; proves?: string; inject?: string; seed?: number; sizes?: string[]; hitch?: ReturnType<typeof parseHitch> } = { name: raw.name };
+  const spec: { name: string; proves?: string; inject?: string; seed?: number; sizes?: string[]; hitch?: ReturnType<typeof parseHitch>; example?: true } = { name: raw.name };
   // every problem of the file at once (a fix round per error otherwise)
   const errors: string[] = [];
   if (raw.proves !== undefined) gather(errors, () => (spec.proves = name(raw.proves, `${at}.proves`)));
   if (raw.inject !== undefined) gather(errors, () => (spec.inject = name(raw.inject, `${at}.inject`)));
   if (raw.seed !== undefined) gather(errors, () => (spec.seed = parseSeed(raw.seed, `${at}.seed`)));
   if (raw.sizes !== undefined) gather(errors, () => (spec.sizes = parseSizesField(raw.sizes, `${at}.sizes`)));
+  if (raw.example !== undefined) {
+    if (raw.example === true) spec.example = true;
+    else errors.push(`${at}.example must be true (a starter's own example scenario); leave the field out for the game's own`);
+  }
   if (raw.steps !== undefined && !Array.isArray(raw.steps)) errors.push(`${at}.steps must be an array of steps`);
   const raws: unknown[] = Array.isArray(raw.steps) ? raw.steps : [];
   const steps = raws.map((s, i) => gather(errors, () => parseStep(s, `${at}.steps[${i}]`)));
@@ -833,8 +839,6 @@ function parseHitch(v: unknown, at = 'hitch'): { events: string[] | null; repeat
 
 /** Steps that advance the game on wall time: fine in scripts, refused in committed scenarios. */
 export const WALL_TIME_STEPS = ['resume', 'dilate'];
-/** Steps that advance the simulation or feed it real input (a rotation or a tab switch is input the game handles). */
-const DRIVING_STEPS = ['tick', 'keys', 'act', 'watch', 'click', 'tap', 'drag', 'viewport', 'visibility', 'pad', 'pointer', 'inputs'];
 
 /**
  * A scenario that proves something must reach its outcome through play: after its last setup
@@ -847,12 +851,7 @@ export function scenarioWarnings(spec: { name: string; proves?: string; steps: P
   if (fileSafeName(spec.name) !== spec.name) out.push(`its name "${spec.name}" has characters a file name cannot hold on every system (only letters, digits, spaces, . _ and -, not first a dot): its screenshots are saved as "${fileSafeName(spec.name)}-…"; rename it`);
   if (spec.name.includes(',')) out.push(`its name "${spec.name}" has a comma, so --name a,b cannot select it: rename it`);
   if (!spec.proves) return out;
-  let lastSetup = -1;
-  spec.steps.forEach((s, i) => {
-    // an editor step sets the stage too (a knob, a thing moved or added): the outcome must still come through play
-    if (['inject', 'stage', 'restore', 'snapshot', 'editor'].includes(s.kind)) lastSetup = i;
-  });
-  const driving = spec.steps.slice(lastSetup + 1).some((s) => DRIVING_STEPS.includes(s.kind));
+  const driving = drivenAfterSetup(spec.steps);
   if (!driving) out.push(`"${spec.name}" proves "${spec.proves}" but no step after its setup drives the game (tick, keys, act, watch, click, tap, drag, viewport, visibility, pad or pointer): inject and act only set the starting point; reach the outcome through play`);
   return out;
 }

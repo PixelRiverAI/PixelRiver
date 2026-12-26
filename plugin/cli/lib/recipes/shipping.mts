@@ -37,7 +37,7 @@ import path from 'node:path';
 import { isInt, isRecord } from '../guards.mts';
 import { imageScope, SCOPE_REFUSAL } from '../image.mts';
 import { count } from '../output.mts';
-import { isInsideRel, linkOnTheWay, toPosix } from '../paths.mts';
+import { foldCase, isInsideRel, linkOnTheWay, toPosix } from '../paths.mts';
 import { toolSource } from '../services/tool-source.mts';
 import type { Cards, ToolLicense } from '../services/tool-source.mts';
 import { deriveAssetMeta, readAllAssetMeta, readAssetMeta, retireAssets, writeAssetMeta } from '../services/provenance.mts';
@@ -45,7 +45,7 @@ import { runNow } from './choices.mts';
 import type { RunNow } from './choices.mts';
 import { commitRun, committedMatches, originRuns } from './committed.mts';
 import { hashFile } from './hash.mts';
-import { appendEvent, listRuns, readRun, RUNS_DIR, sealRun } from './receipts.mts';
+import { appendEvent, listRuns, readRun, RUNS_DIR, sealRun, tailSealed } from './receipts.mts';
 import { takeRunLock } from './run-lock.mts';
 import type { RunLock, RunState } from './receipts.mts';
 import { isProjectPath } from './run-events.mts';
@@ -146,6 +146,29 @@ export function pathHolds(root: string, rel: string): { at: 'none' } | { at: 'fi
   } catch {
     return { at: 'none' };
   }
+}
+
+/**
+ * Which of these project paths an open recipe run holds, each with its run: a result not shipped or set aside goes to
+ * that path, and the file there is that very result (handed in from where it is in the game). It is handed in already,
+ * and the answer to the result gives it its record. A file made again since is the run's no more.
+ */
+export function heldByRuns(projectRoot: string, paths: readonly string[]): Map<string, string> {
+  const root = path.resolve(projectRoot);
+  const asked = new Map(paths.map((p) => [foldCase(p), p]));
+  const held = new Map<string, string>();
+  for (const id of asked.size ? listRuns(root) : []) {
+    if (tailSealed(path.join(root, RUNS_DIR, id, 'events.jsonl'))) continue;
+    const cur = runNow(root, id);
+    if (!cur || cur.damaged.length || cur.view.sealed !== null || cur.view.cancelled || cur.header.stopAt !== null) continue;
+    for (const r of cur.view.results) {
+      const at = r.out !== null && !r.shipped && !r.setAside ? asked.get(foldCase(r.out)) : undefined;
+      if (at === undefined || !r.take) continue;
+      const there = pathHolds(root, at);
+      if (there.at === 'file' && there.hash === r.take.hash) held.set(at, id);
+    }
+  }
+  return held;
 }
 
 /** A take's kept file in the run that holds it; for a take another run holds (a fork's), the shipped file with its hash when that run's copy is not on this machine. */
@@ -571,14 +594,14 @@ export function shipBlock(projectRoot: string, cur: RunNow, result: string, env:
 }
 
 /**
- * Why an approval given on a page that said "replaces Run N" (`replaces`: that run, and the hash of the file at the
- * result's path as the page showed it) does not retire what is at `rel` and beside it now, or null: the file at `rel` has
- * that hash, and each part's path holds nothing, the part's own bytes, or the file that run shipped there. The words name
- * the file that changed.
+ * Why an approval given on a page that said it replaces the file at the result's path (`replaces`: that file's hash as
+ * the page showed it, and the run that shipped it, null for a file recorded by hand) does not retire what is at `rel` and
+ * beside it now, or null: the file at `rel` has that hash, and each part's path holds nothing, the part's own bytes, or
+ * the file that run shipped there. The words name the file that changed.
  */
-export function replacesMisfit(projectRoot: string, cur: RunNow, result: string, rel: string, replaces: { run: string; hash: string }): string | null {
+export function replacesMisfit(projectRoot: string, cur: RunNow, result: string, rel: string, replaces: { run: string | null; hash: string }): string | null {
   const root = path.resolve(projectRoot);
-  const notShown = (at: string) => `the file at ${at} is not the one the page showed (run ${replaces.run}'s), so it is not replaced`;
+  const notShown = (at: string) => `the file at ${at} is not the one the page showed${replaces.run !== null ? ` (run ${replaces.run}'s)` : ''}, so it is not replaced`;
   const main = pathHolds(root, rel);
   if (main.at !== 'file' || main.hash !== replaces.hash) return notShown(rel);
   const def = cur.model.recipe.results.find((x) => x.name === result);
@@ -590,7 +613,7 @@ export function replacesMisfit(projectRoot: string, cur: RunNow, result: string,
     if (!t || at === null || shipPathProblem(root, at) !== null) continue;
     const there = pathHolds(root, at);
     if (there.at === 'none' || (there.at === 'file' && there.hash === t.hash)) continue;
-    theirs ??= (readRun(root, replaces.run)?.events ?? []).filter((e) => e.type === 'shipped');
+    theirs ??= (replaces.run !== null ? (readRun(root, replaces.run)?.events ?? []) : []).filter((e) => e.type === 'shipped');
     const shipped = theirs.findLast((e) => typeof e.path === 'string' && e.path.toLowerCase() === at.toLowerCase());
     if (there.at !== 'file' || shipped?.hash !== there.hash) return notShown(at);
   }

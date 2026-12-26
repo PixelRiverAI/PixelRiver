@@ -80,6 +80,8 @@ export interface ModelKitParts {
    * of no length is held paused at 0, as three's loop would make its time NaN.
    */
   startClip(mixer: Three.AnimationMixer, clip: Three.AnimationClip | null, time?: number | null): Three.AnimationAction | null;
+  /** The markers a held model carries (its empties named grip, muzzle, support or fore), by the names its file gives them. */
+  markerNodes(gltf: GLTF): Array<{ readonly object: Three.Object3D; readonly name: string }>;
   loadThree(): Promise<ThreeViewerParts>;
   cssVar(name: string): string;
   studioScene(T: unknown, renderer: unknown): Three.Scene;
@@ -157,7 +159,11 @@ export interface ReviewMediaParts {
    * cannot open the model its element gets `data-failed` and a "viewfail" event.
    */
   modelAt(src: string): ReviewView;
+  /** A sound at an address, outside a review: its waveform, play, loop and time. */
+  soundAt(src: string): SoundView;
 }
+/** A sound's view: its picture is the waveform (null while its length is not known); its element gets a "viewplay" event as it starts, so a page with several pauses the others. */
+export interface SoundView extends ReviewView { pause(): void; key(k: string): boolean; snap(): { readonly url: string | null; readonly w: number; readonly h: number } | null }
 /**
  * The times of one sound, said one way: `at` a moment's number ("12"), `text` it with its unit ("12 ms"), `span` a
  * range whose ends never read alike ("10–14 ms"), `unit` the unit after the number (" ms", " s", or none for a clock).

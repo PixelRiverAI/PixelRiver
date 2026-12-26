@@ -1,0 +1,10 @@
+{
+  "name": "default",
+  "title": "Icon family",
+  "summary": "Draw the icons in brief order on one horizontal row of equal square cells. Match optical weight and stroke. Differentiate silhouettes in monochrome at the smallest size.",
+  "variants": {
+    "design": "drawn",
+    "finish": "icons"
+  },
+  "set": {}
+}

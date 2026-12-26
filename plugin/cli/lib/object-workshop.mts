@@ -15,11 +15,12 @@ export const OBJECT_WORKSHOP_CSS = `
 .ow-crumbs,.ow-title,.ow-name,.ow-card em,.ow-count{color:var(--muted)}
 .ow-crumbs{gap:5px;font-size:var(--fs-ui);font-weight:550;flex-wrap:wrap}
 .ow-crumbs a,.ow-crumbs span,.ow-clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ow-crumbs a{line-height:24px}
 .ow-crumbs a:hover,.ow-link:hover{color:var(--accent-text);text-decoration:underline}
 .ow-crumbs [aria-current]{color:var(--text);font-weight:650}
 .ow-home{max-width:1440px;margin:0 auto;padding:20px clamp(16px,4vw,56px) 28px}
 .ow-heading,.ow-row{justify-content:space-between}
-.ow-heading{margin:20px 0 16px;flex-wrap:wrap}
+.ow-heading{margin:0 0 16px;flex-wrap:wrap}
 .ow-filters{flex-wrap:wrap}
 .ow-search{display:flex;align-items:center;gap:8px;background:var(--ow-paper);border:1px solid var(--line-strong);border-radius:var(--r-md);padding:0 10px;color:var(--muted)}
 .ow-search:focus-within{outline:2px solid var(--focus);outline-offset:1px}
@@ -106,7 +107,7 @@ export const OBJECT_WORKSHOP_CSS = `
 .ow-controls .bn-pose{height:clamp(52px,9dvh,82px);max-width:100px}
 .ow-stage .bn-pose:focus-visible{outline-offset:-2px}
 .ow-controls output{color:var(--text);font-weight:600;overflow-wrap:anywhere}
-.ow-controls input[type=range]{min-width:56px;flex:1 1 100px}
+.ow-controls input[type=range]{min-height:24px;min-width:56px;flex:1 1 100px}
 .ow-controls .btn[aria-pressed=true]:not([data-fk=clip-play]){color:var(--accent-text);background:var(--accent-soft);border-color:var(--accent-line)}
 .ow-tile{width:44px;height:44px;object-fit:contain;image-rendering:pixelated;border:1px solid var(--line);border-radius:var(--r-sm);${CHECKER(12)}}
 .ow-side{min-height:0;min-width:0;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--ow-paper)}
@@ -121,7 +122,7 @@ export const OBJECT_WORKSHOP_CSS = `
 .ow-property{display:grid;gap:6px;min-width:0}
 .ow-property label{font-weight:550;min-width:0}
 .ow-property input[type=number]{width:84px;text-align:right;font-variant-numeric:tabular-nums}
-.ow-property input[type=range]{margin:0;width:100%}
+.ow-property input[type=range]{min-height:24px;margin:0;width:100%}
 .ow-property input[type=checkbox]{width:18px;height:18px;margin:3px;cursor:pointer}
 .ow-property .ow-tools{max-width:60%}
 .ow-property.is-edit label{color:var(--accent-text)}
@@ -134,7 +135,39 @@ export const OBJECT_WORKSHOP_CSS = `
 .ow-tabs{justify-content:space-between;gap:8px;padding-inline:14px;font-size:var(--fs-ui)}
 .ow-side .ow-tabs:has(button:nth-child(3)) .num{display:none}
 .ow-links h2,.ow-scope,.ow-scope label,.ow-impact,.ow-check{display:flex;align-items:center;gap:7px}
+.ow-target.btn{max-width:100%;min-width:0;min-height:32px;height:auto;padding-block:4px}
+.ow-switch.sheet{width:min(460px,calc(100vw - 24px));height:fit-content;max-height:calc(100dvh - 24px);margin:auto;border:1px solid var(--line-strong);border-radius:var(--r-lg)}
+.pr-brand .ow-drafts{flex:none;font-weight:600;gap:5px}
+.ow-total{color:var(--bar-live);font-variant-numeric:tabular-nums}
+.ow-list .sheet-body{--ow-paper:var(--surface-1);display:grid;gap:8px;padding-block:12px 14px;grid-template-columns:minmax(0,1fr)}
+.ow-list p{margin:0}.ow-list p:empty{display:none}
+.ow-list .sheet-head{align-items:center;padding-block:14px}
+.ow-list .sheet-head h2{margin:0}
+.ow-resume[hidden]{display:none}
+.ow-rows{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+.ow-resume{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;text-align:left;border:0;background:transparent;border-radius:var(--r-md);padding:10px;color:var(--text);font:inherit}
+.ow-resume:hover{background:var(--surface-1)}
+.ow-resume span{min-width:0}
+.ow-resume strong{display:block;overflow-wrap:anywhere}
+.ow-resume small{display:block;margin-top:4px;color:var(--muted);font-size:var(--fs-small);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ow-resume svg{flex:none}
+@media(max-width:970px){.ow-drafts span:not(.ow-total){display:none}}
+@media(max-width:360px){.ow-drafts .ow-total{display:none}}
+.ow-original{width:100%;resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface-1);color:var(--text);font:inherit;line-height:1.5}
+.ow-missing{max-width:560px;margin:6vh auto;display:grid;gap:16px;overflow-wrap:anywhere}
+.ow-switch .sheet-body{overflow-wrap:anywhere}
+.ow-switch .sheet-foot{flex:none;flex-wrap:wrap}
+.ow-target span{white-space:normal;overflow-wrap:anywhere}
+.ow-picker .pr-query:has(input:focus-visible){box-shadow:inset 0 -2px var(--focus)}
+.ow-picker .pr-row{min-height:44px;justify-content:space-between;gap:12px;overflow-wrap:anywhere;padding:8px 12px;cursor:pointer}
+.ow-picker .pr-row[aria-selected=true]{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-line)}
+.ow-picker .pr-row>div{flex:1;min-width:0}
+.ow-picker .pr-row>small,.ow-picker svg{flex:none}
+.ow-picker small{display:block;font-size:var(--fs-small);color:var(--muted)}
+.ow-picker .pr-blank{margin:0}
+@media(pointer:coarse){.ow-target.btn,.ow-picker .pr-query button{min-height:44px}.ow-picker .pr-query button{min-width:44px}}
 .ow-links h2{flex-wrap:wrap}
+.ow-more-uses{margin:12px 18px 0}
 .ow-links h2 small,.ow-check small,.ow-use>small{font-size:var(--fs-small);color:var(--muted);font-weight:450}
 .ow-links h2 small,.ow-check small{margin-left:auto}
 .ow-links .ow-related .ow-cover{width:42px;height:38px}
@@ -209,9 +242,11 @@ export const OBJECT_WORKSHOP_CSS = `
 .ow-compose textarea{width:100%;min-width:0;min-height:36px;max-height:120px;field-sizing:content;resize:vertical;border:0;background:transparent;color:var(--text);font:inherit;line-height:1.5;padding:8px}
 .ow-summary{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;color:var(--muted);font-size:var(--fs-small)}
 .ow-summary:empty,.ow-summary>*:empty{display:none}
-.ow-clip{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow-wrap:anywhere}
+.ow-clip{white-space:normal;display:inline-flex;align-items:center;gap:5px;min-width:0;overflow-wrap:anywhere}
 .ow-clip svg{flex:none;color:var(--accent-text)}
-.ow-status{color:var(--acc);font-weight:550}
+.ow-status{color:var(--acc);font-weight:550;overflow-wrap:anywhere}
+.ow-status a{color:var(--accent-text);text-decoration:underline;text-underline-offset:2px}
+.ow-status.is-review{color:var(--accent-text)}
 .ow-status.is-error{color:var(--rej)}
 .ow-detail .btn.btn-primary{color:var(--accent-ink)}
 @media(max-width:900px){
@@ -250,7 +285,7 @@ export const OBJECT_WORKSHOP_CSS = `
  .ow-ask{position:sticky;bottom:0;padding:8px 12px;z-index:4;gap:4px}
  .ow-scope select{max-width:min(45vw,220px);height:34px}
  .ow-scope{width:100%;justify-content:space-between;flex-wrap:nowrap}
- .ow-scope select{max-width:100%;width:36vw}
+ .ow-scope select{max-width:100%;width:min(52vw,220px)}
  .ow-impact{min-height:34px;gap:4px;flex:none}
  .ow-impact span,.ow-impact svg:first-child{display:none}
  .ow-detail:has(.ow-style-check[open]) .ow-ask{position:static}

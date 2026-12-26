@@ -3,11 +3,12 @@
 // file and adds them, links them to plan tasks (one by one with `set`, many at once with `link`), makes a target check's
 // packet for fresh scorers (`packet`), records their scores (with evidence) and the user's aim, and `check` says where it
 // stands: the weighted score, the aim, what is open, and diminishing returns.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { collectRepeated } from '../args.mts';
 import {
-  addTargets, appendRound, checkTargets, linkTargets, lockTargets, MAX_GAP, readTargets, recordDecision, recordScores, setAim, setTarget, shortenGaps, STATES, TARGETS_FILE, targetArtDir,
+  AIM_FLOOR, addTargets, aimText, appendRound, belowText, checkTargets, linkTargets, lockTargets, MAX_GAP, readTargets, recordDecision, recordScores, setAim, setTarget, shortenGaps, STATES, TARGETS_FILE, targetArtDir,
 } from '../game-targets.mts';
 import type { Target } from '../game-targets.mts';
 import { errorMessage, isRecord } from '../guards.mts';
@@ -16,13 +17,14 @@ import { isInsideRel, toPosix } from '../paths.mts';
 import { heldChromium, openChromium, tooLarge } from '../picture.mts';
 import type { DecodePage, OpenChromium } from '../picture.mts';
 import { encodePng } from '../png.mts';
+import { newestReview, readSummaries, summaryCommit, withReviewWriter } from '../play-review.mts';
 import { isGameFolder, PLAYWRIGHT_INSTALL_STEPS } from '../resolve-playwright.mts';
 import { capHeroScores, heroOfTarget } from '../scene-hero.mts';
 import { readScenes } from '../scene-store.mts';
 import { pngSize } from '../style-guess.mts';
 import { stripBom } from '../services/ledger.mts';
 import { visibleText } from '../services/pages.mts';
-import type { CommandContext } from './index.mts';
+import type { CommandContext, CommandResult } from './index.mts';
 
 /** Text for one line of output: control characters out, runs of space as one, at most `max` characters. */
 export const plain = (s: unknown, max = 200) => visibleText(String(s ?? '').replace(/\s+/g, ' ')).slice(0, max);
@@ -91,21 +93,34 @@ function readValid(root: string) {
   return r.data;
 }
 
-/** "6.0 (3 ✓ of 5 essential)". */
+/** The check's answer, first on its first line: complete, ended by the decision to stop, or what keeps it open. */
+function checkStanding(check: ReturnType<typeof checkTargets>) {
+  if (check.complete) return check.aim.met ? 'complete, every accepted target is scored and the aim is met' : 'ended by the decision to stop, with the aim not met: what is below ships as known gaps';
+  const open = [
+    !check.accepted ? 'no accepted target' : '',
+    check.unscored.length ? `${check.unscored.length} unscored` : '',
+    check.unjudged.length ? `hero techniques unjudged on ${check.unjudged.length}` : '',
+    check.openFindings.length ? count(check.openFindings.length, 'open finding') : '',
+    check.accepted && !check.aim.met && check.decided?.choice !== 'stop' ? 'the aim not met' : '',
+  ].filter(Boolean);
+  return `not complete yet (${open.join(', ')})`;
+}
+
+/** What `pixelriver targets check` prints: its answer and the score on the first line (a reader may see no more), then the rest. */
 function checkText(check: ReturnType<typeof checkTargets>, data: Pick<NonNullable<Parameters<typeof checkTargets>[0]>, 'aim'>) {
-  const lines = [`Game Targets: ${check.accepted} accepted of ${check.targets}; weighted score ${check.weighted.toFixed(1)} of 10${check.counted !== check.accepted ? ` over the ${check.counted} from the picture and spec` : ''}${check.trend.length > 1 ? ` (passes: ${check.trend.map((w) => w.toFixed(1)).join(' → ')})` : ''}.`];
+  const lines = [`Game Targets: ${checkStanding(check)}. ${check.accepted} accepted of ${check.targets}; weighted score ${check.weighted.toFixed(1)} of 10${check.counted !== check.accepted ? ` over the ${check.counted} from the picture and spec` : check.ownOnly ? " over the builder's own choices (no target is from the picture or spec)" : ''}${check.trend.length > 1 ? ` (passes: ${check.trend.map((w) => w.toFixed(1)).join(' → ')})` : ''}.`];
   if (check.agentChoices?.length) lines.push(`Left out of the weighted score and the aim: ${check.agentChoices.length} restating the builder's own choices (source kind decision: ${check.agentChoices.slice(0, 8).join(', ')}${check.agentChoices.length > 8 ? ', …' : ''}); the score is against the creator's picture and spec.`);
-  if (!check.aim.set) lines.push('No aim set: record it from the user\'s words (pixelriver targets aim --min <n> --importance <1-3> --why "<their words>").');
-  // check is checkTargets(data), whose aim.set is Boolean(data.aim)
-  else lines.push(`Aim: importance ≥ ${data.aim!.importance} at ${data.aim!.min.toFixed(1)}+ ("${plain(data.aim!.why, 120)}"): ${check.aim.met ? 'met' : `${check.aim.failing.length} below`}.`);
+  const a = check.aim;
+  const why = data?.aim ? ` ("${plain(data.aim.why, 120)}")` : ' (the default; the user\'s own words set another: pixelriver targets aim --min <n> --why "<their words>")';
+  lines.push(`Aim: ${aimText(a)}${why}: ${a.met ? 'met' : [check.weighted < a.min ? `weighted ${check.weighted.toFixed(1)}` : '', a.failing.length ? `${a.failing.length} too low: ${a.failing.slice(0, 8).join(', ')}${a.failing.length > 8 ? ', …' : ''}` : ''].filter(Boolean).join('; ')}.`);
   if (check.unscored.length) lines.push(`Unscored: ${check.unscored.length} (${check.unscored.slice(0, 8).join(', ')}${check.unscored.length > 8 ? ', …' : ''}).`);
   if (check.unjudged?.length) lines.push(`Hero techniques unjudged: ${check.unjudged.length} (${check.unjudged.slice(0, 8).join(', ')}${check.unjudged.length > 8 ? ', …' : ''}): scored without a judgement of their techniques, so open until the next target check or a scene round judges them.`);
   if (check.openFindings.length) lines.push(`Open findings: ${check.openFindings.join(', ')}: show them to the user by control level (hands-off: accept them).`);
   if (check.untasked.length) lines.push(`Without a plan task: ${check.untasked.length} (pixelriver targets set <id> --task "<plan task>", many at once: pixelriver targets link; or --state deferred --reason …).`);
-  if (check.diminishing && !check.decided) lines.push('Diminishing returns: the last two passes each gained less than 0.5. Tell the user and ask (hands-off: decide and record it with pixelriver targets decide).');
+  if (check.diminishing && !check.decided) lines.push('Diminishing returns: the last two passes each gained less than 0.5, which can be the scorers and not the game. Let a fresh judge pick blind between the last kept build and this one (pixelriver critic pick --old check-<n> --new check-<m>): while the new build wins, go on. When it does not, tell the user and ask (hands-off: decide), and record it with pixelriver targets decide.');
   if (check.decided) lines.push(`Decision: ${check.decided.choice} (${check.decided.by}: "${plain(check.decided.why, 120)}").`);
   if (check.next.length && !check.complete) lines.push(`Next: ${check.next.join(', ')}.`);
-  lines.push(check.complete ? 'Complete: every accepted target is scored and the aim is met (or the decision is to stop).' : 'Not complete yet.');
+  if (check.complete && check.below.length) lines.push(`Still below ${a.floor.toFixed(1)}, to name to the owner: ${belowText(check.below)}.`);
   return lines.join('\n');
 }
 
@@ -232,7 +247,7 @@ async function lock(ctx: CommandContext & { env?: Record<string, string | undefi
     } finally {
       await held.close();
     }
-    l = lockTargets(root, { subject, round, images });
+    l = withReviewWriter(root, () => lockTargets(root, { subject, round, images }));
   } catch (err) {
     for (const d of drawn) rmSync(path.join(root, d.png), { force: true });
     throw err;
@@ -497,9 +512,9 @@ async function score(ctx: CommandContext, root: string) {
 }
 
 function aim(ctx: CommandContext, root: string) {
-  if (ctx.argv.length) usage('pixelriver targets aim --min <0-10> --importance <1-3> --why "<the user\'s words>"');
-  const a = setAim(root, { min: number(ctx.flags.min, 'min', 'targets-aim'), importance: number(ctx.flags.importance, 'importance', 'targets-aim'), why: typeof ctx.flags.why === 'string' ? ctx.flags.why : '' });
-  return { data: a, text: `Aim: every accepted target of importance ≥ ${a.importance} at ${a.min.toFixed(1)} or more ("${a.why}").` };
+  if (ctx.argv.length) usage('pixelriver targets aim --min <0-10> [--importance <1-3>] --why "<the user\'s words>"');
+  const a = setAim(root, { min: number(ctx.flags.min, 'min', 'targets-aim'), ...(ctx.flags.importance === undefined ? {} : { importance: number(ctx.flags.importance, 'importance', 'targets-aim') }), why: typeof ctx.flags.why === 'string' ? ctx.flags.why : '' });
+  return { data: a, text: `Aim: ${aimText({ ...a, floor: Math.min(AIM_FLOOR, a.min) })} ("${a.why}").` };
 }
 
 function decide(ctx: CommandContext, root: string) {
@@ -525,17 +540,33 @@ async function check(ctx: CommandContext, root: string) {
 }
 
 /**
- * `pixelriver targets summary <file.md> [--round <n>]`: the round summary goes to rounds.md, and to the open look review's
+ * `pixelriver targets summary <file.md> [--round <n>] [--reply-to <receipt>]`: the round summary goes to rounds.md, and to the open look review's
  * window when there is one (`post`, from the review commands).
  */
-function summary(ctx: CommandContext, root: string, { post = null }: { post?: ((root: string, page: { r: number; text: string }) => unknown) | null } = {}) {
+function summary(ctx: CommandContext, root: string, { post = null }: { post?: ((root: string, page: { r: number; text: string; replyTo?: string }) => unknown) | null } = {}) {
   const [file, ...extra] = ctx.argv;
-  if (!file || extra.length) usage('pixelriver targets summary <file.md> [--round <n>]');
+  if (!file || extra.length) usage('pixelriver targets summary <file.md> [--round <n>] [--reply-to <receipt>]');
   const full = path.resolve(ctx.cwd, file);
   if (!existsSync(full)) throw fail(`${file} does not exist`, 'targets-file', 'write the round summary to a markdown file first');
   const text = readFileSync(full, 'utf8');
-  const r = appendRound(root, { round: roundFlag(ctx), text });
-  const posted = post ? Boolean(post(root, { r: r.round, text })) : false;
+  const round = roundFlag(ctx);
+  const replyTo = ctx.flags['reply-to'];
+  let commit: ReturnType<typeof summaryCommit> | undefined;
+  if (replyTo !== undefined) {
+    const s = newestReview(root, { open: true });
+    if (!s || typeof replyTo !== 'string' || !round) throw fail('This review is no longer open.', 'targets-summary-stale');
+    const pages = readSummaries(root, s.id);
+    const prior = pages.find(row => row.r === round && row.replyTo === replyTo);
+    if (prior) {
+      if (prior.textHash !== createHash('sha256').update(text).digest('hex')) {
+        throw fail('That feedback already has a different summary.', 'targets-summary-conflict', 'Check the existing summary in Studio before changing it.');
+      }
+      return { data: { round, posted: pages.at(-1)?.r === round }, text: `Round ${round} already has this summary.` };
+    }
+    commit = summaryCommit(root, s.id, replyTo, text);
+  }
+  const r = appendRound(root, { round, text, commit });
+  const posted = post ? Boolean(post(root, { r: r.round, text, ...(typeof replyTo === 'string' ? { replyTo } : {}) })) : false;
   return { data: { round: r.round, posted }, text: `Round ${r.round} summary added to ${r.file}${posted ? ' and shown as the first card of the review in Home' : ''}.` };
 }
 
@@ -579,10 +610,11 @@ export const GAME_TARGET_FLAGS: Readonly<Record<string, readonly string[]>> = Ob
   aim: ['min', 'importance', 'why'],
   decide: ['by', 'why'],
   check: ['scene'],
-  summary: ['round'],
+  summary: ['round', 'reply-to'],
   packet: ['scope', 'milestone', 'ids', 'rescore', 'scene'],
 });
 
 /** A Game Targets subcommand: `opts` is what summary takes (the open review's window to post to). */
-type GameTargetCommand = (ctx: CommandContext, root: string, opts?: Parameters<typeof summary>[2]) => unknown;
+type TargetOutput = CommandResult & { text: string };
+type GameTargetCommand = (ctx: CommandContext, root: string, opts?: Parameters<typeof summary>[2]) => TargetOutput | Promise<TargetOutput>;
 export const GAME_TARGET_COMMANDS: Readonly<Record<string, GameTargetCommand>> = Object.freeze({ lock, add, set, link, list, score, aim, decide, check, summary, packet });

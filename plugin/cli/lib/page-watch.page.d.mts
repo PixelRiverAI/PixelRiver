@@ -47,6 +47,8 @@ export type LegibilityReading = {
   text: { count: number; under: number; min: { px: number; cssPx: number; scale: number; text: string; el: string } | null };
   targets: { count: number; under: number; min: { px: number; width: number; height: number; el: string; text: string } | null };
   canvas: boolean;
+  /** Problems with marked HUD, action and protected play rectangles, and what a game on the starters' toolkit says of its own screen, in CSS pixels. */
+  layout?: string[];
 };
 export type LegibilityProbeFn = (limits: { minText: number; minTarget: number }) => LegibilityReading;
 
@@ -54,8 +56,6 @@ export type LegibilityProbeFn = (limits: { minText: number; minTarget: number })
 export type UiSystemReading = {
   sizes: Array<{ v: number; el: string; text: string; n: number }>;
   families: Array<{ v: string; el: string; text: string; n: number }>;
-  buttons: Array<{ v: string; cls: string; state: boolean; el: string; text: string; n: number }>;
-  panels: Array<{ v: string; el: string; n: number }>;
   motion: Array<{ kind: 'transition' | 'animation'; what: string; ms: number; loop: boolean; props: string[]; el: string; n: number }>;
   truncated: boolean;
 };

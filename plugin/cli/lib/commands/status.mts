@@ -1,16 +1,21 @@
-// `pixelriver status [--line | --tasklist | --json]`
-import { historicalEvidence, historicalLines, projectHasCode, status } from '../wiki.mts';
-import { budgetLines, fmtClock } from '../budget.mts';
+// `pixelriver status [--full | --line | --tasklist] [--json]`
+// About a dozen lines, the conclusion first: where the game stands, a pause the owner set, what to do now,
+// what waits on them, what fails, which independent check is due with its command, the frames nobody compared, the clock.
+// --full adds every diagnostic. --json holds the same data either way.
+import { doneAuditGapsAt, historicalEvidence, historicalLines, projectHasCode, status } from '../wiki.mts';
+import { budgetLines, clockLine } from '../budget.mts';
+import { checkLine, checksNow, framesLine } from '../checks-due.mts';
 import { count, fail } from '../output.mts';
 import { findProjectRoot, readProject } from '../project.mts';
 import { unconfirmedLine } from '../machine-record.mts';
-import { startStatus } from '../game-start.mts';
-import { gameBriefText } from '../game-brief.mts';
-import { interview } from '../interview.mts';
+import { startRound } from '../interview.mts';
+import { briefText, gameBrief as readBrief, uiPlan } from '../game-brief.mts';
+import { aimText, belowText } from '../game-targets.mts';
+import { modelPlan } from '../model-plan.mts';
 import { readInterviewMode } from '../interview-services.mts';
 import { HOOKS_STALE_MIN, hooksLine } from '../hooks/index.mts';
 import { activityText, durationText, readActivity } from '../activity.mts';
-import { FINISHING_ID, clip, computeProgress, dimLabel, forcedText, orchestrationText, unverifiedText } from '../progress.mts';
+import { FINISHING_ID, clip, computeProgress, dimLabel, lanesHookLine, newestChecks, resumeStart, orchestrationText, unverifiedText } from '../progress.mts';
 import { devServerLine, devServerStatus, resumeSummary } from '../resume.mts';
 import { lookText } from '../scene-record.mts';
 import { installedKit, kitAddCommand } from '../kit.mts';
@@ -18,10 +23,12 @@ import { scenesLine, scenesSummary } from '../scene-pass.mts';
 import { leaseStatusLine } from '../build-lease.mts';
 import { tiesLine, waitingTies } from '../services/bakeoff-closeups.mts';
 import { ownerTurns, turnsLine } from '../turns.mts';
+import { holdText, readHold } from '../owner-hold.mts';
 import { unfiledSummary } from '../wiki-unfiled.mts';
 import { FROM_WORDS, readGameStyle } from '../game-style.mts';
 import type { GameStyleRead } from '../game-style.mts';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { homePaths, pixelriverHome } from '../services/home.mts';
 import { OWED_COMMAND, owedDue, owedText, readOwed } from '../owed.mts';
 import type { Owed } from '../owed.mts';
@@ -29,6 +36,8 @@ import { namedSoundsGap, namedSoundsGapLine } from '../audio-coverage.mts';
 import type { CommandContext } from './index.mts';
 import type { computeLanes } from '../progress.mts';
 import type { EditorSurface } from '../editor-surface.mts';
+import { isRecord } from '../guards.mts';
+import { toPosix } from '../paths.mts';
 
 /** The words of a thrown value. */
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -155,13 +164,6 @@ function styleOf(root: string): GameStyleRead | null {
   }
 }
 
-/** "clock: 1:42 of 4:00 used · floor at 2:48", or null with no time budget. */
-function clockLine(b: { elapsed?: number | null; total: number; done?: boolean; floorAt?: unknown } | null | undefined) {
-  if (!b) return null;
-  const used = b.elapsed === null || b.elapsed === undefined ? `${fmtClock(b.total)} budget, not started` : `${fmtClock(b.elapsed)} of ${fmtClock(b.total)} used${b.done ? '' : b.elapsed >= b.total ? ' (past the budget)' : ''}`;
-  return `clock: ${used}${typeof b.floorAt === 'number' && Number.isFinite(b.floorAt) ? ` · floor at ${fmtClock(b.floorAt)}` : ''}`;
-}
-
 /** "hooks active (last 2 min ago)", or the trust hint and the manual fallback. */
 export function hooksText(h: Parameters<typeof hooksLine>[0]) {
   const line = hooksLine(h);
@@ -179,14 +181,15 @@ function lanesLines(l: NonNullable<ReturnType<typeof computeLanes>>) {
   return ['lanes:', ...rows.map(([k, x]) => `  ${k}: ${word(x)} · ${x.text}`)];
 }
 
-/** The milestones every task of which is closed and nothing closed (the current one aside). */
-const unclosedOf = (p: ReturnType<typeof computeProgress>) => (p.stage === 'done' ? [] : p.milestones.filter((m: MilestoneRow) => m.done === m.total && !m.closed && (!p.current || m.id !== p.current.id)));
+/** Never suggest closing a milestone the evidence check reopened. */
+const unclosedOf = (p: ReturnType<typeof computeProgress>) => (p.stage === 'done' ? [] : p.milestones.filter((m: MilestoneRow) =>
+  m.done === m.total && !m.closed && (!p.current || m.id !== p.current.id) && !p.unverified.some((g) => g.milestone === m.id)));
 
-/** "Game Targets: weighted 7.4/10 over 38 accepted; aim importance ≥ 2 at 8.0+: 5 below; 3 unscored; 1 open finding". */
+/** "Game Targets: weighted 7.4/10 over 38 accepted; aim weighted 8.0 or more, …: not met (5 too low); 3 unscored; 1 open finding". */
 export function targetsText(t: NonNullable<ReturnType<typeof computeProgress>['targets']>) {
   if (t.invalid) return 'Game Targets: pixelriver/targets/game-targets.json does not read (pixelriver targets list says why)';
   const a = t.aim;
-  const aim = a?.set ? `aim importance ≥ ${a.importance} at ${Number(a.min).toFixed(1)}+: ${a.met ? 'met' : `${a.below} below`}` : 'no aim set (pixelriver targets aim)';
+  const aim = a ? `aim ${aimText(a)}: ${a.met ? 'met' : `not met${a.below ? ` (${a.below} too low)` : ''}`}` : 'no aim';
   // the weighted score is over the targets from the picture and spec: the builder's own choices are left out of it
   const counted = t.counted ?? t.accepted;
   const left = typeof t.accepted === 'number' && typeof counted === 'number' ? t.accepted - counted : 0;
@@ -197,7 +200,9 @@ export function targetsText(t: NonNullable<ReturnType<typeof computeProgress>['t
   if (t.unjudged?.length) parts.push(`hero techniques unjudged on ${t.unjudged.slice(0, 3).join(', ')}${t.unjudged.length > 3 ? ', …' : ''} (the next target check or a scene round judges them)`);
   if (t.diminishing && !t.decided) parts.push('diminishing returns: tell the user and ask (pixelriver targets decide)');
   if (t.decided) parts.push(`decision: ${t.decided}`);
-  return `Game Targets: ${parts.join('; ')}${t.complete ? '; complete' : '; pixelriver targets check'}`;
+  // a finished check still names what is below the floor; one a stop decision ended with the aim not met is not complete
+  const under = a && t.complete && t.left?.length ? `, still below ${a.floor.toFixed(1)}: ${belowText(t.left, 3)}` : '';
+  return `Game Targets: ${parts.join('; ')}${t.complete ? `; ${a?.met === false ? 'ended by that decision' : 'complete'}${under}` : '; pixelriver targets check'}`;
 }
 
 /**
@@ -258,21 +263,15 @@ function editorJson(e: EditorStatus | null) {
 /** The diagnostic lines of the full status that come from the progress: what stands below the orientation. */
 function progressLines(p: ReturnType<typeof computeProgress>) {
   const lines: string[] = [];
-  // a yes a cloned or copied project.json names that the user has not given on this machine (machine-record.mts)
-  const notHere = p.stage !== 'done' ? unconfirmedLine(p.notConfirmed) : null;
-  if (notHere) lines.push(notHere);
   if (p.milestones.length || p.finishing) lines.push(`milestones: ${milestonesText(p)}`);
-  if (p.mismatch) lines.push(`mismatch: ${p.mismatch}`);
-  if (p.unverified?.length) lines.push(unverifiedText(p.unverified));
   if (p.polish.total || p.gameplay.total) lines.push(`polish: ${p.polish.done}/${p.polish.total}; gameplay checklist: ${p.gameplay.done}/${p.gameplay.total}`);
   if (p.critic) {
     const k = p.critic;
     const low = k.lowest.map((d: { dim: string; score: number }) => `${dimLabel(d.dim)} ${d.score}`).join(', ');
-    lines.push(`critic: round ${k.round}${k.mean !== null ? `, mean ${k.mean}` : ''}, ${k.atBar} of ${k.total} at ${k.bar}+${low ? ` (lowest: ${low})` : ''}; every score: pixelriver critic scores`);
+    lines.push(`critic: round ${k.round}, ${k.atBar} of ${k.total} at ${k.bar}+${low ? ` (lowest: ${low})` : ''}; every score: pixelriver critic scores`);
   }
   if (p.targets) lines.push(targetsText(p.targets));
   if (p.look) lines.push(lookText(p.look));
-  if (p.budget?.forced) lines.push(forcedText(p.budget.forced, p.budget, p.criticLast));
   if (p.review.open.length) lines.push(`review: ${count(p.review.open.length, 'open finding')}: ${p.review.open.join(', ')} (fix each, then pixelriver review log --round <n> --fixed <id> --scenario <name>; pixelriver review status lists them)`);
   if (p.orchestration.length) lines.push(`orchestration: ${p.orchestration.map(orchestrationText).join('; ')}`);
   for (const a of p.background) lines.push(`background: ${a.text}`);
@@ -321,8 +320,8 @@ export function wikiHealthLine(w: NonNullable<ReturnType<typeof computeProgress>
 }
 
 /**
- * "host: claude-cli · effort medium (…) · workflows need the user's opt-in · consent none recorded · …": the host,
- * its effort line and the recorded consent on one line, a fact per ` · `. Null with neither.
+ * "host: claude-cli · effort medium (…) · workflows allowed when … · ordinary helpers (subagents): always allowed · …": the
+ * host, its effort line and the recorded consent on one line, a fact per ` · `. Null with neither.
  */
 export function hostLine(p: Pick<ReturnType<typeof computeProgress>, 'host' | 'consent'>) {
   const parts: string[] = [];
@@ -346,8 +345,8 @@ function hostLines(p: ReturnType<typeof computeProgress>): string[] {
 /**
  * `pixelriver status --json`: the K4 progress object at the top level, plus the status keys of 0.2.x it does not have (root,
  * mode, pages, byType, drafts, draftPages, openQuestions, todos, recentLog). `budget` keeps its old shape (budgetReport:
- * set, caps, clock, floor, …, which budget tests and older readers use) with the K4 budget fields (elapsed, total, left,
- * floorAt, done, forced) merged in when a budget is set. `plan` is K4's (n/a and left-open tasks count as closed).
+ * set, caps, clock, …, which budget tests and older readers use) with the K4 budget fields (elapsed, total, left,
+ * done) merged in when a budget is set. `plan` is K4's (n/a and left-open tasks count as closed).
  * @param p null when progress could not be computed: the old data alone
  */
 export function statusJson(s: ReturnType<typeof status>, p: ReturnType<typeof computeProgress> | null) {
@@ -424,18 +423,62 @@ type HomePage = { running: boolean; port: number | null | undefined; seenSec: nu
 /** Test doubles: the dev-server probe and Home's liveness check. */
 type StatusDeps = { probe?: (port: number) => Promise<boolean>; homeAlive?: (home: string, root: string) => Promise<{ running?: boolean; port?: number | null; seenSec?: number | null } | null> };
 
+/** The checks due now and the frames nobody compared, as lines; a record that does not read is said, never passed over. */
+function checkLines(root: string, now: Date): { checks: ReturnType<typeof checksNow>; lines: string[] } {
+  try {
+    const checks = checksNow(root, readProject(root), { now });
+    return { checks, lines: [...checks.due.map(checkLine), framesLine(checks.frames)].filter((l): l is string => l !== null) };
+  } catch (err) {
+    return { checks: { due: [], frames: [] }, lines: [`which check is due could not be read: ${errText(err).split('\n')[0]}`] };
+  }
+}
+
+/** At finishing, what of the done audit stage=done still waits for (wiki.mts doneAuditGaps); checks not reached have their own line. */
+function auditOwed(root: string, stage: string | null): string[] {
+  if (stage !== 'finishing') return [];
+  try {
+    const owed = doneAuditGapsAt(root, readProject(root)).filter((g) => g.rule !== 'done-audit-incomplete').map((g) => g.what);
+    return owed.length ? [`unproven: ${owed.join('; ')} (stage=done waits for the audit)`] : [];
+  } catch {
+    return []; // a project or wiki that does not read is said elsewhere
+  }
+}
+
+/** The Works lane, its state first: "failing: the last full scenario run failed (…)", "unproven: no full scenario run …", "works: …". */
+const worksLine = (l: NonNullable<ReturnType<typeof computeLanes>>) => `${l.works.met ? 'works' : /^no full scenario run/.test(l.works.text) ? 'unproven' : 'failing'}: ${l.works.text}`;
+
+/** "helpers: 2 running (a, b); 1 past its box (c)", or null with none out. */
+function helpersLine(background: ReturnType<typeof computeProgress>['background']) {
+  const late = background.filter((a) => a.state === 'over-box' || a.state === 'dead');
+  const out = background.filter((a) => !late.includes(a));
+  const said = (list: typeof background, what: string) => (list.length ? [`${list.length} ${what} (${list.slice(0, 4).map((a) => a.name).join(', ')}${list.length > 4 ? ', …' : ''})`] : []);
+  const parts = [...said(out, 'running'), ...said(late, 'past the time box')];
+  return parts.length ? `helpers: ${parts.join('; ')}` : null;
+}
+
+/**
+ * On Claude Code, when workflows and ordinary helpers may run ("workflows: allowed when …; ordinary helpers (subagents):
+ * always allowed"); null on a host with no workflow tool to ask about.
+ */
+function workflowsLine(host: ReturnType<typeof computeProgress>['host']) {
+  if (host?.family !== 'claude') return null;
+  return facts(host.line).filter((f) => /^(?:workflows|ordinary helpers)\b/.test(f)).join('; ') || null;
+}
+
 /** @param ctx */
 export async function run({ cwd, flags, deps, env = process.env }: CommandContext & { deps?: StatusDeps; env?: Record<string, string | undefined> }) {
   const wantLine = flags.line === true;
   const wantList = flags.tasklist === true;
-  if (wantLine && wantList) fail('give one of --line and --tasklist', 2);
+  const full = flags.full === true;
+  if ([wantLine, wantList, full].filter(Boolean).length > 1) fail('give one of --full, --line and --tasklist', 2);
   if (wantLine || wantList) {
     // the short forms read the plan, the budget and the records, no wiki health or host profile. --line (a status line
     // calls it often) never reads tasklist, so it skips the evidence check; --tasklist runs it (it lists the captures
     // under .pixelriver/: about 0.2 s on a game with 2,000 of them)
     let p;
     try {
-      p = computeProgress(findProjectRoot(cwd), { review: wantLine });
+      const root = findProjectRoot(cwd);
+      p = computeProgress(root, { review: wantLine, env, resume: resumeStart(root, env, startRound) });
     } catch (err) {
       fail(errText(err).split('\n')[0], 1);
     }
@@ -458,8 +501,9 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
   }
   let p = null;
   let why = null;
+  const resume = resumeStart(s.root, env, startRound);
   try {
-    p = computeProgress(s.root, { wiki: true, host: true });
+    p = computeProgress(s.root, { wiki: true, host: true, env, resume, verify: true });
   } catch (err) {
     why = errText(err).split('\n')[0];
   }
@@ -478,36 +522,55 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
   // what the game declares to the PixelRiver Editor (a game with the playtest kit)
   const editor = await editorOf(s.root);
   // a new game before its build: what its start still owes the owner (game-start.mts), which stage=building checks
-  let start: ReturnType<typeof startStatus> = null;
-  try {
-    start = startStatus(s.root, readProject(s.root), { env });
-  } catch {
-    start = null; // a project.json that does not read is said by the lines below
-  }
-  const gameBrief = start?.state === 'before' ? gameBriefText(s.root) : null;
+  const { start, round } = resume;
+  const brief = start?.state === 'before' ? readBrief(s.root) : null;
+  const fields = brief?.editable ? brief.fields : undefined;
+  const gameBrief = fields ? briefText(fields) : null;
+  const ui = uiPlan(start?.state === 'started' ? start.build.uiChoices : fields, style?.state === 'ok' ? style.style.id : undefined);
+  const models = modelPlan(start?.state === 'started' ? start.build.modelChoices : fields);
   const interviewMode = readInterviewMode(pixelriverHome(env));
-  const round = start?.state === 'before' ? interview(s.root, { env }) : null;
-  // orientation first: where the game stands, whose move it is and what the agent does now; then one blank line;
-  // then the diagnostics
-  const lines = [
-    headLine(s, p),
-    ...(p?.next ? [`next: ${clip(p.next, 100)}`] : []),
-    // what the start owes, or the words it started on: where the game stands
-    ...(start && start.state !== 'unrecorded' ? [start.line] : []),
-    ...(round ? ['Studio interview ' + round.state + '. Read this round with pixelriver home --wait-for ' + round.round + ' --json.']
-      : gameBrief ? ['Studio game brief saved. Read gameBrief in pixelriver status --json before the interview.'] : []),
+  const now = new Date();
+  const hold = readHold(s.root);
+  const { checks, lines: due } = checkLines(s.root, now);
+  const action = p?.immediate || resume.action;
+  const budget = budgetLines(s.budget).filter((l): l is string => l !== null);
+  // where the game stands, a pause, whose move it is, what to do now, what fails and which check is due: the short form,
+  // and the head of the full one
+  const short = [
+    headLine(s, p) + (resume.folder ? ' · folder ' + resume.folder : ''),
+    ...(hold ? [`${holdText(hold, now)}: pixelriver hold --end once they ask for the build again`] : []),
+    // nothing is named to do now while the pause stands
+    ...(!hold && action ? ['do now: ' + action] : []),
+    // what the start owes, or what the owner sent on the look while the build runs; else the words it started on are the
+    // full form's
+    ...(start?.state === 'before' || (start?.state === 'started' && start.look) ? [start.line] : []),
+    ...(round ? [`Studio ${round.plan.review ? 'design review' : 'interview'} ${round.state}${round.state === 'sent' && round.collected ? ' and read' : ''}${resume.action?.includes(round.round) ? '' : ` (pixelriver home --wait-for ${round.round} --json${round.state === 'sent' && round.collected ? ' prints it again' : ''})`}.`]
+      : gameBrief ? ['Studio game brief saved. Read gameBrief in pixelriver status --json before you go on, and never ask any of it again.'] : []),
+    ...(p?.next ? [`${p.immediate ? 'planned' : 'next'}: ${clip(p.next, 100)}`] : []),
     ...(turns.length ? [`${turnsLine(turns)} · pixelriver turn`] : []),
+    ...[tiesLine(waitingTies(s.root))].filter((l): l is string => Boolean(l)),
+    ...(!p ? [`progress unavailable: ${why}`] : start?.state === 'before' ? [] : [worksLine(p.lanes), ...newestChecks(p.orchestration).filter((o) => o.notReached?.length).map((o) => `unproven: ${orchestrationText(o)}`), ...auditOwed(s.root, p.stage)]),
+    // (a check that is due is work of the build's)
+    ...(hold ? [] : due),
+    ...(owed ? [owedLine(owed, now)] : []),
+    ...[clockLine(s.budget)].filter((l): l is string => l !== null),
+    ...budget.filter((l) => /^(?:behind|note): /.test(l)),
+    ...(p ? [p.mismatch ? `mismatch: ${p.mismatch}` : null, p.stage === 'done' ? null : unconfirmedLine(p.notConfirmed), p.unverified.length ? unverifiedText(p.unverified) : null] : []).filter((l): l is string => Boolean(l)),
+    ...[leaseStatusLine(s.root)].filter((l): l is string => Boolean(l)),
+  ];
+  // the full form says each helper, each lane and the host in lines of their own
+  const closing = [p ? helpersLine(p.background) : null, p ? lanesHookLine(p.lanes) : null, p && p.stage !== 'done' ? workflowsLine(p.host) : null, 'every record and count: pixelriver status --full'].filter((l): l is string => l !== null);
+  const lines = !full ? [...short, ...closing] : [
+    ...short,
+    ...(start?.state === 'started' && !start.look ? [start.line] : []),
     ...(activity ? [`activity: ${activityText(activity)}`] : []),
-    ...(owed ? [owedLine(owed, new Date())] : []),
-    ...[clockLine(p?.budget)].filter(Boolean),
     ...(p?.lanes ? lanesLines(p.lanes) : []),
-    ...(unclosed.length ? [`do now: pixelriver milestone close ${unclosed[0].id} --playable "<what the player can do now>"`] : []),
+    ...(unclosed.length && !p?.immediate?.startsWith('pixelriver milestone close ') ? [`later: pixelriver milestone close ${unclosed[0].id} --playable "<what the player can do now>"`] : []),
     '',
     ...(style ? [styleText(style)] : []),
-    ...(p ? withScenes(progressLines(p), scenes) : [`progress unavailable: ${why}`]),
-    // the time budget (none set: no lines): elapsed against it, the phase now and the caps
-    ...budgetLines(s.budget),
-    ...[leaseStatusLine(s.root), tiesLine(waitingTies(s.root))].filter(Boolean),
+    ...(p ? withScenes(progressLines(p), scenes) : []),
+    // the time budget (none set: no lines): the hours and the caps; its clock and what is behind are above
+    ...budget.filter((l) => !short.includes(l)),
     // a new game with no start on record (it was being built before starts were recorded): said among the diagnostics
     ...(start?.state === 'unrecorded' ? [start.line] : []),
     `wiki: ${count(s.pages, 'page')} · ${count(s.drafts, 'draft')} · ${count(s.todos, 'unfilled marker')} · ${count(s.openQuestions, 'open question')}`,
@@ -520,5 +583,5 @@ export async function run({ cwd, flags, deps, env = process.env }: CommandContex
     'recent log:',
     ...(s.recentLog.length ? s.recentLog.map((e) => `  ${e}`) : ['  (empty)']),
   ];
-  return { data: { ...statusJson(s, p), start, interviewMode, ...(round ? { interview: round } : {}), ...(gameBrief ? { gameBrief } : {}), style, ownerTurns: turns, homePage, activity, owed, namedSounds: sounds, editor: editorJson(editor), historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
+  return { data: { ...statusJson(s, p), start, interviewMode, ...(round ? { interview: round } : {}), ...(gameBrief ? { gameBrief } : {}), ...(models ? { modelPlan: models } : {}), ...(ui ? { uiPlan: ui } : {}), style, ownerTurns: turns, checksDue: checks.due, framesNotCompared: checks.frames, hold, homePage, activity, owed, namedSounds: sounds, editor: editorJson(editor), historical, devServer: live.devServer, resume: live.resume, ...(scenes ? { scenes } : {}) }, text: lines.join('\n') };
 }

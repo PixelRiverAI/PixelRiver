@@ -306,9 +306,12 @@ export async function run(ctx: CommandContext & { stdin?: unknown; env?: Record<
     const activity = activityText(readActivity(root, { now }));
     // how many things wait on the owner leads the line, so a narrow host never cuts it; absent when nothing waits
     let turns = 0;
+    let closed = 0;
     try {
       const { ownerTurns } = await import('../turns.mts');
-      turns = (await ownerTurns(root, { env: ctx.env ?? process.env, now })).length;
+      const rows = await ownerTurns(root, { env: ctx.env ?? process.env, now });
+      closed = rows.filter((r) => r.state === 'closed').length;
+      turns = rows.length - closed;
     } catch {
       turns = 0;
     }
@@ -329,8 +332,10 @@ export async function run(ctx: CommandContext & { stdin?: unknown; env?: Record<
     } catch {
       owed = '';
     }
-    const { computeProgress } = await import('../progress.mts');
-    const p = computeProgress(root, { now });
+    const { computeProgress, resumeStart } = await import('../progress.mts');
+    const { startRound } = await import('../interview.mts');
+    const env = ctx.env ?? process.env;
+    const p = computeProgress(root, { now, env, resume: resumeStart(root, env, startRound) });
     if (!p.line) return quiet(`pixelriver status --line has no line for ${root}`);
     const columns = payload.columns ?? (ctx.env ?? process.env).COLUMNS;
     try {
@@ -344,8 +349,8 @@ export async function run(ctx: CommandContext & { stdin?: unknown; env?: Record<
     } catch {
       // the line is drawn all the same
     }
-    const line = [turns ? `your turn: ${turns}` : '', activity, p.line, owed, tracks].filter(Boolean).join(' · ');
-    if (ctx.json) return { data: { line, stage: p.stage, title: p.title, activity: activity || null, ...(turns ? { ownerTurns: turns } : {}), ...(owed ? { owed } : {}), ...(tracks ? { tracks } : {}) }, text: '' };
+    const line = [turns ? `your turn: ${turns}` : '', activity, p.line, closed ? `closed: ${closed}` : '', owed, tracks].filter(Boolean).join(' · ');
+    if (ctx.json) return { data: { line, stage: p.stage, title: p.title, activity: activity || null, ...(turns ? { ownerTurns: turns } : {}), ...(closed ? { closed } : {}), ...(owed ? { owed } : {}), ...(tracks ? { tracks } : {}) }, text: '' };
     return { data: null, text: fit(line, columns), textOnly: true };
   } catch (err) {
     return quiet(err instanceof Error && err.stack ? err.stack : String(err));

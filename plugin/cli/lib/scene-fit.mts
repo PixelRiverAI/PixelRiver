@@ -23,7 +23,7 @@ import type { BrowserWaitSeams } from './browser-run.mts';
 import { hashBuildInputs } from './build-cache.mts';
 import { GATE_RUN_ENV } from './gate-run.mts';
 import { errorMessage, field, isRecord } from './guards.mts';
-import { checkKitTarget, NO_KIT_STATIC_NOTE, resolveKitTarget, servesFiles } from './kit-driver.mts';
+import { checkKitTarget, NO_KIT_STATIC_NOTE, resolveKitTarget, servesFiles, startLimit } from './kit-driver.mts';
 import { stageKitRefusal } from './kit-copy.mts';
 import { CliError, count as countOf, escapeLine } from './output.mts';
 import { probeRenderer } from './page-watch.mts';
@@ -955,7 +955,7 @@ async function fitInTurn(opts: RunFitOptions, pw: ResolvedPlaywright, gameDir: s
     if (gpu && rh.gpu !== true) throw fail(`asked for the GPU, but ${rh.gpu === false ? `the browser reported ${rh.renderer}` : 'the browser\'s renderer could not be read'}: a fit never falls back to another renderer`, 'fit-renderer', 'run without --gpu (software rendering for every capture), or fix the GPU launch (pixelriver playtest --gpu shows it)');
     const live = browser;
     const backend: FitBackend = {
-      open: (entry, limit) => openSession({ browser: live, url: kitTarget.url, recipe: entry.recipe, seed: entry.seed, outDir: path.join(outDir, 'shots', entry.scene), staticBuild: servesFiles(kitTarget), limit }),
+      open: (entry, limit) => openSession({ browser: live, url: kitTarget.url, recipe: entry.recipe, seed: entry.seed, outDir: path.join(outDir, 'shots', entry.scene), staticBuild: servesFiles(kitTarget), readyMs: startLimit(root, gpu), limit }),
     };
     const run = await finishFit({
       root, loaded, inputs, backend, outDir, signal, notFrozen: frozenKind ? null : `the game ran at ${kitTarget.url}, which PixelRiver cannot freeze or hash (--url): run without --url for a proposal`,

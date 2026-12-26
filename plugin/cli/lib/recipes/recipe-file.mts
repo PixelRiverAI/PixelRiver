@@ -110,9 +110,9 @@ export function parseRef(ref: string): Ref | null {
 export const ITEM_REF = '$item';
 /** A word a list of words holds: lower-case letters and digits joined by single hyphens, at most MAX_WORD characters. */
 export const WORD_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-export const MAX_WORD = 16;
-/** The most items a list input holds. */
-export const MAX_LIST_ITEMS = 12;
+export const MAX_WORD = 24;
+/** The most items a list input holds: sizes are made one by one, words may name the parts of one piece of work. */
+export const maxItems = (of: string | undefined): number => (of === 'word' ? 40 : 12);
 /**
  * A prompt file a step names: `prompts/<file>` in the recipe's folder; in a recipe a run pins after expanding it, also
  * `prompts/use/<use step>/<file>` (a used recipe's prompt) and `prompts/each/<step>/<file>` (a group's prompt with its

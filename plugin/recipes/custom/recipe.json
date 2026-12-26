@@ -1,15 +1,16 @@
 {
   "schema": 1,
   "id": "custom",
-  "revision": 1,
+  "revision": 2,
   "title": "Custom asset",
-  "makes": { "kind": "any", "what": "one asset file no other recipe makes, made with whatever tool fits it" },
-  "summary": "For an asset no other recipe fits: your agent makes it with any tool it has and says how, it is approved by your rule, and it ships. Spends nothing itself; capture it to make the next one a recipe.",
+  "makes": { "kind": "any", "what": "an asset no other recipe makes, or the parts of one piece of work, made with whatever tool fits" },
+  "summary": "For work no other recipe fits: your agent makes it with any tool and says how, you approve it by your rule, it ships. One file, or the parts of one piece of work. Spends nothing itself.",
   "from": null,
   "inputs": [
     { "name": "brief", "type": "text", "summary": "what the asset is and shows, and what must read in the game" },
     { "name": "kind", "type": "text", "example": "a tiling ground texture", "summary": "what kind of thing it is, in a few words: a background, a tiling texture, a UI icon, a sound, a font, a 3D prop" },
     { "name": "tool", "type": "text", "example": "blender.mcp", "summary": "the tool that makes it: a capability id when one fits (pixelriver services list names them: blender.mcp, agent.code-2d), whose licence the record takes; else words, and the licence is not known" },
+    { "name": "parts", "type": "list", "of": "word", "optional": true, "tier": "main", "example": "crate,anchor,piano", "summary": "the files one piece of work makes, by name (crate,anchor,piano): each its own result, to approve, set aside or make again alone. Handed in from a folder, the names are its files" },
     { "name": "why", "type": "text", "optional": true, "example": "character-3d rigs only two legs; this walks on four", "summary": "why no recipe on the shelf fits: the recipe you read and what it lacks. A run whose tool can spend and that another recipe calls needs it, and the owner reads it in the run" }
   ],
   "steps": [
@@ -19,9 +20,19 @@
       "title": "Make it with the tool named, and say how",
       "kind": "agent",
       "instructions": "prompts/make.md",
+      "when": { "input": "parts", "given": false },
+      "outputs": [{ "name": "file", "kind": "any" }]
+    },
+    {
+      "id": "part",
+      "stage": "make",
+      "title": "Make this part with the tool named, and say how",
+      "kind": "agent",
+      "each": "$input.parts",
+      "instructions": "prompts/part.md",
       "outputs": [{ "name": "file", "kind": "any" }]
     }
   ],
-  "results": [{ "name": "asset", "from": "$step.make.file" }],
+  "results": [{ "name": "asset", "from": "$step.make.file" }, { "name": "part", "from": "$step.part.file" }],
   "stageTitles": { "make": "Make" }
 }

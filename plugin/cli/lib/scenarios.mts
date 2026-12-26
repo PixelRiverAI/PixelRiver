@@ -8,28 +8,30 @@ import { andList, BLOCKING_STAGES, BROWSER_LAUNCH_MS, canvasFiltersOf, gpuWanted
 import type { TimeLimit } from './playtest.mts';
 import {
   checkSide, comparePairs, failurePoint, foldRetake, framesCheck, GPU_GRACE_MS, GPU_LAUNCH_TIMEOUT_MS, GPU_PAGES, gpuCheckLines, gpuCheckSkipped, gpuChecking, gpuOnlyFailure, lookJudge, onMainGpu,
-  resolveGpuCheckMode, RETAKE_SETTLE_MS, withGpuBrowser,
+  flatText, ownCheck, ownFrames, resolveGpuCheckMode, RETAKE_SETTLE_MS, withGpuBrowser,
 } from './gpu-check.mts';
-import type { GpuCheckReport, Marked } from './gpu-check.mts';
+import type { GpuCheckReport, GpuFailure, Marked, NotCompared, OwnFrames } from './gpu-check.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import type { PlaywrightScope } from './resolve-playwright.mts';
 import { findProjectRoot, readProject } from './project.mts';
 import { toPosix } from './paths.mts';
 import { BABYLON_LITE_NA, isBabylonLiteGame, KIT_NA_BABYLON, kitAddCommand, SCENARIOS_DIR } from './kit.mts';
 import { kitMotion, kitStage, stageKitRefusal, stagesCast } from './kit-copy.mts';
-import { launchBrowser, paceOf, PAUSED_WAIT_NOTE, resolveKitTarget, runScenario, runScript, SCENARIO_TIMEOUT_MS, servesFiles, SETTLED_STEPS } from './kit-driver.mts';
+import { launchBrowser, LONE_PATIENCE, paceOf, PAUSED_WAIT_NOTE, replaceServer, resolveKitTarget, runScenario, runScript, SCENARIO_TIMEOUT_MS, servesFiles, SETTLED_STEPS, startLimit } from './kit-driver.mts';
 import { fileSafeName, parseJsonText, parseScenario, parseScript, scenarioWarnings, SpecError, WALL_TIME_STEPS } from './scenario-spec.mts';
 import type { ScenarioSpec } from './scenario-spec.mts';
+import { asShipped, exampleHint, exampleNote, gameWords, goneFromGame, isExample, refusedName } from './example-scenarios.mts';
 import { DEFAULT_VIEWPORT, orientationNotes, parseSizes, SizeError, sizeRecord, sizeText } from './viewports.mts';
 import { audioLine, captureLines, coverageLines, coverageReport, legibilityLines, mergeWarnings, probeRenderer, rendererLine, shippedAudio, uiSystemLines, uiSystemLinesBySize, warningsLine } from './page-watch.mts';
 import type { RendererInfo, WarningList } from './page-watch.mts';
 import { buildInputFiles, ensureLocalDir } from './build-cache.mts';
 import { gridBySize, writeSheet } from './sheet.mts';
 import { recordFeel } from './feel.mts';
+import { noteNumbers, readNote, sessionIds } from './play.mts';
 import { readMotionDefs } from './motion-store.mts';
 import { wikiRootFor } from './wiki.mts';
-import { affectedScenarios, CODE_EXT, copyRunRecords, designPages, eolNormalized, estimateRun, FAIL_LABELS, failureCategory, fileHash, gpuOwed, hashFiles, loadedFiles, mergeReplayShapes, readRuns, recordRuns, reloadedUnder, RUNS_FILE, specKey, touchedFiles, touchedShapes, viteBase } from './scenario-runs.mts';
-import type { ScenarioShape } from './scenario-runs.mts';
+import { affectedScenarios, CODE_EXT, copyRunRecords, designPages, eolNormalized, estimateRun, FAIL_LABELS, failureCategory, fileHash, goneExample, gpuOf, gpuOwed, hashFiles, loadedFiles, markGone, mergeReplayShapes, picturesOf, quietStart, readRuns, readyLimit, recordRuns, reloadedUnder, RUNS_FILE, specKey, touchedFiles, touchedShapes, viteBase } from './scenario-runs.mts';
+import type { GpuLook, GpuMarks, OpenPicture, ScenarioShape, SceneMove } from './scenario-runs.mts';
 import type { SourceShape } from './fn-scan.mts';
 import { quickSelect } from './quick-select.mts';
 import type { ChangeClass } from './change-kind.mts';
@@ -37,7 +39,7 @@ import { readOwed, writeOwed } from './owed.mts';
 import type { Owed } from './owed.mts';
 import { updateLatestAlias } from './evidence.mts';
 import { projectLoadEvents, RELINK_EXPECTATION } from './gl-programs.mts';
-import { chromiumCountText, chromiumProcesses, chromiumText, pagesAtOnce, pool } from './pool.mts';
+import { BUSY_SHARE, chromiumCountText, chromiumProcesses, chromiumText, cpuInUse, pagesAtOnce, pool } from './pool.mts';
 
 /** Where the last all-green `scenario run --all` is remembered (for --changed). */
 const LAST_GREEN = path.join('.pixelriver', 'scenarios', 'last-green.json');
@@ -60,9 +62,9 @@ function readsCoverage(target: { kind: string }): boolean {
 const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 /** A parsed scenario (scenario-spec.mts parseScenario), as this file reads it. */
-type Spec = { name: string; proves?: string; sizes?: string[]; steps: Array<{ kind: string } & Record<string, unknown>>; expect: object };
-/** A loaded scenario: the fields isSpec checks, and `inject`, `seed` and `hitch` as parseScenario's own type gives them. */
-type LoadedSpec = Spec & Pick<ScenarioSpec, 'inject' | 'seed' | 'hitch'>;
+type Spec = { name: string; proves?: string; sizes?: string[]; steps: Array<{ kind: string } & Record<string, unknown>>; expect: ScenarioSpec['expect'] };
+/** A loaded scenario: the fields isSpec checks, and `inject`, `seed`, `hitch` and `example` as parseScenario's own type gives them. */
+type LoadedSpec = Spec & Pick<ScenarioSpec, 'inject' | 'seed' | 'hitch' | 'example'>;
 
 /** Does parseScenario's answer have the fields this file reads (it always does: parseScenario validates them)? */
 const isSpec = (v: unknown): v is Spec => isFields(v) && typeof v.name === 'string' && (v.proves === undefined || typeof v.proves === 'string')
@@ -78,6 +80,8 @@ const gpuStatusOf = (runs: { scenarios?: Record<string, unknown> }, name: string
   return isFields(gpu) ? gpu.status : undefined;
 };
 /** A thrown value's message (an Error's), as `${err.message}` read it. */
+/** Whether the project is at Finishing or done. */
+const blockingStage = (project: { stage?: unknown } | null) => typeof project?.stage === 'string' && BLOCKING_STAGES.includes(project.stage);
 const messageOf = (err: unknown): unknown => (isFields(err) ? err.message : undefined);
 /** A compared frame's or entry's scenario: its group, else its label (gpu-check.mts keeps them as plain objects). */
 const groupOf = (f: object): string => String(('group' in f ? f.group : undefined) ?? ('label' in f ? f.label : undefined));
@@ -302,52 +306,102 @@ export function formatScenarioCheck(r: { files: CheckedFile[] }) {
   return lines.join('\n');
 }
 
+/** A scenario's cap and the game's ready limit in a run again alone: twice the first run's. */
+const LONE_TIMES = 2;
+/** Runs again alone that ran out of time there too: after this many no other late scenario of the run is run again. */
+const LONE_STOP = 3;
+/** The cap of a run alone that only asks whether a page answers: half the first run's. */
+const ASK_TIMES = 0.5;
+
 /**
- * After a run at `jobs` > 1: each environment/capture failure (a screenshot that ran out of time, a page or server gone)
- * runs once more alone, since the load of the runs beside it is often the cause (a WebGL game renders slowly headless:
- * a 3D game's screenshots can take 5.7 s each and time out four at a time), and each load-starved one (a watch that ran out
- * before the failure, the scenario's time cap: failureCategory `load`), and each skip whose page load or kit start ran out
- * of time (loadStarvedSkip: a page.goto past 30 s, a kit not ready in 10 s, both seen only under load). A game failure is
- * never retried. Nor is a kit not ready in time when no scenario of the run passed (a boot fault, not the load), and once
- * a page load or kit start skip (`boot`) skips again alone, the other skips of its kind are not run again: the load was
- * not the cause.
- * `results` are
- * in task order; the retried ones carry `retriedAlone`. `beside`: the GPU check's replays ran beside the pool, so even
- * at --jobs 1 a run was not alone (the caller lets them finish before this). A pool of one task ran alone whatever
- * --jobs says (ranWide), so a lone scenario at --jobs 4 is not run again. At any --jobs, a scenario whose page the dev
- * server loaded again under it (a save by another agent: reloadedUnder) runs once more on a fresh page.
+ * After a run: each environment/capture failure (a screenshot that ran out of time, a page or server gone) runs once more
+ * alone, since the load of the runs beside it is often the cause (a WebGL game renders slowly headless: a 3D game's
+ * screenshots can take 5.7 s each and time out four at a time), and so does each load-starved one (a watch or an until
+ * step that ran out before the failure, the scenario's time cap: failureCategory `load`), and each skip whose page load
+ * or kit start ran out of time (loadStarvedSkip). A game failure is never retried. Once a page load or kit start skip
+ * (`boot`) skips again alone, the other skips of its kind are not run again: the load was not the cause; and once
+ * LONE_STOP runs alone ran out of time, no other one that ran out of time is (`left`: the gate stays red for those). A
+ * page that answered nothing once its time ran out (`stuck`) goes first: it is the likeliest to be the game's. On a
+ * machine other programs keep busy, a boot skip alone says nothing of the others of its kind, so they run again too.
+ * `results` are in task order; the retried ones carry `retriedAlone`. `beside`: the GPU check's replays ran beside the
+ * pool, so even at --jobs 1 a run was not alone (the caller lets them finish before this). A pool of one task ran alone
+ * whatever --jobs says (ranWide), so a lone scenario at --jobs 4 is not run again for the load. At any --jobs, a scenario
+ * whose page the dev server loaded again under it (a save by another agent: reloadedUnder) runs once more on a fresh page.
+ * `lone`: the same tasks with more time (LONE_PATIENCE, LONE_TIMES), for the ones that ran out of it: with them, one that
+ * ran alone the first time runs again too, since a machine busy with other programs starves a single run as well.
+ * `gpu`: they run on the graphics card (each result says so). `busy` measures what the other programs use of the machine
+ * (pool.mts cpuInUse), asked while nothing here runs: after a run alone that ran out of time again, beside `before` or
+ * the measure after the run before it (`retriedAlone.busy`: the busier of the two). The `busy` it returns is the least of
+ * them when every run alone that ran out of time did so on a busy machine and with a page that answered (else null): the
+ * ones left out for time are then no more proven, and no more the game's, than those (fileFailure). A page beside the
+ * others that is only slow can answer nothing for as long as a frozen one, so then one left out whose page did is started
+ * alone for a moment (`ask`: the same tasks with ASK_TIMES): it answers and is left out like the others, or it is frozen.
  */
-export async function retryAlone<T extends Parameters<typeof failureCategory>[0] & { name?: string; skipCategory?: string }>(results: T[], tasks: Array<() => Promise<T>>, jobs: number, { beside = false }: { beside?: boolean } = {}): Promise<{ results: Array<T & { retriedAlone?: { firstReason: string; load?: RetryLoad } }>; note: string | null }> {
-  const got: Array<T & { retriedAlone?: { firstReason: string; load?: RetryLoad } }> = [...results];
+export async function retryAlone<T extends Parameters<typeof failureCategory>[0] & { name?: string; skipCategory?: string }>(results: T[], tasks: Array<() => Promise<T>>, jobs: number, { beside = false, lone = null, ask = null, gpu = false, busy = null, before = null }: { beside?: boolean; lone?: Array<() => Promise<T>> | null; ask?: Array<() => Promise<T>> | null; gpu?: boolean; busy?: (() => Promise<number | null>) | null; before?: number | null } = {}): Promise<{ results: Array<T & { retriedAlone?: RetriedAlone }>; note: string | null; left: number[]; busy: number | null }> {
+  const got: Array<T & { retriedAlone?: RetriedAlone }> = [...results];
   const wide = ranWide(jobs, tasks.length);
+  const started = anyStarted(results);
+  const isLate = (x: T) => loadStarvedSkip(x, { started });
   // a watch that ran out and the scenario's time cap count too (failureCategory's load-starved `load`), and a skip whose
   // page load or kit start ran out of time (`boot`); a page the dev server reloaded under the run at any --jobs (`reload`)
-  // a kit not ready in time in a run where nothing passed is the game's boot, not the machine's load
-  const anyPassed = got.some((x) => x.status === 'pass');
-  const first = got.map((x): { load?: RetryLoad } | null => {
-    if (reloadedUnder(x)) return { load: 'reload' };
-    if (!wide && !beside) return null;
+  const first = got.map((x): { load?: RetryLoad; time: boolean } | null => {
+    if (reloadedUnder(x)) return { load: 'reload', time: false };
     const c = failureCategory(x);
-    if (c?.category === 'environment') return c.load ? { load: c.load } : {};
-    if (!loadStarvedSkip(x)) return null;
-    return anyPassed || !KIT_LATE.test(String(x.reason ?? '')) ? { load: 'boot' } : null;
+    const late = isLate(x);
+    const time = late || c?.time === true;
+    if (!wide && !beside && !(lone && time)) return null;
+    if (late) return { load: 'boot', time };
+    return c?.category === 'environment' ? { ...(c.load ? { load: c.load } : {}), time } : null;
   });
   const again: number[] = [];
+  const left: number[] = [];
   // the boot skips (a page load past its time, a kit late) that skipped the same way alone: the load was not their cause
-  const bootKind = (x: T) => (KIT_LATE.test(String(x.reason ?? '')) ? 'kit' : 'goto');
   const skippedAlone = new Set<string>();
-  for (let i = 0; i < got.length; i += 1) {
-    const load = first[i]?.load;
-    if (!first[i] || (load === 'boot' && skippedAlone.has(bootKind(got[i])))) continue;
+  let ranOut = 0;
+  let asked = 0;
+  let leastBusy: number | null = null;
+  let used = before;
+  const stuckFirst = [...got.keys()].sort((a, b) => Number(Boolean(results[b].stuck)) - Number(Boolean(results[a].stuck)));
+  for (const i of stuckFirst) {
+    const f = first[i];
+    if (!f) continue;
+    const known = f.load === 'boot' && skippedAlone.has(startKind(got[i]));
+    if (known || (f.time && ranOut >= LONE_STOP)) {
+      if (!known && ask && !answers(got[i]) && leastBusy !== null && leastBusy >= BUSY_SHARE) {
+        const x = await ask[i]();
+        if (!answers(x) || !(isLate(x) || failureCategory(x)?.time)) {
+          if (!answers(x)) leastBusy = 0;
+          again.push(i);
+          got[i] = { ...x, retriedAlone: { firstReason: String(got[i].reason ?? '').slice(0, 200), ...(f.load ? { load: f.load } : {}), ...(gpu ? { gpu: true as const } : {}) } };
+          continue;
+        }
+        got[i] = x.status === 'skipped' ? x : { ...got[i], stuck: false };
+        asked += 1;
+      }
+      left.push(i);
+      continue;
+    }
     again.push(i);
-    const retry = await tasks[i]();
-    if (load === 'boot' && retry.status === 'skipped') skippedAlone.add(bootKind(got[i]));
-    got[i] = { ...retry, retriedAlone: { firstReason: String(got[i].reason ?? '').slice(0, 200), ...(load ? { load } : {}) } };
+    const patient = f.time && lone !== null;
+    const retry = await (patient ? lone : tasks)[i]();
+    let share: number | null = null;
+    if (patient && (isLate(retry) || failureCategory(retry)?.time)) {
+      ranOut += 1;
+      if (busy) {
+        const now = await busy();
+        share = used === null ? now : now === null ? used : Math.max(used, now);
+        used = now;
+      }
+      leastBusy = answers(retry) && share !== null ? Math.min(share, leastBusy ?? 1) : 0;
+    }
+    if (f.load === 'boot' && retry.status === 'skipped' && (share === null || share < BUSY_SHARE || STUCK_START.test(String(retry.reason ?? '')))) skippedAlone.add(startKind(got[i]));
+    got[i] = { ...retry, retriedAlone: { firstReason: String(got[i].reason ?? '').slice(0, 200), ...(f.load ? { load: f.load } : {}), ...(patient && gpu ? { gpu: true as const } : {}), ...(share !== null ? { busy: share } : {}) } };
   }
-  if (!again.length) return { results: got, note: null };
+  const whileBusy = leastBusy !== null && leastBusy >= BUSY_SHARE ? leastBusy : null;
+  if (!again.length) return { results: got, note: null, left, busy: whileBusy };
   // the first failure's kind before the verdict alone: "amber-gate (past the scenario cap under load) failed again"
   const LOAD = {
-    watch: 'its watch ran out under load', cap: 'past the scenario cap under load', boot: 'its page load or kit start ran out of time under load',
+    watch: 'its watch ran out under load', wait: 'its until step ran out of time under load', cap: 'past the scenario cap under load', boot: 'its page load or kit start ran out of time under load',
     reload: 'the dev server reloaded its page: a source edit while it ran?',
   };
   const words = again.map((i) => {
@@ -355,34 +409,126 @@ export async function retryAlone<T extends Parameters<typeof failureCategory>[0]
     return `${got[i].name}${load ? ` (${LOAD[load]})` : ''} ${got[i].status === 'pass' ? 'passed' : got[i].status === 'skipped' ? 'skipped again' : 'failed again'}`;
   }).join(', ');
   const loadOnly = again.filter((i) => first[i]?.load !== 'reload');
-  const hint = loadOnly.some((i) => got[i].status === 'pass') ? ' (slow captures under load: pixelriver perf probe; --jobs 2 may suit this game better)' : '';
+  const onGpu = loadOnly.filter((i) => got[i].retriedAlone?.gpu);
+  const passed = loadOnly.some((i) => got[i].status === 'pass');
+  const hint = !passed ? '' : onGpu.some((i) => got[i].status === 'pass') ? ' (too slow in software here: PIXELRIVER_PLAYTEST_GPU=1 runs the whole gate on the graphics card)' : ' (slow captures under load: pixelriver perf probe; --jobs 2 may suit this game better)';
   const reloads = again.length - loadOnly.length;
   const reloadHint = reloads ? `; while others edit the source, run on a frozen build: add --preview` : '';
   const where = wide ? `--jobs ${jobs}` : beside ? (jobs > 1 ? `--jobs ${jobs} (one run) beside the GPU check's replays` : '--jobs 1 beside the GPU check\'s replays') : `--jobs ${jobs}`;
   const starved = again.some((i) => first[i]?.load && first[i]?.load !== 'reload');
   const kinds = [...(loadOnly.length ? [`an environment/capture${starved ? ' or load-starved' : ''} failure`] : []), ...(reloads ? ['a reload under the run'] : [])].join(' or ');
-  const notRun = first.filter((c, i) => c?.load === 'boot' && !again.includes(i)).length;
-  const stopped = notRun ? `; ${countOf(notRun, 'more load skip')} not run again: one skipped the same way alone, so the load was not the cause` : '';
-  return { results: got, note: `re-ran ${countOf(again.length, 'scenario')} alone after ${kinds} at ${where}: ${words}${hint}${reloadHint}${stopped}` };
+  const boots = left.filter((i) => first[i]?.load === 'boot' && skippedAlone.has(startKind(got[i]))).length;
+  const late = left.length - boots;
+  const stopped = `${boots ? `; ${countOf(boots, 'more load skip')} not run again: one skipped the same way alone, so the load was not the cause` : ''}${late ? `; ${late} more not run again: ${ranOut} ran out of time alone too${asked ? ` (${asked} started alone for a moment: the page answers)` : ''}` : ''}`;
+  return { results: got, note: `re-ran ${countOf(again.length, 'scenario')} alone${onGpu.length ? ' on the graphics card' : ''} after ${kinds} at ${where}: ${words}${hint}${reloadHint}${stopped}`, left, busy: whileBusy };
 }
 
-/** Why a scenario ran again alone: a watch that ran out, the scenario's cap, its page load or kit start (boot), or a reload under it. */
-type RetryLoad = 'watch' | 'cap' | 'boot' | 'reload';
+/** Why a scenario ran again alone: a watch or an until step that ran out, the scenario's cap, its page load or kit start (boot), or a reload under it. */
+type RetryLoad = 'watch' | 'wait' | 'cap' | 'boot' | 'reload';
+/** A scenario run again alone: why, whether on the graphics card, and the share of the CPU other programs used when it ran out of time there too. */
+type RetriedAlone = { firstReason: string; load?: RetryLoad; gpu?: true; busy?: number };
+
+/** What is said of a scenario that ran out of time and was left out of the runs alone (retryAlone `left`), where they do not say why. */
+const notAlone = (name: string) => `it was not run again alone, so nothing tells a slow machine from a stuck game: fix the ones that failed alone and the next run takes this one alone too, or run it by itself on a quiet machine (pixelriver scenario run ${asArg(name)})`;
+
+/** What the other programs used of the machine around a run alone, in words, when that makes it a busy one (pool.mts BUSY_SHARE); else null. */
+const busyText = (x: { retriedAlone?: Pick<RetriedAlone, 'busy'> }): string | null => {
+  const share = x.retriedAlone?.busy;
+  return share !== undefined && share >= BUSY_SHARE ? `other programs used ${Math.round(share * 100)}% of its CPU` : null;
+};
+
+/** Whether a result's page still answered once its time ran out, or while it started. */
+const answers = (x: { stuck?: boolean; reason?: string }) => !x.stuck && !STUCK_START.test(String(x.reason ?? ''));
+
+/** What makes one left out of the runs alone not proven: its page answered, and those that ran alone were late on a busy machine only (retryAlone `busy`). */
+const leftUnproven = (x: { stuck?: boolean; reason?: string }, busy: number | null): string | null => {
+  const text = busy === null || !answers(x) ? null : busyText({ retriedAlone: { busy } });
+  return text === null ? null : `it ran out of time beside other scenarios on a busy machine (${text}), as the ones run again alone did`;
+};
 
 /**
  * A skip filed as the game's that a busy machine gives: the page load ran past its time (kit-driver openKitPage "the
- * page did not load (page.goto: Timeout 30000ms exceeded.)") or the kit was not ready in time (waitForKit "the kit
- * never became ready within 10 s"). Under --jobs 4 on software WebGL both came and went with the load; alone they passed.
+ * page did not load (page.goto: Timeout 30000ms exceeded.)"), the kit was not ready in time (waitForKit "the kit never
+ * became ready within 30 s") or the page answered nothing meanwhile. Under --jobs 4 on software WebGL all came and went
+ * with the load; alone they passed. Never one whose page threw: the game broke while it started. `started`: another
+ * scenario of the run did start, so the page has a playtest kit, and one it had not loaded yet ("the playtest kit is
+ * absent") is late too.
  */
-export function loadStarvedSkip(x: { status: string; reason?: string; skipCategory?: string }): boolean {
+export function loadStarvedSkip(x: { status: string; reason?: string; skipCategory?: string; pageErrors?: readonly string[] }, { started = false }: { started?: boolean } = {}): boolean {
   const reason = String(x.reason ?? '');
   // a module that failed to load (kit-driver moduleFailureText) is the game's code, whatever came after it
-  if (/the game's code did not load/i.test(reason)) return false;
-  return x.status === 'skipped' && x.skipCategory === 'game' && (/the page did not load \([^)]*Timeout \d+ ?ms exceeded/i.test(reason) || KIT_LATE.test(reason));
+  if (/the game's code did not load/i.test(reason) || x.pageErrors?.length) return false;
+  return x.status === 'skipped' && (x.skipCategory === 'game' || x.skipCategory === 'environment') && (/the page did not load \([^)]*Timeout \d+ ?ms exceeded/i.test(reason) || KIT_LATE.test(reason) || STUCK_START.test(reason) || (started && KIT_ABSENT.test(reason)));
 }
 
-/** waitForKit's skip for a kit that was there but not ready in time (kit-driver.mts). */
+/** Whether some scenario of a run started: its page loaded and its kit was ready. */
+const anyStarted = (results: ReadonlyArray<{ status: string }>) => results.some((x) => x.status !== 'skipped');
+
+/** waitForKit's skip for a kit that was there but not ready in time, and for a page that answered nothing (kit-driver.mts). */
 const KIT_LATE = /the kit never became ready within/i;
+const KIT_ABSENT = /the playtest kit is absent: no window\.__playtest within/i;
+const STUCK_START = /stopped answering while it started/i;
+/** Which start ran out of time: the page's load, or the kit after it. */
+const startKind = (x: { reason?: string }) => (/the page did not load \(/i.test(String(x.reason ?? '')) ? 'goto' : 'kit');
+
+/**
+ * File each start that ran out of time (loadStarvedSkip) once the runs alone are done: the machine's while other
+ * scenarios of the run did start and nothing says the game is stuck: it did not run alone yet, or it did, on a busy
+ * machine. The game's when no scenario started, when its page answered nothing even alone, or when it was late alone on a
+ * quiet machine: the hint says how the limit is set. Only starts of one kind stand for each other: once one of them ran
+ * alone, its answer is every one's of its kind. `unproven` is the one that was itself late alone on a busy machine, and one
+ * left out of the runs alone when those were (leftUnproven): any other that did not run again alone keeps the gate red,
+ * and its hint says what to do.
+ * @param alone whether the first run of each had the machine to itself
+ */
+function fileLateStarts(results: ScenarioResult[], { alone, left, leftBusy, readyMs, quietMs }: { alone: boolean; left: ReadonlySet<ScenarioResult>; leftBusy: number | null; readyMs: number; quietMs: number | null }) {
+  const started = anyStarted(results);
+  for (const x of results) {
+    if (!loadStarvedSkip(x, { started })) continue;
+    const judged = x.retriedAlone ? x : results.find((y) => y.retriedAlone && loadStarvedSkip(y, { started }) && startKind(y) === startKind(x));
+    const stuck = Boolean(judged) && STUCK_START.test(String(judged?.reason ?? ''));
+    const busy = judged ? busyText(judged) : null;
+    const machine = started && !stuck && (judged ? busy !== null : !alone || left.has(x));
+    const beside = left.has(x) ? leftUnproven(x, leftBusy) : null;
+    if (machine && (busyText(x) || beside)) {
+      x.skipCategory = 'environment';
+      x.unproven = busyText(x) ? `the game did not start in time on a busy machine (${busy})` : `${beside}`;
+      x.hint = `${x.unproven}: not a bug in the game and not proven either; run it again when the machine is quieter`;
+    } else if (machine) x.hint = `the game did not start in time, and ${notAlone(x.name)}`;
+    else {
+      const quiet = quietMs !== null ? `; its last green runs started in ${sec(quietMs)}` : '';
+      x.hint = stuck
+        ? 'the page answered nothing while it started, alone too: look for an endless loop or one very long task at boot'
+        : `it had ${sec(readyMs)} to start${quiet}: pixelriver perf hitch measures the start and names what makes it slow; for a game that is meant to take longer, set "perf": { "readyMs": <ms> } in pixelriver/project.json`;
+    }
+  }
+}
+
+/**
+ * File a failed result by its category (failureCategory). `unproven`, not proven and nothing wrong, is only what ran out
+ * of time alone too while other programs kept the machine busy, or was left out of the runs alone (`left`) when that is all
+ * those show (`leftBusy`, leftUnproven). Any other left out keeps the gate red: its note says what to do.
+ */
+export function fileFailure(x: ScenarioResult, c: NonNullable<ReturnType<typeof failureCategory>>, { left, leftBusy = null }: { left: boolean; leftBusy?: number | null }): void {
+  x.failCategory = c.category;
+  const beside = c.time && left ? leftUnproven(x, leftBusy) : null;
+  x.failNote = beside ? `${beside}: nothing it saw was wrong, so it is not proven; run it again when the machine is quieter` : c.time && left ? `it ran out of time beside other scenarios, and ${notAlone(x.name)}` : c.note;
+  if (c.category !== 'environment' || !c.time) return;
+  if (beside) x.unproven = beside;
+  else if (busyText(x)) x.unproven = `it ran out of time on a busy machine (${busyText(x)})`;
+}
+
+/**
+ * The scenarios a run did not prove because their time ran out, when that is all that is against it: at least one
+ * scenario passed, every other result only ran out of time on a busy machine (`unproven`: fileFailure), and the GPU
+ * check did not fail. null for a green run, and for one with anything wrong in it: a missed expectation, an uncaught
+ * error, a stuck page, a skip of another kind, an invalid file.
+ */
+export function unprovenNames(r: { results: ReadonlyArray<{ name: string; status: string; unproven?: string }>; gpuCheck?: { status?: unknown } | null }): string[] | null {
+  const open = r.results.filter((x) => x.status !== 'pass');
+  if (!open.length || open.length === r.results.length || r.gpuCheck?.status === 'failed' || !open.every((x) => x.unproven)) return null;
+  return [...new Set(open.map((x) => x.name))];
+}
 
 /** The most scenarios the gate runs at once by default (one browser context each). */
 export const DEFAULT_MAX_JOBS = 4;
@@ -643,6 +789,44 @@ export function changedSince(stamps: Record<string, string | null> | null, gameD
   return [...new Set([...Object.keys(stamps), ...Object.keys(now)])].filter((rel) => (stamps[rel] ?? null) !== (now[rel] ?? null)).sort();
 }
 
+/**
+ * Recent Keep changes notes, read only for failures. Require one known game input, still the written size and
+ * unsaved since that note (sentAt has second precision). A note sent only to the agent gives no evidence the
+ * run included it. The note never supplies a path to open. Bound the look-back even on a long-running project.
+ */
+export function editorMoves(root: string, stamps: ReturnType<typeof inputStamps>, now: Date): SceneMove[] {
+  if (!stamps) return [];
+  const moves: SceneMove[] = [];
+  const seen = new Set<string>();
+  for (const id of sessionIds(root).slice(0, 8)) {
+    for (const n of noteNumbers(root, id).slice(-20).reverse()) {
+      const note = readNote(root, id, n);
+      if (!note || note.deleted || !isFields(note.context) || note.context.kind !== 'editor' || typeof note.sentAt !== 'string') continue;
+      if (!Array.isArray(note.changes) || !Array.isArray(note.files) || note.files.length !== 1) continue;
+      const file: unknown = note.files[0];
+      if (!isFields(file) || typeof file.path !== 'string' || !Object.hasOwn(stamps, file.path)) continue;
+      const stamp = stamps[file.path];
+      if (!stamp || seen.has(file.path)) continue;
+      seen.add(file.path);
+      const at = Date.parse(note.sentAt);
+      const [mtime, bytes] = stamp.split(':').map(Number);
+      if (!(at < now.getTime() && mtime < at + 1000 && bytes === file.bytes)) continue;
+      for (const c of note.changes as unknown[]) {
+        if (!isFields(c) || c.kind !== 'entity' || c.op !== 'change' || typeof c.id !== 'string' || !c.id || !isFields(c.at) || !isFields(c.fields)) continue;
+        const { x, y } = c.at;
+        if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const fields = [];
+        for (const axis of ['x', 'y']) {
+          const pair = c.fields[axis];
+          if (Array.isArray(pair) && pair.length === 2 && Number.isFinite(pair[0]) && pair[0] !== pair[1] && pair[1] === c.at[axis]) fields.push(`${axis} ${pair[0]} -> ${pair[1]}`);
+        }
+        if (fields.length) moves.push({ at, id: c.id, file: file.path, x, y, diff: fields.join(', ') });
+      }
+    }
+  }
+  return moves;
+}
+
 /** The note for build inputs saved during a run: the run tested the code from before them. */
 function changedDuringRunNote(files: string[]) {
   const list = `${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`;
@@ -721,14 +905,19 @@ function takesScreenshot(spec: object): boolean {
 
 /** A viewport parseSizes gives (viewports.mts). */
 type Viewport = ReturnType<typeof parseSizes>[number];
-/** A scenario's GPU replay: the scenario and its first size. */
+/** A viewport's id, '' for the default one of a scenario that names no sizes. */
+const idOf = (vp: { id: string } | null | undefined) => vp?.id ?? '';
+/** A scenario's GPU replay: the scenario and the size it takes (runScenarioSuite turnOf). */
 type Replay = { s: { file: string; spec: LoadedSpec }; vp: Viewport | null };
 /** A GPU replay as it ended: the time cap kept it from starting, its run drew no WebGL, or its result. */
 type ReplayDone = Replay & { capped?: boolean; noWebgl?: boolean; res?: ScenarioResult };
-/** A frame or failure the GPU retakes take again, with the reference run to pace to (a replay's in a reverse check). */
-type Suspect = { name: string; ref: ScenarioResult | null; inputs: boolean };
+/** A software take of a result alone: `plain`, a picture of it looks blank by itself or its last check failed there; `stands`, it needs none now. */
+type SoftTake = Replay & { plain: boolean; stands: boolean };
+/** A frame or failure the GPU retakes take again, with the reference run to pace to (a replay's in a reverse check); `stuck`: its page answered nothing. */
+type Suspect = { name: string; ref: ScenarioResult | null; inputs: boolean; stuck?: true };
 /** What the GPU check's extra browser came back with (withGpuBrowser, onMainGpu), and the retakes' comparison. */
-type GpuRun = Awaited<ReturnType<typeof withGpuBrowser>> & Partial<Awaited<ReturnType<typeof retakeSuspects>>>;
+type GpuBrowserRun = Awaited<ReturnType<typeof withGpuBrowser>>;
+type GpuRun = GpuBrowserRun & Partial<Awaited<ReturnType<typeof retakeSuspects>>>;
 
 /**
  * One scenario run's result as the suite reads and extends it: kit-driver runScenario's answer, or a skip. A GPU replay's
@@ -741,15 +930,22 @@ type ScenarioResult = {
   screenshots?: string[]; touched?: string[] | null; loaded?: string[] | null; shapes?: Record<string, ScenarioShape> | null; warnings?: string[]; pageErrors?: string[]; failedRequests?: unknown;
   expectations?: Array<{ expectation: string; ok: boolean; observed?: unknown }>; failedStep?: { kind: string; i: number };
   watchRanOut?: Array<{ i: number; step: string; text: string }>; reloaded?: string; glPrograms?: { errors?: string[]; warnings?: string[] };
-  consoleWarnings?: object[]; hotReloadsHeld?: HeldReloads | null;
+  consoleWarnings?: object[]; consoleErrors?: string[]; hotReloadsHeld?: HeldReloads | null;
+  eventLog?: Awaited<ReturnType<typeof runScenario>>['eventLog'] | string;
   capture?: { timing?: Record<string, number | null>; contextType?: unknown; draws?: unknown; warnings?: string[] } | null;
-  retriedAlone?: { firstReason: string; load?: RetryLoad };
+  retriedAlone?: RetriedAlone;
+  /** Its run alone was on the graphics card in a run on SwiftShader: its frames and timings are the card's. */
+  onGpu?: boolean;
+  /** It only ran out of time, and not by the game's fault: why. Not proven, and no wrong result. */
+  unproven?: string;
+  /** Its time ran out and its page then answered nothing (kit-driver runScenario). */
+  stuck?: boolean;
 };
 /** A scenario run's result in the suite's results, with its scenario file. */
 type SuiteResult = ScenarioResult & { file: string };
 
 /** One run's result as the runs record reads it. */
-type RunResult = { name: string; file: string; status: string; run?: number; durationMs?: number; screenshots?: string[]; touched?: string[] | null; loaded?: string[] | null; shapes?: Record<string, ScenarioShape> | null; failedRequests?: unknown };
+type RunResult = Parameters<typeof recordRuns>[1][number] & { failedRequests?: unknown };
 
 /**
  * Each scenario's runs record as soon as every run of it (each size, each repeat) has a result, so a run killed at a
@@ -830,6 +1026,10 @@ type SuiteRun = {
   quick?: QuickInfo; preempted?: Preempted; subset?: { ran: ReturnType<typeof selectScenarioNames>; of: number }; estimate?: ReturnType<typeof estimateRun>;
   target: ReturnType<typeof targetRecord> | null; playwright: UsedPlaywright | null; timings: ReturnType<typeof runTimings>; gpuCheck?: GpuCheckReport;
   changedDuringRun?: ReturnType<typeof changedSince>; notes: string[]; results: SuiteResult[]; outDir: string; owed: Owed | null;
+  /** The scenarios that only ran out of time, when nothing else is against the run (unprovenNames): not green, not wrong. */
+  unproven?: string[];
+  /** The starter's example scenarios the run left out: the running game refused a name they use (example-scenarios.mts). */
+  examples?: Array<{ name: string; file: string; why: string }>;
 };
 
 /**
@@ -894,6 +1094,11 @@ export function scenarioSuiteRefusal(opts: { cwd: string; names?: string[]; dir?
  *   quick check asked this run to stop, no scenario, GPU replay or rerun starts, the ones running finish, and the run
  *   ends there, not green, with report.preempted (how many of its scenarios ran every size, of how many, and the others);
  *   what finished keeps its progress record, and what it did not reach stays owed.
+ *   `machineBusy` measures the CPU other programs use around a run alone (pool.mts cpuInUse; tests pass their own).
+ * A scenario that ran out of time runs again alone with more time, on the graphics card when the run is on SwiftShader and
+ * the machine has one (retryAlone); one that still only ran out of time, on a busy machine, is `unproven`: the run is not
+ * green, and report.unproven names them when nothing else is against it. A starter's example scenario that the running
+ * game refuses by name is left out, with a note (report.examples).
  * At its end every run rewrites the owed record (owed.mts, under `recordsRoot` when given): what the full gate still owes
  * once this run is recorded; report.owed is that record.
  */
@@ -905,19 +1110,14 @@ export async function runScenarioSuite(opts: {
     dir?: string; devArgs?: string[]; launchGpu?: NonNullable<Parameters<typeof withGpuBrowser>[3]>['launch']; gpuGraceMs?: number;
     onEstimate?: (text: string) => void; onRunDir?: (outDir: string, estimateSec: number | null) => void; recordsRoot?: string | null;
     quick?: { change: ChangeClass; budgetMs: number }; preempted?: () => boolean; jobsWhy?: string | null; frozenBuild?: boolean;
+    machineBusy?: () => Promise<number | null>;
   }): Promise<Marked<UnchangedRun | SuiteRun>> {
   const { cwd, repeat = 1, env = process.env, now = new Date(), jobs = 1 } = opts;
   // what it refuses with no browser, first: a command that waits for the game's browser asked the same before its wait
   // (scenarioSuiteRefusal), and the files may have changed during it
-  const { root, specs, invalid, project, override, picked } = scenarioSuiteRefusal(opts);
+  const { root, specs: written, invalid, project, override, picked } = scenarioSuiteRefusal(opts);
   // the game's own load events (perf.loadEvents): the relink gate treats them as loads
   const loadEvents = projectLoadEvents(project);
-  let selected = specs;
-  let selectedInvalid = invalid;
-  if (picked.length) {
-    selected = specs.filter((s) => picked.includes(s.spec.name));
-    selectedInvalid = [];
-  }
   const gameDir = opts.dir ? path.resolve(cwd, opts.dir) : root;
   // the motion checks the scenarios' {"motion": …} steps trace (pixelriver/motion.json; null when there is none)
   const motionLoad = readMotionDefs(root);
@@ -935,15 +1135,25 @@ export async function runScenarioSuite(opts: {
   }
   const runs = readRuns(root);
   const preNotes: string[] = [];
+  // the starter's examples the running game refused by name before: --changed, --quick and what is owed leave such a one
+  // out while its file stays as it is (example-scenarios.mts); the full run asks the running game again
+  const gone = written.flatMap((s) => {
+    const why = isExample(s.spec) ? goneExample(root, s, runs) : null;
+    return why === null ? [] : [{ name: s.spec.name, file: s.file, why }];
+  });
+  const specs = written.filter((s) => !gone.some((x) => x.name === s.spec.name));
+  let selected = picked.length ? written.filter((s) => picked.includes(s.spec.name)) : written;
+  const selectedInvalid = picked.length ? [] : invalid;
   let affected: ReturnType<typeof affectedScenarios> | null = null;
   const gpuMode = resolveGpuCheckMode(opts.gpuCheck, env);
+  const gpuLook: GpuLook = gpuMode === 'gpu-run' ? 'own' : gpuChecking(gpuMode);
   if (opts.changed && full && hash && !invalid.length) {
     const read = readJson(path.join(root, LAST_GREEN));
     const last = isFields(read) ? read : null;
     // no shortcut while the check runs and the runs record owes a scenario a GPU look (gpuOwed: a blank, replays the
     // time cap cut, a check that did not run, a green made with the check off or before it); read from the record, so a
     // run that checks them clears it (last-green.json's gpuUnchecked only says what the full run left)
-    const owed = gpuChecking(gpuMode) ? specs.filter((s) => gpuOwed(s, runs, { gpu: true })).map((s) => s.spec.name) : [];
+    const owed = gpuLook ? specs.filter((s) => gpuOwed(s, runs, { gpu: gpuLook })).map((s) => s.spec.name) : [];
     // the green run's hash left out its own output folder (last-green.json `out`): compare like with like
     const lastOut = typeof last?.out === 'string' && last.out ? last.out : null;
     let current: string | null = hash;
@@ -957,14 +1167,14 @@ export async function runScenarioSuite(opts: {
     // and no file a green run exercised changed, wherever it lives (runs.json `touched`: any folder, even one the hash skips)
     // (last-green.json is this file's own: its time and count are there whenever it says ok)
     if (last && last.hash === current && last.ok === true && askedPreview(last) === askedPreview(opts) && !owed.length && !touchedChanged(specs, runs, root).length && typeof last.at === 'string' && typeof last.passed === 'number') {
-      const owedNow = rewriteOwed({ root, recordsRoot: opts.recordsRoot ?? root, gameDir, specs, project, jobs, gpu: gpuChecking(gpuMode), renderer: gpuWanted(env) ? 'gpu' : 'software', now });
+      const owedNow = rewriteOwed({ root, recordsRoot: opts.recordsRoot ?? root, gameDir, specs: written, project, jobs, gpu: gpuLook, renderer: gpuWanted(env) ? 'gpu' : 'software', now });
       return { ok: true, unchanged: true, since: last.at, lastReport: typeof last.report === 'string' ? last.report : undefined, passed: last.passed, failed: 0, skipped: 0, skippedBy: {}, repeat: 1, target: null, playwright: null, notes: [`unchanged since the green run at ${last.at}: the game folder's files, the files the scenarios exercised and the scenario files are the same, so the gate is still green (no run)`], results: [], outDir: null, owed: owedNow };
     }
     // something changed: before Finishing, only what it affects (plus the smoke set); at Finishing, everything
     if (project && BLOCKING_STAGES.includes(project.stage)) preNotes.push(`stage ${project.stage}: --changed runs every scenario once anything changed (the affected-only run is for building; Finishing needs the full gate)`);
     else {
       const inputs = safeInputs(gameDir, root);
-      let a = inputs ? affectedScenarios({ root, specs, runs, inputs, project, prefix: toPosix(path.relative(root, gameDir)), gpu: gpuChecking(gpuMode) }) : null;
+      let a = inputs ? affectedScenarios({ root, specs, runs, inputs, project, prefix: toPosix(path.relative(root, gameDir)), gpu: gpuLook }) : null;
       // a change no recorded run exercised, with no smoke set to run: a run of nothing proves nothing, so the fastest
       // scenario runs and the note says why (a full run when it is the only scenario)
       if (a && !a.all && !a.run.length) a = withFallbackSmoke(a, specs, runs, project);
@@ -984,7 +1194,7 @@ export async function runScenarioSuite(opts: {
     if (!inputs) preNotes.push("--quick runs every scenario: the game folder's files could not be hashed to compare with their last green runs");
     else {
       const { change, budgetMs } = opts.quick;
-      const q = quickSelect({ root, specs, runs, inputs, project, budgetMs, jobs, change, prefix: toPosix(path.relative(root, gameDir)), gpu: gpuChecking(gpuMode) });
+      const q = quickSelect({ root, specs, runs, inputs, project, budgetMs, jobs, change, prefix: toPosix(path.relative(root, gameDir)), gpu: gpuLook });
       let run = q.run;
       // nothing reached and no smoke set: a run of nothing proves nothing, so the fastest scenario runs (as --changed)
       if (!run.length) {
@@ -996,6 +1206,8 @@ export async function runScenarioSuite(opts: {
       quick = { change, budgetMs, run, of: specs.length, fileLevel: q.fileLevel, notRun: q.owed, estimateMs: q.estimateMs };
     }
   }
+  // the examples it did not ask the running game about again
+  const examples = affected || quick ? gone : [];
   // a run of a subset is not a full run: it never stands for the whole gate (last-green.json); nor is a run that left
   // the GPU check out (gpuCheck: false)
   const fullRun = full && !affected && !quick && opts.gpuCheck !== false;
@@ -1037,10 +1249,11 @@ export async function runScenarioSuite(opts: {
     }
   };
   let target: Awaited<ReturnType<typeof resolveKitTarget>> | null = null;
+  let foundNotes = 0;
   let browser: Awaited<ReturnType<typeof launchBrowser>> | null = null;
   const used = new Map<string, Viewport>();
   for (const s of selected) for (const vp of sizesOf(s.spec) ?? []) used.set(vp.id, vp);
-  const notes = [...orientationNotes(project, [...used.values()]), ...preNotes];
+  const notes = [...orientationNotes(project, [...used.values()]), ...preNotes, ...(examples.length ? [exampleNote(examples)] : [])];
   if (gpuMode === 'off') {
     const owed = selected.map((s) => s.spec.name).filter((n) => gpuStatusOf(runs, n) === 'failed');
     if (owed.length) notes.push(`the GPU check is off (PIXELRIVER_PLAYTEST_GPU=0), and ${owed.join(', ')} went blank or failed on the GPU at the last check: players with a GPU still see that until a check passes`);
@@ -1054,22 +1267,71 @@ export async function runScenarioSuite(opts: {
   const scheduled: Array<{ name: string; sizes: number }> = [];
   for (let r = 1; r <= repeat; r++) for (const s of selected) for (let k = 0, n = (sizesOf(s.spec) ?? [null]).length; k < n; k++) scheduled.push({ name: s.spec.name, sizes: n });
   // the GPU check (gpu-check.mts): an extra browser (the GPU; SwiftShader under PIXELRIVER_PLAYTEST_GPU=1, whose run is on the
-  // GPU) replays every scenario that takes a screenshot once (run 1, its first size), up to GPU_PAGES at once beside the
+  // GPU) replays every scenario that takes a screenshot once (run 1, one size: turnOf), up to GPU_PAGES at once beside the
   // pool, the ones whose last GPU check is oldest first; replays not started GPU_GRACE_MS after the pool finished are
-  // not started, and go first next time
+  // not started, and go first next time. A run that is on the GPU itself has no such replays beside it: its frames are
+  // looked at by themselves (ownFrames), and only a scenario with one that looks blank is replayed in software, after the
+  // pool; one whose last comparison failed or is owed is replayed beside it, and in a full run at Finishing so is each
+  // scenario no software pass has compared yet (softwarePass)
   const side = checkSide(gpuMode);
   let gpuCheck: GpuCheckReport | null = gpuCheckSkipped(gpuMode);
-  const replays: Replay[] = gpuChecking(gpuMode) ? orderReplays(selected.filter((s) => s.spec.steps.some((st) => st.kind === 'screenshot')).map((s) => ({ s, vp: (sizesOf(s.spec) ?? [null])[0] })), runs) : [];
+  // the scenarios nothing changed for since their last green run (what --changed leaves out), by the record as this run
+  // found it: what was compared of those, or looked at, still stands
+  const unchanged = () => {
+    const inputs = safeInputs(gameDir, root);
+    const now = inputs ? affectedScenarios({ root, specs, runs, inputs, project, prefix: toPosix(path.relative(root, gameDir)) }).reasons : null;
+    return new Set(now ? specs.map((s) => s.spec.name).filter((n) => (now[n] ?? 'smoke set') === 'smoke set') : []);
+  };
+  let atStart: Set<string> | null = null;
+  let atEnd: Set<string> | null = null;
+  const sameFiles = () => (atEnd ??= unchanged());
+  /** The first size this run takes of a scenario, by its name; and a size's id where it is another one. */
+  const firstOf = (name: string) => {
+    const s = selected.find((x) => x.spec.name === name);
+    return s ? idOf((sizesOf(s.spec) ?? [null])[0]) : '';
+  };
+  const sizeAt = (s: { spec: LoadedSpec }, vp: Viewport | null) => (idOf(vp) === firstOf(s.spec.name) ? null : idOf(vp));
+  /** Why a size of a scenario needs no software frame now: it was compared, or somebody looked at these pictures of it, on the same files. */
+  const standing = (name: string, size: string, labels: string[]): string | null => {
+    if (!sameFiles().has(name)) return null;
+    const gpu = gpuOf(runs.scenarios[name]);
+    if (comparedSizes(gpu, firstOf(name)).includes(size)) return 'compared before, on the same files';
+    const meant = picturesOf(gpu).filter((p) => p.size === size && p.meant);
+    return meant.length && labels.every((l) => meant.some((p) => p.label === l)) ? `somebody looked at its picture before, on the same files: "${clipWhy(meant[0].meant)}"` : null;
+  };
+  // the size of a scenario its replay takes: the first; once that was compared on the same files, the next one that was
+  // not; and where its last check failed, the size it failed at
+  const turnOf = (s: { spec: LoadedSpec }) => {
+    const sizes = sizesOf(s.spec) ?? [null];
+    const gpu = sizes.length > 1 ? gpuOf(runs.scenarios[s.spec.name]) : null;
+    if (gpu?.status === 'failed') return sizes.find((vp) => idOf(vp) === gpu.size) ?? sizes[0];
+    const done = comparedSizes(gpu, idOf(sizes[0]));
+    if (!done.length || !(atStart ??= unchanged()).has(s.spec.name)) return sizes[0];
+    return sizes.find((vp) => !done.includes(idOf(vp))) ?? sizes[0];
+  };
+  const shotReplays: Replay[] = gpuChecking(gpuMode) ? orderReplays(selected.filter((s) => takesScreenshot(s.spec)).map((s) => ({ s, vp: turnOf(s) })), runs) : [];
+  let replays: Replay[] = side.reverse ? softwarePass(shotReplays, runs, { project, full: fullRun }) : shotReplays;
   // the renderer the pool runs on (SwiftShader unless PIXELRIVER_PLAYTEST_GPU=1): timings are kept and read per renderer
   const poolRenderer = gpuWanted(env) ? 'gpu' : 'software';
+  // how long the game may take to start: its own measured start, or the project's setting (a caller's own scenario cap,
+  // as tests give, holds the start to it too)
+  const readyMs = Math.min(readyLimit(runs, project, poolRenderer), opts.scenarioTimeoutMs ?? Infinity);
   const estimate = estimateRun(scheduled, runs, jobs, { extraMs: replays.length ? gpuWaitEstimate(runs, replays.length) : 0, renderer: poolRenderer });
   if (estimate && opts.onEstimate) opts.onEstimate(estimate.text);
   opts.onRunDir?.(outDir, estimate ? Math.round(estimate.ms / 1000) : null);
   let gpuJob: ReturnType<typeof withGpuBrowser> | null = null;
   let gpuSettled = false;
   let gpuRun: GpuRun | null = null;
-  // more than one scenario ran at once (ranWide): failures are then not judged alone
-  let wide = false;
+  // more than one scenario ran at once (ranWide), or the GPU check's replays ran beside them: failures are then not
+  // judged alone; `left`: the results that ran out of time and were not run again alone
+  let shared = false;
+  let left: ReadonlySet<ScenarioResult> = new Set();
+  let leftBusy: number | null = null;
+  // the scenarios whose software take alone ended with no picture of its own
+  const tried = new Set<string>();
+  // the run's own frames looked at by themselves (a run on the GPU), and the scenarios whose frames all show something
+  let own: OwnFrames | null = null;
+  let ownFine: string[] = [];
   // a quick check asked this run to stop (`opts.preempted`) and some scenario never started: report.preempted
   let preempted: Preempted | null = null;
   let gpuStopAt = Infinity;
@@ -1093,6 +1355,7 @@ export async function runScenarioSuite(opts: {
         target = await resolveKitTarget({ cwd, dir: opts.dir, url: opts.url, cmd: opts.cmd, port: opts.port, preview: opts.preview, reuseBuild: opts.reuseBuild, env, projectRoot: opts.recordsRoot ?? null, devArgs: opts.devArgs ?? [] });
         clock.targetMs = Date.now() - t0;
         notes.push(...target.notes);
+        foundNotes = target.notes.length;
       } catch (err) {
         if (err instanceof CliError && err.code === 2) throw err;
         skipAll(`could not run: ${messageOf(err)}`, isFields(err) && typeof err.category === 'string' ? err.category : 'environment');
@@ -1106,7 +1369,7 @@ export async function runScenarioSuite(opts: {
         }
         clock.browserMs = Date.now() - t0;
         // a reverse GPU check (PIXELRIVER_PLAYTEST_GPU=1) needs this browser on hardware
-        if (browser && side.reverse && replays.length) mainRenderer = await probeRenderer(browser).catch(() => null);
+        if (browser && side.reverse && shotReplays.length) mainRenderer = await probeRenderer(browser).catch(() => null);
       }
       if (target && browser) {
         // which files each run exercised: on a dev server, where each source module has its own URL (scenario-runs.mts)
@@ -1116,6 +1379,12 @@ export async function runScenarioSuite(opts: {
         const opened = browser;
         const coverage = readsCoverage(target);
         const staticBuild = servesFiles(target);
+        /** One run of a scenario, and one more when the dev server stopped under it and this run put its own in its place. */
+        const play: typeof runScenario = async (...args) => {
+          const from = Date.now();
+          const res = await runScenario(...args);
+          return res.status !== 'pass' && (await replaceServer(served.url, from).catch(() => false)) ? runScenario(...args) : res;
+        };
         const where = { origin: new URL(target.url).origin, gameDir, root, base: coverage ? viteBase(gameDir) : null };
         // the run's source scans by path and content: each size, repeat and GPU replay reads the same files
         const scans = new Map<string, SourceShape | null>();
@@ -1127,15 +1396,23 @@ export async function runScenarioSuite(opts: {
           return { ...(touched ? { touched } : {}), ...(loaded ? { loaded } : {}), ...(shapes ? { shapes } : {}) };
         };
         const tasks: Array<() => Promise<SuiteResult>> = [];
+        // the same runs again alone, with more time (retryAlone), on the graphics card's browser while there is one
+        const loneTasks: Array<() => Promise<SuiteResult>> = [];
+        const askTasks: Array<() => Promise<SuiteResult>> = [];
+        let gpuBrowser: Parameters<typeof runScenario>[0] | null = null;
         for (let r = 1; r <= repeat; r++) {
           for (const s of selected) {
             const vps = sizesOf(s.spec);
             for (const vp of vps ?? [null]) {
-              tasks.push(async () => {
-                const res = await runScenario(opened, served.url, s.spec, {
+              const taskOf = (times: number) => async () => {
+                const lone = times !== 1;
+                const onGpu = lone && gpuBrowser !== null;
+                const res = await play((lone ? gpuBrowser : null) ?? opened, served.url, s.spec, {
                   outDir,
                   root,
-                  scenarioTimeoutMs: opts.scenarioTimeoutMs,
+                  scenarioTimeoutMs: (opts.scenarioTimeoutMs ?? SCENARIO_TIMEOUT_MS) * times,
+                  readyMs: readyMs * (lone ? LONE_TIMES : 1),
+                  patience: lone ? LONE_PATIENCE : null,
                   refusedRetryMs: opts.refusedRetryMs,
                   // the name as a file-name prefix that holds on every system (fileSafeName)
                   shotPrefix: `${fileSafeName(s.spec.name)}${repeat > 1 ? `-r${r}` : ''}-`,
@@ -1153,8 +1430,11 @@ export async function runScenarioSuite(opts: {
                 const warnings = [...scenarioWarnings(s.spec), ...(res.glPrograms?.warnings ?? []), ...(res.status === 'fail' ? [] : (res.watchRanOut ?? []).map((w: { text: string }) => w.text))];
                 // the raw coverage becomes the list of files the run exercised, and their shapes (what the quick check selects by)
                 const { coverage: cov, ...rest } = res;
-                return { ...rest, file: s.file, run: r, ...(warnings.length ? { warnings } : {}), ...(coverage ? exercised(cov) : {}) };
-              });
+                return { ...rest, file: s.file, run: r, ...(onGpu ? { onGpu } : {}), ...(warnings.length ? { warnings } : {}), ...(coverage ? exercised(cov) : {}) };
+              };
+              tasks.push(taskOf(1));
+              loneTasks.push(taskOf(LONE_TIMES));
+              askTasks.push(taskOf(ASK_TIMES));
             }
           }
         }
@@ -1164,32 +1444,38 @@ export async function runScenarioSuite(opts: {
         // the scenarios whose GPU check this run owes until it compares them (what the record at the end says when the
         // check does not reach them): a progress green of new code must not keep an older code's 'ok', or a run killed
         // before its replays would leave --changed owing them nothing
-        const gpuPending = gpuChecking(gpuMode) ? replays.map((r: { s: { spec: object } }) => specName(r.s.spec)) : gpuMode === 'off' ? selected.filter((s) => takesScreenshot(s.spec)).map((s) => specName(s.spec)) : [];
-        const tracked = progressRecorder({ root, names: taskNames, stamps, now, renderer: mainRenderer ? (mainRenderer.software === false ? 'gpu' : 'software') : poolRenderer, design: () => designAtStart, gpuPending, recordsRoot: opts.recordsRoot ?? null, specSizes, coverage })(tasks);
+        const gpuPending = gpuChecking(gpuMode) ? shotReplays.map((r: { s: { spec: object } }) => specName(r.s.spec)) : gpuMode === 'off' ? selected.filter((s) => takesScreenshot(s.spec)).map((s) => specName(s.spec)) : [];
+        const track = progressRecorder({ root, names: taskNames, stamps, now, renderer: mainRenderer ? (mainRenderer.software === false ? 'gpu' : 'software') : poolRenderer, design: () => designAtStart, gpuPending, recordsRoot: opts.recordsRoot ?? null, specSizes, coverage });
+        const tracked = track(tasks);
         // a quick check's request to stop (gate-run.mts), asked before each scenario starts: once seen none starts
         const gated = preemptible(tracked, () => opts.preempted?.() === true);
         const cut = () => gated.withheld() > 0;
         if (jobs > 1) notes.push(`ran up to ${Math.min(jobs, tasks.length)} scenarios at once (--jobs ${jobs})`);
         if (opts.jobsWhy) notes.push(opts.jobsWhy);
-        wide = ranWide(jobs, tasks.length);
         const gpuDir = path.join(outDir, side.dir);
         const pages = Math.max(1, Math.min(jobs, GPU_PAGES));
         // one replay; `retake` ({ ref, inputs }: retakeSuspects' suspect) is the GPU retake of a frame that looked blank
         // or a scenario that failed only on the GPU: each shot looked at over wall time against the reference run's
         // (lookJudge, kit-driver retakeLooks) up to that run's own time there and, for a GPU-only failure (`inputs`), each
         // input or check step paced to it; its cap grows by that (retakeTimeoutMs)
-        const replayOne = async (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0], { s, vp }: Replay, retake: Suspect | null = null): Promise<ScenarioResult> => {
-          const res = await runScenario(b, served.url, s.spec, {
-            outDir: retake ? path.join(outDir, 'gpu') : gpuDir,
+        // (`patient`: a take alone, with the time of a run again alone: in software, or on the card of a page that
+        // answered nothing beside the others)
+        const replayOne = async (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0], { s, vp }: Replay, retake: Suspect | null = null, { patient = null }: { patient?: 'software' | 'card' | null } = {}): Promise<ScenarioResult> => {
+          const own = patient === 'software' ? checkSide('gpu-run') : side;
+          const again = retake !== null || patient === 'card';
+          const res = await play(b, served.url, s.spec, {
+            outDir: path.join(outDir, again ? 'gpu' : own.dir),
             root,
-            scenarioTimeoutMs: retake ? retakeTimeoutMs(s.spec, retake.ref, { inputs: retake.inputs, base: opts.scenarioTimeoutMs }) : opts.scenarioTimeoutMs,
+            scenarioTimeoutMs: retake ? retakeTimeoutMs(s.spec, retake.ref, { inputs: retake.inputs, base: opts.scenarioTimeoutMs }) : patient ? (opts.scenarioTimeoutMs ?? SCENARIO_TIMEOUT_MS) * LONE_TIMES : opts.scenarioTimeoutMs,
+            readyMs: readyMs * (patient ? LONE_TIMES : 1),
+            patience: patient ? LONE_PATIENCE : null,
             refusedRetryMs: opts.refusedRetryMs,
             shotPrefix: `${fileSafeName(s.spec.name)}-`,
-            shotSuffix: `${vp ? `-${vp.id}` : ''}${retake ? '-gpu-retake' : side.suffix}`,
+            shotSuffix: `${vp ? `-${vp.id}` : ''}${again ? '-gpu-retake' : own.suffix}`,
             viewport: vp ?? DEFAULT_VIEWPORT,
             size: vp?.id,
             // the GPU path's own modules (a quality tier picked from the renderer) join the files --changed watches
-            coverage: coverage && !side.reverse && !retake,
+            coverage: coverage && !side.reverse && !retake && !patient,
             shotSettleMs: retake ? RETAKE_SETTLE_MS : 0,
             inputSettleMs: retake?.inputs ? RETAKE_SETTLE_MS : 0,
             paceTo: retake ? paceOf(retake.ref) : null,
@@ -1203,20 +1489,46 @@ export async function runScenarioSuite(opts: {
           const { coverage: cov, ...rest } = res;
           return { ...rest, ...(cov ? exercised(cov) : {}) };
         };
-        if (gpuChecking(gpuMode) && !replays.length) gpuCheck = { status: 'not-run', why: 'no scenario that ran takes a screenshot' };
-        else if (gpuChecking(gpuMode)) {
+        const runReplays = (list: Replay[]) => {
           const replay = async (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0]) => {
             mkdirSync(gpuDir, { recursive: true });
-            const jobsOf = replays.map((r) => async (): Promise<ReplayDone> => {
+            const jobsOf = list.map((r) => async (): Promise<ReplayDone> => {
               if (Date.now() > gpuStopAt || cut()) return { ...r, capped: true };
               if (noWebgl(r.s.spec.name)) return { ...r, noWebgl: true };
               return { ...r, res: await replayOne(b, r) };
             });
             return pool(jobsOf, pages);
           };
-          gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: GPU_LAUNCH_TIMEOUT_MS }, replay, { launch: opts.launchGpu, reverse: side.reverse });
+          return withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: GPU_LAUNCH_TIMEOUT_MS }, replay, { launch: opts.launchGpu, reverse: side.reverse, dir: opts.recordsRoot ?? root });
+        };
+        // software takes one after another, alone, for as long as the check's time cap lasts: the first always starts, and so
+        // does another picture that looks blank of a scenario that began. What stands from before goes last; first what looks
+        // blank by itself or failed its last check, the one that waited longest since a take that gave nothing first
+        const inTurn = async (list: SoftTake[], each: (r: SoftTake) => Promise<void>) => {
+          const from = Date.now();
+          const begun = new Set<string>();
+          const rank = (r: SoftTake) => (r.stands ? 2 : r.plain ? 0 : 1);
+          const last = (r: SoftTake) => String(gpuOf(runs.scenarios[r.s.spec.name])?.tried ?? '');
+          for (const r of list.filter((x) => !quick || (x.plain && !x.stands)).sort((a, b) => rank(a) - rank(b) || (last(a) < last(b) ? -1 : last(a) > last(b) ? 1 : 0))) {
+            if (opts.preempted?.()) break;
+            const name = r.s.spec.name;
+            if (begun.size && !(r.plain && begun.has(name)) && Date.now() - from > (opts.gpuGraceMs ?? GPU_GRACE_MS)) continue;
+            begun.add(name);
+            await each(r);
+          }
+        };
+        /** A result to take in software, by its own pictures. */
+        const softTake = ({ s, vp }: Replay, x: ScenarioResult | undefined): SoftTake => {
+          const pictures = openFrames(framesOf(x, s.spec, sizeAt(s, vp)));
+          const gpu = gpuOf(runs.scenarios[s.spec.name]);
+          return { s, vp, plain: pictures.some((p) => p.flat) || (gpu?.status === 'failed' && (gpu.size ?? firstOf(s.spec.name)) === idOf(vp)), stands: standing(s.spec.name, idOf(vp), pictures.map((p) => p.label)) !== null };
+        };
+        if (gpuChecking(gpuMode) && !shotReplays.length) gpuCheck = { status: 'not-run', why: 'no scenario that ran takes a screenshot' };
+        else if (replays.length) {
+          gpuJob = runReplays(replays);
           gpuJob.then(() => (gpuSettled = true));
         }
+        shared = ranWide(jobs, tasks.length) || gpuJob !== null;
         t0 = Date.now();
         // the tasks never started (pre-empted) give null: the others keep their order
         const firstPass = (await pool(gated.tasks, jobs)).filter((x): x is SuiteResult => x !== null);
@@ -1225,7 +1537,7 @@ export async function runScenarioSuite(opts: {
         // rerun has the machine to itself and a stall in it is the game's; a pre-empted run starts none
         if (gpuJob) gpuStopAt = cut() ? 0 : Date.now() + (opts.gpuGraceMs ?? GPU_GRACE_MS);
         let gpuDone = null;
-        if (gpuJob && !gpuSettled && !cut() && firstPass.some((x) => failureCategory(x)?.category === 'environment' || loadStarvedSkip(x))) {
+        if (gpuJob && !gpuSettled && !cut() && firstPass.some((x) => failureCategory(x)?.category === 'environment' || loadStarvedSkip(x, { started: anyStarted(firstPass) }))) {
           const waitFrom = Date.now();
           gpuDone = await gpuJob;
           gpuWaitedMs += Date.now() - waitFrom;
@@ -1243,43 +1555,130 @@ export async function runScenarioSuite(opts: {
           notes.push(preemptedNote(preempted, new Set(notRun.filter((n) => (ran.get(n) ?? 0) > 0))));
         } else {
           t0 = Date.now();
-          const got = await retryAlone(firstPass, tracked, jobs, { beside: Boolean(gpuJob) });
+          const again = track(loneTasks);
+          // what ran out of time in software runs again on the graphics card, when the machine has one (a card this run's
+          // user switched off, or one an earlier check did not find, is not asked for)
+          const late = firstPass.some((x) => loadStarvedSkip(x, { started: anyStarted(firstPass) }) || failureCategory(x)?.time);
+          // what the other programs use, before a browser of this run's own starts
+          const busy = opts.machineBusy ?? cpuInUse;
+          const before = late ? await busy() : null;
+          const rerun = (gpu: boolean) => retryAlone(firstPass, tracked, jobs, { beside: gpuJob !== null, lone: again, ask: askTasks, gpu, busy, before });
+          const card = late && poolRenderer === 'software' && gpuChecking(gpuMode) && runs.gpu?.hardware !== false
+            ? await withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: true }), timeout: GPU_LAUNCH_TIMEOUT_MS }, (b: NonNullable<typeof gpuBrowser>) => {
+                gpuBrowser = b;
+                return rerun(true).finally(() => (gpuBrowser = null));
+              }, { launch: opts.launchGpu, dir: opts.recordsRoot ?? root })
+            : null;
+          const got: Awaited<ReturnType<typeof rerun>> = card?.value ?? (await rerun(false));
           if (got.note) notes.push(got.note);
           results.push(...got.results);
+          left = new Set(got.left.map((i) => got.results[i]));
+          leftBusy = got.busy;
           clock.runMs += Date.now() - t0;
         }
-        if (gpuJob) {
+        // what passed only on the graphics card, since software was too slow for it beside the others: its software frames,
+        // each size taken alone with more time (inTurn). A quick check takes one only where a frame looks blank by itself or
+        // the last comparison failed
+        const soft = new Map<ScenarioResult, ScenarioResult>();
+        const onCard = side.reverse || cut() ? [] : shotReplays.flatMap(({ s }) => (sizesOf(s.spec) ?? [null]).flatMap((vp) => {
+          const x = resultOf(results, s.spec.name, vp);
+          return x?.onGpu && x.status === 'pass' && drewWebgl(x) !== false ? [{ s, vp, res: x }] : [];
+        }));
+        if (onCard.length) {
+          if (gpuJob && !gpuDone) gpuDone = await gpuJob;
+          const from = Date.now();
+          mkdirSync(path.join(outDir, checkSide('gpu-run').dir), { recursive: true });
+          await inTurn(onCard.map((r) => softTake(r, r.res)), async (r) => {
+            const x = resultOf(results, r.s.spec.name, r.vp);
+            if (!x) return;
+            const take = await replayOne(opened, r, null, { patient: 'software' });
+            soft.set(x, take);
+            if ((take.screenshots?.length ?? 0) < (x.screenshots?.length ?? 0)) tried.add(x.name);
+            // what it saw wrong there stands, as it would have beside the others with time enough: no pass on the card hides it
+            const at = results.indexOf(x);
+            if (take.status === 'fail' && (take.expectations?.some((e) => !e.ok) || take.pageErrors?.length)) results[at] = { ...take, file: x.file, run: 1, retriedAlone: { firstReason: x.retriedAlone?.firstReason ?? '' } };
+          });
+          gpuWaitedMs += Date.now() - from;
+        }
+        // the software side of the comparison: a result of the card's gives way to its software take, when that took frames
+        const refs = results.map((x): SuiteResult => {
+          const take = soft.get(x);
+          return take?.screenshots?.length ? { ...take, file: x.file, run: 1 } : x;
+        });
+        // a run on the GPU: its frames by themselves, and a software replay of each scenario with one that looks blank
+        let extra: ReturnType<typeof withGpuBrowser> | null = null;
+        if (side.reverse && shotReplays.length && !cut() && mainRenderer?.software === false) {
+          const looks = shotReplays.flatMap(({ s }) => (sizesOf(s.spec) ?? [null]).map((vp) => ({ r: { s, vp }, seen: ownFrames(framesOf(resultOf(results, s.spec.name, vp), s.spec, sizeAt(s, vp))) })));
+          own = { frames: looks.reduce((n, l) => n + l.seen.frames, 0), scenarios: new Set(looks.filter((l) => l.seen.frames).map((l) => l.r.s.spec.name)).size, flat: looks.flatMap((l) => l.seen.flat) };
+          const flat = new Set(own.flat.map((x) => x.group));
+          ownFine = [...new Set(looks.filter((l) => l.seen.frames).map((l) => l.r.s.spec.name))].filter((n) => !flat.has(n));
+          const suspects = looks.filter((l) => l.seen.flat.length && !replays.some((x) => x.s === l.r.s && idOf(x.vp) === idOf(l.r.vp))).map((l) => l.r);
+          if (suspects.length) {
+            replays = [...replays, ...suspects];
+            if (gpuJob && !gpuDone) gpuDone = await gpuJob;
+            gpuStopAt = Date.now() + (opts.gpuGraceMs ?? GPU_GRACE_MS);
+            extra = runReplays(suspects);
+          }
+        }
+        if (gpuJob || extra) {
           const waitFrom = Date.now();
-          const run = gpuDone ?? (await gpuJob);
+          const run = joinRuns(gpuJob ? gpuDone ?? (await gpuJob) : null, extra ? await extra : null);
+          // a run on the GPU: what software did not finish beside the others is taken again alone, with more time
+          const late = side.reverse && !run.why && !cut() && mainRenderer?.software === false ? replaysOf(run).filter((r) => r.res && outOfTime(r.res)) : [];
+          if (late.length) {
+            await withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: false }), timeout: GPU_LAUNCH_TIMEOUT_MS }, (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0]) =>
+              inTurn(late.map((r) => softTake(r, resultOf(results, r.s.spec.name, r.vp))), async (r) => {
+                const of = late.find((x) => x.s === r.s && x.vp === r.vp);
+                if (!of) return;
+                of.res = await replayOne(b, r, null, { patient: 'software' });
+                if (outOfTime(of.res)) tried.add(r.s.spec.name);
+              }), { reverse: true, dir: opts.recordsRoot ?? root });
+          }
           const ran: GpuRun = side.reverse ? onMainGpu(run, mainRenderer) : run;
           gpuRun = ran;
           if (!ran.why) {
-            const checked = await retakeSuspects(ran, {
-              results,
+            const compareWith = (list: ReplayDone[]) => retakeSuspects({ value: list }, {
+              results: refs,
               reverse: side.reverse,
               graceMs: opts.gpuGraceMs ?? GPU_GRACE_MS,
               // a pre-empted run takes nothing again: its suspects are owed a look next run
               retake: (suspects, budgetMs) => cut() ? Promise.resolve({ why: 'pre-empted by a quick check' }) : withGpuBrowser(
                 pw.chromium,
                 { ...launchOptions('webgl', { gpu: true }), timeout: GPU_LAUNCH_TIMEOUT_MS },
-                (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0]) => {
+                async (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0]) => {
                   mkdirSync(path.join(outDir, 'gpu'), { recursive: true });
                   // the retakes' own time cap, from when they start: one not started by then is owed next run
-                  const until = Date.now() + budgetMs;
-                  const jobsOf = suspects.map((sus) => async (): Promise<ReplayDone | null> => {
-                    const r = replays.find((x) => x.s.spec.name === sus.name);
+                  let until = Date.now() + budgetMs;
+                  const takeAgain = async (sus: Suspect, first = false): Promise<ReplayDone | null> => {
+                    const r = list.find((x) => x.s.spec.name === sus.name);
                     if (!r) return null;
-                    return Date.now() > until ? { ...r, capped: true } : { ...r, res: await replayOne(b, r, sus) };
-                  });
-                  return pool(jobsOf, pages);
+                    if (!first && Date.now() > until) return { ...r, capped: true };
+                    return { ...r, res: sus.stuck ? await replayOne(b, r, null, { patient: 'card' }) : await replayOne(b, r, sus) };
+                  };
+                  // a page that answered nothing first, one at a time, with the time of a run again alone (the first always
+                  // starts); then the others, with a cap of their own
+                  const done: Array<ReplayDone | null> = [];
+                  for (const sus of suspects.filter((x) => x.stuck)) done.push(await takeAgain(sus, !done.length));
+                  until = Date.now() + budgetMs;
+                  return [...done, ...(await pool(suspects.filter((x) => !x.stuck).map((sus) => () => takeAgain(sus)), pages))];
                 },
-                { launch: opts.launchGpu },
+                { launch: opts.launchGpu, dir: opts.recordsRoot ?? root },
               ),
             });
+            // the replays, and every size that passed on the card alone: the first sizes together, then each other size
+            const done = replaysOf(ran);
+            const all: ReplayDone[] = [...done, ...onCard.filter((r) => !done.some((x) => x.s === r.s && idOf(x.vp) === idOf(r.vp)))];
+            let checked = await compareWith(all.filter((r) => sizeAt(r.s, r.vp) === null));
+            for (const id of new Set(all.flatMap((r) => sizeAt(r.s, r.vp) ?? []))) checked = withSize(checked, await compareWith(all.filter((r) => sizeAt(r.s, r.vp) === id)), id);
             gpuRun = { ...ran, ...checked };
           }
           gpuWaitedMs += Date.now() - waitFrom;
           clock.gpuWaitMs = gpuWaitedMs;
+        } else if (own) gpuCheck = ownCheck(own, mainRenderer, 0);
+        else if (side.reverse && shotReplays.length) {
+          // the run asked for the graphics card and did not get one, or a quick check stopped it before its frames were looked at
+          replays = shotReplays;
+          gpuRun = onMainGpu({ value: [], ms: 0, ...(cut() ? { why: 'pre-empted by a quick check' } : {}) }, mainRenderer);
         }
       }
     }
@@ -1291,17 +1690,29 @@ export async function runScenarioSuite(opts: {
       await gpuJob;
     }
     if (target) await target.stop().catch(() => {});
+    // what it said since it was found: the dev server stopped under the run
+    if (target) notes.push(...target.notes.slice(foundNotes));
   }
   // what the check owes each scenario, for the runs record: what it found when it ran (gpuOutcomes); every replay owed a
   // look when it did not run for a reason that may pass (a launch that timed out) or ran with the check off; nothing on
   // a machine with no hardware GPU; and a scenario with no screenshot no check can reach ('none': a stale record goes)
-  let gpuOutcome: Record<string, 'ok' | 'pending' | 'failed' | 'no-webgl' | 'none'> | null = null;
+  let gpuOutcome: Record<string, 'ok' | 'looked' | 'pending' | 'failed' | 'no-webgl' | 'none'> | null = null;
+  let gpuMarks: Record<string, GpuMarks> | null = null;
+  // an example the running game refused by name leaves the run (never one asked for)
+  const refused = picked.length ? [] : refusedExamples(results, selected, { root, runs });
+  if (refused.length) {
+    for (let i = results.length - 1; i >= 0; i--) if (refused.some((x) => x.name === results[i].name)) results.splice(i, 1);
+    selected = selected.filter((s) => !refused.some((x) => x.name === s.spec.name));
+    replays = replays.filter((r) => !refused.some((x) => x.name === r.s.spec.name));
+    notes.push(`${exampleNote(refused)}${selected.length ? '' : ". No scenario of the game's own is left: write one per Asked-for item"}`);
+  }
   const shotScenarios = selected.filter((s) => s.spec.steps.some((st) => st.kind === 'screenshot')).map((s) => s.spec.name);
   const noShots: Record<string, 'none'> = Object.fromEntries(selected.map((s) => s.spec.name).filter((n) => !shotScenarios.includes(n)).map((n) => [n, 'none']));
   if (gpuRun) {
     const { rp, compared, retaken = [], cleared = [] } = gpuRun;
+    keepCompared(compared, (n) => standing(groupOf(n), n.size ?? firstOf(groupOf(n)), (n.pictures ?? []).map((p) => p.label)));
     const mainWarnings = mergeWarnings(results.map((x) => x.consoleWarnings));
-    const skippedNoWebgl = replaysOf(gpuRun).filter((x) => x.noWebgl).length;
+    const noGl = new Set([...replaysOf(gpuRun).filter((x) => x.noWebgl).map((x) => x.s.spec.name), ...(rp?.noWebgl ?? [])]).size;
     gpuCheck = framesCheck(gpuRun, {
       ...(rp ? { compared, notCompared: rp.notCompared, capped: rp.capped, failures: rp.failures } : {}),
       gpuWarnings: side.reverse ? mainWarnings : rp?.checkWarnings ?? [],
@@ -1310,30 +1721,58 @@ export async function runScenarioSuite(opts: {
       retaken,
       cleared,
       reverse: side.reverse,
-      noWebgl: skippedNoWebgl ? `${skippedNoWebgl} not replayed: their runs (or, before those finished, the others) drew no WebGL (a 2D canvas or DOM screen looks the same on both)` : null,
+      own,
+      noWebgl: noGl ? `${noGl} not compared: their runs (or, before those finished, the others) drew no WebGL (a 2D canvas or DOM screen looks the same on both)` : null,
     });
-    if (rp) gpuOutcome = { ...noShots, ...gpuOutcomes(compared, rp) };
-    else if (!gpuRun.noHardware) gpuOutcome = { ...noShots, ...Object.fromEntries(replays.map((r) => [r.s.spec.name, 'pending' as const])) };
+    const looked = Object.fromEntries(ownFine.map((n) => [n, 'looked' as const]));
+    if (rp) {
+      const outcomes = gpuOutcomes(compared, rp);
+      const of = (name: string) => selected.find((s) => s.spec.name === name)?.spec;
+      gpuMarks = gpuMarksOf(outcomes, compared, {
+        runs, same: sameFiles(), failures: rp.failures, tried, now, rel: (f) => toPosix(path.relative(opts.recordsRoot ?? root, f)),
+        ran: (name) => (of(name) ? (sizesOf(of(name)!) ?? [null]).map(idOf) : []),
+        named: (name) => (of(name)?.sizes ? parseSizes(of(name)!.sizes!, { project }).map((vp) => vp.id) : ['']),
+      });
+      gpuOutcome = { ...noShots, ...looked, ...outcomes };
+      // a run on the GPU that compared another size only: its first was looked at by itself
+      if (side.reverse) for (const [n, m] of Object.entries(gpuMarks)) if (gpuOutcome[n] === 'ok' && !m.compared?.includes(firstOf(n))) gpuOutcome[n] = 'looked';
+      // the other sizes of a scenario software had the time for: a replay takes one a run
+      const later = side.reverse ? [] : shotReplays.flatMap(({ s, vp: turn }) => {
+        const { name } = s.spec;
+        if (!['ok', 'pending'].includes(outcomes[name] ?? 'ok')) return [];
+        const done = gpuMarks?.[name]?.compared ?? comparedSizes(gpuOf(runs.scenarios[name]), firstOf(name));
+        return (sizesOf(s.spec) ?? [null]).filter((vp) => {
+          const x = resultOf(results, name, vp);
+          return x?.status === 'pass' && !x.onGpu && drewWebgl(x) !== false && !done.includes(idOf(vp)) && idOf(vp) !== idOf(turn);
+        }).map((vp) => `${name} [${idOf(vp)}]`);
+      });
+      if (later.length) notes.push(`not compared on the graphics card yet: ${someOf(later, 5)} (each run takes one size of a scenario, the next one while its files stay the same)`);
+    } else if (!gpuRun.noHardware) gpuOutcome = { ...noShots, ...looked, ...Object.fromEntries(replays.map((r) => [r.s.spec.name, 'pending' as const])) };
     else gpuOutcome = noShots;
+    for (const x of refused) delete gpuOutcome[x.name];
     // the GPU replays' exercised files join the SwiftShader result's: modules only the hardware path runs
     if (!side.reverse) for (const x of replaysOf(gpuRun)) mergeTouched(results, x);
-  } else if (gpuChecking(gpuMode) && target && browser) gpuOutcome = noShots;
+  } else if (own) gpuOutcome = { ...noShots, ...Object.fromEntries(ownFine.map((n) => [n, 'looked' as const])) };
+  else if (gpuChecking(gpuMode) && target && browser) gpuOutcome = noShots;
   else if (gpuMode === 'off') gpuOutcome = { ...noShots, ...Object.fromEntries(shotScenarios.map((n) => [n, 'pending' as const])) };
   // a failed record no comparison clears is said: the scenario no longer takes a screenshot, or its run now
   // draws no WebGL; and a failed record of a scenario that is gone stays failed, said every run, unless one that ran
   // took it over (its file or its steps under a new name)
-  notes.push(...gpuRecordNotes(runs, gpuOutcome, specs, { root, ran: selected }));
+  notes.push(...gpuRecordNotes(runs, gpuOutcome, written, { root, ran: selected }));
   // a blank from an earlier check that this run could not look at: still owed (runs.json keeps it failed), and said
   if (gpuChecking(gpuMode) && gpuCheck?.status === 'not-run') {
     const owed = selected.map((s) => s.spec.name).filter((n) => gpuStatusOf(runs, n) === 'failed');
     if (owed.length) notes.push(`the GPU check did not run (${gpuCheck.why}), and ${owed.join(', ')} went blank or failed on the GPU at the last check: players with a GPU still see that until a check passes, so --changed runs ${owed.length === 1 ? 'it' : 'them'} again`);
   }
+  // a frame that looks blank by itself with no software replay to tell: said all the same
+  if (own?.flat.length && gpuCheck?.status === 'not-run') notes.push(`${flatText(own)}, and no software replay could tell whether it is meant: look at ${own.flat.length === 1 ? 'it' : 'them'}`);
   const heldNote = hotReloadNote(results.map((x) => x.hotReloadsHeld), 'scenario');
   if (heldNote) notes.push(heldNote);
   // saved during the run (another agent, a held hot reload, a preview build made before it): not tested by it
   const changedDuringRun = changedSince(stamps, gameDir, root, { skip: outSkip });
   if (changedDuringRun.length) notes.push(changedDuringRunNote(changedDuringRun));
   for (const bad of selectedInvalid) results.push({ name: bad.file, file: bad.file, run: 1, status: 'skipped', skipCategory: 'spec', reason: `could not run: invalid spec: ${bad.error}`, steps: [], screenshots: [], durationMs: 0 });
+  fileLateStarts(results, { alone: !shared, left, leftBusy, readyMs, quietMs: quietStart(runs, poolRenderer) });
   const count = (st: string) => results.filter((x) => x.status === st).length;
   const skippedBy: Record<string, number> = {};
   for (const x of results) if (x.status === 'skipped') skippedBy[String(x.skipCategory)] = (skippedBy[String(x.skipCategory)] ?? 0) + 1;
@@ -1347,6 +1786,7 @@ export async function runScenarioSuite(opts: {
   })();
   const designNow = wikiRoot ? hashFiles(root, designPages(root, wikiRoot)) : {};
   const failedBy: Record<string, number> = {};
+  let moves: SceneMove[] | undefined;
   for (const x of results) {
     const rec = runs.scenarios[x.name];
     const design = isFields(rec) ? rec.design : undefined;
@@ -1355,12 +1795,23 @@ export async function runScenarioSuite(opts: {
     // alone: one run at a time (--jobs 1, or a single run at any --jobs) with no GPU replays beside it, or the rerun
     // alone (after the replays finished); a reload again on a rerun's fresh page is the game's only while no file of the
     // game changed during the run (another agent still editing), or always on a frozen build, which no save reloads
-    const c = failureCategory(x, { designChanged, alone: (!wide && !gpuJob) || Boolean(x.retriedAlone), changed: changedDuringRun, frozen: servesFiles(target) });
+    // The failing run's own events are still here, before recordFeel replaces them with the log's path. A new
+    // scenario or a different route has no previous pass to compare. A custom server may serve a different tree.
+    let sceneMoves: SceneMove[] | undefined;
+    if (x.status === 'fail' && x.eventLog && !opts.url && !opts.cmd && isFields(rec) && typeof rec.passedAt === 'string' &&
+        rec.file === x.file && rec.specKey && rec.specKey === specKey(root, x.file)) {
+      const passed = Date.parse(rec.passedAt);
+      moves ??= editorMoves(root, stamps, now);
+      sceneMoves = moves.filter((move) => move.at > passed && !changedDuringRun.includes(move.file));
+    }
+    const c = failureCategory(x, { designChanged, sceneMoves, alone: (!shared && !left.has(x)) || Boolean(x.retriedAlone), busy: busyText(x), changed: changedDuringRun, frozen: servesFiles(target) });
     if (!c) continue;
-    x.failCategory = c.category;
-    x.failNote = c.note;
+    fileFailure(x, c, { left: left.has(x), leftBusy });
     failedBy[c.category] = (failedBy[c.category] ?? 0) + 1;
   }
+  // a failed example: an event the game's files do not hold is the likely reason, and no reason to leave it out
+  const failedExamples = selected.filter((s) => results.some((x) => x.name === s.spec.name && x.status === 'fail'));
+  for (const h of exampleHints(gameDir, failedExamples, { skip: outSkip, root, runs })) for (const x of results) if (x.name === h.name && x.status === 'fail') x.hint = exampleHint(h);
   // a build (--preview, production) runs with import.meta.env.DEV false: a state the game sets only in dev reads absent
   if (target && ['preview-build', 'production-build'].includes(target.kind)) {
     let gates: string[] | undefined;
@@ -1378,6 +1829,8 @@ export async function runScenarioSuite(opts: {
     delete x.shapes;
     delete x.loaded;
   }
+  const unproven = preempted ? null : unprovenNames({ results, gpuCheck });
+  const outOfGate = [...examples, ...refused];
   const report = {
     // a frame that goes blank on the GPU makes the gate red; the GPU replays never join `results` (counts, runs.json,
     // feel and the latest alias are SwiftShader's)
@@ -1394,13 +1847,15 @@ export async function runScenarioSuite(opts: {
     ...(quick ? { quick: { ...quick, size: quickSize(selected.map((s) => (sizesOf(s.spec) ?? [DEFAULT_VIEWPORT])[0].id)) } } : {}),
     ...(preempted ? { preempted } : {}),
     // scenarios named on the command line: a subset, never the whole gate
-    ...(picked.length ? { subset: { ran: picked, of: specs.length + invalid.length } } : {}),
+    ...(picked.length ? { subset: { ran: picked, of: written.length + invalid.length } } : {}),
     ...(estimate ? { estimate } : {}),
     target: target ? targetRecord(target) : null,
     playwright: usedPlaywright,
     timings: runTimings(results, clock),
     ...(gpuCheck ? { gpuCheck } : {}),
     ...(changedDuringRun.length ? { changedDuringRun } : {}),
+    ...(unproven ? { unproven } : {}),
+    ...(outOfGate.length ? { examples: outOfGate } : {}),
     notes,
     results,
     outDir,
@@ -1410,29 +1865,35 @@ export async function runScenarioSuite(opts: {
   // timings, and on a green scenario the files it exercised: the next estimate and --changed read them; a scenario that
   // went blank or failed on the GPU is not green, one the check could not reach is owed a look (scenario-runs.mts)
   const checked = Boolean(gpuRun?.rp);
+  // the scenarios a software replay of a run on the GPU compared fine at Finishing: its software pass is done for them
+  // (one compared while building says nothing of the game that ships)
+  const softwareLook = side.reverse && gpuRun?.rp && blockingStage(project) ? Object.entries(gpuOutcome ?? {}).filter(([, o]) => o === 'ok').map(([n]) => n) : [];
   const recorded = recordRuns(root, results.map((x) => ({ ...x, ...forRecord.get(x) })), {
     design: designNow,
     inputs: fullRun && report.ok ? safeInputs(gameDir, root) : null,
     now,
     gpu: gpuOutcome,
+    gpuMarks,
     gpuWait: checked ? { waitMs: gpuWaitedMs, replays: replays.length } : null,
-    gpuHardware: checked ? true : gpuRun?.noHardware ? false : null,
+    gpuHardware: checked || own ? true : gpuRun?.noHardware ? false : null,
     changed: changedDuringRun,
     renderer: mainRenderer ? (mainRenderer.software === false ? 'gpu' : 'software') : poolRenderer,
     specSizes,
+    softwareLook,
     // a served build reads no coverage: its greens keep the exercised files of the last dev-server green
     coverage: !target || readsCoverage(target),
   });
   if ('error' in recorded && recorded.error) notes.push(`the runs record (${toPosix(RUNS_FILE)}) could not be written (${recorded.error}): the next estimate and --changed do not know this run`);
+  markGone(root, refused, now);
   // what the check still owes after this run (the runs record: a blank, a capped or uncompared replay, a check that did
   // not run or was off), and the check's status: what the green does not cover (--changed reads the record itself)
   const watched = gpuChecking(gpuMode) || gpuMode === 'off';
   const after = watched ? readRuns(root) : null;
-  const gpuUnchecked = after ? selected.filter((s) => gpuOwed(s, after, { gpu: true })).map((s) => s.spec.name) : [];
+  const gpuUnchecked = after ? selected.filter((s) => gpuOwed(s, after, { gpu: gpuLook || true })).map((s) => s.spec.name) : [];
   // .pixelriver/scenarios/latest/: each scenario's newest result at a fixed path (the wiki cites scenario:<name> instead)
   updateLatestAlias(root, report, { now });
   // what the full gate still owes now that this run is recorded (the next --changed runs it)
-  const owed = rewriteOwed({ root, recordsRoot: opts.recordsRoot ?? root, gameDir, specs, project, jobs, gpu: gpuChecking(gpuMode), renderer: poolRenderer, now });
+  const owed = rewriteOwed({ root, recordsRoot: opts.recordsRoot ?? root, gameDir, specs: written, project, jobs, gpu: gpuLook, renderer: poolRenderer, now });
   const done = Object.assign(report, { owed });
   // report.json with what is owed: once it is there, so are the runs record and the owed record
   writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(done, null, 2) + '\n');
@@ -1449,6 +1910,155 @@ export async function runScenarioSuite(opts: {
     }
   }
   return done;
+}
+
+/** Whether the game made an example its own: changed from the starter's file, and green before (the runs record). */
+function madeOwn(s: { file: string; spec: LoadedSpec }, { root, runs }: { root: string; runs: Pick<Runs, 'scenarios'> }): boolean {
+  const rec = runs.scenarios[s.spec.name];
+  return isFields(rec) && Boolean(rec.passedAt) && !asShipped(path.join(root, s.file));
+}
+
+/**
+ * The starter's examples of `specs` that wait for an event the game's files hold nowhere (example-scenarios.mts
+ * goneFromGame): a hint for one that failed, no proof. None for one the game made its own.
+ */
+export function exampleHints(gameDir: string, specs: ReadonlyArray<{ file: string; spec: LoadedSpec }>, { skip = null, root, runs }: { skip?: string | null; root: string; runs: Pick<Runs, 'scenarios'> }) {
+  const examples = specs.filter((s) => isExample(s.spec) && !madeOwn(s, { root, runs }));
+  if (!examples.length) return [];
+  const has = gameWords(gameDir, gateInputFiles(gameDir, { skip }));
+  return examples.flatMap((s) => {
+    const why = goneFromGame(s.spec, has, { events: true });
+    return why === null ? [] : [{ name: s.spec.name, file: s.file, why }];
+  });
+}
+
+/**
+ * The examples of a run the running game refused by a name it does not have (refusedName), once each. Never one the game
+ * made its own (madeOwn): it tests the game, and a name the game lost is a failure.
+ */
+export function refusedExamples(results: ReadonlyArray<Pick<ScenarioResult, 'name' | 'status' | 'reason' | 'pageErrors' | 'expectations'>>, selected: ReadonlyArray<{ file: string; spec: LoadedSpec }>, { root, runs }: { root: string; runs: Pick<Runs, 'scenarios'> }) {
+  return selected.flatMap((s) => {
+    const why = isExample(s.spec) && !madeOwn(s, { root, runs }) ? results.filter((x) => x.name === s.spec.name).map(refusedName).find((w) => w !== null) : null;
+    return why ? [{ name: s.spec.name, file: s.file, why }] : [];
+  });
+}
+
+/**
+ * The software replays a run on the GPU takes beside it: always those of the scenarios whose last comparison failed (only
+ * another comparison clears it) or is owed; and at Finishing (or done), in a full run, those no software pass has compared
+ * yet, so a game's look without a graphics card is checked once before it ships. For a game that never runs without one
+ * (pixelriver/project.json `perf.softwarePass`: false) only the failed ones.
+ */
+export function softwarePass<R extends { s: { spec: { name: string } } }>(list: R[], runs: { scenarios: Record<string, unknown> }, { project, full }: { project: { stage?: unknown; perf?: unknown } | null; full: boolean }): R[] {
+  const wanted = isFields(project?.perf) ? project.perf.softwarePass !== false : true;
+  const last = full && wanted && blockingStage(project);
+  return list.filter((r) => {
+    const rec = runs.scenarios[r.s.spec.name];
+    const status = gpuStatusOf(runs, r.s.spec.name);
+    return status === 'failed' || (wanted && status === 'pending') || (last && !(isFields(rec) && isFields(rec.software)));
+  });
+}
+
+/** A run's frames by their labels, "<scenario> <shot>" (as replayPairs names them), or "<scenario> [<size>] <shot>" at another size than the first. */
+function framesOf(res: { screenshots?: string[] } | undefined, spec: LoadedSpec, size: string | null = null) {
+  const names = spec.steps.filter((st) => st.kind === 'screenshot').map((st) => st.name);
+  return (res?.screenshots ?? []).map((file, k) => ({ label: `${spec.name}${size ? ` [${size}]` : ''} ${names[k] ?? k + 1}`, group: spec.name, file }));
+}
+
+/** What to look at of frames nothing was compared with: those that look blank by themselves, else the first. */
+function openFrames(frames: ReadonlyArray<{ label: string; group: string; file: string }>): Array<{ label: string; file: string; flat?: true }> {
+  const flat = frames.filter((x) => ownFrames([x]).flat.length);
+  return flat.length ? flat.map(({ label, file }) => ({ label, file, flat: true })) : frames.slice(0, 1).map(({ label, file }) => ({ label, file }));
+}
+
+/** The sizes a scenario's GPU record says were compared (one from before it kept them: the first, when it was ok). */
+const comparedSizes = (gpu: Record<string, unknown> | null, first: string): string[] =>
+  Array.isArray(gpu?.compared) ? gpu.compared.filter((id): id is string => typeof id === 'string') : gpu?.status === 'ok' ? [first] : [];
+
+/** A result that only ran out of time: a software take of it alone, with more time, may finish it. */
+const outOfTime = (x: ScenarioResult) => failureCategory(x)?.time === true || loadStarvedSkip(x, { started: true });
+
+/**
+ * What stands from before (`stands` says why: that size was compared, or looked at, on the same files) for an entry a run
+ * did not compare again: it is no longer owed, so a game with several scenes too slow for software is owed nothing once
+ * each was compared. Never one of a scenario a frame of which looked blank beside its software frame this time.
+ */
+export function keepCompared(compared: ReturnType<typeof comparePairs> | undefined, stands: (n: NotCompared) => string | null): void {
+  const suspect = new Set((compared?.notCompared ?? []).filter((n) => n.suspect).map(groupOf));
+  for (const n of compared?.notCompared ?? []) {
+    const how = n.owed && !suspect.has(groupOf(n)) ? stands(n) : null;
+    if (!how) continue;
+    delete n.owed;
+    delete n.gpuFile;
+    delete n.pictures;
+    n.stands = true;
+    n.why += `; ${how}`;
+  }
+}
+
+/**
+ * What the check leaves on each scenario's record beside its status (GpuMarks), and the statuses that changes (`outcomes`,
+ * in place): the sizes compared, this run's with those that stand; the pictures nothing was compared with, this run's and
+ * those of a size it did not take, which keep the scenario pending; and the size a failed check failed at, which only a
+ * comparison at that size clears.
+ * @param o `same`: the scenarios whose files are the same as at their last green; `ran` and `named`: the sizes a scenario
+ *   took this run, and the ones its file names; `tried`: the ones a software take gave no picture for
+ */
+export function gpuMarksOf(outcomes: ReturnType<typeof gpuOutcomes>, compared: ReturnType<typeof comparePairs> | undefined, { runs, same, failures, tried, now, rel, ran, named }: {
+    runs: Pick<Runs, 'scenarios'>; same: ReadonlySet<string>; failures: readonly GpuFailure[]; tried: ReadonlySet<string>; now: Date; rel: (file: string) => string;
+    ran: (name: string) => string[]; named: (name: string) => string[];
+  }): Record<string, GpuMarks> {
+  const marks: Record<string, GpuMarks> = {};
+  for (const [name, status] of Object.entries(outcomes)) {
+    if (status === 'no-webgl') continue;
+    const gpu = gpuOf(runs.scenarios[name]);
+    const sizes = ran(name);
+    const first = sizes[0] ?? '';
+    const at = (x: { size?: string }) => x.size ?? first;
+    const mine = <X extends object>(list: readonly X[] | undefined) => (list ?? []).filter((x) => groupOf(x) === name);
+    const open = mine(compared?.notCompared).filter((n) => !n.stands);
+    const bad = [...mine(compared?.blank), ...mine(failures)].map(at);
+    const fine = mine(compared?.frames).map(at).filter((id) => !bad.includes(id) && !open.some((n) => at(n) === id));
+    const done = [...new Set([...(same.has(name) ? comparedSizes(gpu, named(name)[0] ?? first) : []), ...fine])].filter((id) => !bad.includes(id));
+    const pictures: OpenPicture[] = open.flatMap((n) => (n.pictures ?? (n.gpuFile ? openFrames([{ label: n.label, group: name, file: n.gpuFile }]) : [])).map((p) => ({ ...p, size: at(n), file: rel(p.file) })));
+    const seen = new Set(pictures.map((p) => p.size));
+    const kept = picturesOf(gpu).filter((p) => !done.includes(p.size) && !seen.has(p.size) && (same.has(name) || !sizes.includes(p.size))).map(({ meant, ...p }) => ({ ...p, ...(meant && same.has(name) ? { meant } : {}) }));
+    const failedAt = status === 'failed' ? (bad.includes(first) ? undefined : bad[0]) : gpu?.status === 'failed' && typeof gpu.size === 'string' && named(name).includes(gpu.size) && !fine.includes(gpu.size) ? gpu.size : undefined;
+    if (status === 'ok' && (kept.length || failedAt)) outcomes[name] = 'pending';
+    const left = [...pictures, ...kept];
+    marks[name] = { ...(first && done.length ? { compared: done } : {}), ...(failedAt ? { size: failedAt } : {}), ...(left.length && status !== 'failed' ? { pictures: left } : {}), ...(tried.has(name) ? { tried: now.toISOString() } : {}) };
+  }
+  return marks;
+}
+
+/** One comparison with that of another size (`id`) added: its frames go under the scenario's name with the size. */
+function withSize(all: Awaited<ReturnType<typeof retakeSuspects>>, more: Awaited<ReturnType<typeof retakeSuspects>>, id: string): Awaited<ReturnType<typeof retakeSuspects>> {
+  const label = (name: string, l: string) => `${name} [${id}]${l.slice(name.length)}`;
+  const sized = <F extends { label: string; group?: string }>(f: F): F => ({ ...f, group: groupOf(f), size: id, label: label(groupOf(f), f.label) });
+  const { frames, blank, notCompared } = more.compared;
+  const joined = [...all.compared.frames, ...frames.map(sized)];
+  const pictured = (n: NotCompared): NotCompared => ({ ...sized(n), ...(n.pictures ? { pictures: n.pictures.map((p) => ({ ...p, label: label(groupOf(n), p.label) })) } : {}) });
+  return {
+    ...all,
+    // a failure keeps the scenario's own name: the runs record is by it
+    rp: {
+      ...all.rp,
+      capped: [...all.rp.capped, ...more.rp.capped],
+      noWebgl: [...all.rp.noWebgl, ...more.rp.noWebgl],
+      failures: [...all.rp.failures, ...more.rp.failures.map((x) => ({ ...x, size: id, why: `[${id}] ${x.why}` }))],
+      checkWarnings: [...all.rp.checkWarnings, ...more.rp.checkWarnings],
+    },
+    cleared: [...all.cleared, ...more.cleared],
+    compared: { compared: joined.length, frames: joined, blank: [...all.compared.blank, ...blank.map(sized)], notCompared: [...all.compared.notCompared, ...notCompared.map(pictured)] },
+    retaken: [...all.retaken, ...frames.filter((f) => more.retaken.includes(f.label)).map((f) => sized(f).label)],
+  };
+}
+
+/** Two rounds of software replays as one: the pass beside the run and the replays its own frames asked for after it. */
+function joinRuns(a: GpuBrowserRun | null, b: GpuBrowserRun | null): GpuBrowserRun {
+  if (!a || !b) return a ?? b ?? { value: [], ms: 0 };
+  const why = a.why ?? b.why;
+  return { ...a, value: [...replaysOf(a), ...replaysOf(b)], ms: a.ms + b.ms, ...(why ? { why } : {}) };
 }
 
 /**
@@ -1475,13 +2085,14 @@ function quickSize(ids: string[]): string {
  */
 function rewriteOwed({ root, recordsRoot, gameDir, specs, project, jobs, gpu, renderer, now }: {
     root: string; recordsRoot: string; gameDir: string; specs: Array<{ file: string; spec: LoadedSpec }>; project: ReturnType<typeof projectOrNull>;
-    jobs: number; gpu: boolean; renderer: string; now: Date;
+    jobs: number; gpu: GpuLook; renderer: string; now: Date;
   }): Owed | null {
   try {
     const inputs = safeInputs(gameDir, root);
     if (!inputs) return readOwed(recordsRoot);
     const runs = readRuns(root);
-    const a = affectedScenarios({ root, specs, runs, inputs, project, prefix: toPosix(path.relative(root, gameDir)), gpu });
+    const counted = specs.filter((s) => !isExample(s.spec) || goneExample(root, s, runs) === null);
+    const a = affectedScenarios({ root, specs: counted, runs, inputs, project, prefix: toPosix(path.relative(root, gameDir)), gpu });
     const names = a.run.filter((n) => a.reasons[n] !== 'smoke set');
     // each scenario at its own sizes, as the --changed run that pays it
     const count = (spec: LoadedSpec) => {
@@ -1500,6 +2111,11 @@ function rewriteOwed({ root, recordsRoot, gameDir, specs, project, jobs, gpu, re
   } catch {
     return null;
   }
+}
+
+/** The owed record after a look was recorded (scenario-runs.mts recordMeant): what waited for that look alone is owed no longer. */
+export function refreshOwed(root: string, gameDir: string, now: Date = new Date()): void {
+  if (readOwed(root)) rewriteOwed({ root, recordsRoot: root, gameDir, specs: loadScenarios(root).specs, project: projectOrNull(root), jobs: DEFAULT_MAX_JOBS, gpu: true, renderer: 'software', now });
 }
 
 /** Does a failed result read a state that is absent (an expectation, or a state step)? */
@@ -1557,7 +2173,7 @@ export function devGateHint(gates: string[] | null | undefined, kind: string) {
 }
 
 /** The SwiftShader-side result of a replay's scenario and size (run 1). */
-const resultOf = <R extends { run?: number; name: string; size?: string }>(results: R[], name: string, vp: { id: string } | null | undefined) => results.find((x) => (x.run ?? 1) === 1 && x.name === name && (x.size ?? null) === (vp?.id ?? null));
+const resultOf = <R extends { run?: number; name: string; size?: string }>(results: readonly R[], name: string, vp: { id: string } | null | undefined) => results.find((x) => (x.run ?? 1) === 1 && x.name === name && (x.size ?? null) === (vp?.id ?? null));
 
 /** What the looks at one retaken frame can add past RETAKE_SETTLE_MS: the read-back and judging of the last ones. */
 export const LOOKS_SLACK_MS = 1500;
@@ -1629,16 +2245,23 @@ const clipWhy = (s: unknown) => {
  * (run 1), by screenshot index, labelled "<scenario> <shot>". `replays` are the GPU side ({ s, vp, res }: the GPU
  * browser's replays; under PIXELRIVER_PLAYTEST_GPU=1 the run's own results, `reverse`), `results` the SwiftShader side. A
  * GPU replay that failed where SwiftShader passed is a failure when it is the game's (gpuOnlyFailure: a page error, the
- * kit gone, a step that fails on hardware); a side that took fewer screenshots for the machine's reasons is listed as
- * not compared, and a replay the time cap kept from starting as capped: neither fails the check. A replay not started
- * because no WebGL was drawn is `noWebgl` when its own run (the run's side) drew none, and not compared (owed) when it
- * did. `checkWarnings`: the extra browser's console warnings.
+ * kit gone, a step that fails on hardware); a side that took fewer screenshots for the machine's reasons is owed the
+ * rest, and a replay the time cap kept from starting is capped: neither fails the check. A replay not started because no
+ * WebGL was drawn is `noWebgl` when its own run (the run's side) drew none, and owed when it did. A result of the
+ * graphics card's own (`onGpu`: software was too slow for it) has no software frame: two frames of the same card compare
+ * nothing, so the scenario is owed one (`noSoftware`), unless it drew no WebGL. An owed scenario's
+ * pictures are named (`pictures`, openFrames): a calm screen looks blank too, so they are there to look at, never a failure. `checkWarnings`: the
+ * extra browser's console warnings.
  */
 export function replayPairs(replays: Array<{ s: { spec: LoadedSpec }; vp: { id: string } | null; res?: ScenarioResult; capped?: boolean; noWebgl?: boolean }>, results: ScenarioResult[], { reverse = false }: { reverse?: boolean } = {}) {
   const pairs: Array<{ label: string; group: string; ref: string; gpu: string; looks?: number; lookMs?: number }> = [];
-  const notCompared: Array<{ label: string; why: string; suspect?: string; group?: string }> = [];
+  const notCompared: NotCompared[] = [];
+  const owe = (label: string, why: string, more: { noSoftware?: true } = {}, frames: ReturnType<typeof framesOf> = []) => {
+    const pictures = openFrames(frames);
+    notCompared.push({ label, owed: true, ...more, why, ...(pictures.length ? { gpuFile: pictures[0].file, pictures } : {}) });
+  };
   const capped: string[] = [];
-  const failures: Array<{ label: string; why: string; pageErrors?: string[] }> = [];
+  const failures: GpuFailure[] = [];
   const checkWarnings: object[] = [];
   const noWebgl: string[] = [];
   for (const { s, vp, res, capped: cut, noWebgl: skipped } of replays) {
@@ -1652,7 +2275,7 @@ export function replayPairs(replays: Array<{ s: { spec: LoadedSpec }; vp: { id: 
       // only a run that says it drew no WebGL is the same on both; one that drew WebGL, or does not say, is owed a look
       const drew = drewWebgl(reverse ? res : ref);
       if (drew === false) noWebgl.push(name);
-      else notCompared.push({ label: name, why: drew ? 'not replayed: the runs that finished before it drew no WebGL, but this one did' : 'not replayed: the runs that finished before it drew no WebGL, and its own run did not say whether it drew any' });
+      else owe(name, drew ? 'not replayed: the runs that finished before it drew no WebGL, but this one did' : 'not replayed: the runs that finished before it drew no WebGL, and its own run did not say whether it drew any');
       continue;
     }
     checkWarnings.push(...((reverse ? ref : res)?.consoleWarnings ?? []));
@@ -1660,12 +2283,17 @@ export function replayPairs(replays: Array<{ s: { spec: LoadedSpec }; vp: { id: 
     const refShots = ref?.screenshots ?? [];
     const gpuShots = res?.screenshots ?? [];
     const looks = shotLooks(res);
-    for (let k = 0; k < Math.min(refShots.length, gpuShots.length); k++) pairs.push({ label: `${name} ${shots[k] ?? k + 1}`, group: name, ref: refShots[k], gpu: gpuShots[k], ...(looks[k] ?? {}) });
+    const noSoftware = !reverse && ref?.onGpu === true;
+    if (noSoftware && drewWebgl(ref) === false) noWebgl.push(name);
+    else if (noSoftware && ref.status === 'pass') owe(name, 'software was too slow for it, so no software frame shows whether something is missing on the GPU', { noSoftware }, framesOf(ref, s.spec));
+    for (let k = 0; !noSoftware && k < Math.min(refShots.length, gpuShots.length); k++) pairs.push({ label: `${name} ${shots[k] ?? k + 1}`, group: name, ref: refShots[k], gpu: gpuShots[k], ...(looks[k] ?? {}) });
     const failed = reverse ? null : gpuOnlyFailure(res, ref);
-    if (failed && !failed.environment) failures.push({ label: name, why: failed.why, ...(failed.pageErrors.length ? { pageErrors: failed.pageErrors } : {}) });
-    else if (gpuShots.length !== refShots.length) {
+    // (a page that answered nothing beside the others and then passed alone on the card is no suspect)
+    if (failed && !failed.environment && !(failed.stuck && noSoftware)) failures.push({ label: name, why: failed.why, ...(failed.pageErrors.length ? { pageErrors: failed.pageErrors } : {}), ...(failed.stuck ? { stuck: true } : {}) });
+    else if (!noSoftware && gpuShots.length !== refShots.length) {
       const [short, of, what] = gpuShots.length < refShots.length ? [res, gpuShots, 'GPU'] : [ref, refShots, 'SwiftShader'];
-      notCompared.push({ label: name, why: clipWhy(failed?.why ?? short?.reason ?? `the ${what} run took ${of.length} of ${Math.max(refShots.length, gpuShots.length)} screenshots`) });
+      const before = what === 'SwiftShader' && short?.reason ? `software ended before its picture ${shots[of.length] ?? of.length + 1}: ` : '';
+      owe(name, before + clipWhy(failed?.why ?? short?.reason ?? `the ${what} run took ${of.length} of ${Math.max(refShots.length, gpuShots.length)} screenshots`), {}, framesOf(res, s.spec).slice(refShots.length));
     }
   }
   return { pairs, notCompared, capped, failures, checkWarnings, noWebgl };
@@ -1721,7 +2349,8 @@ function drewWebgl(res: { capture?: SuiteResult['capture'] } | null | undefined)
  * a frame still blank when taken again fails, and only a failure at the same point again (failurePoint) that is the
  * game's; a frame or failure the retake did not reach (not taken: its launch failed, the cap; it ended early; it failed
  * elsewhere or for the machine's reasons) is not compared: owed next run, never failed (foldRetake). The replays' own
- * not-compared entries are in `compared` (`rp.notCompared` is empty).
+ * not-compared entries are in `compared` (`rp.notCompared` is empty). A page that answered nothing (`stuck`) is taken again
+ * alone with more time, and fails when it answers nothing there too; when it answers, however slow, it is owed.
  * @param gpuRun withGpuBrowser's answer for the replays (no `why`)
  *   `retake` gets each suspect with its reference run (to pace to) and `inputs` (a GPU-only failure: its inputs are paced too)
  */
@@ -1740,7 +2369,7 @@ export async function retakeSuspects(gpuRun: { value?: unknown }, { results, rev
   if (names.length) {
     const vpOf = (name: string) => replays.find((y) => y?.s?.spec?.name === name)?.vp ?? null;
     // each retake is paced to the reference run (SwiftShader's) of its scenario; only a GPU-only failure paces its inputs
-    const suspects = names.map((name) => ({ name, ref: resultOf(refs, name, vpOf(name)) ?? null, inputs: failures.some((f) => f.label === name) }));
+    const suspects = names.map((name) => ({ name, ref: resultOf(refs, name, vpOf(name)) ?? null, inputs: failures.some((f) => f.label === name), ...(failures.some((f) => f.label === name && f.stuck) ? { stuck: true as const } : {}) }));
     const again = await retake(suspects, graceMs);
     for (const name of names) {
       const match = (f: { label: string; group?: string }) => (f.group ?? f.label) === name;
@@ -1772,7 +2401,11 @@ export async function retakeSuspects(gpuRun: { value?: unknown }, { results, rev
       }
       const firstRes = replays.find((y) => y?.s?.spec?.name === name)?.res;
       const now = gpuOnlyFailure(x.res, resultOf(refs, name, x.vp));
-      if (now && !now.environment && failurePoint(x.res) === failurePoint(firstRes)) continue;
+      if (failed.stuck && now?.stuck) {
+        failures = failures.map((f) => (f === failed ? { ...f, why: `taken again alone with more time, ${now.why}` } : f));
+        continue;
+      }
+      if (!failed.stuck && now && !now.environment && !now.stuck && failurePoint(x.res) === failurePoint(firstRes)) continue;
       owe(failed, `taken again, it ${now && !now.environment ? `failed elsewhere (${now.why})` : `did not finish (${now?.why ?? ended})`}`);
     }
   }
@@ -1792,13 +2425,14 @@ export function asReplays(results: SuiteResult[], replays: ReplayDone[]) {
 /**
  * What the GPU check found per scenario, for the runs record: 'failed' (a frame still blank when taken again, or it
  * failed only on the GPU, at the same point again), 'pending' (capped, or a frame or failure left uncompared: owed a
- * look), 'no-webgl' (not replayed: its run drew no WebGL), 'ok' (every frame compared, none blank).
+ * look), 'no-webgl' (not replayed: its run drew no WebGL), 'ok' (every frame compared, none blank). None for one of which
+ * this run compared nothing and all it left stands from before (keepCompared): its record stays as it is.
  */
 export function gpuOutcomes(compared: { frames?: object[]; notCompared?: object[]; blank?: object[] } | null | undefined, rp: { noWebgl?: string[]; notCompared?: object[]; capped?: string[]; failures?: Array<{ label: string }> }): Record<string, 'ok' | 'pending' | 'failed' | 'no-webgl'> {
   const out: Record<string, 'ok' | 'pending' | 'failed' | 'no-webgl'> = {};
   for (const n of rp.noWebgl ?? []) out[n] = 'no-webgl';
   for (const f of compared?.frames ?? []) out[groupOf(f)] = 'ok';
-  for (const n of [...(rp.notCompared ?? []), ...(compared?.notCompared ?? [])]) out[groupOf(n)] = 'pending';
+  for (const n of [...(rp.notCompared ?? []), ...(compared?.notCompared ?? [])]) if (!('stands' in n && n.stands)) out[groupOf(n)] = 'pending';
   for (const n of rp.capped ?? []) out[n] = 'pending';
   for (const b of compared?.blank ?? []) out[groupOf(b)] = 'failed';
   for (const f of rp.failures ?? []) out[f.label] = 'failed';
@@ -1938,6 +2572,8 @@ export async function scriptGpuCheck(gpuRun: Parameters<typeof framesCheck>[0] &
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** At most `max` names, comma-joined, with how many more. */
+const someOf = (names: readonly string[], max: number) => `${names.slice(0, max).join(', ')}${names.length > max ? ` and ${names.length - max} more` : ''}`;
 
 /** Why the gate is not green, for the commit refusal: "the gate is not green (25 passed, 0 failed, 0 skipped; the GPU check failed)". */
 export function gateRedText(r: { passed: number; failed: number; skipped: number; gpuCheck?: { status?: unknown } | null }) {
@@ -1994,6 +2630,8 @@ export const COMPACT_RESULTS = 40;
 /** In a compact run's text: the longest list of names one line gives, and the longest note. */
 const NAMES_CHARS = 400;
 const NOTE_CHARS = 600;
+/** A run's text names at most this many screen warnings (screenWarnings). */
+const MAX_SCREEN_WARNINGS = 6;
 
 /** What a run's text reads of one result (report.json `results`). */
 export type ResultText = {
@@ -2002,7 +2640,7 @@ export type ResultText = {
   expectations?: Array<{ expectation: string; ok: boolean; observed?: unknown }>;
   watchRanOut?: Array<{ text: string }>; glPrograms?: { errors?: string[] }; warnings?: string[];
   rig?: { warnings?: unknown; line?: string | null }; kitFrames?: { worst?: { ms: number }; line?: string };
-  capture?: { warnings?: string[] } | null; consoleWarnings?: WarningList;
+  capture?: { warnings?: string[] } | null; consoleWarnings?: WarningList; legibility?: { warnings: string[] };
 };
 /** What a run's text reads of its report. */
 export type RunText = {
@@ -2010,6 +2648,8 @@ export type RunText = {
   skippedBy?: Record<string, number>; failedBy?: Record<string, number>; gpuCheck?: GpuCheckReport | null;
   affected?: { notRun: string[] }; target?: { url: string; kind: string } | null; notes: string[]; results: ResultText[];
   timings?: unknown; snapshotUnserved?: { port: number }; outDir: string | null; preempted?: Preempted; playwright?: UsedPlaywright | null;
+  /** The scenarios that only ran out of time, when that is all that is against the run (unprovenNames). */
+  unproven?: string[];
 };
 
 /** The Playwright a scenario run used: where it was loaded from, its version and whose it is. */
@@ -2064,7 +2704,9 @@ export function verdictLine(r: Omit<RunText, 'results' | 'notes' | 'outDir'>): s
   // (a skipped scenario is never a pass)")
   const why = r.skipped > 0 ? 'a skipped scenario is never a pass' : r.gpuCheck?.status === 'failed' ? 'the GPU check failed' : '';
   const pre = r.preempted ? `${stoppedBy(r.preempted)} after ${r.preempted.ran} of ${r.preempted.of} scenarios` : '';
-  const red = pre && r.failed === 0 && !why ? ` — ${pre}: not failed` : ` — NOT green${why ? ` (${why})` : ''}${pre ? `; ${pre}` : ''}`;
+  // nothing wrong was seen, and not everything was proven: the run ran out of time (never "failed", never green)
+  const late = !pre && r.unproven?.length ? ` — NOT proven: ${someOf(r.unproven, 5)} ran out of time; nothing that ran to its end failed` : null;
+  const red = late !== null ? late : pre && r.failed === 0 && !why ? ` — ${pre}: not failed` : ` — NOT green${why ? ` (${why})` : ''}${pre ? `; ${pre}` : ''}`;
   return `${r.passed} passed, ${r.failed} failed, ${r.skipped} skipped${by ? ` (${by})` : ''}${fby ? `; failures: ${fby}` : ''}${r.ok ? '' : red}${r.affected ? `; affected-only: ${countOf(r.affected.notRun.length, 'unchanged scenario')} not run` : ''}`;
 }
 
@@ -2086,6 +2728,27 @@ function failureDetail(x: ResultText): string[] {
   // the relink gate's errors when the run stopped before its final expectations (which carry them otherwise)
   if (!(x.expectations ?? []).some((e) => e.expectation === RELINK_EXPECTATION)) for (const e of x.glPrograms?.errors ?? []) out.push(`        relink: ${e}`);
   return out;
+}
+
+/** The console line of a game on the starters' toolkit (src/ui/menu.ts) once a screen has stood a second: the screen, the window's size, the fault. */
+const MENU_LINE = /^menu: on "([^"]*)" at (\d+x\d+): (.+)$/s;
+
+/**
+ * What the run's screens showed that a player could not read or press: each result's legibility warnings, taken at its shots
+ * and its end, and what the game itself said of the screens in between. Each once however many scenarios saw it, with the
+ * first that did. It fails nothing: a scenario that must not have it says so.
+ */
+function screenWarnings(results: readonly ResultText[]): string[] {
+  const seen = new Map<string, { text: string; by: Set<string> }>();
+  const said = (x: ResultText) => mergeWarnings([x.consoleWarnings]).filter((w) => MENU_LINE.test(w.text)).map((w) => w.text.replace(MENU_LINE, 'UI layout: $3 (at $1, $2)'));
+  for (const x of results) for (const w of [...(x.legibility?.warnings ?? []), ...said(x)]) {
+    const key = w.replace(/\bat [^()]*?, (\d+x\d+\))$/, '$1');
+    const had = seen.get(key) ?? { text: w, by: new Set() };
+    had.by.add(x.name);
+    seen.set(key, had);
+  }
+  const lines = [...seen.values()].map(({ text, by }) => `screen warning: ${[...by][0]}: ${text}${by.size > 1 ? `, and in ${countOf(by.size - 1, 'more scenario')}` : ''}`);
+  return lines.length > MAX_SCREEN_WARNINGS ? [...lines.slice(0, MAX_SCREEN_WARNINGS), `screen warning: and ${lines.length - MAX_SCREEN_WARNINGS} more (report.json: results, legibility)`] : lines;
 }
 
 /** The lines a result adds whatever its status: its warnings, the rig line, a long kit frame. */
@@ -2153,9 +2816,9 @@ function compactResults(r: RunText): string[] {
 }
 
 /**
- * A scenario run as text. Up to COMPACT_RESULTS results: a line per result and the counts last. Past it (compact): the
- * counts first too (`head`: false when the caller prints them first itself, with its commit line), the passes as one
- * line, failures with the same words once, and each note clipped; report.json keeps every result whole.
+ * A scenario run as text: the counts first and last (`head`: false when the caller prints them first itself, with its
+ * commit line). Up to COMPACT_RESULTS results: a line per result between. Past it (compact): the passes as one line,
+ * failures with the same words once, and each note clipped; report.json keeps every result whole.
  */
 export function formatScenarioRun(r: RunText, cwd: string, { head = true }: { head?: boolean } = {}): string {
   const rel = (f: string) => toPosix(path.relative(cwd, f)) || f;
@@ -2164,7 +2827,7 @@ export function formatScenarioRun(r: RunText, cwd: string, { head = true }: { he
   }
   const compact = compactRun(r);
   const repeat = r.repeat ?? 1;
-  const lines: string[] = compact && head ? [verdictLine(r)] : [];
+  const lines: string[] = head ? [verdictLine(r)] : [];
   lines.push(`scenarios${r.target ? ` on ${r.target.url} (${r.target.kind})` : ''}${repeat > 1 ? `, ${repeat} runs` : ''}${compact ? ` (${r.results.length} results: passes counted, failures with the same words once)` : ''}`);
   const pwLine = playwrightLine(r.playwright);
   if (pwLine) lines.push(pwLine);
@@ -2180,7 +2843,8 @@ export function formatScenarioRun(r: RunText, cwd: string, { head = true }: { he
   // capture warnings once each (several scenarios on one canvas say the same thing)
   const capWarn = [...new Set(r.results.flatMap((x) => x.capture?.warnings ?? []))];
   for (const w of capWarn.slice(0, 5)) lines.push(`capture warning: ${w}`);
-  const warn = warningsLine(mergeWarnings(r.results.map((x) => x.consoleWarnings)));
+  lines.push(...screenWarnings(r.results));
+  const warn = warningsLine(mergeWarnings(r.results.map((x) => x.consoleWarnings)).filter((w) => !MENU_LINE.test(w.text)));
   if (warn) lines.push(warn);
   if (repeat > 1) {
     const byName = new Map<string, { pass: number; n: number }>();
@@ -2201,7 +2865,8 @@ export function formatScenarioRun(r: RunText, cwd: string, { head = true }: { he
   if (tl) lines.push(tl);
   lines.push(verdictLine(r));
   const envSkips = r.skippedBy?.environment ?? 0;
-  if (r.failed === 0 && r.skipped > 0 && Object.keys(r.skippedBy ?? {}).every((k) => k === 'environment')) {
+  if (r.unproven?.length) lines.push(`owed: ${someOf(r.unproven, 10)}: pixelriver scenario run --changed runs ${r.unproven.length === 1 ? 'it' : 'them'} again (when the machine is quieter). Until then a commit that closes no milestone may go in with ${r.unproven.length === 1 ? 'it' : 'them'} listed as not proven.`);
+  else if (r.failed === 0 && r.skipped > 0 && Object.keys(r.skippedBy ?? {}).every((k) => k === 'environment')) {
     // the staged snapshot's dev server never listened on its port (staged-gate.mts unservedRefusal): no machine fault a
     // "gate skipped" commit could note, the gate stays red until the dev server reads PORT
     if (r.snapshotUnserved) lines.push(`Only environment skips, because the staged snapshot's dev server never answered on port ${r.snapshotUnserved.port}: the gate stays red and this is no "gate skipped" commit; make the dev server listen on PORT when it is set (the line above), then run the same command again.`);
@@ -2371,6 +3036,7 @@ export async function runScriptFile(opts: {
     return `the --max-seconds ${limit.maxSeconds} limit`;
   };
   const seed = opts.seed ?? script.seed ?? 1;
+  const readyMs = startLimit(projectRoot, gpuWanted(env));
   // the GPU check (gpu-check.mts): the first size again in an extra browser (the GPU; SwiftShader under
   // PIXELRIVER_PLAYTEST_GPU=1), beside the run
   const gpuMode = resolveGpuCheckMode(opts.gpuCheck, env);
@@ -2400,11 +3066,11 @@ export async function runScriptFile(opts: {
         const dir = path.join(outDir, side.dir);
         const replay = (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0]) => {
           mkdirSync(dir, { recursive: true });
-          return runScript(b, target.url, gpuScript, { outDir: dir, seed, viewport: viewports[0], shotSuffix: gpuSuffix(side.suffix), staticBuild, root, stopAt });
+          return runScript(b, target.url, gpuScript, { outDir: dir, seed, viewport: viewports[0], shotSuffix: gpuSuffix(side.suffix), staticBuild, root, stopAt, readyMs });
         };
         const gpuTimeout = untilStop(GPU_LAUNCH_TIMEOUT_MS, stopAt);
         gpuCut.launchCapped = gpuTimeout < GPU_LAUNCH_TIMEOUT_MS;
-        gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: gpuTimeout }, replay, { launch: opts.launchGpu, reverse: side.reverse });
+        gpuJob = withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: !side.reverse }), timeout: gpuTimeout }, replay, { launch: opts.launchGpu, reverse: side.reverse, dir: root });
       }
       for (const vp of viewports) {
         // past the limit (a size it cut says so even when the clock reads a millisecond short) no size starts: each is
@@ -2413,7 +3079,7 @@ export async function runScriptFile(opts: {
           cutSizes.push(vp.id);
           continue;
         }
-        runs.push(await runScript(browser, target.url, script, { outDir, seed, viewport: vp, shotSuffix: sizes ? `-${vp.id}` : '', prod: opts.prod, staticBuild, root, stopAt }));
+        runs.push(await runScript(browser, target.url, script, { outDir, seed, viewport: vp, shotSuffix: sizes ? `-${vp.id}` : '', prod: opts.prod, staticBuild, root, stopAt, readyMs }));
         ranSizes.push(vp);
       }
       renderer = await probeRenderer(browser);
@@ -2431,7 +3097,7 @@ export async function runScriptFile(opts: {
       const retake = ({ ref, inputs }: { ref: ScriptRun | undefined; inputs: boolean }) => (b: Parameters<Parameters<typeof withGpuBrowser>[2]>[0]) => {
         mkdirSync(path.join(outDir, 'gpu'), { recursive: true });
         const looks = lookJudge(ref?.screenshots, { limit: wall ? wall.shots : Infinity });
-        return runScript(b, target.url, gpuScript, { outDir: path.join(outDir, 'gpu'), seed, viewport: viewports[0], shotSuffix: gpuSuffix('-gpu-retake'), shotSettleMs: RETAKE_SETTLE_MS, inputSettleMs: inputs ? RETAKE_SETTLE_MS : 0, paceTo: paceOf(ref), looks, staticBuild, root, stopAt });
+        return runScript(b, target.url, gpuScript, { outDir: path.join(outDir, 'gpu'), seed, viewport: viewports[0], shotSuffix: gpuSuffix('-gpu-retake'), shotSettleMs: RETAKE_SETTLE_MS, inputSettleMs: inputs ? RETAKE_SETTLE_MS : 0, paceTo: paceOf(ref), looks, staticBuild, root, stopAt, readyMs });
       };
       // past the limit no retake starts, and one the limit cut decides nothing: either cuts the check
       const retakeRun = async (o: { ref: ScriptRun | undefined; inputs: boolean }) => {
@@ -2439,7 +3105,7 @@ export async function runScriptFile(opts: {
           gpuCut.byLimit = true;
           return { why: `cut by ${byLimit()}` };
         }
-        const r = await withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: true }), timeout: untilStop(GPU_LAUNCH_TIMEOUT_MS, stopAt) }, retake(o), { launch: opts.launchGpu });
+        const r = await withGpuBrowser(pw.chromium, { ...launchOptions('webgl', { gpu: true }), timeout: untilStop(GPU_LAUNCH_TIMEOUT_MS, stopAt) }, retake(o), { launch: opts.launchGpu, dir: root });
         if (r.value?.cutAt || (!r.value && over())) gpuCut.byLimit = true;
         return r;
       };
@@ -2663,7 +3329,7 @@ export function scriptTimeLimitLine(r: Pick<ScriptText, 'timeLimit' | 'target'>)
 /** What a playtest script run's text reads of its report (runScriptFile). */
 type ScriptText = {
   script: string; target: { url: string; kind: string; build?: unknown }; mode?: string; seed?: number; outDir: string; ok: boolean; error?: string;
-  sizes?: Array<{ size: Parameters<typeof sizeText>[0]; ok: boolean; error?: string; failedSteps: number[]; steps: StepText[]; legibility?: Parameters<typeof legibilityLines>[0]; capture?: Parameters<typeof captureLines>[0]; captureStalled?: CaptureStalled; cutAt?: CutAt }>;
+  sizes?: Array<{ size: Parameters<typeof sizeText>[0]; ok: boolean; error?: string; failedSteps: number[]; steps: StepText[]; legibility?: Parameters<typeof legibilityLines>[0]; uiSystem?: Parameters<typeof uiSystemLines>[0]; capture?: Parameters<typeof captureLines>[0]; captureStalled?: CaptureStalled; cutAt?: CutAt }>;
   steps: StepText[]; failedSteps: number[]; captureStalled?: CaptureStalled; cutAt?: CutAt; final?: FinalText | null; audio?: Parameters<typeof audioLine>[0]; audioCoverage?: ReturnType<typeof coverageReport>;
   legibility?: Parameters<typeof legibilityLines>[0]; uiSystem?: Parameters<typeof uiSystemLines>[0]; renderer?: (RendererInfo & { capture?: string }) | null; capture?: Parameters<typeof captureLines>[0];
   gpuCheck?: GpuCheckReport | null;

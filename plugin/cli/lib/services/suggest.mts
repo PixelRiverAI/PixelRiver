@@ -74,7 +74,7 @@ const AVAILABLE_PHRASE: Record<string, (row: Row) => string> = {
   ready: () => 'ready to use now',
   free: () => 'free: nothing to set up',
   unverified: () => 'probably usable, not verified',
-  'needs-key': (row) => withHow('needs a key', row),
+  'needs-key': (row) => withHow(row.keyIssue ? 'check the connection' : 'needs a key', row),
   'needs-login': (row) => withHow('needs a login', row),
   'logged-out': (row) => withHow('installed but logged out', row),
   'not-running': (row) => withHow('not running', row),

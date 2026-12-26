@@ -17,9 +17,9 @@ export type GameChange = { file: string; at: number; partial?: true };
 /**
  * The newest change to the game's files (index.html, src/, public/; node_modules and dot entries skipped): `{ file,
  * at }` (ms), or null when there are none. `partial: true` when the walk stopped at MAX_GAME_ENTRIES entries, so a
- * newer file may exist among those it did not reach.
+ * newer file may exist among those it did not reach. `ignore`: files (project-relative) whose change does not count.
  */
-export function newestGameChange(root: string, { maxEntries = MAX_GAME_ENTRIES }: { maxEntries?: number } = {}): GameChange | null {
+export function newestGameChange(root: string, { maxEntries = MAX_GAME_ENTRIES, ignore = null }: { maxEntries?: number; ignore?: ReadonlySet<string> | null } = {}): GameChange | null {
   // in an object: the walk below sets it from a closure
   const found: { best: GameChange | null } = { best: null };
   let seen = 0;
@@ -45,7 +45,8 @@ export function newestGameChange(root: string, { maxEntries = MAX_GAME_ENTRIES }
       }
       for (const n of names) if (!n.startsWith('.') && !GAME_SKIP_DIRS.has(n)) visit(path.join(abs, n));
     } else if (!found.best || st.mtimeMs > found.best.at) {
-      found.best = { file: toPosix(path.relative(root, abs)), at: st.mtimeMs };
+      const file = toPosix(path.relative(root, abs));
+      if (!ignore?.has(file)) found.best = { file, at: st.mtimeMs };
     }
   };
   for (const p of GAME_PATHS) if (existsSync(path.join(root, p))) visit(path.join(root, p));

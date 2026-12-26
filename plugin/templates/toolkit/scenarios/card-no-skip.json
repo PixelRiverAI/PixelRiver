@@ -1,0 +1,22 @@
+{
+  "name": "card-no-skip",
+  "example": true,
+  "proves": "Template example (keep it; point it at the game's end screen, or a card it opens during play): a press mashed as the end screen appears never skips it: Space and Enter right as it opens leave it on, and after the grace (core/input.ts) one Enter restarts",
+  "inject": "near-win",
+  "seed": 1,
+  "steps": [
+    { "keys": { "down": ["Space"], "frames": 4 } },
+    { "watch": { "event": "victory", "maxFrames": 600 } },
+    { "keys": { "press": ["Space"] } },
+    { "keys": { "press": ["Enter"] } },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "victory" }], "countersAtMost": { "run_start": 1 } } },
+    { "tick": 60 },
+    { "expect": { "state": [{ "path": "game.scene", "op": "==", "value": "victory" }], "countersAtMost": { "run_start": 1 } } },
+    { "keys": { "press": ["Enter"] } }
+  ],
+  "expect": {
+    "state": [{ "path": "game.scene", "op": "==", "value": "play" }],
+    "counters": { "run_start": 2 },
+    "countersAtMost": { "run_start": 2 }
+  }
+}

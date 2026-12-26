@@ -10,6 +10,7 @@ import os from 'node:os';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { writeJsonAtomic } from './services/fsutil.mts';
+import { assertHomeOpen } from './services/home-access.mts';
 import { pixelriverHome } from './services/home.mts';
 import { getVersion, TEMPLATES_ROOT } from './paths.mts';
 import { readProject } from './project.mts';
@@ -114,8 +115,8 @@ export function againstStarter(game: string, starter: string): { added: number; 
 
 /**
  * The files of a learning (project paths, forward slashes) that came from the game's starter: those `pixelriver scaffold`
- * copied from templates/games/<stack> (the starter has a file at that path) and the game at `root` still has, in a game
- * PixelRiver started (mode new; an onboarded game was never scaffolded), each said as still the same as the starter's
+ * copied from templates/toolkit and templates/games/<stack> (scaffold.mts starterSources) that the game at `root` still
+ * has, in a game PixelRiver started (mode new; an onboarded game was never scaffolded), each said as still the same as the starter's
  * (againstStarter finds no line added or dropped: a strong hint that a cause there is in the starter's code, PixelRiver's
  * own, which `pixelriver wiki learn --pixelriver` and the maintainer export keep) or changed since the scaffold (the
  * cause may be the game's change). The starter compared is this PixelRiver's (`version`): when the game was made by
@@ -137,12 +138,15 @@ export async function starterFiles(project: { mode?: unknown; stack?: unknown; e
     }
   };
   // loaded here, not at the top: the session-start hook imports this module and never compares a starter
-  const { applyViewOptions, CONSTANTS_FILE } = await import('./scaffold.mts');
+  const { applyViewOptions, CONSTANTS_FILE, starterSources, starterText } = await import('./scaffold.mts');
+  const sources = starterSources(stack, templatesRoot);
   const madeWith = typeof project.pixelriver_version === 'string' && project.pixelriver_version.trim() ? project.pixelriver_version.trim() : null;
   const out: StarterFiles = { stack, version, madeWith, files: [], same: [], changed: [] };
   for (const f of files) {
     if (path.isAbsolute(f) || f.split('/').includes('..')) continue;
-    const starter = fileText(path.join(dir, ...f.split('/')));
+    const source = sources.get(f);
+    // a README is made of two: compared as the scaffold wrote it
+    const starter = source === undefined ? null : f === 'README.md' ? Buffer.from(starterText(f, source, templatesRoot)) : fileText(source);
     const game = starter && fileText(path.join(root, ...f.split('/')));
     if (!starter || !game) continue;
     out.files.push(f);
@@ -347,6 +351,7 @@ export function harvestLearnings(projectRoot: string, { env = process.env, now =
     entries,
   };
   const dir = learningsDir(env);
+  assertHomeOpen(pixelriverHome(env), { env });
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${key}.json`);
   writeJsonAtomic(file, record, {});

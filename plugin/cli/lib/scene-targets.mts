@@ -71,7 +71,6 @@ export function sceneTargets(root: string, id: string, scene: Scene, leadRel: st
       category: t.category,
       importance: t.importance,
       statement: t.statement,
-      latest: t.scores?.length ? t.scores[t.scores.length - 1].score : null,
       ...(t.region ? { region: t.region } : {}),
       ...(t.region && heroes.has(t.region) ? { hero: { techniques: heroes.get(t.region)!, caps: { absent: HERO_CAPS.absent, partial: HERO_CAPS.partial } } } : {}),
       group: routeTarget(t, { heroes: heroNames }),

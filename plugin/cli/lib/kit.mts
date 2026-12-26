@@ -360,16 +360,16 @@ export function installedKit(root: string): { dir: string; cliVersion: string | 
   return { dir: toPosix(path.relative(root, path.dirname(found))) || '.', cliVersion: typeof m.cliVersion === 'string' ? m.cliVersion : null, engine, missing: kitFilesFor(engine).filter((f) => !(f in m.files)) };
 }
 
-/** The sample scenario a scaffolded template ships (written only into a PixelRiver project without scenarios). */
-export function installSampleScenario(root: string, stack: string, { templatesRoot }: { templatesRoot: string }) {
-  const src = path.join(templatesRoot, 'scenarios', stack);
-  if (!existsSync(src) || !existsSync(path.join(root, PROJECT_FILE))) return [];
+/** The example scenarios a scaffolded starter ships, from its template folders (only into a PixelRiver project without scenarios). */
+export function installSampleScenario(root: string, folders: readonly string[]) {
+  const sources = folders.filter((f) => existsSync(f)).flatMap((f) => readdirSync(f).filter((n) => n.endsWith('.json')).map((name) => ({ name, from: path.join(f, name) })));
+  if (!sources.length || !existsSync(path.join(root, PROJECT_FILE))) return [];
   const dir = path.join(root, SCENARIOS_DIR);
   if (existsSync(dir) && readdirSync(dir).some((f) => f.toLowerCase().endsWith('.json'))) return [];
   mkdirSync(dir, { recursive: true });
   const written: string[] = [];
-  for (const name of readdirSync(src).filter((f) => f.endsWith('.json')).sort()) {
-    writeFileSync(path.join(dir, name), readFileSync(path.join(src, name)));
+  for (const { name, from } of sources.sort((a, b) => a.name.localeCompare(b.name))) {
+    writeFileSync(path.join(dir, name), readFileSync(from));
     written.push(toPosix(path.join(SCENARIOS_DIR, name)));
   }
   return written;

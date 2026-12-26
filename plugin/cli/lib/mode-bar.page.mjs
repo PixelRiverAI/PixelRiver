@@ -14,8 +14,8 @@ export const modeBar = function modeBar(K, host) {
   const find = button('pr-search', 'Search (Ctrl or ⌘ K)', search, ic('search', 18), h('span', { text: 'Search' }), h('kbd', { text: /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K' }));
   find.setAttribute('aria-keyshortcuts', 'Control+K Meta+K');
   const root = h('header', { class: 'pr-bar' },
-    h('div', { class: 'pr-brand' }, button('pr-logo', 'PixelRiver Studio', () => host.go('studio'), host.mark || ic('home', 20)), project),
-    nav, h('div', { class: 'pr-tools' }, find, activity, host.settings ? button('pr-settings', 'Settings and shortcuts', host.settings, ic('more', 19)) : null));
+    h('div', { class: 'pr-brand' }, button('pr-logo', 'PixelRiver Studio', () => host.go('studio'), host.mark || ic('home', 20)), project, host.drafts),
+    nav, h('div', { class: 'pr-tools' }, find, activity, host.settings ? button('pr-settings', host.mode === 'editor' ? 'Keyboard shortcuts' : 'Settings and shortcuts', host.settings, ic(host.mode === 'editor' ? 'kbd' : 'more', 19)) : null));
   function update(mode, n = 0) {
     if (title.textContent !== host.title()) title.textContent = host.title();
     project.title = title.textContent;

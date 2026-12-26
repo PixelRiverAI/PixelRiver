@@ -12,6 +12,12 @@ grows. Pong may declare two knobs; a rich game declares its physics, palettes, a
 everything, readouts, panels and a shipped Settings menu. Everything is development-only unless it says `ship: true`.
 The code copied into games is neutral: players never see "PixelRiver".
 
+## Open a public handheld release
+
+Use `pixelriver editor open game.river` to inspect a release without source. For author updates, feed permissions,
+compatible asset replacements and offline export follow [handheld.md](handheld.md). The release editor uses only
+public player fields. Keep the development controls described below private.
+
 ## Continue a phone project on this computer
 
 In the phone project's editor, choose **Tweaks → Desktop**. Export settings only or include a playable copy
@@ -35,44 +41,44 @@ Contents: 1. When to add what · 2. Knobs · 3. Placement: show, ship, when · 4
 
 ## 1. When to add what (declare as you build)
 
-A game with the playtest kit is built with the editor **from its first playable commit**, so the owner who opens the
-play window finds the Tweaks tab (Tune, Scene, Live, Panels) and Play | Edit working. **The floor**, required:
+A game with the playtest kit declares its knobs **from its first playable commit**, so the owner who opens the play
+window finds something to tune.
+
+**Required:**
 
 - **Feel values are knobs.** Every row of `design/feel.md` `## Tuning` and `design/controls.md` `## Feel parameters`
   names a knob in `defineKnobs` (its constant name or key path), with a file sink and `saved` (§2, §6). Read it where
   it is used, never copied into a const at startup: aliasing a group (`const P = T.player`) is fine, a leaf copy
   (`const SPEED = T.player.speed`) is not. A value that must stay a constant says `not a knob: <why>` on its row.
   Lint: `feel-not-knob`.
-- **Placed things are entity types.** Each kind of thing that is placed (enemies, crates, pickups, platforms, spawn
-  points) is an entity type in `defineEditor({ view, types, entities })` (§5), with its `items` declared in the edit
-  that adds the type (§8; `items: []` says the owner would do nothing to one). A game with nothing placed writes
-  `entity types: n/a: <why>` on `tech/verification.md`. Lint: `editor-no-types`, `editor-items-missing`.
-- **Test actions are buttons, watched numbers are readouts.** An action written for scenarios (a setup, a spawn, win,
-  lose, restart) gets `label` and `group`, so it is a Live button; the numbers worth watching (speed, enemies alive,
-  the combo) are readouts.
-- **A scenario proves it.** A committed scenario with `editor` steps (§10) acts on play: a knob changed, a thing
-  moved, added or removed, an item run, then play reaches the change.
-- Development-only (`defineEditor` inside `if (EDITOR_BUILD)`; `defineKnobs` returns plain values in production)
-  unless it says `ship: true` (§9).
 
-The starters (phaser, three, canvas) declare this floor already: the `TUNING` knob set (Keep changes writes
-`src/core/tuning.json`, which the game reads back as `saved`), a `pickup` entity type with a Collect item, readouts,
-labelled test actions (start, win, lose, restart) and the `editor-surface.json` scenario that drives them. As M1 replaces the example loop, replace that surface with the game's
-own, never delete it with nothing in its place. An existing game whose tuning is plain `export const NAME = <literal>` lines:
+**Optional, for an owner who edits the game in the play window** (they use Edit mode, or asked to place, move or trigger
+things):
+
+- **Placed things as entity types.** Each kind that is placed (enemies, crates, pickups, platforms, spawn points) in
+  `defineEditor({ view, types, entities })` (§5), with its `items` (§8; `items: []`: none).
+- **Test actions as buttons, watched numbers as readouts.** An action written for scenarios (a setup, a spawn, win,
+  lose, restart) gets `label` and `group`; the numbers worth watching (speed, enemies alive, the combo) are readouts.
+- **A scenario that proves it:** `editor` steps (§10) that act on play, then play that reaches the change.
+
+Everything is development-only (`defineEditor` inside `if (EDITOR_BUILD)`; `defineKnobs` returns plain values in
+production) unless it says `ship: true` (§9).
+
+The starters (phaser, three, canvas) declare some of this already: the `TUNING` knob set (Keep changes writes
+`src/core/tuning.json`, which the game reads back as `saved`) and labelled test actions (start, win, lose, restart). As M1
+replaces the placeholder, both become the game's; the first placed thing is your own. An existing game whose tuning is plain `export const NAME = <literal>` lines:
 `pixelriver editor knobs <file>` shows the change, `--write` makes them live knobs (§2). **Settings** stay the
-starter's own screen (themed, pad-navigable, tested, stored by `save.ts`): `ship: true` knobs and a kit-drawn menu
+game's own screen (pad-navigable, stored by `save.ts`): `ship: true` knobs and a kit-drawn menu
 only when the game wants the kit to draw and store its Settings or ship a builder (§9).
 
 **Where it is checked.** `pixelriver editor` prints what the game declares (read from `src/`).
-`pixelriver milestone close M<n>` prints an `editor:` line and refuses M1 while nothing is declared
-(`--skip-editor "<why>"`, logged); `pixelriver status` shows the same line; `pixelriver wiki lint` warns from M1's
-close and errs at Finishing (an onboarded game: warnings); `pixelriver audit ready` blocks on an empty surface, and
-the done audit's check 15 checks it. At M1 close tell the owner what Tweaks holds
-(play-window.md). A game without the kit (Babylon Lite: `playtest kit: n/a (no binding yet)`, or
+`pixelriver milestone close M<n>` prints an `editor:` line and refuses M1 while nothing is declared or a feel row's value
+is a plain constant (`--skip-editor "<why>"`, logged); `pixelriver status --full` shows the same line. After that
+`pixelriver wiki lint` and `pixelriver audit ready` only warn, and the done audit does not check it. At M1 close tell the
+owner what Tweaks holds (play-window.md). A game without the kit (Babylon Lite: `playtest kit: n/a (no binding yet)`, or
 `playtest kit: n/a: <reason>`) has no editor, so none of this applies.
 
-**Beyond the floor**, add what the game grows into, and anything the owner asks for ("let me tune the jump", "let me
-place the bricks") at once:
+Add anything the owner asks for ("let me tune the jump", "let me place the bricks") at once:
 
 | You build | Declare | The player gets |
 |---|---|---|
@@ -86,9 +92,7 @@ place the bricks") at once:
 | A control the player should reach on the game itself (a phone, a quick tweak) | `show: 'game'` or a fallback (§3) | the in-game tweak menu or a menu |
 | A player feature (Settings, a level builder) | `ship: true` on the knobs, panel and types (§9) | menus and Edit mode in the production game |
 
-Required: the floor's rows (knobs for the feel values, entity types with their items, readouts, labelled test
-actions). Optional: the rest (custom value types, panels, in-game placement, shipping), as the game or the owner needs
-them; a knob for a value no feel row names and nobody tunes is noise.
+A knob for a value no feel row names and nobody tunes is noise.
 
 ## 2. Knobs
 
@@ -120,6 +124,8 @@ sink, so give the knobs a fit tunes one `{ to: 'file' }` sink (and `saved` from 
   multiline?, readOnly?, source?, sinks?, whilePaused?, show?, ship?, when?, onChange?(value, prev) }`. Any other plain
   object is a group, which may carry `$label`, `$hint`, `$sinks`, `$collapsed`, `$whilePaused`, `$show`, `$ship` and `$when`. Keys may not contain dots. `min` and `max` clamp the value and
   set the slider's ends.
+- Give every knob and group a `label` in plain words, for the owner who has not read the code: "Jump forgiveness", never
+  the key's "Buffer Ms".
 - Value types (inferred when `type` is left out): `number`, `int`, `boolean`, `color` (`#rrggbb` or `#rrggbbaa`),
   `text` (`multiline`), `select` (`options`: a list, `[{ label, value }]` or a `{ label: value }` map), `vector2`
   `{x,y}`, `vector3` `{x,y,z}`, `range` `[low, high]`, `angle` (degrees, a dial), `curve` (cubic-bezier
@@ -413,11 +419,15 @@ window's Edit bar does the same).
 
 ## 9. Shipping
 
+**A shipped menu the kit draws looks like the kit, not like your game:** it suits an editor, a level builder or a debug
+build a player asks for, never the game's title, pause or settings. Those are the game's own (`pixelriver guide
+interface-design`); a setting there can still be a shipped knob, moved with `setKnob` and stored for the player.
+
 `ship: true` puts an item in production builds. A production build only records what `defineKnobs` / `defineEditor`
 were given; the in-game UI and an editor core start when the game calls a shipping function, so a game that ships
 nothing pays nothing (about 200 bytes).
 
-- **Call `shipEditor()` once at startup** in a game that ships menus, settings or a builder: player settings are laid
+- **Call `shipEditor()` once at startup** in a game that ships knobs or a builder: player settings are laid
   over the shipped knobs before the game reads them. `openMenu`, `toggleMenu`, `startEditing`, `setKnob`,
   `runSave`, `loadPlayer` and `resetPlayer` start it too.
 - **Never declare shipped items inside `if (EDITOR_BUILD)`**: that block is dropped from production builds.
@@ -444,7 +454,7 @@ nothing pays nothing (about 200 bytes).
 ## 10. The window and your loop
 
 - **The side panel**: Notes, Tweaks and Files. Tweaks holds the PixelRiver Editor's tabs as a second row (a game
-  that declares nothing gets a notice there instead, saying so: §1's floor is missing): Tune (knob sets and groups; a changed knob gets an amber edge and a reset
+  that declares nothing gets a notice there instead, saying so: §1's knobs are missing): Tune (knob sets and groups; a changed knob gets an amber edge and a reset
   arrow; rich values fold to a one-row preview), Scene (the selected object's section first: its items, what it
   allows, X Y W H R, its props and what every object gets; then type chips, the add palette, undo and redo, the list,
   Save now), Live (action chips, readout rows with sparklines, pinnable on the stage), Panels (a picker when there
@@ -470,6 +480,9 @@ nothing pays nothing (about 200 bytes).
   selection with B. Start returns to Play once released. Using the mouse or keyboard hides the button hints.
 - Reloading, restarting, or a build that lands while changes are not kept asks first: keep them, drop them, or keep
   playing. "Keep changes, then continue" reloads only when everything landed.
+- **End session** shows any pending edits and their destinations. **Keep and end** waits for saving to finish.
+  A failed file write leaves its edits in Tweaks and holds the related instructions back from the agent.
+  After a missing reply, retry the same save in the same window to check its receipt.
 - In `pixelriver play wait`, a Keep changes arrives as a note named "Live edits: …". It lists each change (`knob classic.paddle.speed
   "Speed": 9 -> 12 (code default 9, defined at src/tuning.ts:6)`, entities added, changed or deleted, `ran "<item>" on …`
   for an item the owner pressed in an object's menu (what it changed follows), saves) and the files written. Make them permanent: a knob's new value becomes its default at its source line (unless the game loads
@@ -496,8 +509,7 @@ nothing pays nothing (about 200 bytes).
   the step. It needs the kit (refused under `--prod`), and it is a setup like `inject` and `stage`: it never proves
   its own outcome, so play reaches the change after it (feel rows leave out the pairs it set up).
   An `editor` step acts on what is declared at that moment: one that names a thing needs the mode that declares it
-  (a run, not the title, where a starter has no pickup yet), so start that mode first, with a top-level `inject` or a
-  start action and then a `tick`, as the starters' `editor-surface.json` do:
+  (a run, not the title), so start that mode first, with a top-level `inject` or a start action and then a `tick`:
 
   ```json
   { "name": "editor-moves-pickup", "proves": "the editor acts on play: a pickup moved in Edit mode is collected there",
@@ -512,7 +524,7 @@ nothing pays nothing (about 200 bytes).
 
 ## 11. Examples
 
-- **Minimal** (Pong, the floor of §1 with nothing placed): `const T = defineKnobs({ winScore: { value: 7, type: 'int', min: 1, max: 21 }, paddleLength: { value: 2.4, min: 1, max: 6 } }, { saved, sinks: [{ to: 'file', path: 'src/tuning/pong.json' }] });`,
+- **Minimal** (Pong, with nothing placed): `const T = defineKnobs({ winScore: { value: 7, type: 'int', min: 1, max: 21 }, paddleLength: { value: 2.4, min: 1, max: 6 } }, { saved, sinks: [{ to: 'file', path: 'src/tuning/pong.json' }] });`,
   a `ballSpeed` readout, labelled Serve and Reset actions, and `entity types: n/a: nothing is placed` on
   `tech/verification.md`. Tune shows two sliders, Live the readout and two buttons, and Keep changes writes the file.
 - **Medium**: an entity type for each placed kind (bumpers, bricks) with its items, a graph on `ballSpeed`, and

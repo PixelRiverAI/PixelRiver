@@ -18,7 +18,13 @@ export const workshopView = function workshopView(K, parts, host) {
   /** Ask a route of the Workshop's, with the version of its answer the page has; the answer kept (or the one kept, when the same). */
   async function ask(name, query) {
     const key = name + '?' + new URLSearchParams(query).toString();
-    const had = S.answers[key];
+    // URL encoding can take nine bytes per character. Leave room for the path and the browser's headers.
+    if (name === 'workshop-cost' && key.length > 8192) {
+      const out = await send({ ...query, action: 'workshop-cost' });
+      return out.ok ? out.quote : null;
+    }
+    const answers = S.answers;
+    const had = answers[key];
     // a review's answer carries its version inside it
     const v = had ? had.version || (had.review && had.review.version) || '' : '';
     const q = new URLSearchParams({ ...query, v });
@@ -30,9 +36,12 @@ export const workshopView = function workshopView(K, parts, host) {
     } catch {
       body = null;
     }
+    // A delayed read cannot repopulate a cache invalidated by a newer write.
+    if (answers !== S.answers) return null;
     if (!body) {
       S.fails += 1;
-      return had || null;
+      // A failed price check is not evidence that a previous quote still applies.
+      return name === 'workshop-cost' ? null : had || null;
     }
     S.fails = 0;
     if (typeof body.now === 'string') S.clock = { server: Date.parse(body.now) || S.clock.server, local: performance.now() };
@@ -43,19 +52,19 @@ export const workshopView = function workshopView(K, parts, host) {
   }
   /** Send a request or its take-back: Home's form, checked as every send of the page is. */
   async function send(fields) {
-    if (off()) return { ok: false, error: 'Home has stopped. Ask your agent for Home to bring it back.' };
+    if (off()) return { ok: false, error: 'Home has stopped. Request a new Home link in Agent Chat.' };
     try {
       const res = await fetch(window.location.pathname, { method: 'POST', body: new URLSearchParams({ token: host.token, ...fields }), credentials: 'same-origin', headers: { accept: 'application/json' } });
       if ((res.headers.get('content-type') || '').includes('application/json')) {
         const out = await res.json();
-        if (out && out.ok) {
+        if (out && out.ok && fields.action !== 'workshop-cost' && fields.action !== 'workshop-bring') {
           // what was sent shows with the next answers
           S.answers = {};
           pollSoon();
         }
         return out && typeof out.ok === 'boolean' ? out : { ok: false, error: 'Home could not save that. Tell your agent.' };
       }
-      return { ok: false, error: res.status === 409 ? 'Home is saving another send: try again.' : res.status === 410 ? 'Home has stopped. Ask your agent for Home to bring it back.' : 'Home could not save that. Tell your agent.' };
+      return { ok: false, error: res.status === 409 ? 'Home is saving another send: try again.' : res.status === 410 ? 'Home has stopped. Request a new Home link in Agent Chat.' : 'Home could not save that. Tell your agent.' };
     } catch {
       return { ok: false, error: 'Home could not be reached. Tell your agent.' };
     }
@@ -107,8 +116,13 @@ export const workshopView = function workshopView(K, parts, host) {
   const askMark = () => h('span', { class: 'ws-ask', 'aria-hidden': 'true' }, ic('agent', 12));
   /** The mark of what can spend (beside its three words). */
   const paidMark = () => h('span', { class: 'ws-paid', 'aria-hidden': 'true' }, ic('bolt', 10));
-  /** A take that is no picture: a file tile with its kind in one word. */
-  const fileTile = (kind, size) => h('span', { class: 'ws-filetile', style: 'width:' + size + 'px;height:' + size + 'px', title: kind, role: 'img', 'aria-label': kind }, ic('file', Math.round(size * 0.36)), size >= 40 ? h('span', { text: String(kind).split(/[\s._-]/)[0] }) : null);
+  /** A file that is no picture: a tile with its glyph and its name in one word (a sound: its wave). */
+  function fileTile(name, size, kind) {
+    const words = kind === 'audio' ? 'sound' : name;
+    return h('span', { class: 'ws-filetile', style: 'width:' + size + 'px;height:' + size + 'px', title: words, role: 'img', 'aria-label': words }, ic(L.kindGlyph(kind), Math.round(size * (size >= 48 ? 0.36 : 0.5))), size >= 48 ? h('span', { text: String(words).split(/[\s._-]/)[0] }) : null);
+  }
+  /** What stands for a file in a small box: its picture, a model's shot or mark, or the tile of a file that is neither. */
+  const face = (kind, src, size, opts = {}) => (src || kind === 'image' || kind === 'mesh' ? pic(src, size, { ...opts, mesh: kind === 'mesh' }) : fileTile('file', size, kind));
   function askBtn(label, long, run, opts = {}) {
     return h('button', { class: 'btn ws-btn-ask' + (opts.sm ? ' btn-sm' : ''), type: 'button', title: long, 'aria-label': long, disabled: Boolean(opts.disabled) || off(), 'data-fk': opts.fk || null, on: { click: run } }, askMark(), label);
   }
@@ -203,7 +217,7 @@ export const workshopView = function workshopView(K, parts, host) {
   });
   /** The context every module shares. */
   const X = {
-    K, L, now, go: (to) => host.go(to), ask, send, say, pic, mark, who, askMark, askBtn, off, offWords: () => host.off() || '', paidMark, fileTile, recipeTitle, rove, runPlace,
+    K, L, now, go: (to) => host.go(to), ask, send, say, pic, mark, who, askMark, askBtn, off, offWords: () => host.off() || '', paidMark, fileTile, face, recipeTitle, rove, runPlace,
     sheet: (a) => dock.sheet(a),
     aside: (a) => dock.aside(a),
     heard: () => heard,
@@ -211,7 +225,7 @@ export const workshopView = function workshopView(K, parts, host) {
       S.answers = {};
       pollSoon();
     },
-    modelAt: host.modelAt || null,
+    modelAt: host.modelAt || null, soundAt: host.soundAt || null,
     look: (items, first) => look.open(items, first),
     clipRect: parts.clip.clipFrameRect,
     playClip: (clip, src, draw, hold) => parts.clip.clipPlayer(K, parts.clip, clip, src, draw, hold),
@@ -253,7 +267,7 @@ export const workshopView = function workshopView(K, parts, host) {
   };
   /** Who approves the art (drawRule): the rule, a request to change it, the button that asks for one. */
   const ruleEl = h('div', { class: 'ws-rule', role: 'group', 'aria-label': 'Who approves the art', 'data-tip-at': 'below', hidden: true });
-  const newEl = h('a', { class: 'btn btn-sm btn-primary ws-newrun', href: '#/workshop/bench/new', 'data-fk': 'ws-new', title: 'Request an asset from your agent', 'data-tip-at': 'below' }, ic('plus', 14), 'Ask agent');
+  const newEl = h('a', { class: 'btn btn-sm btn-primary ws-newrun', href: '#/workshop/bench/new', 'data-fk': 'ws-new', title: 'Request an asset from your agent', 'data-tip-at': 'below' }, ic('plus', 14), 'Agent Chat');
   const bar = h('header', { class: 'ws-bar' }, h('div', { class: 'ws-bar-in' }, el.nav, ruleEl, newEl));
   function drawBar() {
     const n = S.count;
@@ -275,6 +289,8 @@ export const workshopView = function workshopView(K, parts, host) {
   let ruleNow = null;
   /** The open sheet's redraw of its requests and its Send (null while it is closed). */
   let ruleSheetSync = null;
+  // Shared across Cancel, Escape and reopening. Only a fresh read may clear a successful send.
+  let rulePending = '';
   /** The states of a rule request the agent has not answered for good: one at a time, so Send waits. */
   const ruleOpen = (q) => q.state === 'sent' || q.state === 'seen' || q.state === 'asked';
   /** The rule and whether a session listens, as the bar read them last (the request sheet says both). */
@@ -284,7 +300,8 @@ export const workshopView = function workshopView(K, parts, host) {
     const a = [got.thing, got.lib].find((x) => x && x.approval);
     const listening = Boolean(a && a.listening);
     if (a) heard = { rule: a.approval.rule, listening };
-    const key = JSON.stringify([a ? a.approval : null, listening, off()]);
+    if (a && rulePending === 'refresh') rulePending = '';
+    const key = JSON.stringify([a ? a.approval : null, listening, off(), rulePending]);
     if (key === ruleDrawn) return;
     ruleDrawn = key;
     ruleNow = a ? { approval: a.approval, listening } : null;
@@ -299,17 +316,17 @@ export const workshopView = function workshopView(K, parts, host) {
       const pill = L.requestPill(q.state, listening);
       const long = L.KIND_WORDS.approval + ': ' + (q.name || '') + ' · ' + pill.long;
       const tone = q.state === 'asked' ? 'warn' : q.state === 'declined' ? 'rej' : 'info';
-      req = h('button', { class: 'ws-rule-req t-' + tone, type: 'button', title: long, 'aria-label': long, 'data-fk': 'approval-request', 'data-state': q.state, on: { click: () => approvalSheet() } }, ic(pill.icon, 12), h('span', { class: 'ws-rule-words', text: pill.words }));
+      req = h('button', { class: 'ws-rule-req t-' + tone, type: 'button', title: long, 'aria-label': long, 'data-fk': 'approval-request', 'data-state': q.state, on: { click: () => approvalSheet(true) } }, ic(pill.icon, 12), h('span', { class: 'ws-rule-words', text: pill.words }));
     }
     // a redraw keeps the focus in the group
-    const focused = ruleEl.contains(document.activeElement);
+    const focused = ruleEl.contains(document.activeElement) && document.activeElement.getAttribute('data-fk');
     const said = w.own !== null ? ['“', K.vis(w.own), '”'] : w.words;
     fill(ruleEl,
       h('span', { class: 'ws-rule-now' + (w.own !== null ? ' is-own' : ''), title: w.long, 'aria-label': w.long, role: 'img', 'data-fk': 'approval-rule' }, mark(w.mark), h('span', { class: 'ws-rule-words' }, said)),
       w.state ? h('span', { class: 'ws-rule-state', title: w.long, 'data-fk': 'approval-state' }, h('span', { class: 'ws-rule-words', text: w.state })) : null,
       req,
       askBtn('Change', 'Who approves the art: what each answer does, and your requests to change it', () => approvalSheet(), { sm: true, fk: 'approval-change' }));
-    const back = focused ? ruleEl.querySelector('[data-fk="approval-change"]') : null;
+    const back = focused ? ruleEl.querySelector('[data-fk="' + CSS.escape(focused) + '"]') || ruleEl.querySelector('[data-fk="approval-change"]') : null;
     if (back instanceof HTMLElement) back.focus();
   }
   let ruleSheet = null;
@@ -330,11 +347,18 @@ export const workshopView = function workshopView(K, parts, host) {
    * of what it does to the art, the rule in force chosen and marked (the owner's words in the field), what Send does and
    * why it waits, and the requests to change the rule (each drawn as a run's dock draws a request, Take back with it).
    */
-  function approvalSheet() {
+  function approvalSheet(fromRequest = false) {
     if (!ruleNow) return;
     if (ruleSheet) ruleSheet.remove();
     const rule = ruleNow.approval.rule;
-    const chosen = L.ruleChosen(rule);
+    let chosen = L.ruleChosen(rule);
+    let revision = 0;
+    let historyKey = '';
+    const edited = () => {
+      revision++;
+      err.hidden = true;
+      sync();
+    };
     const err = h('p', { class: 'ws-sheet-err', role: 'alert', hidden: true });
     const words = h('textarea', { name: 'words', 'aria-label': 'Your words', rows: 2, maxlength: 300, disabled: chosen.mode !== 'words', placeholder: 'Your rule', 'data-fk': 'approval-text' });
     words.value = chosen.words;
@@ -343,76 +367,117 @@ export const workshopView = function workshopView(K, parts, host) {
       return p instanceof HTMLInputElement ? p.value : null;
     };
     const nowMark = (c) => (chosen.mode !== c.mode ? null : chosen.mark === 'unagreed' ? h('span', { class: 'ws-rule-tag is-unagreed', 'data-fk': 'approval-now', title: L.RULE_WORDS.unconfirmed.long }, L.RULE_WORDS.unconfirmed.words) : h('span', { class: 'ws-rule-tag', 'data-fk': 'approval-now', title: 'The rule in force' }, 'now'));
-    const aspects = Object.keys(rule.aspects || {});
+    const byAspect = h('p', { class: 'ws-rule-aspects', 'data-fk': 'approval-aspects' });
     const choices = h('div', { class: 'ws-rule-choices', role: 'radiogroup', 'aria-label': 'Who approves the art' },
       h('div', { class: 'ws-rule-head', 'aria-hidden': 'true' }, h('span', { text: '1st' }), h('span', { text: 'next' })),
       L.APPROVAL_CHOICES.map((c) => h('label', { class: 'ws-rule-choice' + (chosen.mode === c.mode ? ' is-now' : ''), title: c.long, 'data-choice': c.mode },
-        h('input', { type: 'radio', name: 'mode', value: c.mode, checked: chosen.mode === c.mode, 'data-fk': 'approval-' + c.mode, on: { change: () => { words.disabled = c.mode !== 'words'; if (c.mode === 'words') words.focus(); sync(); } } }),
+        h('input', { type: 'radio', name: 'mode', value: c.mode, checked: chosen.mode === c.mode, 'data-fk': 'approval-' + c.mode, on: { change: () => { words.disabled = c.mode !== 'words'; if (c.mode === 'words') words.focus(); edited(); } } }),
         h('span', { class: 'ws-rule-pick' }, h('span', { class: 'ws-rule-name' }, h('b', { text: c.words }), nowMark(c)), h('span', { class: 'ws-rule-line', text: c.line })),
         ruleMarks(c.marks))));
-    // an answer per art aspect beside the mode: asking the mode again clears it
-    const byAspect = aspects.length && !rule.unreadable ? h('p', { class: 'ws-rule-aspects', 'data-fk': 'approval-aspects' }, 'By aspect: ', aspects.map((k) => k + ': ' + (L.RULE_WORDS[rule.aspects[k]] ? L.RULE_WORDS[rule.aspects[k]].words : rule.aspects[k])).join(', ')) : null;
-    // who picks among takes, a choice of its own beside who approves: one line
-    const picks = ruleNow.approval.picks ? h('p', { class: 'ws-rule-aspects', 'data-fk': 'approval-picks', title: ruleNow.approval.picks.words }, ruleNow.approval.picks.words) : null;
-    const asks = h('section', { class: 'ws-rule-asks', 'aria-label': 'Your requests to change it', 'data-fk': 'approval-asks' });
-    const why = h('span', { class: 'ws-rule-why', 'data-fk': 'approval-why' });
-    const sendBtn = h('button', { class: 'btn btn-primary ws-btn-send', type: 'submit', 'data-fk': 'approval-send' }, askMark(), 'Send');
+    const picks = h('p', { class: 'ws-rule-aspects', 'data-fk': 'approval-picks' });
+    const asks = h('section', { class: 'ws-rule-asks', 'aria-label': 'Your requests to change it', 'data-fk': 'approval-asks', tabindex: '-1' });
+    const why = h('span', { class: 'ws-rule-why', 'data-fk': 'approval-why', role: 'status' });
+    const effect = h('p', { class: 'ws-rule-aspects', id: 'approval-effect' });
+    const sendBtn = h('button', { class: 'btn btn-primary ws-btn-send', type: 'submit', 'aria-describedby': 'approval-effect', 'data-fk': 'approval-send' }, askMark(), 'Send');
     const form = h('form', { method: 'dialog' },
       h('h2', null, askMark(), h('span', { text: 'Who approves the art?' })),
-      choices, byAspect, picks, h('label', { class: 'ws-field' }, h('span', { text: 'Your words' }), words), err,
+      fromRequest ? asks : null,
+      choices, byAspect, picks, h('label', { class: 'ws-field' }, h('span', { text: 'Your words' }), words), err, effect,
       h('div', { class: 'ws-sheet-row' },
-        h('span', { class: 'ws-rule-send', title: 'Send asks your agent to change the rule; it changes when your agent has set it' }, askMark(), 'Asks your agent · changes once set'),
-        why, h('button', { class: 'btn btn-quiet', type: 'button', 'data-fk': 'approval-cancel', on: { click: () => ruleSheet.close() } }, 'Cancel'), sendBtn),
-      asks);
+        why, h('button', { class: 'btn btn-quiet', type: 'button', 'data-fk': 'approval-cancel', on: { click: () => dialog.close() } }, 'Cancel'), sendBtn),
+      fromRequest ? null : asks);
+    const dialog = h('dialog', { class: 'ws-sheet ws-rule-sheet', 'aria-label': 'Who approves the art', 'data-sheet': 'approval' }, form);
     /** Send's state and the requests, from the rule as the page has it now (called again by each new answer while open). */
     function sync() {
       const A = ruleNow ? ruleNow.approval : null;
       const listening = Boolean(ruleNow && ruleNow.listening);
       const qs = A && A.requests ? A.requests : [];
-      const wait = L.ruleSend(A ? A.rule : rule, picked(), words.value, qs.some(ruleOpen));
-      sendBtn.disabled = Boolean(wait) || off();
-      why.textContent = wait ? L.RULE_SEND_WHY[wait].words : '';
+      const current = A ? A.rule : rule;
+      const next = L.ruleChosen(current);
+      if (JSON.stringify(next) !== JSON.stringify(chosen)) {
+        chosen = next;
+        for (const row of choices.querySelectorAll('[data-choice]')) {
+          const mode = row.getAttribute('data-choice');
+          const active = mode === chosen.mode;
+          row.classList.toggle('is-now', active);
+          row.querySelector('.ws-rule-tag')?.remove();
+          if (active) row.querySelector('.ws-rule-name').append(nowMark({ mode }));
+          if (!revision) row.querySelector('input').checked = active;
+        }
+        if (!revision) {
+          words.value = chosen.words;
+          words.disabled = chosen.mode !== 'words';
+        }
+      }
+      const aspects = current.unreadable ? [] : Object.entries(current.aspects || {});
+      byAspect.hidden = !aspects.length;
+      byAspect.textContent = aspects.map(([k, mode]) => k + ' · ' + (L.RULE_WORDS[String(mode)]?.words || mode)).join(', ');
+      picks.textContent = A?.picks?.by ? L.PICKS_BY[A.picks.by] : '';
+      picks.hidden = !picks.textContent;
+      const mode = picked();
+      const wait = L.ruleSend(current, mode, words.value, qs.some(ruleOpen));
+      sendBtn.disabled = Boolean(wait || rulePending || !A) || off();
+      sendBtn.classList.toggle('is-busy', rulePending === 'send');
+      why.textContent = rulePending ? (rulePending === 'send' ? 'Sending…' : 'Sent · checking status…') : wait ? L.RULE_SEND_WHY[wait].words : '';
       why.title = wait ? L.RULE_SEND_WHY[wait].long : '';
-      sendBtn.title = wait ? L.RULE_SEND_WHY[wait].long : 'Ask your agent to change who approves the art';
+      sendBtn.title = wait ? L.RULE_SEND_WHY[wait].long : 'Request a change to who approves the art';
+      const removal = aspects.length && mode ? 'Removes exceptions for ' + aspects.map(([k]) => k).join(', ') + '. ' : '';
+      effect.textContent = current.unreadable ? L.RULE_SEND_WHY.unreadable.long :
+        wait === 'open' ? 'The current rule stays in effect until your agent changes it.' :
+        removal + (mode === 'words' ? 'Agree to the new rule in Agent Chat before it takes effect.' :
+          mode && aspects.length ? 'If applied, ' + L.RULE_WORDS[mode].words.toLowerCase() + '.' : 'Your agent applies the change after you send it.');
+      const key = JSON.stringify([qs, listening, off()]);
+      if (historyKey === key) return;
+      historyKey = key;
+      const expanded = asks.querySelector('details[open]');
+      const had = asks.contains(document.activeElement);
       const card = (q) => dock.requestCard(q, listening);
       const earlier = qs.slice(RULE_ASKS_SHOWN);
-      fill(asks, qs.length ? [
+      K.keepFocus(asks, () => fill(asks, qs.length ? [
         h('h3', { class: 'ws-rule-asks-h' }, 'Requests', h('span', { class: 'ws-plain ws-tnum', text: ' · ' + qs.length })),
         qs.slice(0, RULE_ASKS_SHOWN).map(card),
-        earlier.length ? h('details', { class: 'ws-rule-earlier' }, h('summary', null, 'Earlier', h('span', { class: 'ws-plain ws-tnum', text: ' · ' + earlier.length })), earlier.map(card)) : null,
-      ] : []);
+        earlier.length ? h('details', { class: 'ws-rule-earlier', open: Boolean(expanded) }, h('summary', { 'data-fk': 'approval-earlier' }, 'Earlier', h('span', { class: 'ws-plain ws-tnum', text: ' · ' + earlier.length })), earlier.map(card)) : null,
+      ] : []));
       asks.hidden = !qs.length;
+      if (had && !asks.contains(document.activeElement)) (qs.length ? asks : form.querySelector('[name=mode]:checked') || sendBtn).focus();
     }
-    words.addEventListener('input', sync);
+    words.addEventListener('input', edited);
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const mode = picked();
-      if (sendBtn.disabled || !mode) return;
-      sendBtn.disabled = true;
-      sendBtn.classList.add('is-busy');
-      const out = await send(L.approvalFields(mode, words.value));
-      sendBtn.classList.remove('is-busy');
+      if (sendBtn.disabled || rulePending || !mode || !dialog.open) return;
+      const sent = revision;
+      rulePending = 'send';
+      err.hidden = true;
       sync();
+      const out = await send(L.approvalFields(mode, words.value));
+      rulePending = out.ok ? 'refresh' : '';
+      ruleDrawn = '';
+      ruleSheetSync?.();
+      const same = ruleSheet === dialog && dialog.open && sent === revision;
       if (out.ok) {
-        ruleSheet.close();
+        if (same) dialog.close();
         say('Sent · ' + L.KIND_WORDS.approval, true);
-      } else {
+      } else if (same) {
         err.hidden = false;
         err.textContent = out.error;
-      }
+      } else say('Approval request · ' + out.error, true, { icon: 'alert' });
     });
-    ruleSheet = h('dialog', { class: 'ws-sheet ws-rule-sheet', 'aria-label': 'Who approves the art', 'data-sheet': 'approval' }, form);
-    ruleSheet.addEventListener('close', () => {
-      ruleSheetSync = null;
-      const back = ruleEl.querySelector('[data-fk="approval-change"]');
-      if (back instanceof HTMLElement) back.focus();
+    ruleSheet = dialog;
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (ruleSheet !== dialog) return;
+      ruleSheet = ruleSheetSync = null;
+      const back = (fromRequest && ruleEl.querySelector('[data-fk="approval-request"]')) || ruleEl.querySelector('[data-fk="approval-change"]');
+      if (back instanceof HTMLElement && S.open && !document.querySelector('dialog[open]')) back.focus();
     });
     ruleSheetSync = sync;
     sync();
-    document.body.append(ruleSheet);
-    ruleSheet.showModal();
-    const first = form.querySelector('input[name="mode"]:checked') || form.querySelector('input[name="mode"]');
+    document.body.append(dialog);
+    dialog.showModal();
+    const first = fromRequest && !asks.hidden ? asks : form.querySelector('input[name="mode"]:checked') || form.querySelector('input[name="mode"]');
     if (first instanceof HTMLElement) first.focus();
+    if (fromRequest) dialog.scrollTop = 0;
   }
 
   // -------------------------------------------------------------------------------------------- the Library
@@ -501,14 +566,38 @@ export const workshopView = function workshopView(K, parts, host) {
     return h('article', { class: 'ws-appr' + (stand ? ' is-stand-in' : ''), 'data-approval': a.run + '/' + a.result, 'data-rove': 'appr:' + a.run + '/' + a.result },
       h('a', { class: 'ws-appr-pic', href, title: long, 'aria-label': long }, pic(a.picture, 56, { mesh: a.mesh })),
       h('div', { class: 'ws-appr-text' },
-        h('a', { class: 'ws-brand', href, title: long, text: a.name }),
+        h('a', { class: 'ws-brand', href, 'aria-label': 'Open ' + long, title: long, text: a.name }),
         h('span', { class: 'ws-plain ws-tnum', text: tag + ' · ' + a.result }),
         h('span', { class: 'ws-appr-state', title: sw.long, tabindex: '-1' }, mark(sw.mark), h('span', { class: 'ws-who' + (stand && !aside ? ' is-stand-in' : ''), title: whoLong, 'aria-label': whoLong, role: 'img' }, ic(aside ? 'person' : 'agent', 12)), sw.words, stand ? h('span', { class: 'ws-appr-stand', text: 'Stand-in' }) : null)),
-      a.canSetAside ? h('button', { class: 'btn btn-sm ws-btn-aside', type: 'button', disabled: off(), 'data-fk': 'aside-' + a.run + '-' + a.result, title: 'Set it aside: your agent makes it again', on: { click: () => X.aside({ title: 'Set aside · ' + a.name + ' · ' + tag, run: a.run, result: a.result }) } }, mark('aside'), 'Set aside') : null);
+      a.canSetAside ? h('button', { class: 'btn btn-sm ws-btn-aside', type: 'button', 'aria-label': 'Set aside · ' + long, disabled: off(), 'data-fk': 'aside-' + a.run + '-' + a.result, title: 'Set it aside: your agent makes it again', on: { click: () => X.aside({ title: 'Set aside · ' + a.name + ' · ' + tag, run: a.run, result: a.result }) } }, mark('aside'), 'Set aside') : null);
   }
   // The asset Library remembers the view while an asset is open. Only its results change as the owner types.
   const KIND_HEAD = { image: 'Pictures', mesh: 'Models', audio: 'Sounds', data: 'Data', video: 'Videos', font: 'Fonts' };
   const assets = { show: 'all', query: '', type: '', group: 'date', sort: 'newest' };
+  // Keep the focus target in this tab, never a search or file name in browser history.
+  // Only traversing back to this particular Assets entry should resume the card.
+  let assetVisit = null;
+  let returnTo = null;
+  el.page.addEventListener('click', (ev) => {
+    if (ev.defaultPrevented || ev.button || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+    const link = ev.target instanceof Element && ev.target.closest('.ws-asset-link');
+    if (!link || S.place !== 'library') return;
+    const entry = performance.now();
+    assetVisit = { entry, key: focusKey(link), top: link.getBoundingClientRect().top };
+    history.replaceState({ ...history.state, workshopEntry: entry }, '');
+  });
+  function restoreAsset() {
+    const to = returnTo;
+    returnTo = null;
+    if (!to || to.entry !== history.state?.workshopEntry || document.querySelector('dialog[open]')) return;
+    const card = el_page_find(to.key);
+    if (!card || !card.matches('.ws-asset-link')) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== to.previous) return;
+    card.focus({ preventScroll: true });
+    window.scrollBy({ top: card.getBoundingClientRect().top - to.top, behavior: 'instant' });
+    card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  }
   function assetType(t) {
     if (t.pictures.mesh) return '3D models';
     if (t.pictures.frames || (t.recipe && t.recipe.id === 'animated-sprite')) return 'Animations';
@@ -554,25 +643,26 @@ export const workshopView = function workshopView(K, parts, host) {
     const bad = t.loads.find((l) => l.file === 'missing' || l.file === 'changed');
     const label = shipped && t.inGame ? 'In game' : failed ? 'Check failed' : pick ? 'Pick a take'
       : wait && wait.what === 'approval' ? 'Review' : !wait && bad ? (bad.file === 'missing' ? 'Missing file' : 'File changed')
-      : sw.words || (t.inGame ? 'In game' : 'By hand');
+      : sw.words || (t.inGame ? 'In game' : 'Not in game');
     const tone = shipped && t.inGame ? 'acc' : failed || (!wait && bad) ? 'rej' : sw.tone || (t.inGame ? 'acc' : 'none');
     const mesh = p.mesh;
+    const kind = mesh ? 'mesh' : t.kind === 'audio' ? 'audio' : 'image';
     const frame = src && p.frames && p.frames[src];
     const image = pick && wait.pictures.length > 1
       ? h('span', { class: 'ws-asset-takes' }, wait.pictures.slice(0, 3).map((s) => pic(s, 96, { mesh })))
       : frame ? h('span', { class: 'ws-asset-frame' }, pic(src, 128, { frame }))
       : src && mesh ? h('img', { class: 'ws-asset-model', src, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' })
-      : src || mesh ? pic(src, 144, { mesh }) : ic(bad ? 'image-off' : t.kind === 'image' ? 'image' : 'file', 34);
+      : src || mesh ? pic(src, 144, { mesh }) : ic(bad && t.kind === 'image' ? 'image-off' : L.kindGlyph(t.kind), 34);
     const name = [t.name, run ? L.runTag(runN(t, run)) : '', label, t.paths[0]].filter(Boolean).join(' · ');
     const time = (wait && wait.since) || t.at;
-    const info = [assets.show === 'owner' && run ? L.runTag(runN(t, run)) : t.runs.length ? plural(t.runs.length, 'run') : 'By hand', time ? (assets.group === 'date' ? runsLogic.whenWords(time, now()) : L.when(time, now())) : ''].filter(Boolean).join(' · ');
-    const ask = () => X.create(t.byHand ? { recipe: '', reference: { word: t.id, src, words: '', kind: mesh ? 'mesh' : 'image', name: t.name } } : { recipe: '', asset: t.id, assetRun: run });
+    const info = [assets.show === 'owner' && run ? L.runTag(runN(t, run)) : t.runs.length ? plural(t.runs.length, 'run') : t.made ? t.made.word : '', time ? (assets.group === 'date' ? runsLogic.whenWords(time, now()) : L.when(time, now())) : ''].filter(Boolean).join(' · ');
+    const ask = () => X.create(t.byHand ? { recipe: '', reference: { word: t.id, src, words: '', kind, name: t.name } } : { recipe: '', asset: t.id, assetRun: run });
     const card = h('article', { class: 'ws-asset', 'data-thing': t.id },
       h('a', { class: 'ws-asset-link', href, 'aria-label': name, title: name, 'data-fk': 'asset-' + t.id + (run || '') },
         h('span', { class: 'ws-asset-stage' }, image, frame || (src && mesh) ? h('span', { class: 'ws-asset-motion', title: mesh ? '3D model' : 'Animation' }, ic(mesh ? 'cube' : 'play', 14)) : null,
           h('span', { class: 'ws-asset-state t-' + tone }, h('i'), label)),
-        h('span', { class: 'ws-asset-copy' }, h('b', null, K.vis(t.name)), h('span', { class: 'ws-tnum', text: info }))),
-      !pick && (src || (mesh && (wait || t.inGame || recent))) && (t.byHand || run) ? h('button', { class: 'btn btn-sm ws-asset-ask', type: 'button', 'aria-label': 'Ask agent about ' + t.name, title: 'Use ' + t.name + ' as a reference', 'data-fk': 'ask-' + t.id + (run || ''), on: { click: ask } }, ic('agent', 15), h('span', { text: 'Ask agent' })) : null);
+        h('span', { class: 'ws-asset-copy' }, h('b', null, K.vis(t.name)), h('span', { class: 'ws-tnum', title: t.made ? t.made.long : null, text: info }))),
+      !pick && (src || (kind !== 'image' && (wait || t.inGame || recent))) && (t.byHand || run) ? h('button', { class: 'btn btn-sm ws-asset-ask', type: 'button', 'aria-label': 'Agent Chat · ' + name, title: 'Use ' + t.name + ' as a reference', 'data-fk': 'ask-' + t.id + (run || ''), on: { click: ask } }, ic('agent', 15), h('span', { text: 'Agent Chat' })) : null);
     if (frame?.timing) animateCard(card.querySelector('.ws-asset-link'), frame.timing);
     return card;
   }
@@ -606,8 +696,8 @@ export const workshopView = function workshopView(K, parts, host) {
           file?.inGame ? h('span', { class: 'ws-asset-state t-acc' }, h('i'), 'In game') : null,
           view.kind === 'model' || view.kind === 'sprite' ? h('span', { class: 'ws-asset-motion' }, ic(view.kind === 'model' ? 'cube' : 'play', 14)) : null),
         h('span', { class: 'ws-asset-copy' }, h('b', null, K.vis(name)), h('span', { class: 'ws-tnum', text: object.type + ' · ' + details }))),
-      file ? h('button', { class: 'btn btn-sm ws-asset-ask', type: 'button', 'aria-label': 'Ask agent about ' + name,
-        title: 'Use ' + name + ' as a reference', 'data-fk': 'ask-' + file.id, on: { click: ask } }, ic('agent', 15), h('span', { text: 'Ask agent' })) : null);
+      file ? h('button', { class: 'btn btn-sm ws-asset-ask', type: 'button', 'aria-label': 'Agent Chat · ' + title,
+        title: 'Use ' + name + ' as a reference', 'data-fk': 'ask-' + file.id, on: { click: ask } }, ic('agent', 15), h('span', { text: 'Agent Chat' })) : null);
   }
   function drawAssets(D, byId, agentWaits, art) {
     const lib = D.library;
@@ -679,7 +769,8 @@ export const workshopView = function workshopView(K, parts, host) {
         if (Number.isFinite(a.time) !== Number.isFinite(b.time)) return Number.isFinite(a.time) ? -1 : 1;
         return (assets.sort === 'oldest' ? a.time - b.time : b.time - a.time) || byName(a, b);
       });
-      total.textContent = q || assets.type ? plural(rows.length, 'match', 'matches') : '';
+      total.textContent = q || assets.type ? plural(rows.length, 'match', 'matches') :
+        assets.show === 'owner' ? plural(rows.length, 'decision') : assets.show === 'agent' ? plural(rows.length, 'item') : '';
       const groups = new Map();
       for (const row of rows) {
         const key = assets.group === 'date' ? row.day : assets.group === 'type' ? row.kind : '';
@@ -704,7 +795,7 @@ export const workshopView = function workshopView(K, parts, host) {
           h('div', { class: assets.show === 'approved' ? 'ws-apprs' : 'ws-asset-grid' }, list.map(render)));
       });
       fill(body, sections.length ? sections : h('div', { class: 'ws-empty' },
-        h('span', { text: assets.query || assets.type ? 'No matching assets.' : 'Nothing here yet.' }),
+        h('span', { text: assets.query || assets.type ? 'No matching assets.' : assets.show === 'owner' ? 'No decisions waiting.' : 'Nothing here yet.' }),
         lib.things.length || art.length ? h('button', { type: 'button', class: 'btn btn-sm', on: { click: clear } }, 'Show all assets')
           : h('a', { class: 'btn btn-primary', href: '#/workshop/bench/new' }, ic('plus', 14), 'Ask for an asset')));
       rove(body);
@@ -730,7 +821,7 @@ export const workshopView = function workshopView(K, parts, host) {
     const t = answer.thing;
     const primary = t.files.find(f => f.src);
     const request = () => X.create({ recipe: '', reference: {
-      word: t.id, name: t.name, kind: t.kind === 'mesh' ? 'mesh' : 'image', src: primary?.src || null, words: '',
+      word: t.id, name: t.name, kind: t.kind === 'mesh' || t.kind === 'audio' ? t.kind : 'image', src: primary?.src || null, words: '',
     } });
     fill(el.page, h('header', { class: 'ws-asset-head' },
       h('a', { class: 'btn btn-sm', href: '#/workshop' }, ic('left', 14), 'Assets'),
@@ -738,7 +829,7 @@ export const workshopView = function workshopView(K, parts, host) {
       h('button', { class: 'btn btn-sm', type: 'button', disabled: off(), on: { click: request } }, ic('agent', 14), 'Use as reference')),
       t.brief ? h('p', { text: t.brief }) : null,
       h('div', { class: 'ws-files' }, t.files.map(f => h('figure', { class: 'ws-file' },
-        pic(f.src, 96), h('code', { text: f.path }), f.record ? h('small', { text: 'Recorded by hand' }) : null))));
+        face(t.kind === 'mesh' ? 'image' : t.kind, f.src, 96), h('code', { text: f.path }), h('small', { text: f.made.long })))));
   }
   /**
    * An element as a selector of its own data (its class and data attributes), so the focus can go back to it after a
@@ -854,7 +945,7 @@ export const workshopView = function workshopView(K, parts, host) {
           window.history.replaceState(null, '', '#/workshop/bench/' + encodeURIComponent(of) + '/run/' + encodeURIComponent(run));
         }
         const thing = await ask('workshop-thing', { id: of });
-        const rid = dk && dk.dock ? L.reviewOf(dk.dock) : null;
+        const rid = dk && dk.dock ? bench.reviewOf(dk.dock, (thing && thing.thing) || null) : null;
         return { bench: { thing, run, dock: dk, review: rid ? await ask('review', { id: rid }) : null } };
       }
       // the bench: the thing, the run on show (the one named, else the one it opens on), its dock and its review
@@ -862,7 +953,7 @@ export const workshopView = function workshopView(K, parts, host) {
       if (thing?.thing?.byHand) return { thing };
       const run = S.params.run || (thing && thing.thing ? bench.openRun(thing.thing) : null);
       const dk = run ? await ask('workshop-dock', { run }) : null;
-      const rid = dk && dk.dock ? L.reviewOf(dk.dock) : null;
+      const rid = dk && dk.dock ? bench.reviewOf(dk.dock, (thing && thing.thing) || null) : null;
       return { bench: { thing, run, dock: dk, review: rid ? await ask('review', { id: rid }) : null } };
     }
     return {};
@@ -897,7 +988,17 @@ export const workshopView = function workshopView(K, parts, host) {
     seek(S.answers['workshop?'], 0);
     return found;
   }
-  async function drawPlace() {
+  /**
+   * The draw under way and the answers it reads into: a poll waits for it, so answers slower than the poll's pace are
+   * drawn, never dropped again and again for a newer ask of the same place.
+   */
+  let under = null;
+  function drawPlace() {
+    const draw = { answers: S.answers, done: drawNow().finally(() => { if (under === draw) under = null; }) };
+    under = draw;
+    return draw.done;
+  }
+  async function drawNow() {
     if (!S.open) return;
     // another thing on the open bench: its name and a quiet stage at once, while its data comes
     if (S.place === 'bench' && S.params.id && bench.isOpen()) bench.waiting(S.params.id, knownName(S.params.id), S.params.run || null);
@@ -943,6 +1044,7 @@ export const workshopView = function workshopView(K, parts, host) {
         drawnLib = libKey;
         keeping(() => drawLibrary(got.lib, got.objects));
       }
+      if (got.lib?.library && !S.params.request) restoreAsset();
       const q = S.params.request && got.lib && got.lib.asked ? got.lib.asked.find((x) => String(x.n) === S.params.request) : null;
       drawRequest(q, got.lib && got.lib.listening, '/workshop');
       if (q) focusDock('request:' + q.n);
@@ -1003,7 +1105,7 @@ export const workshopView = function workshopView(K, parts, host) {
   async function poll() {
     clearTimeout(S.timer);
     try {
-      if (S.open) await drawPlace();
+      if (S.open) await (under && under.answers === S.answers ? under.done : drawPlace());
       else if (!off()) {
         const lib = await ask('workshop', {});
         const n = count(lib);
@@ -1021,7 +1123,7 @@ export const workshopView = function workshopView(K, parts, host) {
   });
   // the dock closes on Escape, and the focus goes back to what opened it
   document.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Escape' || !S.open || !S.params.request) return;
+    if (ev.key !== 'Escape' || ev.repeat || ev.defaultPrevented || !S.open || !S.params.request) return;
     if (document.querySelector('dialog[open]')) return;
     ev.preventDefault();
     host.go('/workshop');
@@ -1056,21 +1158,55 @@ export const workshopView = function workshopView(K, parts, host) {
   function showTip(found) {
     // what it describes was drawn away while the tip waited: no tip at a stale place
     if (!found || !found.holder.isConnected) return hideTip();
+    crossing = false;
+    const reopened = T.holder !== found.holder;
     T.holder = found.holder;
     // in an open sheet the tip lives in it, above the sheet's backdrop
     const sheet = found.holder.closest('dialog[open]');
     const host = sheet || document.body;
     if (tipEl.parentNode !== host) host.append(tipEl);
     tipEl.textContent = '';
-    tipEl.append(K.vis(found.text));
+    // The estimate has one line per step. Preserve those breaks while still marking invisible controls.
+    const estimate = found.holder.matches('[data-fk="create-cost"],[data-fk="create-earlier"],[data-fk="price"],.ws-price,.ws-rcost');
+    const cost = estimate || found.holder.matches('[data-fk="details-cost"],.bc-way');
+    tipEl.classList.toggle('is-cost', cost);
+    tipEl.style.removeProperty('max-height');
+    // Keep each amount beside its step, including mixed currencies and unpriced items.
+    const itemized = estimate && found.text.includes('\t');
+    tipEl.classList.toggle('is-itemized', itemized);
+    tipEl.style.whiteSpace = estimate && !itemized ? 'pre-line' : '';
+    if (itemized) {
+      for (const line of found.text.split('\n')) {
+        const split = line.indexOf('\t');
+        tipEl.append(split === -1 ? h('div', null, K.vis(line))
+          : h('div', { class: 'ws-tip-step' }, h('span', null, K.vis(line.slice(0, split))), h('b', null, K.vis(line.slice(split + 1)))));
+      }
+    } else tipEl.append(K.vis(found.text, estimate));
     tipEl.hidden = false;
-    const r = found.holder.getBoundingClientRect();
-    const w = Math.min(TIP_WIDE, innerWidth - 16);
+    // A fresh explanation starts at its heading, even if the last list was scrolled midway.
+    if (reopened) tipEl.scrollTop = 0;
+    // Keep the Cost label beside its icon readable while the explanation is open.
+    const r = (found.holder.closest('.bn-kv') || found.holder).getBoundingClientRect();
+    const facts = found.holder.closest('.ws-kv');
+    if (facts) {
+      const area = facts.getBoundingClientRect();
+      r.x = area.x;
+      r.width = area.width;
+    }
+    const w = Math.min(estimate ? 308 : TIP_WIDE, innerWidth - 16);
     tipEl.style.maxWidth = w + 'px';
     const tw = tipEl.offsetWidth;
+    const stacked = Boolean(found.holder.closest('.bc-receipt,.bc-panel>.insp-foot')) && innerWidth <= 900;
+    if (cost && (stacked || (r.right + tw + 18 > innerWidth && r.left < tw + 18))) {
+      const above = r.top - 16;
+      const below = innerHeight - r.bottom - 16;
+      if (facts && facts.getBoundingClientRect().bottom + tipEl.offsetHeight + 16 <= innerHeight) {
+        r.height = facts.getBoundingClientRect().bottom - r.top;
+      } else tipEl.style.maxHeight = Math.floor(Math.max(60, above, below)) + 'px';
+    }
     const th = tipEl.offsetHeight;
     // on touch above the finger (it covers what is below it), else below where there is no room above
-    if (T.touch) {
+    if (T.touch && !cost) {
       tipEl.style.left = Math.round(Math.max(8, Math.min(innerWidth - tw - 8, r.left + r.width / 2 - tw / 2))) + 'px';
       tipEl.style.top = Math.round(r.top - th - 10 >= 8 ? r.top - th - 10 : Math.min(innerHeight - th - 8, r.bottom + 10)) + 'px';
       return;
@@ -1082,7 +1218,8 @@ export const workshopView = function workshopView(K, parts, host) {
     let left;
     let y = top;
     const row = found.holder.closest('[data-tip-at]');
-    const at = row ? row.getAttribute('data-tip-at') : null;
+    // In the stacked view, Open request sits beside or below the price.
+    const at = stacked ? 'above' : row?.getAttribute('data-tip-at');
     if (at === 'below') {
       left = Math.max(8, Math.min(innerWidth - tw - 8, r.left));
       y = r.bottom + 6 + th <= innerHeight - 8 ? r.bottom + 6 : Math.max(8, r.top - th - 6);
@@ -1098,7 +1235,24 @@ export const workshopView = function workshopView(K, parts, host) {
     tipEl.style.left = Math.round(left) + 'px';
     tipEl.style.top = Math.round(y) + 'px';
   }
+  // A mouse can travel diagonally between any two points of the price and the breakdown.
+  // Interpolate their bounds to test the corridor without putting an invisible layer over adjoining controls.
+  function betweenCost(ev) {
+    if (!T.holder || !tipEl.classList.contains('is-cost')) return false;
+    const a = T.holder.getBoundingClientRect(), b = tipEl.getBoundingClientRect();
+    const x = ev.clientX, y = ev.clientY;
+    let start = 0, end = 1;
+    for (const [from, to] of [[a.left - x, b.left - x], [x - a.right, x - b.right],
+      [a.top - y, b.top - y], [y - a.bottom, y - b.bottom]]) {
+      if (from > 0 && to > 0) return false;
+      if (from > 0) start = Math.max(start, from / (from - to));
+      if (to > 0) end = Math.min(end, from / (from - to));
+    }
+    return start <= end;
+  }
+  let crossing = false;
   function hideTip() {
+    crossing = false;
     clearTimeout(T.hover);
     if (!tipEl.hidden) T.hid = Date.now();
     T.holder = null;
@@ -1107,27 +1261,46 @@ export const workshopView = function workshopView(K, parts, host) {
   }
   /** What the element pressed is, for tipAction: a control, a cell that acts on its own, whether it has a tip. */
   // a recipe's card carries a focus mark (data-fk) but does not act: a tap inside it may show a tip
+  const costTip = '[data-fk="details-cost"],[data-fk="create-cost"],[data-fk="create-earlier"],.ws-kv [data-fk="price"]';
   const pressed = (target, found) => {
-    const fk = target.closest('[data-fk]');
+    // These focus keys restore a reading position. Tapping one only shows the breakdown.
+    const fk = !found?.holder.matches(costTip) && target.closest('[data-fk]');
     return { tip: Boolean(found), control: Boolean(target.closest('a[href],button,input,select,textarea,summary,label')), acts: Boolean(target.closest('[role="button"]') || fk) };
   };
   document.addEventListener('pointerover', (ev) => {
     if (ev.pointerType !== 'mouse' || !(ev.target instanceof Element)) return;
-    const found = tipOf(ev.target);
+    T.touch = false;
     clearTimeout(T.hover);
-    if (!found) return found === null && T.holder && !T.holder.contains(ev.target) ? hideTip() : undefined;
-    if (found.holder === T.holder) return;
+    const found = tipOf(ev.target);
+    if (tipEl.contains(ev.target) || found?.holder === T.holder) {
+      crossing = false;
+      return;
+    }
+    if (crossing && betweenCost(ev)) return;
+    if (!found) {
+      // Redrawing an unrelated tab under a stationary pointer must not dismiss a keyboard explanation.
+      if (T.holder && !T.holder.contains(ev.target) && !T.holder.matches(':focus-visible')) hideTip();
+      return;
+    }
     if (!tipEl.hidden || Date.now() - T.hid < TIP_NEAR) return showTip(found);
     T.hover = setTimeout(() => showTip(found), TIP_WAIT);
   });
   document.addEventListener('pointerout', (ev) => {
     if (ev.pointerType !== 'mouse' || !T.holder) return;
-    const to = ev.relatedTarget instanceof Element ? ev.relatedTarget : null;
-    if (!to || !T.holder.contains(to)) hideTip();
+    const within = (n) => n instanceof Node && (T.holder.contains(n) || tipEl.contains(n));
+    if ((crossing || within(ev.target)) && !within(ev.relatedTarget)) {
+      if (ev.relatedTarget && betweenCost(ev)) crossing = true;
+      else hideTip();
+    }
   });
+  // Restore focus to the same cost after a refresh, keeping its explanation dismissed until focus leaves.
+  const costKey = (el) => [S.params.request, el.getAttribute('data-fk'), el.getAttribute('data-tip')].join(':');
+  let dismissedCost = '';
   document.addEventListener('focusin', (ev) => {
     const el = ev.target instanceof Element ? ev.target : null;
-    if (!el || T.touch || !el.matches(':focus-visible')) return;
+    clearTimeout(T.hover);
+    if (!el?.matches(costTip) || (el.hasAttribute('data-tip') && dismissedCost !== costKey(el))) dismissedCost = '';
+    if (!el || T.touch || !el.matches(':focus-visible') || dismissedCost) return;
     const found = tipOf(el);
     // the focused thing's own sentence, or the one of what holds it (a gutter's run, a rail's option, a row)
     if (found) showTip(found);
@@ -1137,10 +1310,12 @@ export const workshopView = function workshopView(K, parts, host) {
     if (!T.touch) hideTip();
   });
   document.addEventListener('pointerdown', (ev) => {
+    clearTimeout(T.hover);
     T.touch = ev.pointerType === 'touch' || ev.pointerType === 'pen';
     T.long = false;
     clearTimeout(T.press);
     // on touch the next tap anywhere closes a tip; with a pointer, a press outside what it describes
+    if (ev.target instanceof Node && tipEl.contains(ev.target)) return;
     if (T.holder && (T.touch || !(ev.target instanceof Element && T.holder.contains(ev.target)))) hideTip();
     if (!T.touch || !(ev.target instanceof Element)) return;
     const target = ev.target;
@@ -1153,6 +1328,13 @@ export const workshopView = function workshopView(K, parts, host) {
     }, 500);
   }, true);
   document.addEventListener('pointermove', (ev) => {
+    if (crossing && ev.pointerType === 'mouse') {
+      clearTimeout(T.hover);
+      // Crossing a nearby status on the way to the breakdown should show it only if the pointer rests.
+      const next = tipOf(ev.target);
+      if (!betweenCost(ev)) hideTip();
+      if (next) T.hover = setTimeout(() => showTip(next), TIP_WAIT);
+    }
     if (T.at && Math.hypot(ev.clientX - T.at.x, ev.clientY - T.at.y) > 10) clearTimeout(T.press);
   }, true);
   document.addEventListener('pointercancel', () => clearTimeout(T.press), true);
@@ -1162,6 +1344,13 @@ export const workshopView = function workshopView(K, parts, host) {
   }, true);
   document.addEventListener('click', (ev) => {
     if (!T.touch || !(ev.target instanceof Element)) return;
+    // A tap in the breakdown must never select an option underneath it.
+    if (tipEl.contains(ev.target)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideTip();
+      return;
+    }
     // a long press showed the tip: the press does not act
     if (T.long) {
       T.long = false;
@@ -1177,14 +1366,49 @@ export const workshopView = function workshopView(K, parts, host) {
     }
   }, true);
   document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') clearTimeout(T.hover);
+    // Retire the field hint as editing starts, including caret movement before the first input.
+    if (ev.target instanceof Element && ev.target.closest('.bc-main') &&
+        (ev.key.length === 1 || /^(Arrow(Left|Right|Up|Down)|Home|End|Backspace|Delete|Enter)$/.test(ev.key))) {
+      clearTimeout(T.hover);
+      if (T.holder?.contains(ev.target)) hideTip();
+    }
+    if ((ev.key === 'PageUp' || ev.key === 'PageDown') && T.holder?.matches(':focus-within') && tipEl.classList.contains('is-cost') && tipEl.scrollHeight > tipEl.clientHeight) {
+      ev.preventDefault();
+      // Overlap by a full step so a wrapped name can be read on at least one of the two pages.
+      const overlap = Math.max(32, ...Array.from(tipEl.querySelectorAll('.ws-tip-step'), row => Math.ceil(row.getBoundingClientRect().height)));
+      tipEl.scrollTop += (ev.key === 'PageUp' ? -1 : 1) * Math.max(1, tipEl.clientHeight - overlap);
+      return;
+    }
+    if (ev.key === 'Escape' && T.holder?.matches(costTip)) {
+      if (T.holder.matches(':focus')) dismissedCost = costKey(T.holder);
+      // Escape dismisses the breakdown first. A second Escape can leave the request.
+      if (S.params.request) ev.preventDefault();
+    }
+    // A keyboard can take over from the pen or a long press without a mouse click.
+    if (T.touch && /^(Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End|Escape)$/.test(ev.key)) {
+      clearTimeout(T.press);
+      T.touch = false;
+      T.long = false;
+      hideTip();
+    }
     if (ev.key === 'Escape' && !tipEl.hidden) hideTip();
-  });
+  }, true);
   // a redraw that took away what a tip describes takes the tip away with it
   new MutationObserver(() => {
     if (T.holder && !T.holder.isConnected) hideTip();
   }).observe(document.body, { childList: true, subtree: true });
-  window.addEventListener('scroll', () => {
-    if (!tipEl.hidden && !T.touch) hideTip();
+  window.addEventListener('scroll', (ev) => {
+    if (tipEl.hidden || ev.target === tipEl) return;
+    // A partially visible method can still be under the pointer while its centre is behind the footer.
+    const row = T.holder;
+    if (row?.matches('.bc-way,.bc .ws-pick,.bc .ws-pchip,' + costTip) && row.matches(':focus-within,:hover')) {
+      const r = row.getBoundingClientRect();
+      const pane = row.closest('[role="tabpanel"]')?.getBoundingClientRect();
+      const top = Math.max(r.top, pane?.top ?? 0), bottom = Math.min(r.bottom, pane?.bottom ?? innerHeight);
+      if (top < bottom && row.contains(document.elementFromPoint(r.left + r.width / 2, (top + bottom) / 2))) return showTip(tipOf(row));
+    }
+    hideTip();
   }, { passive: true, capture: true });
 
   // Older asset and run addresses still open the corresponding record. No preference can change the route.
@@ -1235,8 +1459,21 @@ export const workshopView = function workshopView(K, parts, host) {
       build();
       const p = parse(path);
       if (!p) return false;
+      returnTo = p.place === 'library' && assetVisit && history.state?.workshopEntry === assetVisit.entry
+        ? { ...assetVisit, previous: document.activeElement } : null;
+      if (returnTo) assetVisit = null;
       const was = S.place + (S.params.id || '');
-      if (p.params.request && !S.params.request) S.focusBack = focusKey(document.activeElement);
+      if (p.params.request && !S.params.request) {
+        S.focusBack = focusKey(document.activeElement);
+        // A receipt replaces the composer. Close returns to the saved request in the queue.
+        if (S.place === 'create' && p.place === 'library') {
+          assets.show = 'agent';
+          assets.type = '';
+          assets.query = '';
+          drawnLib = '';
+          S.focusBack = 'a[data-wait="request"][href="#/workshop/request/' + CSS.escape(p.params.request) + '"]';
+        }
+      }
       if (p.place === 'create' && path.startsWith('/recipes')) {
         window.history.replaceState(null, '', '#/workshop/bench/new');
       } else if (p.place === 'bench' && p.params.id && path.startsWith('/thing/')) {
@@ -1248,7 +1485,7 @@ export const workshopView = function workshopView(K, parts, host) {
       const first = !S.open;
       S.open = true;
       root.hidden = false;
-      document.title = (S.place === 'bench' ? 'Bench' : S.place === 'create' ? 'Ask agent' : 'Workshop') + ' · ' + host.title();
+      document.title = (S.place === 'bench' ? 'Bench' : S.place === 'create' ? 'Agent Chat' : 'Workshop') + ' · ' + host.title();
       if (first || was !== S.place + (S.params.id || '')) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
       drawBar();
       drawPlace().finally(again);

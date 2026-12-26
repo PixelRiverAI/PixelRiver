@@ -25,9 +25,9 @@ import { takeBrowserTurn } from './browser-run.mts';
 import type { BrowserWaitSeams } from './browser-run.mts';
 import { GATE_RUN_ENV } from './gate-run.mts';
 import { CliError, count as countOf } from './output.mts';
-import { CALL_TIMEOUT_MS, callKit, checkKitTarget, HMR_FREEZE_SCRIPT, KitTimeout, KitUnavailable, kitUrl, markDocument, RELOAD_FIX, resolveKitTarget, runStep, servesFiles, trackLoads, unexpectedLoad, waitForKit } from './kit-driver.mts';
+import { CALL_TIMEOUT_MS, callKit, checkKitTarget, HMR_FREEZE_SCRIPT, KitTimeout, KitUnavailable, kitUrl, markDocument, RELOAD_FIX, resolveKitTarget, runStep, servesFiles, startLimit, trackLoads, unexpectedLoad, waitForKit } from './kit-driver.mts';
 import { PAD_INIT_SCRIPT, watchPage } from './page-watch.mts';
-import { gpuWanted, isPlaywrightError, launchError, launchOptions, makeRunDir } from './playtest.mts';
+import { gpuWanted, isPlaywrightError, launchWebgl, makeRunDir } from './playtest.mts';
 import { PLAYWRIGHT_INSTALL_HINT, resolvePlaywright } from './resolve-playwright.mts';
 import type { ResolvedPlaywright } from './resolve-playwright.mts';
 import { findProjectRoot } from './project.mts';
@@ -55,11 +55,7 @@ export function loadScript(file: string, cwd: string) {
 
 /** Chromium for the probe: the GPU launch with `gpu` (or PIXELRIVER_PLAYTEST_GPU), else SwiftShader; `dir` is the game's folder. */
 export async function launchProbeBrowser(pw: ResolvedPlaywright, { gpu = gpuWanted(), dir = null }: { gpu?: boolean; dir?: string | null } = {}): Promise<Browser> {
-  try {
-    return await pw.chromium.launch(launchOptions('webgl', { gpu }));
-  } catch (err) {
-    throw launchError(err, { pw, dir });
-  }
+  return launchWebgl(pw.chromium, { gpu }, { pw, dir });
 }
 
 /** What unexpectedLoad reports about a load the check did not ask for, with the setup step it landed in. */
@@ -155,7 +151,7 @@ export async function openProbeRun(opts: {
     run.loads = trackLoads(run.page);
     const resp = await run.page.goto(kitUrl(target.url, { seed, paused: true }), { waitUntil: 'load', timeout: 60_000 });
     if (resp && !resp.ok()) throw new CliError(`the page answered HTTP ${resp.status()} (${target.url})`, 1);
-    await waitForKit(run.page, 30_000);
+    await waitForKit(run.page, startLimit(root));
     const ctx = { page: run.page, outDir, screenshots: [], viewport, kit: true, shotPrefix: 'setup-', loads: run.loads, staticBuild: servesFiles(target) };
     run.ctx = ctx;
     // the document the check samples: a load after this that the check did not ask for fails it (run.reloaded)

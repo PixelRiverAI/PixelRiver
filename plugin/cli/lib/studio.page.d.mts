@@ -24,6 +24,7 @@ export type StudioFn = (kit: ReviewKit, parts: StudioParts, host: {
   artGuide(excluded: Set<string>, remember: () => void): Promise<ReturnType<ObjectWorkshopApi['artGuide']>>;
   update(count: number): void;
   library(data: WsLibraryAnswer): void;
+  reconnect: ObjectWorkshopApi['reconnect'];
   status(message: string): void;
 };
 export declare const studio: StudioFn;

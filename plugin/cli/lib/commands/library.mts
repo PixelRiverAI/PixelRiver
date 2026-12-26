@@ -12,6 +12,7 @@ import { AGENT_OUTPUT_BUDGET, CliError, count, escapeLine, usage } from '../outp
 import { findProjectRoot, PROJECT_FILE } from '../project.mts';
 import { FACT_KINDS } from '../recipes/facts.mts';
 import { libraryData } from '../recipes/library.mts';
+import { workWords } from '../recipes/outside-work.mts';
 import type { LibraryAsset, LibraryData, LibraryOutside, LibraryProblem, LibraryReceipt } from '../recipes/library.mts';
 import type { CommandContext } from './index.mts';
 
@@ -58,6 +59,7 @@ function madeText(receipts: LibraryReceipt[]): string {
   const trouble = receiptTrouble(last);
   // a recipe run's result is said by its recipe (and what it makes), with the provider that made the picture
   const by = last.recipe ? `recipe ${last.recipe}${last.subject ? ` ("${escapeLine(last.subject)}")` : ''}${last.result ? `, its result ${escapeLine(last.result)}${last.part ? ` (part ${escapeLine(last.part)})` : ''}` : ''}` : commandWords(last.type);
+  if (last.work) return `made ${count(receipts.length, 'time')}, last ${last.at.slice(0, 10)} outside a run: ${escapeLine(workWords(last.work))}, receipt ${last.id}${trouble ? `; ${trouble}` : ''}`;
   return `made ${count(receipts.length, 'time')}, last ${last.at.slice(0, 10)} by ${by}${last.provider ? ` (${makerWords(last.provider, last.capability)})` : ''}, run ${last.id}${trouble ? `; ${trouble}` : ''}`;
 }
 
@@ -69,14 +71,14 @@ const ASSET_WORDS: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /**
- * Why an asset with no receipt here has none, in words: recorded by hand, derived from a file with no receipt here,
+ * Why an asset with no receipt here has none, in words: recorded with provenance add, derived from a file with no receipt here,
  * recorded without one (its record pins the file's hash: its receipt could not be written, or it was recorded by hand),
  * or made before receipts (its record pins no hash).
  */
 export function noReceiptWords(a: LibraryAsset): string {
   const derived = a.record?.derivedFrom;
   if (derived) return `no receipt here: derived from ${derived.asset}, which has none here`;
-  if (a.record?.byHand) return 'no receipt (recorded by hand)';
+  if (a.record?.byHand) return 'no receipt (recorded with provenance add)';
   return a.record?.hash ? 'recorded without a receipt' : 'no receipt (made before receipts)';
 }
 

@@ -76,7 +76,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .ctl{grid-column:2 / 4;justify-self:end;display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
 .lab{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .name{display:flex;align-items:center;gap:4px;min-width:0}
-.rst{position:relative;display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:var(--r-sm);background:var(--fill-2);color:var(--ui-fg)}
+.rst{position:relative;display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:var(--r-sm);background:var(--fill-2);color:var(--ui-fg)}
 .rst:hover{box-shadow:inset 0 0 0 1px var(--field)}
 .rst .ic{width:calc(13px * var(--ui-scale));height:calc(13px * var(--ui-scale))}
 .val{display:flex;justify-content:flex-end;align-items:baseline;gap:4px;min-width:0;font:350 var(--fs-small)/1.4 var(--ui-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -141,6 +141,12 @@ textarea{box-sizing:border-box;width:100%;min-height:64px;margin-top:4px;padding
 .launcher{position:absolute;display:grid;place-items:center;width:38px;height:38px;border-radius:var(--ui-radius);pointer-events:auto;background:var(--ui-bg);color:var(--ui-fg);box-shadow:0 8px 24px rgba(10,5,25,.5),0 0 0 1px var(--edge);touch-action:none}
 .launcher.top-left{top:12px;left:12px}.launcher.top-right{top:12px;right:12px}.launcher.bottom-left{bottom:12px;left:12px}.launcher.bottom-right{bottom:12px;right:12px}
 .err{color:var(--ui-danger)}
+.reason{grid-column:1/-1;font-size:var(--fs-small);overflow-wrap:anywhere}
+.reason:empty{display:none}
+[aria-invalid=true]{outline:2px dashed var(--ui-danger);outline-offset:-2px}
+.row.rich>.col{grid-column:1/3}
+.row.rich>.ctl{grid-column:3}
+.row .num.sm{min-width:0}
 .ecanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:auto;touch-action:none}
 .ebar{position:absolute;left:0;right:0;margin:0 auto;width:max-content;display:flex;align-items:center;gap:2px;max-width:calc(100vw - 20px);flex-wrap:nowrap;justify-content:center;padding:4px;border-radius:var(--ui-radius);pointer-events:auto;background:var(--ui-bg);box-shadow:0 8px 24px rgba(10,5,25,.5),0 0 0 1px var(--edge);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 .ebar[data-side="top"]{top:calc(10px + var(--safe-top))}
@@ -172,11 +178,11 @@ textarea{box-sizing:border-box;width:100%;min-height:64px;margin-top:4px;padding
 .ebar.coarse .btn{min-height:44px;padding:0 16px}
 .ebar.coarse .grip{width:24px}
 .ebar.coarse .k{display:none}
-.epop{position:absolute;left:0;display:flex;flex-direction:column;gap:2px;min-width:180px;padding:4px;border-radius:var(--ui-radius);background:var(--ui-bg);box-shadow:var(--pop);pointer-events:auto;z-index:1}
+.epop{position:absolute;left:0;display:flex;flex-direction:column;gap:2px;min-width:min(180px,calc(100vw - 32px));max-width:min(320px,calc(100vw - 32px));max-height:45vh;overflow:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--ui-radius);background:var(--ui-bg);box-shadow:var(--pop);pointer-events:auto;z-index:1}
 .ebar[data-side="top"] .epop{top:calc(100% + 8px)}
 .ebar[data-side="bottom"] .epop{bottom:calc(100% + 8px)}
 .ebar.two .epop{left:auto;right:4px}
-.epop button{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 10px;border-radius:var(--r-md);text-align:left}
+.epop button{display:flex;flex:none;align-items:center;gap:8px;min-height:34px;padding:4px 10px;overflow-wrap:anywhere;border-radius:var(--r-md);text-align:left}
 .epop button:hover,.epop button[aria-pressed="true"]{background:var(--fill)}
 .sw8{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:var(--r-sm);background:var(--c,var(--field));color:var(--i,#fff);font-size:var(--fs-small);font-weight:600}
 .ecustom{position:absolute;pointer-events:auto}
@@ -193,7 +199,15 @@ textarea{box-sizing:border-box;width:100%;min-height:64px;margin-top:4px;padding
 .menu.dock[data-edge="top"]{top:calc(8px + var(--safe-top))}
 .body.more::after{content:"";display:block;position:sticky;bottom:0;height:32px;margin:-32px -12px 0;background:linear-gradient(transparent,var(--ui-bg));pointer-events:none}
 .menu.dock .body.more::after{display:none}
-.menu.dock.more::after{content:"More ▾";flex:none;height:22px;color:var(--ui-muted);font-size:var(--fs-small);font-weight:600;line-height:22px;text-align:center}
+.menu.dock.more::after{content:"Scroll down";flex:none;height:22px;color:var(--ui-muted);font-size:var(--fs-small);font-weight:600;line-height:22px;text-align:center}
+.menu:not(.dock) .body.more{scroll-padding-bottom:32px}
+.body{overscroll-behavior:contain}
+.manual{display:grid;gap:4px;margin:8px;color:var(--ui-fg)}
+.manual textarea{user-select:text}
+.ebar .tool[aria-pressed=true],.seg button[aria-pressed=true],.tabs button[aria-pressed=true]{text-decoration:underline;text-underline-offset:3px}
+.ebar .tool[aria-pressed=true] .ic{stroke-width:2.5}
+.ebar .tool.cant .ic{border-bottom:2px dashed currentColor}
+.ebar .tool.cant[aria-pressed=true]{opacity:1}
 .ohead{gap:8px;padding:10px 12px 6px 14px}
 .ohead .title{flex:0 1 auto}
 .kind{display:inline-flex;align-items:center;flex:none;height:20px;padding:0 8px;border-radius:99px;background:var(--fill);color:var(--ui-muted);font:600 var(--fs-micro)/1 var(--ui-font);white-space:nowrap}
@@ -222,6 +236,28 @@ textarea{box-sizing:border-box;width:100%;min-height:64px;margin-top:4px;padding
 .std .btn[aria-disabled="true"],.std .btn[aria-disabled="true"]:hover{background:none;border-color:var(--rule);color:color-mix(in srgb,var(--ui-muted) 70%,transparent);cursor:default}
 .std .btn[aria-disabled="true"] .ic{color:inherit}
 @media (pointer:coarse){input.num,input.txt,.search,textarea,select{font-size:16px}.row{min-height:40px}.go,.epop button{min-height:44px}input[type=range]{height:40px}.seg button,.tabs button{height:36px;min-width:40px}.sw{width:52px;height:32px}.sw::after{width:26px;height:26px}.sw[aria-checked="true"]::after{transform:translateX(20px)}.btn,.grp>.gh{min-height:40px}.chip{height:32px;padding:0 8px 0 12px}.x{width:40px;height:40px}.search{height:40px}.clr{top:4px;width:32px;height:32px}.rst{width:24px;height:24px}.rst::before{content:"";position:absolute;inset:-10px -6px}.oact{min-height:44px}.menu:not(.at-center):not(.at-pointer){width:min(380px,calc(100vw - 24px))}}
+@media (max-width:360px){
+  .menu .row:not(.free){grid-template-columns:minmax(0,1fr) 68px}
+  .menu .row:not(.free)>.name,.menu .row:not(.free)>.lab{grid-column:1/-1}
+  .menu .row.free{grid-template-columns:minmax(0,1fr) auto}
+  .menu .row.free>.name,.menu .row.free>.lab{grid-column:1/-1}
+  .menu .row.free>.ctl{grid-column:1/-1;max-width:100%}
+  .menu .row.rich>.col{grid-column:1/-1}
+  .menu .row .seg{flex-wrap:wrap;max-width:100%}
+  .std{grid-template-columns:1fr}
+}
+@media (forced-colors:active){
+  .menu,.ebar,.epop,.ehint{border:1px solid CanvasText;background:Canvas}
+  button,.sw{border:1px solid ButtonText}
+  .sw::after,.sw[aria-checked=true]::after{forced-color-adjust:none;background:ButtonText}
+  .ebar .tool[aria-pressed=true],.tabs button[aria-pressed=true],.seg button[aria-pressed=true],.ebar .add[aria-expanded=true],.ebar .add.placing{border:3px double Highlight}
+  .ebar .tool.cant,.ebar .tool[disabled],.btn[disabled],.std .btn[aria-disabled=true],.oact[aria-disabled=true]{color:GrayText;opacity:1;border-style:dashed}
+  button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.f{outline:3px solid Highlight}
+  input[type=range]::-webkit-slider-runnable-track{forced-color-adjust:none;background:ButtonText}
+  input[type=range]::-webkit-slider-thumb{forced-color-adjust:none;background:Highlight;border:1px solid Canvas}
+  input[type=range]::-moz-range-track{forced-color-adjust:none;background:ButtonText}
+  input[type=range]::-moz-range-thumb{forced-color-adjust:none;background:Highlight;border:1px solid Canvas}
+}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 `;
 
@@ -287,7 +323,7 @@ export function createUi(core, opts = {}) {
     Fs: new Map(),
     pointerDown: false,
     dirty: false,
-    pad: { prev: [], hold: null },
+    pad: { prev: [], hold: null, owner: null, rest: false, diagnostic: Boolean(win[Symbol.for('game-editor.pad-borrowed')]) },
     raf: 0,
     lastRead: 0,
     destroyed: false,
@@ -306,6 +342,8 @@ export function createUi(core, opts = {}) {
   const mount = () => (doc.body ?? doc.documentElement).append(host);
   if (doc.body) mount();
   else doc.addEventListener('DOMContentLoaded', mount, { once: true });
+  // A held game key or pointer must not keep moving a player behind a menu. The starter drops its held inputs.
+  const takeInput = () => win.dispatchEvent(new win.Event('game-editor-input-taken'));
 
   /** h('div', { class, text, on: { click } }, ...children) */
   function h(tag, attrs, ...kids) {
@@ -444,12 +482,16 @@ export function createUi(core, opts = {}) {
     paintFocus();
   }
   function paintFocus() {
-    for (const f of F) f.el.classList.remove('f');
+    for (const el of layer.querySelectorAll('.f')) el.classList.remove('f');
     if (!S.focus || !S.ring || !F.length) return;
     S.fIdx = Math.max(0, Math.min(S.fIdx, F.length - 1));
     const f = F[S.fIdx];
     f.el.classList.add('f');
     f.el.scrollIntoView?.({ block: 'nearest' });
+    if (!f.el.contains(root.activeElement) && !isTyping(root.activeElement)) {
+      if (!isTyping(f.el)) f.el.focus?.({ preventScroll: true });
+      else root.activeElement?.blur();
+    }
   }
   function moveFocus(d) {
     if (!F.length) return;
@@ -471,7 +513,11 @@ export function createUi(core, opts = {}) {
       row?.classList.add('err');
       return false;
     }
-    row?.classList.remove('err');
+    S.D = null;
+    if (row?.classList.contains('err')) {
+      row.classList.remove('err');
+      row.title = knobById(id)?.hint || '';
+    }
     paintCopy();
     return true;
   }
@@ -487,15 +533,19 @@ export function createUi(core, opts = {}) {
   }
   /** Live updaters of the rendered controls, by knob id (values that change elsewhere show without a redraw). */
   let updaters = new Map();
+  // Rebuilding the list (a search, a change elsewhere) must not discard an edit the game refused.
+  const drafts = new Map();
+  let errorId = 0;
   /** A knob's value as a tooltip says it: the number as its row shows it, with its unit; a switch as on or off. */
   const shown = (k, v) => `${typeof v === 'number' ? fmt(v, k.step) : typeof v === 'boolean' ? (v ? 'on' : 'off') : short(v)}${k.unit ? ` ${k.unit}` : ''}`;
   /** Put one knob back to its value when the page loaded, and show it at once. */
   function putBack(id) {
     const r = safe(() => core.resetKnobs([id]));
     if (!r || !r.ok) return;
+    drafts.delete(id);
     S.D = null;
     const now = knobById(id);
-    if (now) for (const fn of updaters.get(id) ?? []) fn(now.value);
+    if (now) for (const fn of updaters.get(id) ?? []) fn(now.value, true);
     paintCopy();
   }
   /**
@@ -507,27 +557,84 @@ export function createUi(core, opts = {}) {
     const marks = !bind && !production && !k.readOnly && 'base' in k && typeof core.resetKnobs === 'function';
     bind ??= { get: () => knobById(k.id)?.value ?? k.value, set: (v, row) => setKnob(k.id, v, row) };
     const name = label || k.label;
-    const row = h('div', { class: 'row', 'data-knob': k.id, title: k.hint || null });
+    const row = h('div', { class: 'row', 'data-knob': k.id, title: k.hint || null, tabindex: '-1', role: 'group', 'aria-label': name });
     // the label's own tooltip is its full text (a long one is cut); the rest of the row says the knob's hint
     const labText = h('span', { class: 'lab', text: name, title: name });
     const f = { el: row };
     const update = [];
     const step = k.step ?? (k.type === 'int' ? 1 : num(k.min) && num(k.max) ? (k.max - k.min) / 50 : 0.1);
     const onUpdate = (fn) => update.push(fn);
+    const fieldsInRow = [];
+    const reason = h('div', { class: 'reason', role: 'alert', id: 'reason-' + ++errorId });
+    const feedback = () => {
+      let issue = '';
+      for (const [i, field] of fieldsInRow.entries()) {
+        const draft = drafts.get(k.id)?.get(i);
+        if (draft) {
+          field.setAttribute('aria-invalid', 'true');
+          field.setAttribute('aria-describedby', reason.id);
+          issue ||= draft.error;
+        } else {
+          field.removeAttribute('aria-invalid');
+          field.removeAttribute('aria-describedby');
+        }
+      }
+      row.classList.toggle('err', Boolean(issue));
+      row.title = issue || k.hint || '';
+      reason.textContent = issue ? `Not applied. ${issue} Current value: ${shown(k, bind.get())}` : '';
+      const back = row.querySelector('.rst');
+      if (back && issue) back.hidden = false;
+    };
+    // Keep drafts per coordinate. A valid Y edit leaves a rejected X visible and correctable.
+    function editable(field, parse, format) {
+      const i = fieldsInRow.push(field) - 1;
+      const old = drafts.get(k.id)?.get(i);
+      if (old) field.value = old.text;
+      field.addEventListener('change', () => {
+        let value;
+        let error = '';
+        try {
+          value = parse(field.value);
+        } catch {
+          error = 'Check the JSON syntax.';
+        }
+        if (!error && !bind.set(value, row)) error = row.title || 'Check this value.';
+        if (error) {
+          if (!drafts.has(k.id)) drafts.set(k.id, new Map());
+          drafts.get(k.id).set(i, { text: field.value, error });
+        } else {
+          drafts.get(k.id)?.delete(i);
+          if (!drafts.get(k.id)?.size) drafts.delete(k.id);
+          S.D = null;
+          const live = bind.get();
+          field.value = format(live);
+          for (const fn of update) fn(live);
+        }
+        feedback();
+      });
+      onUpdate((v, reset) => {
+        if (reset || (root.activeElement !== field && !drafts.get(k.id)?.has(i))) field.value = format(v);
+      });
+    }
     const ro = k.readOnly;
     let lab = labText;
     if (marks) {
       const base = JSON.stringify(k.base);
       const tip = `Put back ${shown(k, k.base)}`;
-      const back = h('button', { class: 'rst', type: 'button', hidden: true, title: `${tip} (Del)`, 'aria-label': `${name}: ${tip}`, on: { click: () => putBack(k.id) } }, icon('undo'));
+      const back = h('button', { class: 'rst', type: 'button', hidden: true, title: `${tip} (Del)`, 'aria-label': `${name}: ${tip}`, on: { click: () => f.reset() } }, icon('undo'));
       lab = h('span', { class: 'name' }, labText, back);
       const mark = (v) => {
         const changed = JSON.stringify(v) !== base;
-        back.hidden = !changed;
+        back.hidden = !changed && !drafts.has(k.id);
       };
       mark(k.value);
       onUpdate(mark);
-      f.reset = () => putBack(k.id);
+      f.reset = () => {
+        putBack(k.id);
+        S.fIdx = Math.max(0, F.indexOf(f));
+        row.focus({ preventScroll: true });
+        setRing(true);
+      };
     }
     if (k.control) {
       // the game draws this one (in the game's document)
@@ -563,11 +670,9 @@ export function createUi(core, opts = {}) {
         });
       } else {
         const inp = h('input', { class: 'num', type: 'text', inputmode: numMode(k), value: fmt(k.value, k.step), 'aria-label': name });
-        inp.addEventListener('change', () => bind.set(numIn(inp.value), row));
+        editable(inp, numIn, (v) => fmt(v, k.step));
         control(row, inp, k.unit ? h('span', { class: 'unit', text: k.unit }) : null);
-        onUpdate((v) => {
-          if (root.activeElement !== inp) inp.value = fmt(v, k.step);
-        });
+        f.activate = () => inp.focus();
       }
       f.adjust = (d) => {
         const cur = bind.get();
@@ -575,11 +680,15 @@ export function createUi(core, opts = {}) {
       };
     } else if (k.type === 'boolean') {
       const sw = h('button', { class: 'sw', role: 'switch', 'aria-checked': String(Boolean(k.value)), 'aria-label': name });
+      const word = h('span', { class: 'val', 'aria-hidden': 'true', text: k.value ? 'On' : 'Off' });
       const flip = () => bind.set(!(bind.get()), row);
       sw.addEventListener('click', flip);
       row.append(lab);
-      control(row, sw);
-      onUpdate((v) => sw.setAttribute('aria-checked', String(Boolean(v))));
+      control(row, sw, word);
+      onUpdate((v) => {
+        sw.setAttribute('aria-checked', String(Boolean(v)));
+        word.textContent = v ? 'On' : 'Off';
+      });
       f.activate = flip;
       f.adjust = (d) => bind.set(d > 0, row);
     } else if (k.type === 'select' && Array.isArray(k.options)) {
@@ -616,58 +725,55 @@ export function createUi(core, opts = {}) {
       f.activate = () => col.click();
     } else if (k.type === 'text' || k.type === 'asset') {
       const inp = h('input', { class: 'txt', type: 'text', value: String(k.value ?? ''), 'aria-label': name });
-      inp.addEventListener('change', () => bind.set(inp.value, row));
+      editable(inp, (v) => v, (v) => String(v ?? ''));
       row.append(lab);
       control(row, inp);
-      onUpdate((v) => {
-        if (root.activeElement !== inp) inp.value = String(v ?? '');
-      });
       f.activate = () => inp.focus();
     } else if (k.type === 'vector2' || k.type === 'vector3' || k.type === 'range') {
       const keys = k.type === 'range' ? [0, 1] : k.type === 'vector2' ? ['x', 'y'] : ['x', 'y', 'z'];
       const fields = keys.map((key) => {
-        const inp = h('input', { class: 'num sm', type: 'text', inputmode: numMode(k), value: fmt(k.value?.[key] ?? 0, k.step), 'aria-label': `${name} ${key}` });
-        inp.addEventListener('change', () => {
+        const axis = typeof key === 'number' ? (key ? 'high' : 'low') : key;
+        const inp = h('input', { class: 'num sm', type: 'text', inputmode: numMode(k), value: fmt(k.value?.[key] ?? 0, k.step), 'aria-label': `${name} ${axis}`, title: `${name} ${axis}` });
+        editable(inp, (text) => {
           const cur = bind.get();
           const next = Array.isArray(cur) ? [...cur] : { ...cur };
-          next[key] = numIn(inp.value);
-          bind.set(next, row);
-        });
+          next[key] = numIn(text);
+          return next;
+        }, (v) => fmt(v?.[key] ?? 0, k.step));
         return inp;
       });
       row.append(lab);
       control(row, fields);
-      onUpdate((v) => fields.forEach((inp, i) => {
-        if (root.activeElement !== inp) inp.value = fmt(v?.[keys[i]] ?? 0, k.step);
-      }));
       f.activate = () => fields[0].focus();
     } else {
       // curves, gradients, structs and other rich values: a preview, and the value as JSON to edit
       const prev = h('div', { class: 'prev', text: short(k.value) });
-      const area = h('textarea', { hidden: true, 'aria-label': name, spellcheck: 'false' });
+      row.classList.add('rich');
+      const area = h('textarea', { hidden: !drafts.has(k.id), 'aria-label': name, spellcheck: 'false' });
       const col = h('div', { class: 'col' }, lab, prev, area);
-      const edit = h('button', { class: 'btn', type: 'button', text: 'Edit' });
+      const edit = h('button', { class: 'btn', type: 'button', text: 'Edit', 'aria-label': 'Edit ' + name, 'aria-expanded': String(!area.hidden) });
+      const json = (v) => JSON.stringify(v, null, 1);
+      editable(area, JSON.parse, json);
       const toggle = () => {
         area.hidden = !area.hidden;
+        edit.setAttribute('aria-expanded', String(!area.hidden));
         if (!area.hidden) {
-          area.value = JSON.stringify(bind.get(), null, 1);
+          if (!drafts.has(k.id)) area.value = json(bind.get());
           area.focus();
         }
       };
       edit.addEventListener('click', toggle);
-      area.addEventListener('change', () => {
-        try {
-          bind.set(JSON.parse(area.value), row);
-        } catch {
-          row.classList.add('err');
-        }
-      });
       row.append(col);
       control(row, edit);
       onUpdate((v) => (prev.textContent = short(v)));
       f.activate = toggle;
     }
-    updaters.set(k.id, [...(updaters.get(k.id) ?? []), (v) => update.forEach((fn) => fn(v))]);
+    if (fieldsInRow.length) {
+      row.append(reason);
+      feedback();
+      onUpdate(feedback);
+    }
+    updaters.set(k.id, [...(updaters.get(k.id) ?? []), (v, reset) => update.forEach((fn) => fn(v, reset))]);
     if (!ro) F.push(f);
     return row;
   }
@@ -849,6 +955,7 @@ export function createUi(core, opts = {}) {
 
   function clearSearch() {
     S.search = '';
+    S.ring = false;
     render();
     root.querySelector('.search')?.focus();
   }
@@ -861,7 +968,7 @@ export function createUi(core, opts = {}) {
     const hits = [];
     for (const p of gamePanels()) {
       const seen = new Set();
-      const walk = (items) => {
+      const walk = (items, reveal = []) => {
         for (const it of items) {
           if (!isObj(it)) continue;
           let label = null;
@@ -878,10 +985,15 @@ export function createUi(core, opts = {}) {
           }
           if (label && String(label).toLowerCase().includes(q) && !seen.has(label)) {
             seen.add(label);
-            hits.push({ menu: p.id, title: p.title, label: String(label) });
+            hits.push({ menu: p.id, title: p.title, label: String(label), reveal });
           }
-          for (const key of ['items', 'row']) if (Array.isArray(it[key])) walk(it[key]);
-          if (Array.isArray(it.tabs)) for (const t of it.tabs) if (isObj(t)) walk(t.items ?? []);
+          const inside = typeof it.group === 'string' ? [...reveal, () => S.groups.set(`${p.id}:${it.group}`, true)] : reveal;
+          for (const key of ['items', 'row']) if (Array.isArray(it[key])) walk(it[key], inside);
+          if (Array.isArray(it.tabs)) {
+            const tabs = it.tabs.filter(isObj);
+            const key = `${p.id}:${tabs.map((t) => t.label).join('|')}`;
+            tabs.forEach((tab, i) => walk(tab.items ?? [], [...reveal, () => S.tabs.set(key, i)]));
+          }
         }
       };
       walk(panelDoc(p).items ?? []);
@@ -895,11 +1007,14 @@ export function createUi(core, opts = {}) {
     const search = h('input', { class: 'search', type: 'search', placeholder: 'Search', value: S.search, 'aria-label': 'Search' });
     search.addEventListener('input', () => {
       S.search = search.value;
+      const start = search.selectionStart;
+      const end = search.selectionEnd;
+      S.ring = false;
       render();
       const again = root.querySelector('.search');
       if (again) {
         again.focus();
-        again.setSelectionRange(again.value.length, again.value.length);
+        again.setSelectionRange(start, end);
       }
     });
     F.push({ el: search, activate: () => search.focus() });
@@ -908,9 +1023,11 @@ export function createUi(core, opts = {}) {
     const out = [h('div', { class: 'find' }, icon('search'), search, clear)];
     const sets = new Map();
     for (const k of t.knobs) {
-      if (!hit(k.label) && !hit(k.setLabel)) continue;
+      const path = k.id.slice(k.setName.length + 1);
+      const groups = (k.groups ?? []).filter((g) => path.startsWith(`${g.path}.`));
+      if (!hit(k.label) && !hit(k.setLabel) && !groups.some((g) => hit(g.label))) continue;
       if (!sets.has(k.setLabel)) sets.set(k.setLabel, []);
-      sets.get(k.setLabel).push(k);
+      sets.get(k.setLabel).push([k, groups.sort((a, b) => b.path.length - a.path.length)[0]]);
     }
     // the sets are the first-level groups when their names show; else the groups inside the one set are
     const named = sets.size > 1 || t.actions.length > 0 || t.readouts.length > 0;
@@ -918,9 +1035,7 @@ export function createUi(core, opts = {}) {
       if (named) out.push(h('div', { class: 'sec', text: label }));
       // a knob inside a group gets the group's name above it (Ball, Paddles), once per run
       let last = null;
-      for (const k of list) {
-        const path = k.id.slice(k.setName.length + 1);
-        const g = (k.groups ?? []).filter((x) => path.startsWith(`${x.path}.`)).sort((a, b) => b.path.length - a.path.length)[0] ?? null;
+      for (const [k, g] of list) {
         if (g && g.path !== last) out.push(h('div', { class: named ? 'sub' : 'sec', text: g.label }));
         last = g ? g.path : null;
         out.push(knobRow(k));
@@ -938,16 +1053,30 @@ export function createUi(core, opts = {}) {
     if (elsewhere.length) {
       out.push(h('div', { class: 'sec', text: 'In other menus' }));
       for (const hit of elsewhere) {
-        const go = () => ui.open(hit.menu);
+        const go = () => {
+          for (const reveal of hit.reveal) reveal();
+          if (!ui.open(hit.menu)) return;
+          const panel = [...layer.querySelectorAll('.menu')].find((m) => m.dataset.menu === hit.menu);
+          const label = [...panel.querySelectorAll('.lab, .btn')].find((el) => el.textContent === hit.label);
+          const target = label?.closest('.row, .btn');
+          if (!target) return;
+          const index = F.findIndex((f) => f.el === target);
+          if (index >= 0) S.fIdx = index;
+          setRing(index >= 0);
+          target.scrollIntoView({ block: 'nearest' });
+          if (!target.matches('button, [tabindex]')) target.tabIndex = -1;
+          target.focus({ preventScroll: true });
+        };
         const b = h('button', { class: 'go', type: 'button', title: `Open ${hit.title}`, on: { click: go } }, h('span', { class: 'lab', text: hit.label }), h('span', { class: 'in', text: hit.title }), icon('right'));
         F.push({ el: b, activate: go });
         out.push(b);
       }
     }
     if (out.length === 1 && q) {
+      clear?.remove();
       const again = h('button', { class: 'btn', type: 'button', text: 'Clear search', on: { click: clearSearch } });
       F.push({ el: again, activate: clearSearch });
-      out.push(h('div', { class: 'empty' }, h('p', { text: `No ${production ? 'setting' : 'tweak'} matches "${S.search.trim()}".` }), again));
+      out.push(h('div', { class: 'empty' }, h('p', { role: 'status', text: `No ${production ? 'setting' : 'tweak'} matches "${S.search.trim()}".` }), again));
     } else if (out.length === 1) out.push(h('div', { class: 'empty', text: 'Nothing to tweak here now.' }));
     return out;
   }
@@ -966,18 +1095,32 @@ export function createUi(core, opts = {}) {
       await win.navigator.clipboard.writeText(text);
       return true;
     } catch {
+      const ta = doc.createElement('textarea');
+      const before = root.activeElement;
       try {
-        const ta = doc.createElement('textarea');
         ta.value = text;
-        doc.body.append(ta);
+        ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+        root.append(ta);
         ta.select();
-        const ok = doc.execCommand('copy');
-        ta.remove();
-        return ok;
+        return doc.execCommand('copy');
       } catch {
         return false;
+      } finally {
+        ta.remove();
+        before?.focus({ preventScroll: true });
       }
     }
+  }
+  /** Browser policy can refuse both clipboard paths. Keep a selectable copy in the originating menu. */
+  function manualCopy(menu, text) {
+    const body = menu?.querySelector('.body');
+    if (!body || !menu.isConnected || S.focus !== menu.dataset.menu) return;
+    const copy = h('textarea', { value: text, readonly: true, 'aria-label': 'Live edits' });
+    body.querySelector('.manual')?.remove();
+    body.append(h('label', { class: 'manual' }, 'Copy the selected edits to Agent Chat.', copy));
+    copy.focus({ preventScroll: true });
+    copy.select();
+    copy.scrollIntoView({ block: 'nearest' });
   }
   /** The Copy button and the line beside it, while the tweak menu shows them; what the last copy said, and until when. */
   let copyUi = null;
@@ -996,8 +1139,10 @@ export function createUi(core, opts = {}) {
     copyUi.note.hidden = !text;
   }
   async function copyChanges() {
+    const menu = copyUi?.btn.closest('.menu');
     const text = noteOf(changeLines());
     const ok = Boolean(text) && (await toClipboard(text));
+    if (text && !ok) manualCopy(menu, text);
     copySaid = { text: !text ? 'No changes yet' : ok ? 'Copied: paste it to your agent' : 'Copy failed', until: performance.now() + 3000 };
     paintCopy();
   }
@@ -1017,6 +1162,7 @@ export function createUi(core, opts = {}) {
     const sec = h('section', { class: dock ? 'menu dock' : `menu at-${at}`, role: 'dialog', 'aria-label': rec ? `${m.title}${named ? `, ${kind.label}` : ''}: actions and properties` : m.title, 'data-menu': m.id });
     if (rec && S.edit?.drag?.hid) sec.hidden = true;
     sec.addEventListener('pointerdown', (ev) => {
+      if (!ui.taken()) takeInput();
       S.focus = m.id;
       F = S.Fs.get(m.id) ?? [];
       const hit = F.findIndex((f) => f.el === ev.target || f.el.contains(ev.target));
@@ -1039,7 +1185,7 @@ export function createUi(core, opts = {}) {
     // a floating card (a corner) can be dragged by its header; the spot is kept in this browser
     if (['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(at)) {
       head.classList.add('drag');
-      head.title = 'Drag to move (double-click: back to its corner)';
+      head.title = 'Drag to move. Double-click or press Ctrl+Home to restore its corner.';
       // the grip shows that the card moves
       head.insertBefore(h('span', { class: 'mv', 'aria-hidden': 'true' }, icon('grip')), close);
       const spot = loadPos(`menu:${m.id}`);
@@ -1049,7 +1195,7 @@ export function createUi(core, opts = {}) {
         sec.style.top = `${Math.max(4, Math.min(spot.y * (win.innerHeight || 600), (win.innerHeight || 600) - 60))}px`;
       }
       head.addEventListener('pointerdown', (ev) => {
-        if (ev.target.closest && ev.target.closest('button')) return;
+        if (ev.button !== 0 || ev.isPrimary === false || ev.target.closest?.('button')) return;
         ev.preventDefault();
         head.setPointerCapture?.(ev.pointerId);
         const r = sec.getBoundingClientRect();
@@ -1060,7 +1206,8 @@ export function createUi(core, opts = {}) {
           const vw = win.innerWidth || 800;
           const vh = win.innerHeight || 600;
           const x = Math.max(4, Math.min(e.clientX - dx, vw - r.width - 4));
-          const y = Math.max(4, Math.min(e.clientY - dy, vh - 40));
+          const band = safeArea();
+          const y = Math.max(band.top + 4, Math.min(e.clientY - dy, vh - band.bottom - r.height - 4));
           sec.classList.add('moved');
           sec.style.left = `${x}px`;
           sec.style.top = `${y}px`;
@@ -1195,7 +1342,7 @@ export function createUi(core, opts = {}) {
     const modal = S.order.some((id) => isModal(id) && menuById(id)?.at === 'center');
     if (modal) {
       const scrim = h('div', { class: 'scrim' });
-      scrim.addEventListener('pointerdown', () => {
+      scrim.addEventListener('click', () => {
         const top = [...S.order].reverse().find((id) => menuById(id)?.at === 'center');
         if (top) ui.close(top);
       });
@@ -1210,6 +1357,7 @@ export function createUi(core, opts = {}) {
       const b = el.querySelector('.body');
       if (b && scroll.has(id)) b.scrollTop = scroll.get(id);
       fitPointer(el, S.open.get(id) ?? {}, id);
+      if (el.classList.contains('moved')) fitMoved(el);
       if (id === 'object') cueMore(b);
       S.Fs.set(id, F);
       if (id === S.focus) focusF = F;
@@ -1222,6 +1370,22 @@ export function createUi(core, opts = {}) {
     paintCopy();
     if (S.edit) placeBar();
   }
+  function fitMoved(menu) {
+    const band = safeArea();
+    const spot = loadPos('menu:' + menu.dataset.menu);
+    const x = spot ? spot.x * win.innerWidth : menu.offsetLeft;
+    const y = spot ? spot.y * win.innerHeight : menu.offsetTop;
+    menu.style.left = Math.max(4, Math.min(x, win.innerWidth - menu.offsetWidth - 4)) + 'px';
+    menu.style.top = Math.max(band.top + 4, Math.min(y, win.innerHeight - band.bottom - menu.offsetHeight - 4)) + 'px';
+  }
+  function refit() {
+    for (const menu of layer.querySelectorAll('.menu.moved')) fitMoved(menu);
+    if (S.edit && ebar) {
+      placeBar();
+      fitPalette();
+    }
+  }
+  win.addEventListener('resize', refit);
   /**
    * A menu beside the pointer stays on screen: measured once drawn, and above the pointer when there is no room below.
    * The menu of the selected thing (Edit mode) leaves the thing and its handles in view: 12 px to the right of them, to
@@ -1323,9 +1487,12 @@ export function createUi(core, opts = {}) {
     b.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>';
     let timer = 0;
     let held = false;
-    b.addEventListener('pointerdown', () => {
+    b.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || ev.isPrimary === false) return;
+      b.setPointerCapture?.(ev.pointerId);
       held = false;
       timer = win.setTimeout(() => {
+        if (!b.isConnected) return;
         held = true;
         if (typeof ui.startEditing === 'function') ui.startEditing();
       }, 500);
@@ -1337,7 +1504,8 @@ export function createUi(core, opts = {}) {
       const first = list.find((x) => x.id === 'tweaks') ?? list[0];
       if (first) ui.toggle(first.id);
     };
-    b.addEventListener('pointerup', up);
+    b.addEventListener('pointerup', () => win.clearTimeout(timer));
+    b.addEventListener('click', up);
     b.addEventListener('pointercancel', () => win.clearTimeout(timer));
     layer.append(b);
   }
@@ -1379,12 +1547,63 @@ export function createUi(core, opts = {}) {
   // --- input ----------------------------------------------------------------------------------------------
 
   const devKeys = () => !production && opts.devKeys !== false && desc()?.devKeys !== false;
+  function toolbarKey(ev, target) {
+    if (!ebar || S.edit?.bar.mode !== 'kit') return false;
+    const pop = ebar.querySelector('.epop');
+    if (!pop && !ebar.contains(target) && (ev.key !== 'Tab' || S.focus)) return false;
+    const list = [...(pop || ebar).querySelectorAll('button:not(:disabled)')];
+    if (!list.length) return false;
+    const at = list.indexOf(target);
+    let next = 0;
+    if (ev.key === 'Escape' && pop) {
+      editBack();
+      ebar.querySelector('.add')?.focus();
+      return true;
+    }
+    if (at >= 0 && ['Enter', ' '].includes(ev.key)) {
+      if (!ev.repeat) list[at].click();
+      return true;
+    }
+    if (ev.key === 'End') next = list.length - 1;
+    else if (ev.key === 'Tab' || ev.key.startsWith('Arrow')) {
+      const reverse = ev.shiftKey || ['ArrowLeft', 'ArrowUp'].includes(ev.key);
+      next = at === -1 ? (reverse ? list.length - 1 : 0) : (at + list.length + (reverse ? -1 : 1)) % list.length;
+    } else if (ev.key !== 'Home') return Boolean(pop);
+    list[next].focus({ preventScroll: true });
+    list[next].scrollIntoView({ block: 'nearest' });
+    return true;
+  }
   function onKeyDown(ev) {
     const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [ev.target];
     const inside = path.includes(host);
     const typingInside = inside && isTyping(path[0]);
+    // Keep auto-repeat from crossing back into the game when this press closed the UI.
+    if (!ui.taken() && ev.repeat && S.ateKeys.has(ev.code)) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      return;
+    }
     if (ui.taken()) {
       if (typingInside) {
+        if (!ev.repeat) S.ateKeys.add(ev.code);
+        if (ev.isComposing) return;
+        if (ev.key === 'Tab') {
+          const row = path[0].closest('.row');
+          const group = row ? [...row.querySelectorAll('input, textarea, select')] : [];
+          const d = ev.shiftKey ? -1 : 1;
+          const next = group[group.indexOf(path[0]) + d];
+          if (next && !next.hidden && group.includes(path[0])) next.focus();
+          else {
+            const at = F.findIndex((f) => f.el.contains(path[0]));
+            path[0].blur();
+            if (at >= 0) S.fIdx = at;
+            S.ring = true;
+            moveFocus(d);
+          }
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          return;
+        }
         // the field gets the key; the host stops it from reaching the game. From the search box, down goes to the results.
         if ((ev.key === 'ArrowDown' || ev.key === 'Enter') && path[0].classList?.contains('search')) {
           const at = F.findIndex((f) => f.el === path[0]);
@@ -1397,7 +1616,13 @@ export function createUi(core, opts = {}) {
         }
         if (ev.key === 'Escape') {
           // in an item's form Esc closes the form only; elsewhere the field lets go
-          if (S.objMenu?.form && path[0].closest?.('.pform')) closeForm();
+          if (ev.repeat) ev.preventDefault();
+          else if (path[0].closest('.manual')) {
+            path[0].closest('.manual').remove();
+            setRing(true);
+          }
+          else if (path[0].classList.contains('search')) S.search ? clearSearch() : ui.close('tweaks');
+          else if (S.objMenu?.form && path[0].closest?.('.pform')) closeForm();
           else path[0].blur?.();
           ev.preventDefault();
           ev.stopImmediatePropagation();
@@ -1407,6 +1632,26 @@ export function createUi(core, opts = {}) {
       // keys the UI never uses go on to the game and the browser: F-keys (the window's F2, F4, F8, F9; F5, F11) and
       // Ctrl / Meta / Alt combinations (except Edit mode's own)
       const menuFocus = Boolean(S.focus && S.open.has(S.focus));
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Home') {
+        if (menuFocus) {
+          savePos('menu:' + S.focus, null);
+          render();
+          setRing(true);
+        } else if (S.edit) {
+          S.edit.bar.user = null;
+          savePos('editbar', null);
+          refit();
+        }
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
+      if (S.edit && !ev.altKey && !ev.ctrlKey && !ev.metaKey && !/^F\d+$/.test(ev.key) && toolbarKey(ev, path[0])) {
+        S.ateKeys.add(ev.code);
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
       // undo, redo and duplicate also work while the object menu has the keys
       const editCombo = (!menuFocus || S.focus === 'object') && S.edit && (ev.ctrlKey || ev.metaKey) && ['KeyZ', 'KeyY', 'KeyD'].includes(ev.code);
       if (ev.code === 'F10' && devKeys()) {
@@ -1432,7 +1677,7 @@ export function createUi(core, opts = {}) {
         return;
       }
       if (/^F\d+$/.test(ev.key) || ((ev.ctrlKey || ev.metaKey || ev.altKey) && !editCombo)) return;
-      S.ateKeys.add(ev.code);
+      if (!ev.repeat) S.ateKeys.add(ev.code);
       if (menuFocus && !editCombo) navKey(ev);
       else if (S.edit) editKey(ev);
       ev.preventDefault();
@@ -1479,7 +1724,7 @@ export function createUi(core, opts = {}) {
   function navKey(ev) {
     const k = ev.key;
     if (k === 'Escape') {
-      ui.close(S.focus);
+      if (!ev.repeat) ui.close(S.focus);
       return;
     }
     setRing(true);
@@ -1490,14 +1735,14 @@ export function createUi(core, opts = {}) {
     else if ((k === 'Enter' || k === ' ') && !ev.repeat) F[S.fIdx]?.activate?.();
     else if (k === 'Delete' && !ev.repeat) F[S.fIdx]?.reset?.();
   }
-  /** Keys typed into the menu's own fields never reach the game's listeners. */
-  for (const type of ['keydown', 'keyup', 'keypress']) host.addEventListener(type, (ev) => ev.stopPropagation());
+  // Pointer capture on drags and the scrim's click keep the final release on this side of the shadow boundary.
+  for (const type of ['keydown', 'keyup', 'keypress', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click', 'contextmenu', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'mousedown', 'mouseup']) host.addEventListener(type, (ev) => ev.stopPropagation());
   // a click on the game itself gives the keys back (a modal menu keeps them)
   function onPointerDown(ev) {
     if (Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) S.lastPointer = { x: ev.clientX, y: ev.clientY };
     const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [ev.target];
     if (path.includes(host)) {
-      S.ring = false;
+      setRing(false);
       return;
     }
     if (S.focus && !isModal(S.focus)) {
@@ -1529,8 +1774,15 @@ export function createUi(core, opts = {}) {
     } catch {
       pads = [];
     }
-    const p = pads.find((x) => x && x.connected);
+    const slot = pads.findIndex((x) => x && x.connected);
+    const p = pads[slot];
     if (!p) return null;
+    const owner = S.pad.owner;
+    const index = p.index ?? slot;
+    if (!owner || owner.index !== index || owner.id !== p.id || owner.mapping !== p.mapping) {
+      if (owner) S.pad.rest = true;
+      S.pad.owner = { index, id: p.id, mapping: p.mapping };
+    }
     const pressed = p.buttons.map((b) => Boolean(b && (b.pressed || b.value > 0.5)));
     const ax = p.axes ?? [];
     if ((ax[1] ?? 0) < -0.5) pressed[12] = true;
@@ -1540,9 +1792,27 @@ export function createUi(core, opts = {}) {
     return pressed;
   }
   const padIndex = (v) => (typeof v === 'number' ? v : PAD_NAMES[String(v).toLowerCase()] ?? -1);
+  const disconnect = (e) => {
+    if (S.pad.owner && e.gamepad?.index === S.pad.owner.index) S.pad.rest = true;
+  };
+  win.addEventListener('gamepaddisconnected', disconnect);
+  const overlayPad = Symbol.for('game-editor.overlay-pad');
+  const borrowPad = (active) => {
+    if (typeof active !== 'boolean') return false;
+    if (S.pad.diagnostic === active) return true;
+    S.pad.diagnostic = active;
+    S.pad.rest = true;
+    S.pad.hold = null;
+    S.padLatch = false;
+    return true;
+  };
+  win[overlayPad] = borrowPad;
   function pollPad(t) {
     const now = padButtons();
-    if (!now) {
+    if (!now || S.pad.diagnostic || S.pad.rest) {
+      if (!now && S.pad.prev.some(Boolean)) S.pad.rest = true;
+      if (now && !S.pad.diagnostic && !now.some(Boolean)) S.pad.rest = false;
+      S.padLatch = false;
       S.pad.prev = [];
       S.pad.hold = null;
       return;
@@ -1639,7 +1909,10 @@ export function createUi(core, opts = {}) {
   const TOOLS = [['select', 'Q', 'pointer', 'Select'], ['move', 'W', 'move', 'Move'], ['rotate', 'E', 'rotate', 'Rotate'], ['scale', 'R', 'resize', 'Scale']];
   const TF = ['x', 'y', 'w', 'h', 'rotation'];
   /** The gizmo is drawn on the page itself: an overlay px is a page px. */
-  const gview = { toScreen: (w) => safe(() => core.toScreen(w)), toWorld: (q) => safe(() => core.toWorld(q)), toOv: (q) => ({ x: q.x, y: q.y }), scale: () => 1 };
+  const gview = {
+    get plane() { return desc()?.view?.plane; },
+    toScreen: (w) => safe(() => core.toScreen(w)), toWorld: (q) => safe(() => core.toWorld(q)), toOv: (q) => ({ x: q.x, y: q.y }), scale: () => 1,
+  };
   /**
    * The gizmo's arm for a thing: 1.2 times the shorter side of its box, never under 28 px or over 70 px, so a small
    * thing is not buried under its own arrows.
@@ -1771,6 +2044,7 @@ export function createUi(core, opts = {}) {
     const bar = barOpt === false ? { mode: 'none' } : barOpt && typeof barOpt.render === 'function' ? { mode: 'custom', render: barOpt.render, at: barOpt.at ?? 'auto' } : { mode: 'kit', at: (barOpt && barOpt.at) || 'auto' };
     S.edit = { bar, band: isObj(o.safeArea) ? o.safeArea : null, onDone: typeof o.onDone === 'function' ? o.onDone : null, types, tools, tool: tools.includes('move') ? 'move' : tools[0] ?? 'select', sel: null, hover: null, live: null, drag: null, place: null, undo: [], redo: [], alias: new Map(), pointer: null };
     holdPause('edit');
+    takeInput();
     ecanvas = h('canvas', { class: 'ecanvas', 'aria-label': 'Edit the scene' });
     ecanvas.addEventListener('pointerdown', onEditDown);
     ecanvas.addEventListener('pointermove', onEditMove);
@@ -1796,6 +2070,7 @@ export function createUi(core, opts = {}) {
   }
   function stopEditing() {
     if (!S.edit) return false;
+    clearTimeout(S.edit.press);
     const done = S.edit.onDone;
     if (S.edit.bar.cleanup) safe(S.edit.bar.cleanup);
     S.edit = null;
@@ -1827,9 +2102,9 @@ export function createUi(core, opts = {}) {
     }
     const size = [tf.minSize ? `from ${GZ.fmtN(tf.minSize)}` : '', tf.maxSize ? `up to ${GZ.fmtN(tf.maxSize)}` : ''].filter(Boolean).join(' ');
     return {
-      move: tf.move ? { ok: true, why: [tf.move === 'x' ? 'moves on X only' : tf.move === 'y' ? 'moves on Y only' : '', tf.bounds ? 'stays inside its area' : ''].filter(Boolean).join(', ') } : { ok: false, why: `${name} can't move` },
+      move: tf.move ? { ok: true, why: [tf.move === 'x' ? 'moves on X only' : tf.move === 'y' ? `moves on ${GZ.secondAxis(gview.plane)} only` : '', tf.bounds ? 'stays inside its area' : ''].filter(Boolean).join(', ') } : { ok: false, why: `${name} can't move` },
       rotate: tf.rotate ? { ok: true, why: Array.isArray(tf.rotateRange) ? `turns from ${tf.rotateRange[0]}° to ${tf.rotateRange[1]}°` : '' } : { ok: false, why: `${name} can't rotate` },
-      scale: tf.resize ? { ok: true, why: [tf.resize === 'uniform' ? 'scales evenly only' : tf.resize === 'x' ? 'resizes on X only' : tf.resize === 'y' ? 'resizes on Y only' : '', size ? `size ${size}` : ''].filter(Boolean).join(', ') } : { ok: false, why: `${name} can't be resized` },
+      scale: tf.resize ? { ok: true, why: [tf.resize === 'uniform' ? 'scales evenly only' : tf.resize === 'x' ? 'resizes on X only' : tf.resize === 'y' ? `resizes on ${GZ.secondAxis(gview.plane)} only` : '', size ? `size ${size}` : ''].filter(Boolean).join(', ') } : { ok: false, why: `${name} can't be resized` },
     };
   }
   let hintTimer = 0;
@@ -1928,6 +2203,7 @@ export function createUi(core, opts = {}) {
     E.place = type && paletteTypes().some((t) => t.type === type) ? type : null;
     E.popOpen = false;
     renderBar();
+    ebar?.querySelector('.add')?.focus({ preventScroll: true });
     const what = E.place ? typeInfo(E.place)?.label ?? E.place : '';
     showHint(E.place ? (coarse() ? `Tap where the ${what} goes · tap + to stop` : `Click where the ${what} goes · Esc cancels`) : null);
     return true;
@@ -1979,10 +2255,27 @@ export function createUi(core, opts = {}) {
       hint.style.bottom = side === 'bottom' ? `${inset(side) + bh + 8}px` : '';
     }
   }
+  function fitPalette() {
+    const pop = ebar?.querySelector('.epop');
+    if (!pop) return;
+    const bar = ebar.getBoundingClientRect();
+    const band = safeArea();
+    const above = bar.top - band.top - 16;
+    const below = win.innerHeight - bar.bottom - band.bottom - 16;
+    const up = above > below;
+    pop.style.top = up ? 'auto' : 'calc(100% + 8px)';
+    pop.style.bottom = up ? 'calc(100% + 8px)' : 'auto';
+    pop.style.maxHeight = Math.max(32, up ? above : below) + 'px';
+    pop.style.transform = '';
+    const box = pop.getBoundingClientRect();
+    const dx = Math.max(8 - box.left, Math.min(0, win.innerWidth - 8 - box.right));
+    if (dx) pop.style.transform = `translateX(${dx}px)`;
+  }
   /** The grip drags the bar anywhere; the spot is kept in this browser; a double-click puts it back on its edge. */
   function grip() {
-    const g = h('span', { class: 'grip', title: 'Drag to move the bar (double-click: back to its place)', 'aria-hidden': 'true' }, icon('grip'));
+    const g = h('span', { class: 'grip', title: 'Drag to move. Double-click or press Ctrl+Home to restore its edge.', 'aria-hidden': 'true' }, icon('grip'));
     g.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || ev.isPrimary === false) return;
       ev.preventDefault();
       g.setPointerCapture?.(ev.pointerId);
       const r = ebar.getBoundingClientRect();
@@ -2035,6 +2328,10 @@ export function createUi(core, opts = {}) {
         const cant = Boolean(cap && !cap.ok);
         const b = h('button', { class: cant ? 'tool cant' : 'tool', type: 'button', 'aria-pressed': String(E.tool === id), 'aria-disabled': cant ? 'true' : null, title: tip, 'aria-label': tip, on: { click: () => setTool(id) } }, icon(sign), h('span', { class: 'k', text: key }));
         if (cant) {
+          b.addEventListener('focus', () => showHint(whyNot(id), true));
+          b.addEventListener('blur', () => {
+            if (!toolHint()) showHint(null);
+          });
           // under a mouse the reason shows by the bar at once, stays while the pointer rests on the tool, and goes when it leaves
           b.addEventListener('pointerenter', (ev) => {
             if (ev.pointerType === 'mouse') showHint(whyNot(id), true);
@@ -2052,10 +2349,12 @@ export function createUi(core, opts = {}) {
       kids.push(h('span', { class: 'esep' }));
       const placing = E.place ? typeInfo(E.place) : null;
       const add = h('button', { class: placing ? 'tool add placing' : 'tool add', type: 'button', 'aria-expanded': String(Boolean(E.popOpen)), title: placing ? `Placing: ${placing.label} · click where it goes (click to stop)` : 'Add a thing', 'aria-label': placing ? `Placing: ${placing.label}` : 'Add a thing' }, icon('plus'));
+      add.setAttribute('aria-haspopup', 'menu');
       add.addEventListener('click', () => {
         if (E.place) return setPlace(null);
         E.popOpen = !E.popOpen;
         renderBar();
+        ebar.querySelector(E.popOpen ? '.epop button' : '.add')?.focus({ preventScroll: true });
       });
       // the popover sits beside the button, not in it (a click in it must not also toggle the button)
       const wrap = h('span', { class: 'addwrap' }, add);
@@ -2067,11 +2366,14 @@ export function createUi(core, opts = {}) {
       h('button', { class: 'tool', type: 'button', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', disabled: E.undo.length ? null : true, on: { click: undo } }, icon('undo')),
       h('button', { class: 'tool', type: 'button', title: 'Redo (Ctrl+Shift+Z)', 'aria-label': 'Redo', disabled: E.redo.length ? null : true, on: { click: redo } }, icon('redo')),
       h('button', { class: 'btn primary', type: 'button', text: 'Done', title: 'Leave Edit mode (Esc)', on: { click: stopEditing } })));
+    const focused = ebar.contains(root.activeElement) ? [...ebar.querySelectorAll('button')].indexOf(root.activeElement) : -1;
     ebar.replaceChildren(...kids);
     // too wide for one row (a phone held upright): two deliberate rows, the tools above undo, redo and Done
     ebar.classList.remove('two');
     if (ebar.scrollWidth > ebar.clientWidth + 1) ebar.classList.add('two');
     placeBar();
+    fitPalette();
+    if (focused >= 0) ebar.querySelectorAll('button')[focused]?.focus({ preventScroll: true });
   }
   function setTool(id) {
     if (!S.edit || !S.edit.tools.includes(id)) return;
@@ -2211,7 +2513,11 @@ export function createUi(core, opts = {}) {
   async function copyObject(id) {
     const body = entityChanges(id);
     if (!body) return;
-    say((await toClipboard(noteOf(body))) ? 'Copied: paste it to your agent' : 'Copy failed');
+    const menu = layer.querySelector('[data-menu="object"]');
+    const text = noteOf(body);
+    const ok = await toClipboard(text);
+    if (!ok) manualCopy(menu, text);
+    say(ok ? 'Copied: paste it to your agent' : 'Copy failed');
   }
   /** A locked thing is selected and looked at, never changed: Delete and Duplicate say so (true when it is locked). */
   function lockedSays(rec) {
@@ -2257,9 +2563,16 @@ export function createUi(core, opts = {}) {
   /** Close the form of an item that asks for params. */
   function closeForm() {
     if (!S.objMenu) return;
+    const id = S.objMenu.form;
     S.objMenu.form = null;
     S.objMenu.vals = {};
     render();
+    const at = F.findIndex((f) => f.el.dataset.item === id);
+    if (at >= 0) {
+      S.fIdx = at;
+      F[at].el.focus({ preventScroll: true });
+      setRing(true);
+    }
   }
   /** An open object menu follows what its items allow right now, and closes when its thing is gone. */
   function checkObject() {
@@ -2476,7 +2789,11 @@ export function createUi(core, opts = {}) {
   }
   function onEditDown(ev) {
     const E = S.edit;
-    if (!E || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    if (!E || ev.isPrimary === false || ev.button !== 0) return;
+    if (E.popOpen) {
+      editBack();
+      return;
+    }
     ecanvas.setPointerCapture?.(ev.pointerId);
     const p = { x: ev.clientX, y: ev.clientY };
     // a click on the stage gives the keys back to Edit mode (a menu loses focus)
@@ -2516,7 +2833,7 @@ export function createUi(core, opts = {}) {
     if (!w0) return;
     // `at` is where the press began on the page, `slop` how far it may travel and still be a click (a finger: 8 px);
     // a gizmo drag also keeps the arm and the place it began with
-    const press = { id, rec, w0, tf, at: p, slop: ev.pointerType === 'touch' ? 8 : 3, moved: false };
+    const press = { id, rec, w0, tf, pointerId: ev.pointerId, at: p, slop: ev.pointerType === 'touch' ? 8 : 3, moved: false };
     if (part) {
       const basis = basisFor(so, part[0] === 's' ? true : undefined);
       E.drag = { ...press, kind: 'gizmo', part, basis, p0: p, arm: GZ.G.len, hang: hangs(so) };
@@ -2534,7 +2851,7 @@ export function createUi(core, opts = {}) {
   }
   function onEditMove(ev) {
     const E = S.edit;
-    if (!E) return;
+    if (!E || (E.drag && ev.pointerId !== E.drag.pointerId)) return;
     const p = { x: ev.clientX, y: ev.clientY };
     E.pointer = p;
     const d = E.drag;
@@ -2560,13 +2877,13 @@ export function createUi(core, opts = {}) {
     const w = safe(() => core.toWorld(p));
     if (!w) return;
     if (d.kind === 'gizmo') sizeGizmo(d.arm);
-    const patch = GZ.dragPatch(d, w, { snapMove: ev.shiftKey, snapRot: ev.shiftKey, snapScale: ev.shiftKey, moveStep: d.tf.snap || 1, rotStepDeg: d.tf.rotateSnap || 15, scaleStep: 0.25, pointer: p, alt: ev.altKey, ctrl: ev.ctrlKey });
+    const patch = GZ.dragPatch(d, w, { plane: gview.plane, snapMove: ev.shiftKey, snapRot: ev.shiftKey, snapScale: ev.shiftKey, moveStep: d.tf.snap || 1, rotStepDeg: d.tf.rotateSnap || 15, scaleStep: 0.25, pointer: p, alt: ev.altKey, ctrl: ev.ctrlKey });
     const r = safe(() => core.setEntity(d.id, patch));
     if (r && r.ok) d.last = patch;
   }
   function onEditUp(ev) {
     const E = S.edit;
-    if (!E) return;
+    if (!E || (E.drag && ev.pointerId !== E.drag.pointerId)) return;
     clearTimeout(E.press);
     const d = E.drag;
     E.drag = null;
@@ -2714,6 +3031,7 @@ export function createUi(core, opts = {}) {
     } else if (place) S.open.set(id, entry);
     // a floating menu opened from a HUD button can leave the keys with the game
     if (!(place && place.focus === false) || isModal(id)) {
+      if (!ui.taken()) takeInput();
       S.focus = id;
       S.fIdx = 0;
     }
@@ -2730,7 +3048,10 @@ export function createUi(core, opts = {}) {
     close(id) {
       if (id === undefined) for (const x of [...S.open.keys()]) closeQuiet(x);
       else closeQuiet(id);
-      if (!S.order.length) S.search = '';
+      if (!S.order.length) {
+        S.search = '';
+        drafts.clear();
+      }
       render();
       return true;
     },
@@ -2750,9 +3071,12 @@ export function createUi(core, opts = {}) {
       S.destroyed = true;
       win.cancelAnimationFrame?.(S.raf);
       win.removeEventListener('keydown', onKeyDown, true);
+      win.removeEventListener('resize', refit);
       win.removeEventListener('keyup', onKeyUp, true);
       win.removeEventListener('pointerdown', onPointerDown, true);
       win.removeEventListener('pointerup', pointerUp, true);
+      win.removeEventListener('gamepaddisconnected', disconnect);
+      if (win[overlayPad] === borrowPad) delete win[overlayPad];
       if (win[INPUT_TAKEN_HOOK] === takenHook) delete win[INPUT_TAKEN_HOOK];
       win.removeEventListener('pointercancel', pointerUp, true);
       host.remove();
@@ -2813,5 +3137,5 @@ function numMode(k) {
 /** A typed number: a decimal comma reads as a point; digits grouped by commas (1,000) are not a number. */
 function numIn(text) {
   const t = String(text).trim();
-  return /^-?\d{1,3}(,\d{3})+$/.test(t) ? NaN : Number(t.replace(',', '.'));
+  return !t || /^-?\d{1,3}(,\d{3})+$/.test(t) ? NaN : Number(t.replace(',', '.'));
 }

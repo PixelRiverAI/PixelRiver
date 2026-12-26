@@ -25,15 +25,15 @@ export interface WsListRow {
   /** A run's stages, each as a dot: its word, the dot's kind and the long form. */
   readonly dots: readonly { readonly word: string; readonly dot: string; readonly long: string }[];
   readonly picture: string | null; readonly mesh: boolean;
-  /** What a request asks (its kind); null for a run. */
-  readonly kindOf: string | null;
+  /** What kind of file a run makes (null for a request, and before a custom run made one), and the glyph shown without a picture: that kind's, or what a request asks. */
+  readonly makes: string | null; readonly icon: string;
   /** Where a press opens it: the run's dock on its thing's page, or the request. */
   readonly href: string;
 }
 /**
  * A group of the list: a thing with its runs and the requests about it (a row with no thing is one of its own), as its
  * line says it for the rows the filter keeps (`rows`, newest first): its name, recipe, newest time and day, state, the
- * newest row's cost, its picture (else the glyph: `image`, or what a request asks), how many runs and requests, how many
+ * newest row's cost, its picture (else the glyph: what its runs make, else what a request asks), how many runs and requests, how many
  * rows of it the segment hides (`other`), and every row of it the recipe filter keeps (`every`).
  */
 export interface WsRunGroup {

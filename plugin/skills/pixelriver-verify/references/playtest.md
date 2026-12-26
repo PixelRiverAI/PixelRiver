@@ -4,7 +4,7 @@
 For anything deeper (reaching level 3, a boss phase, holding a key for exact frames, a pause/resume
 round trip, facing while turning) drive the game's **playtest kit** (`window.__playtest`, dev builds)
 with a JSON step list. Full reference: pixelriver-build `references/playtest-kit.md`; every step shape:
-`pixelriver playtest --help`.
+`pixelriver playtest script --help`.
 
 ## Contents
 
@@ -24,14 +24,23 @@ with a JSON step list. Full reference: pixelriver-build `references/playtest-kit
 `pixelriver playtest script scripts/<name>.json` launches one browser, opens a fresh game (seeded with
 `--seed N` or the file's `seed`, paused once ready), runs the steps and writes `report.json` plus
 screenshots to `.pixelriver/playtest/<timestamp>/` (the first output line names the folder). It starts the
-dev server on the project port and stops it afterwards (or reuses one already running there);
+dev server on the project port and stops it afterwards (or reuses one already running there, and
+starts its own when that one stops under it);
 `--url <url>` targets another server, `--preview` a `vite build --mode playtest` build (its own folder
 per run; `--reuse-build` skips an unchanged build), `--prod` the production build without the kit.
 Exit 1 when a step or an `expect` fails. A scenario file runs as a script too.
 
+A script is written before you see anything. To decide each move from the last picture, play move by move:
+`pixelriver playtest step <session> new [--from <setup scenario>]`, then `"<moves>"` as often as you like, then `end`. The
+page stays open between the calls, and each returns the end picture, a strip of what happened and the events heard.
+Moves are words: `"right 30, right+space 14, wait 20, enter, click 640x360"` (a key and its frames, 60 a second; a key
+alone is one tap). At a phone size (`--size phone-portrait`) the picture is drawn at twice the size, so halve a point you
+read off it. It shows where a player gets lost; it cannot judge timing or feel. End the session: an open one keeps a
+browser busy.
+
 ## 2. Templates
 
-Pause freezes the run (state before and after, a capture of the panel):
+Pause freezes the run (state before and after, a capture):
 
 ```json
 { "steps": [
@@ -162,23 +171,33 @@ it, `--all` at milestone close and Finishing (`--jobs 4` runs four at once). Lis
   fixed or explained. `consoleWarnings` are unique texts with counts; an asset or animation warning
   ("Texture has no frame", "Missing texture") blocks done. `pixelriver playtest .` ends with `CLEAN` or
   `NOT CLEAN: <reasons>`, and its pad and touch smoke lines say which input answered.
+  Check nonblocking console warnings alongside the verdict, especially WebGL errors that can hide a missing draw.
 - `audio`: each file fetched, decoded and started (`files`), music apart from sound effects
   (`music.startedAfterFirstInput`, `music.resumedAfterPause`) and `warnings` (an AudioContext never
   resumed, music started only before the first input: both silent in a real browser).
   `--audio-coverage` adds the shipped audio files that never started and, when the game publishes them
   (`window.__gameSounds`, `window.__gameSfx`), its named code-made sounds that never played, merged across sizes.
 - `legibility` (per size): the smallest DOM text and tap target in CSS px on screen; a warning under 12 px
-  text or 44 px targets at a phone size is a real phone bug. Text drawn on a canvas is not measured.
-- `ui-system` (per size): the counts of font sizes, font families, button looks, panel radii and transition or
-  animation times in the DOM UI; a warning above 6, 2, 2, 2 and 6 and on an animated layout property. Never a
-  failure. Buttons, text and motion inside an element with the attribute `data-playfield` are the game, not its
-  UI, and are left out of the ui-system count; UI drawn on a canvas is not counted.
+  text or 44 px targets at a phone size is a real phone bug. The size of text drawn on a canvas is not measured.
+- The legibility block also flags DOM boxes marked `data-hud`, `data-action` or `data-ui-zone` outside
+  the viewport, clipped contents, overlapping siblings or overlap with an explicit `data-play-safe`
+  rectangle, and blocked action centres. A game on the starters' toolkit adds what it measured of its own screen, drawn
+  words and signs included (`game.menu.faults`: which two things, and by how many px). `pixelriver scenario run` prints
+  each once as `screen warning:`, whatever the scenario was for. Only a state some scenario reaches is measured, so take
+  each screen there at its fullest, at phone size. Verify warnings in the named frame. Use screenshots for other
+  canvas UI and `pixelriver guide ui-review` for the fresh reader and state comparison.
+- `ui-system` (per size): the counts of font sizes and font families in the DOM UI and the layout properties it
+  animates; a warning above 6 sizes on one screen or 2 families, and on each animated layout property. Never a failure.
+  Text and motion inside an element with the attribute `data-playfield` are the game, not its UI, and are left out; UI
+  drawn on a canvas is not counted. `sizes.peak` names the screen with the most.
 - `resizes` and each `drag` / `visibility` step's result: what the page saw (its new size, the drag's moves
   and time, the AudioContext states after a hidden tab).
 - `inputVerdict` of `pixelriver playtest`: `yes` (pixels, sounds or page text answered a key), `no`, or
   `inconclusive` (the scene moves by itself as much as with input: prove input with a script).
-- `renderer`: captures run on SwiftShader unless `PIXELRIVER_PLAYTEST_GPU=1` (the machine's GPU); a half-drawn
-  sprite in a kit-stepped capture can be the renderer: confirm on a production capture.
+- `renderer`: playtests, scripts and the gate run on SwiftShader unless `PIXELRIVER_PLAYTEST_GPU=1` (the machine's GPU);
+  `look`, `playtest step` and the packets for critics, target and scene judges use the GPU whenever there is one, and
+  name the renderer on their sheets. A half-drawn sprite in a kit-stepped software capture can be the renderer: confirm on
+  a production capture.
 - `gpuCheck` (machines with a GPU): FAILED means a frame with detail on SwiftShader is blank on the GPU, or a
   scenario fails only there (players see it); the line names both PNGs. A DOM HUD drawn the same on both is left out,
   and a kit-stepped frame that looks blank, or steps that fail only on the GPU, are taken again: the frame is looked at
@@ -264,10 +283,10 @@ deadlines; a composer at twice the renderer's pixel ratio and canopy shadows did
 4. Failures are filed by cause after the name: `[game bug]`, `[intended change?]` (the design pages
    changed since it last passed: update the scenario to the new design, or fix the game, and say
    which) and `[environment/capture]` (a screenshot that ran out of time, a server gone, a page that
-   finished no frame beside other runs: the capture or the machine, not the game logic). At `--jobs` > 1
-   the gate has already re-run such a scenario alone once, and a load-starved one too (a watch that ran out, the
-   scenario's time cap); a stall or the cap again alone is a `[game bug]`, a watch again alone `[watch ran out]`
-   (`[intended change?]` when design pages changed since it last passed).
+   finished no frame beside other runs: the capture or the machine, not the game logic). The gate has already re-run
+   such a scenario alone once, one that ran out of time with twice the time (limits and exit 3: playtest-kit.md §5; what a
+   commit does then: pixelriver-build references/commits.md). Late again on a busy PC it is not proven: run it when the PC
+   is quiet. One that stalls there too is a bug in the game.
    Keep the gate parallel rather than switching to `--jobs 1` for good. A page the dev server reloaded under a run
    reruns once on a fresh page at any `--jobs`; a reload again there is a `[game bug]` only when no file of the game
    changed during the run, or the run was on a frozen build. While ledger helpers that edit the source are out (critics,

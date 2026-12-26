@@ -33,7 +33,7 @@ TODO(pixelriver): exact win, lose and fail-forward conditions (e.g. "lose when H
 
 ## The first 30 seconds
 
-TODO(pixelriver): second by second, what a brand-new player sees, does and learns from boot to first meaningful action, with no external instructions, and what is on screen 10 s after Start (forgiving, never empty).
+TODO(pixelriver): what a new player sees, does and learns from boot to the first meaningful action, with no outside instructions; 10 s after Start the core fantasy is on screen, forgiving and never empty.
 
 ## Open questions
 

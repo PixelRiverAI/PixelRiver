@@ -14,7 +14,7 @@ import { isoDateTime, localDate } from './dates.mts';
 import { normalizeText } from './frontmatter.mts';
 import { errorMessage, isRecord } from './guards.mts';
 import { CliError } from './output.mts';
-import { foldCase, isInsideRel, toPosix } from './paths.mts';
+import { QUICK_PICTURE_FIX, foldCase, isInsideRel, quickPictureIn, toPosix } from './paths.mts';
 import { PROJECT_FILE, readProject, wikiFolderProblem } from './project.mts';
 import { writeJsonAtomic } from './services/ledger.mts';
 import { styled, textStyle } from './eol.mts';
@@ -76,6 +76,15 @@ export const SCENE_SCOPE = 'scene';
 export const trendPasses = (data: TargetsData | null) => (data?.passes ?? []).filter((p) => p.scope !== SCENE_SCOPE);
 export const DECISIONS: readonly unknown[] = Object.freeze(['continue', 'stop', 'change']);
 export const ID_RE = /^GT-[a-z0-9]+(-[a-z0-9]+)*-\d{2,3}$/;
+/**
+ * The aim until the user's words set another: the weighted score at the bar, every essential target held to AIM_FLOOR,
+ * every important one to MISSING_BELOW.
+ */
+export const DEFAULT_AIM: Readonly<{ min: number; importance: 1 | 2 | 3 }> = Object.freeze({ min: 8, importance: 3 });
+/** No target the aim holds may score below this (or below the aim itself, when that is lower). */
+export const AIM_FLOOR = 7;
+/** An important target (importance 2) below this is missing, or as good as (4: present but wrong in a deciding feature): no weighted score makes up for it. */
+export const MISSING_BELOW = 4;
 /** Diminishing returns: two passes in a row, each raising the weighted score by less than this. */
 export const STOP_GAIN = 0.5;
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -136,7 +145,12 @@ export type TargetLock = { n: number; at: string; scope: string; images: Array<{
  * writes it (problemsOf does not check it).
  */
 export type TargetDecision = { choice: string; by: 'user' | 'agent'; at: string; [k: string]: unknown };
-/** The user's aim as problemsOf checks it (readTargets makes a missing one null). */
+/**
+ * The user's aim as problemsOf checks it (readTargets makes a missing one null, and DEFAULT_AIM stands for it): the
+ * weighted score at `min` or more, no target of at least `importance` below AIM_FLOOR and no other important one below
+ * MISSING_BELOW. `reads`: 'weighted' on an aim recorded with that meaning; an older one asked for every target of at
+ * least `importance` at `min`, and stays met where that holds (aimStanding).
+ */
 export type TargetAim = { min: number; importance: 1 | 2 | 3; [k: string]: unknown };
 /** A Game Targets file as readTargets returns it: exactly what problemsOf proves. */
 export type TargetsData = { version: 1; aim: TargetAim | null; locks: TargetLock[]; targets: Target[]; passes: TargetPass[]; decisions: TargetDecision[] };
@@ -538,14 +552,25 @@ function putScore(t: Target, entry: TargetScore) {
 /** The latest score of a target (its scores are in pass order), or null. */
 const latest = (t: Target) => (t.scores?.length ? t.scores[t.scores.length - 1].score : null);
 
+/** The importance-weighted mean of these targets' latest scores (an unscored one counts 0), 0-10. */
+function meanOf(targets: Target[]) {
+  const total = targets.reduce((s, t) => s + t.importance, 0);
+  return total ? round2(targets.reduce((s, t) => s + t.importance * (latest(t) ?? 0), 0) / total) : 0;
+}
+
 /**
  * The importance-weighted score of the accepted targets from the creator's picture and spec (an unscored one counts
  * 0; the builder's own choices are left out: countsInScore), 0-10.
  */
-export function weightedOf(targets: Target[]) {
-  const acc = targets.filter(countsInScore);
-  const total = acc.reduce((s, t) => s + t.importance, 0);
-  return total ? round2(acc.reduce((s, t) => s + t.importance * (latest(t) ?? 0), 0) / total) : 0;
+export const weightedOf = (targets: Target[]) => meanOf(targets.filter(countsInScore));
+
+/**
+ * The accepted targets one scene is judged on: those from the creator's picture and spec, or the builder's own choices
+ * where the scene has no other (nothing else could close it).
+ */
+export function judgedOf(targets: Target[]): Target[] {
+  const counted = targets.filter(countsInScore);
+  return counted.length ? counted : targets.filter((t) => t.state === 'accepted');
 }
 
 /** The longest gap line a score keeps. */
@@ -588,6 +613,8 @@ function checkScores(data: ReturnType<typeof load>, scores: unknown[]): asserts 
     if (!isRecord(s)) continue;
     if (!(typeof s.score === 'number' && s.score >= 0 && s.score <= 10)) problems.push(`${who}: the score must be 0.0-10.0`);
     if (!Array.isArray(s.evidence) || s.evidence.length === 0 || !s.evidence.every((e) => typeof e === 'string' && EVIDENCE_RE.test(e))) problems.push(`${who}: evidence needs at least one typed reference (${SCORE_EVIDENCE.map((k) => `${k}:`).join(' ')})`);
+    const quick = Array.isArray(s.evidence) ? quickPictureIn(s.evidence.join(' ')) : null;
+    if (quick) problems.push(`${who}: ${quick} is ${QUICK_PICTURE_FIX}`);
     const gapFault = typeof s.score === 'number' && s.score < 10 ? textFault(s.gap, MAX_GAP) : null;
     if (gapFault) problems.push(gapFault === 'empty' ? `${who}: a score below 10 needs its gap in one line` : `${who}: the gap is ${gapFault}`);
   }
@@ -665,7 +692,7 @@ export function recordScenePass(root: string, scores: { id: string; score: numbe
   pass.mean = scoredMean(byId, list.map((s) => ({ id: s.id, score: round1(s.score) })));
   // the filter keeps only the targets found
   const subject = (subjectIds ?? []).map((id) => byId.get(id)).filter((t) => t && t.state === 'accepted') as Target[];
-  if (subject.length) pass.scene = { targets: subject.length, ...(sceneId ? { own: subject.filter((t) => t.subject === sceneId).length } : {}), weighted: weightedOf(subject) };
+  if (subject.length) pass.scene = { targets: subject.length, ...(sceneId ? { own: subject.filter((t) => t.subject === sceneId).length } : {}), weighted: meanOf(judgedOf(subject)) };
   else delete pass.scene;
   // its weighted score is set above
   if (!existing) data.passes.push(pass as TargetPass);
@@ -673,15 +700,15 @@ export function recordScenePass(root: string, scores: { id: string; score: numbe
   return { pass, replaced: Boolean(existing) } as { pass: TargetPass; replaced: boolean };
 }
 
-/** Set the aim from the user's words: every accepted target with importance ≥ `importance` at a score ≥ `min`. */
-export function setAim(root: string, { min, importance, why, now = new Date() }: { min: number; importance: number; why: string; now?: Date }) {
+/** Set the aim from the user's words: the weighted score at `min`, no target of importance ≥ `importance` below AIM_FLOOR (aimStanding). */
+export function setAim(root: string, { min, importance = DEFAULT_AIM.importance, why, now = new Date() }: { min: number; importance?: number; why: string; now?: Date }) {
   const data = load(root);
   if (!(typeof min === 'number' && min >= 0 && min <= 10)) throw fail('the aim\'s --min must be 0-10', 'targets-aim');
   if (![1, 2, 3].includes(importance)) throw fail('the aim\'s --importance must be 1, 2 or 3', 'targets-aim');
   if (textFault(why) === 'empty') throw fail('the aim needs --why: the user\'s words it follows (e.g. "fully done and polished")', 'targets-aim');
   if (textFault(why)) throw fail(`the aim's --why is ${textFault(why)}`, 'targets-aim', 'shorten it to the words the aim follows');
   // importance: one of 1, 2, 3 (refused above otherwise)
-  data.aim = { min: round1(min), importance, why: why.trim(), at: isoDateTime(now) } as TargetAim;
+  data.aim = { min: round1(min), importance, why: why.trim(), at: isoDateTime(now), reads: AIM_READS } as TargetAim;
   save(root, data, now);
   return data.aim;
 }
@@ -700,44 +727,112 @@ export function recordDecision(root: string, { by, choice, why, now = new Date()
   return d;
 }
 
+/** The meaning an aim is recorded with now (TargetAim `reads`). */
+const AIM_READS = 'weighted';
+/** What an important target below the aim's own importance may not score under: MISSING_BELOW, or the aim when it is lower. */
+const missingBelow = (min: number) => Math.min(MISSING_BELOW, min);
+
+/**
+ * Where some targets stand against an aim (none set: DEFAULT_AIM). `met`: their weighted score is at `min` or more and
+ * `failing` is empty; `failing`: the ids of the targets of at least `importance` below `floor`, and of the other
+ * important ones that are missing (MISSING_BELOW). The whole score decides, not every target: fresh scorers never put
+ * each of forty targets at one number, and one weak essential target or a missing important one still holds the look
+ * open. `metBefore`: an aim recorded before the weighted score decided is met as it read then, every target of at least
+ * `importance` at `min`; `met` takes that for the weighted score, so a look that was finished stays so, and `asBefore`
+ * says it is met by that alone (aimText then says what was met).
+ * @param look the targets that count: the weighted score is over exactly these
+ */
+export function aimStanding(aim: TargetAim | null, look: Target[]) {
+  const { min, importance } = aim ?? DEFAULT_AIM;
+  const floor = Math.min(AIM_FLOOR, min);
+  const score = (t: Target) => latest(t) ?? 0;
+  const failing = look.filter((t) => score(t) < (t.importance >= importance ? floor : t.importance >= 2 ? missingBelow(min) : 0)).map((t) => t.id);
+  const metBefore = aim !== null && aim.reads !== AIM_READS && look.length > 0 && look.every((t) => t.importance < importance || score(t) >= min);
+  const weighted = meanOf(look) >= min;
+  const met = look.length > 0 && failing.length === 0 && (metBefore || weighted);
+  return { set: aim !== null, min, importance, floor, failing, metBefore, asBefore: met && !weighted, met };
+}
+
+/**
+ * An aim in words: "weighted 8.0 or more, no target of importance 3 below 7.0, none of importance 2 below 4.0"; one met
+ * only as an older version read it (`asBefore`) in the words that were met.
+ */
+export function aimText(a: { min: number; importance: number; floor: number; asBefore?: boolean }) {
+  const held = a.importance === 3 ? '3' : `${a.importance}+`;
+  if (a.asBefore) return `every target of importance ${held} at ${a.min.toFixed(1)} or more (the aim as it read when it was recorded)`;
+  return `weighted ${a.min.toFixed(1)} or more, no target of importance ${held} below ${a.floor.toFixed(1)}${a.importance === 3 ? `, none of importance 2 below ${missingBelow(a.min).toFixed(1)}` : ''}`;
+}
+
+/**
+ * A scene round's lens scores against an aim (none set: DEFAULT_AIM), read as the targets are: `met` with their mean at
+ * `min` or more and none under `floor`; `below`: how many are. `text` says which.
+ */
+export function lensStanding(aim: TargetAim | null, scores: readonly number[]) {
+  const { min } = aim ?? DEFAULT_AIM;
+  const floor = Math.min(AIM_FLOOR, min);
+  const mean = scores.length ? round2(scores.reduce((s, v) => s + v, 0) / scores.length) : 0;
+  const below = scores.filter((v) => v < floor).length;
+  const met = scores.length > 0 && below === 0 && mean >= min;
+  const low = [mean < min ? `mean ${mean.toFixed(2)}` : '', below ? `${below} of ${scores.length} lenses below ${floor.toFixed(1)}` : ''].filter(Boolean).join(', ');
+  return { min, floor, below, met, text: `aim ${min.toFixed(1)} ${met ? 'met' : `not met: ${low || 'no lens scored'}`}` };
+}
+
+/** How a low score is marked when its target is the builder's own choice, no part of the picture or spec. */
+export const OWN_CHOICE = "the builder's own choice";
+/** What still scores below the aim's floor, for the owner: "GT-vfx-01 3.5 (no rain on the lake)", the first `max`; `own`: a choice of the builder's. */
+export const belowText = (below: ReadonlyArray<{ id: string; score: number; gap: string; own?: boolean }>, max = 8) => `${below.slice(0, max).map((t) => {
+  const note = [t.own ? OWN_CHOICE : '', t.gap.length > 90 ? `${t.gap.slice(0, 89).trimEnd()}…` : t.gap].filter(Boolean).join('; ');
+  return `${t.id} ${t.score.toFixed(1)}${note ? ` (${note})` : ''}`;
+}).join(', ')}${below.length > max ? ` and ${below.length - max} more` : ''}`;
+
 /**
  * Where the targets stand: the weighted score, the aim, what is unscored, open or untasked, the trend, diminishing
- * returns, the next work, the latest decision (if made after the latest pass) and whether the check is complete.
+ * returns, the next work, the latest decision (if made after the latest pass) and whether the check is complete (or, by
+ * that decision, ended). `below`: the scored targets under the aim's floor, whatever the check says and the builder's own
+ * choices too (`own`), so what is left is named to the owner. `completeBefore`: a check complete as an older aim read
+ * (aimStanding metBefore), whatever is missing now.
+ * @param [opts] `scene`: `data` holds one scene's targets, judged on its own choices when it has no others (judgedOf)
  */
-export function checkTargets(data: TargetsData | null) {
+export function checkTargets(data: TargetsData | null, { scene = false }: { scene?: boolean } = {}) {
   const d = data ?? empty();
   const acc = d.targets.filter((t) => t.state === 'accepted');
   // the creator's picture and spec: the aim and the next work; the builder's own choices are listed apart
-  const look = acc.filter(countsInScore);
-  const choices = acc.filter(isAgentChoice);
+  const look = scene ? judgedOf(acc) : acc.filter(countsInScore);
+  const choices = acc.filter((t) => !look.includes(t));
   // scene round passes (a few targets each) are left out: they are no point of the trend and never call a stop
   const checks = trendPasses(d);
   const trend = checks.map((p) => p.weighted);
   const gains = trend.slice(1).map((w, i) => w - trend[i]);
   const diminishing = trend.length >= 3 && gains.slice(-2).every((g) => g < STOP_GAIN);
-  const aimSet = Boolean(d.aim);
-  const failing = aimSet ? look.filter((t) => t.importance >= d.aim!.importance && (latest(t) ?? 0) < d.aim!.min).map((t) => t.id) : [];
-  const met = aimSet && look.length > 0 && failing.length === 0;
+  const aim = aimStanding(d.aim, look);
   const lastPass = checks.at(-1);
   const lastDecision = d.decisions.at(-1) ?? null;
   const decided = lastDecision && (!lastPass || Date.parse(lastDecision.at) >= Date.parse(lastPass.at)) ? lastDecision : null;
-  const below = aimSet ? look.filter((t) => failing.includes(t.id)) : look.filter((t) => (latest(t) ?? 0) < 10);
-  const next = below.sort((a, b) => b.importance - a.importance || (latest(a) ?? -1) - (latest(b) ?? -1)).slice(0, 10).map((t) => t.id);
+  // the next work: what holds the aim open first, then the targets under it, by importance and score
+  const holds = (t: Target) => Number(aim.failing.includes(t.id));
+  const next = look.filter((t) => holds(t) || (latest(t) ?? 0) < aim.min).sort((a, b) => holds(b) - holds(a) || b.importance - a.importance || (latest(a) ?? -1) - (latest(b) ?? -1)).slice(0, 10).map((t) => t.id);
   const unscored = acc.filter((t) => latest(t) === null).map((t) => t.id);
   // hero targets whose latest score was given with their techniques unjudged: open until a check judges them
   const unjudged = acc.filter((t) => t.scores?.at(-1)?.techniquesUnjudged === true).map((t) => t.id);
   const openFindings = d.targets.filter((t) => t.finding && t.state === 'proposed').map((t) => t.id);
   const untasked = acc.filter((t) => t.tasks.length === 0 && !t.reason).map((t) => t.id);
+  const below = acc.flatMap((t) => {
+    const s = t.scores?.at(-1);
+    return s && s.score < aim.floor ? [{ id: t.id, importance: t.importance, score: s.score, statement: t.statement, gap: typeof s.gap === 'string' ? s.gap : '', own: isAgentChoice(t) }] : [];
+  }).sort((a, b) => b.importance - a.importance || a.score - b.score);
+  const checked = acc.length > 0 && unscored.length === 0 && unjudged.length === 0 && openFindings.length === 0;
   return {
-    weighted: weightedOf(d.targets),
+    weighted: meanOf(look),
     targets: d.targets.length,
     accepted: acc.length,
-    // accepted targets that restate the builder's own choices (source kind decision): scored, never in the weighted score
+    // accepted targets that restate the builder's own choices (source kind decision): scored, left out of the weighted score
     agentChoices: choices.map((t) => t.id),
-    // the accepted targets the weighted score is over (countsInScore), and those of them not scored yet (counted as 0)
+    // a scene judged on the builder's own choices, for want of any other target (judgedOf)
+    ownOnly: look.length > 0 && look.every(isAgentChoice),
+    // the accepted targets the weighted score is over, and those of them not scored yet (counted as 0)
     counted: look.length,
     unscoredCounted: look.filter((t) => latest(t) === null).map((t) => t.id),
-    aim: { set: aimSet, met, failing },
+    aim,
     unscored,
     unjudged,
     openFindings,
@@ -747,7 +842,9 @@ export function checkTargets(data: TargetsData | null) {
     diminishing,
     next,
     decided,
-    complete: acc.length > 0 && unscored.length === 0 && unjudged.length === 0 && openFindings.length === 0 && (met || decided?.choice === 'stop'),
+    below,
+    complete: checked && (aim.met || decided?.choice === 'stop'),
+    completeBefore: checked && aim.metBefore,
   };
 }
 
@@ -775,10 +872,11 @@ export function renderTargetsPage(data: TargetsData | null, { now = new Date(), 
     '',
     `Generated from \`${TARGETS_FILE}\` by \`pixelriver targets\`: change it with \`pixelriver targets add|set|score|aim|decide\`, never by hand. Art direction: [art direction](/art/direction.md)${rounds ? ', the look review: [rounds](/art/targets/rounds.md)' : ''}.`,
     '',
-    `- **Aim:** ${d.aim ? `every accepted target of importance ≥ ${d.aim.importance} at ${d.aim.min.toFixed(1)} or more ("${cell(d.aim.why)}")${check.aim.met ? ': met' : ''}` : 'not set yet (`pixelriver targets aim`)'}`,
+    `- **Aim:** ${aimText(check.aim)} (${d.aim ? `"${cell(d.aim.why)}"` : 'the default; the user\'s own words set another: `pixelriver targets aim`'})${check.aim.met ? ': met' : ''}`,
     `- **Weighted score:** ${check.accepted ? `${check.weighted.toFixed(1)} of 10 over ${check.counted} accepted targets from the picture and spec (${check.unscoredCounted.length} unscored)${check.agentChoices.length ? `; ${check.agentChoices.length} restating the builder's own choices left out (${check.agentChoices.join(', ')})` : ''}` : 'none yet (no accepted targets)'}`,
   ];
   if (check.decided) out.push(`- **Decision:** ${check.decided.choice} (${check.decided.by}: "${cell(check.decided.why)}")`);
+  if (!d.passes.length) out.push(`- **Unassessed.** ${d.locks.length ? 'The images are locked. ' : ''}${check.accepted ? 'Record the first pass with `pixelriver targets score`.' : 'Define and accept targets before the first pass (`pixelriver targets add` or `pixelriver targets set`).'}`);
   const cats = [...new Set(d.targets.map((t) => t.category))].sort((a, b) => {
     const ia = CATEGORIES.indexOf(a);
     const ib = CATEGORIES.indexOf(b);
@@ -792,7 +890,7 @@ export function renderTargetsPage(data: TargetsData | null, { now = new Date(), 
     }
   }
   const findings = d.targets.filter((t) => t.finding);
-  out.push('', '## Findings', '', findings.length ? 'Present in a checked image but never mentioned: shown to the user by control level.' : 'None.');
+  out.push('', '## Findings', '', findings.length ? 'Present in a checked image but never mentioned: shown to the user by control level.' : d.passes.length ? 'None.' : 'Awaiting the first target check.');
   if (findings.length) out.push('', ...findings.map((t) => `- ${t.id} (${t.state}): ${cell(t.statement)}`));
   out.push('', '## Locks', '', d.locks.length ? '' : 'None yet.');
   if (d.locks.length) {
@@ -826,7 +924,10 @@ export function summaryBody(text: string) {
  * Append a look-review round summary to the wiki's art/targets/rounds.md (heard, settled, open, the decision).
  * @returns `file`: the page, project-relative
  */
-export function appendRound(root: string, { round = null, text, now = new Date() }: { round?: number | null; text: string; now?: Date }): { round: number; file: string } {
+export function appendRound(root: string, { round = null, text, now = new Date(), commit }: {
+  round?: number | null; text: string; now?: Date;
+  commit?: (file: string, before: string | null, after: string) => void;
+}): { round: number; file: string } {
   const fault = textFault(text, MAX_SUMMARY);
   if (fault) throw fail(`the round summary is ${fault}`, 'targets-summary', fault === 'empty' ? 'write what you heard, what is settled, what is open and your decision' : 'shorten it: what you heard, what is settled, what is open and your decision');
   const wiki = wikiRelOf(root);
@@ -838,7 +939,9 @@ export function appendRound(root: string, { round = null, text, now = new Date()
   // counted from this command's own headings ("## Round 3 (2026-11-02)"), never a heading inside a summary
   const r = Number.isSafeInteger(round) && round! > 0 ? round! : (before.match(ROUND_HEADING_RE)?.length ?? 0) + 1;
   // appended in the page's own style (a CRLF rounds.md with a BOM stays so: eol.mts); a new page is LF
-  writeFileSync(file, styled(`${before.replace(/\s+$/, '')}\n\n## Round ${r} (${localDate(now)})\n\n${summaryBody(text)}\n`, raw !== null ? textStyle(raw) : { eol: '\n', bom: false }));
+  const after = styled(`${before.replace(/\s+$/, '')}\n\n## Round ${r} (${localDate(now)})\n\n${summaryBody(text)}\n`, raw !== null ? textStyle(raw) : { eol: '\n', bom: false });
+  if (commit) commit(file, raw, after);
+  else writeFileSync(file, after);
   // rounds.md links the Game Targets page and is linked from it: the page exists from the first round on. An invalid
   // targets file leaves an existing page as it is (its next valid change renders it).
   const page = path.join(root, wiki, TARGETS_PAGE_REL);

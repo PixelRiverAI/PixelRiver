@@ -203,7 +203,7 @@ export const GLOBAL_PLAYWRIGHT_STEPS = "npm i -g playwright, then playwright ins
  * its own, so install that first. Outside a game: that copy's own command, never one run in the game folder.
  * `exists` is a seam for tests.
  */
-export function chromiumMissing(pw: Pick<ResolvedPlaywright, 'scope' | 'dir'> | null | undefined, dir: string | null | undefined, { exists = existsSync }: { exists?: (p: string) => boolean } = {}): string {
+export function chromiumMissing(pw: Pick<ResolvedPlaywright, 'scope' | 'dir'> | null | undefined, dir: string | null | undefined, { exists = existsSync, serverReady = false }: { exists?: (p: string) => boolean; serverReady?: boolean } = {}): string {
   const scope = pw?.scope;
   if (!scope || scope === 'project') return CHROMIUM_MISSING;
   const whose = `${scope === 'global' ? 'a global Playwright' : 'the Playwright next to the PixelRiver CLI'}${pw.dir ? ` (${pw.dir})` : ''}`;
@@ -212,6 +212,9 @@ export function chromiumMissing(pw: Pick<ResolvedPlaywright, 'scope' | 'dir'> | 
   }
   const cli = scope === 'cli' && pw.dir ? playwrightCli(pw.dir) : null;
   const own = scope === 'global' ? "playwright install chromium (the global copy's own command, not npx)" : cli ? `node "${cli}" install chromium` : 'its own install command';
+  if (serverReady) {
+    return `Chromium unavailable to ${whose}. Check this session's browser access and PLAYWRIGHT_BROWSERS_PATH, then retry the same command. If the browser is missing, install it with ${own}.`;
+  }
   return (
     `Chromium for Playwright is not installed for ${whose}, used here because this folder holds no game. Run the command from the game's folder, ` +
     `or install that copy's build with ${own}. Before a game is scaffolded, install no Playwright or browser in its folder.`

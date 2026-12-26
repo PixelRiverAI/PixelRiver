@@ -15,16 +15,21 @@
 //     in the provider's units; its provider's balance is read by the commands that make or plan a run, never here.
 //   - spendDoor is the one door every maker of a run passes (`recipe run`, a fork); the stepper refuses on its own to
 //     start a paid step of a run whose header has no purpose.
+//   - A run or an attempt that would pay for something the owner's words do not allow (services/paid-words.mts, the rule
+//     every paid call follows) is refused before it starts, a trial included (paidRefusal).
 //   - A run with a paid step says what it is: a trial (a trial piece, a bake-off candidate, an aspect's first
 //     representative) or production. A production run is refused while the core-loop gate is not open, read as
 //     `pixelriver gates` reads it (gateStates: a hands-off build the owner did not grant on this machine opens nothing).
 //     A run with no paid step is never gated.
 import { gateStates } from '../gates.mts';
-import { DEFAULT_IMAGE_SIZE, imageChoiceError, projectImageProvider, unnamedImageProvider } from '../image.mts';
+import { accountImageProvider } from '../image-choice.mts';
+import { codexBillsKey, codexStatus, DEFAULT_IMAGE_SIZE, gameImageProvider, imageChoiceError, paidPicture, paidPictureError, pictureMaker, projectImageProvider, unnamedImageProvider } from '../image.mts';
 import { CliError, count } from '../output.mts';
 import { findCapability, loadCards } from '../services/cards.mts';
+import { credentialForProvider, readCredentials } from '../services/credentials.mts';
 import { pixelriverHome } from '../services/home.mts';
-import { toolSource } from '../services/tool-source.mts';
+import { canBill, CODEX, paidCallError, paidWordsFor } from '../services/paid-words.mts';
+import { resolveSource } from '../commands/provenance.mts';
 import { noteRates, tablePrice } from '../services/pricing.mts';
 import { callShape, readSpend } from '../services/ledger.mts';
 import type { CallShape } from '../services/ledger.mts';
@@ -74,6 +79,10 @@ export type PaidStep = {
    * (unnamed `ask`): priced as the paid one; the spend door refuses the run until they choose (image-provider-unset).
    */
   choose?: true;
+  /** With `choose`: Codex is signed in with an API key, so it is paid too. */
+  codexKey?: true;
+  /** A picture only the owner's OpenAI key can make, with no words of theirs that let it pay: the spend door refuses the run (paid-picture-unapproved). */
+  unpaid?: true;
   /** A service step's price from its card's cost table on the create as the run renders it (recipes/pricing.mts), with its provider's balance once read. */
   quote?: StepQuote;
   /**
@@ -193,31 +202,49 @@ export function paidSteps(recipe: Recipe, { variants, options, runs = () => true
 type Cards = Pick<ReturnType<typeof loadCards>, 'providers'>;
 
 /**
- * The provider an image generation that names none would use now (image.mts unnamedImageProvider): looked up only when
- * a paid image step of the recipe, in the variants and options in force, names no provider and the project names none
- * either; undefined when nothing is looked up.
+ * What a command looks up before a run that paints, for the paid image steps of the recipe in the variants and options in
+ * force: whether Codex bills an API key (asked where a step may go to it), and the provider a generation that names none
+ * would use now (image.mts unnamedImageProvider), only when a step names none or OpenAI and the project names none.
  */
-export async function unnamedImage(root: string, recipe: Recipe, { variants, options, env, home }: { variants: Readonly<Record<string, string>>; options: Readonly<Record<string, Readonly<Record<string, unknown>>>>; env: Record<string, string | undefined>; home: string }): Promise<UnnamedImage> {
-  if (!paidSteps(recipe, { variants, options }).some((p) => p.stepType === 'image' && p.provider === null)) return undefined;
+export async function paintLookup(root: string, recipe: Recipe, { variants, options, env, home, aspect }: { variants: Readonly<Record<string, string>>; options: Readonly<Record<string, Readonly<Record<string, unknown>>>>; env: Record<string, string | undefined>; home: string; aspect?: string | null }): Promise<Painting> {
+  const paints = paidSteps(recipe, { variants, options }).filter((p) => p.stepType === 'image');
+  if (!paints.length) return {};
+  const codexKey = paints.some((p) => p.provider !== 'openai') && codexStatus({ env, cwd: root }).usable && await codexBillsKey({ env, cwd: root });
+  const key = codexKey ? { codexKey: true as const } : {};
   try {
-    if (projectImageProvider(root) !== undefined) return undefined;
+    if (!paints.some((p) => p.provider !== 'codex') || gameImageProvider(root, { env, home }) !== undefined) return key;
   } catch {
-    return undefined;
+    return key;
   }
-  return unnamedImageProvider({ root, home, env });
+  return { ...key, unnamed: await unnamedImageProvider({ root, home, env, codexKey, aspect }) };
 }
+/** What a command looked up about painting (paintLookup): `unnamed`, and whether Codex bills an API key for each picture (`codexKey`). */
+export type Painting = { unnamed?: UnnamedImage; codexKey?: boolean };
 /**
  * The provider a generation that names none would use now: `openai`, `codex`, `ask` (both can, and the user has not
- * chosen: image.mts imageChoiceOwed), null (neither can be told), undefined (not looked up).
+ * chosen), `account` (the user chose Codex for every game: priced as if the project named it), `codex-unpaid` and
+ * `unpaid` (a key is usable and the owner's words do not let it pay: Codex makes it, or nothing can), null (neither can
+ * be told), undefined (not looked up). image.mts pictureMaker is the rule.
  */
-export type UnnamedImage = 'openai' | 'codex' | 'ask' | null | undefined;
+export type UnnamedImage = 'openai' | 'codex' | 'account' | 'ask' | 'codex-unpaid' | 'unpaid' | null | undefined;
 /**
- * The same, read from the image facts kept for the Home page (variants.mts ReadyFacts) by unnamedImageProvider's rule:
- * OpenAI with a usable key, else Codex where it is usable and the OpenAI policy is not stop; undefined when none are kept.
+ * The same (paintLookup), for a page that looks nothing up: what is usable read from the image facts kept (variants.mts
+ * ReadyFacts), what the game, the user and the owner's words say read now, by the rule a run follows (pictureMaker).
  */
-export function unnamedOf(image: { openai: boolean; codex: boolean; stop: boolean } | null): UnnamedImage {
-  if (!image) return undefined;
-  return image.openai ? 'openai' : !image.stop && image.codex ? 'codex' : null;
+export function paintKept(root: string, facts: { at: string | null; image: { openai: boolean; codex: boolean; codexKey?: boolean } | null }, env: Readonly<Record<string, string | undefined>> = process.env): Painting {
+  const account = { env: { ...env } };
+  const image = facts.at === null ? null : facts.image;
+  const key = image?.codexKey ? { codexKey: true as const } : {};
+  try {
+    if (gameImageProvider(root, account) !== undefined) return key;
+    if (accountImageProvider(account) === 'codex') return { ...key, unnamed: 'account' };
+    if (!image) return {};
+    const maker = pictureMaker(root, image, account);
+    return { ...key, unnamed: maker === 'codex' && image.openai ? 'codex-unpaid' : maker };
+  } catch {
+    // a choice that cannot be read: the picture refuses it itself
+    return key;
+  }
 }
 
 /**
@@ -237,12 +264,13 @@ export function imageRef(needs: Readonly<Record<string, readonly string[]>>, rec
  * provider the options name, else the project's services.imageProvider, else (`unnamed`, looked up before the call) the
  * one a generation would use now: OpenAI with a usable key, else Codex; an edit always goes to OpenAI. Where it cannot be
  * told, OpenAI or Codex. Codex runs once per picture and spends no money, so a Codex step counts its runs and is never
- * priced. The price is one picture's (the capability's cost table on the call's path, with a body asking for one), times
- * the pictures, when the table has a row for it. A service step (its operation read where `contracts` says) is priced by
- * its card's cost table on its creates as the run renders them (recipes/pricing.mts), an option bound to a recipe input
- * by `inputs` where given. Any other paid type is priced at the call.
+ * priced; signed in with an API key (`codexKey`) each run is a paid call. The price is one picture's (the capability's
+ * cost table on the call's path, with a body asking for one), times the pictures, when the table has a row for it. A
+ * service step (its operation read where `contracts` says) is priced by its card's cost table on its creates as the run
+ * renders them (recipes/pricing.mts), an option bound to a recipe input by `inputs` where given. Any other paid type is
+ * priced at the call.
  */
-export function priceSteps(root: string, steps: PaidStep[], recipe: Recipe, { variants, options, cards, refs, unnamed, contracts, inputs = {} }: { variants: Readonly<Record<string, string>>; options: Readonly<Record<string, Readonly<Record<string, unknown>>>>; cards: () => Cards | null; refs?: (step: string) => boolean; unnamed?: UnnamedImage; contracts?: ContractSource; inputs?: Readonly<Record<string, unknown>> }): PaidStep[] {
+export function priceSteps(root: string, steps: PaidStep[], recipe: Recipe, { variants, options, cards, refs, unnamed, codexKey = false, contracts, inputs = {} }: { variants: Readonly<Record<string, string>>; options: Readonly<Record<string, Readonly<Record<string, unknown>>>>; cards: () => Cards | null; refs?: (step: string) => boolean; contracts?: ContractSource; inputs?: Readonly<Record<string, unknown>> } & Painting): PaidStep[] {
   let loaded: Cards | null | undefined;
   const cardsNow = () => (loaded === undefined ? (loaded = cards()) : loaded);
   return steps.map((p) => {
@@ -267,7 +295,8 @@ export function priceSteps(root: string, steps: PaidStep[], recipe: Recipe, { va
     let provider = p.provider;
     if (provider === null) {
       try {
-        provider = projectImageProvider(root) ?? null;
+        // looked up only where the game names none, or a key that may not pay (gameImageProvider)
+        provider = unnamed === undefined ? projectImageProvider(root) ?? null : unnamed === 'account' ? 'codex' : null;
       } catch {
         provider = null;
       }
@@ -283,18 +312,25 @@ export function priceSteps(root: string, steps: PaidStep[], recipe: Recipe, { va
     // no provider named: an edit goes to OpenAI, which needs a key: where none is usable here (a generation would go to
     // Codex), the step cannot be sent and the run would stop there
     if (provider === null && edit && unnamed === 'codex') return { ...p, provider: null, capability: 'openai.image-edit', unpriced: null, blocked: 'it is an edit (a reference image is sent), which needs an OpenAI key, and no OpenAI key is usable here: the run would stop at this step, after what the steps before it spent' };
+    // only a key can make it, and the owner's words do not let it pay: the spend door refuses the run
+    const keyOnly = provider === 'openai' || (provider === null && (edit || unnamed === 'unpaid'));
+    if (keyOnly && (unnamed === 'unpaid' || unnamed === 'codex-unpaid')) {
+      const byCodex = codexKey && provider === null && !edit;
+      return { ...p, provider: byCodex ? 'codex' : 'openai', capability: byCodex ? 'codex-native-image.cli' : edit ? 'openai.image-edit' : 'openai.image-gen', unpriced: null, unpaid: true, blocked: `it would be paid with ${byCodex ? 'the API key Codex is signed in with' : "the owner's OpenAI key"}, and no words of theirs on record allow that: the run is refused` };
+    }
     // a generation goes to the one it would use now, where that was told; one the user has still to choose (`ask`, the
     // run is refused until they do) is priced as the paid one
-    const told = provider === null ? (edit || unnamed === 'ask' ? 'openai' : (unnamed ?? null)) : null;
+    const told = provider === null ? (edit || unnamed === 'ask' || unnamed === 'openai' ? 'openai' : unnamed === 'codex' || unnamed === 'codex-unpaid' ? 'codex' : null) : null;
     // that painting waits for the user's choice: the spend door refuses the run until they make it
-    const step: PaidStep = provider === null && unnamed === 'ask' ? { ...p, choose: true } : p;
+    const step: PaidStep = provider === null && unnamed === 'ask' ? { ...p, choose: true, ...(codexKey ? { codexKey: true as const } : {}) } : p;
     if (told !== null) provider = told;
     const codex = provider === 'codex';
     const capability = codex ? 'codex-native-image.cli' : edit ? 'openai.image-edit' : 'openai.image-gen';
     const card = codex ? 'codex-native-image' : 'openai';
     const shown = provider ?? 'openai (or codex when no OpenAI key is usable)';
     const ifRef = maybe ? `; given a reference image (${bound.map((r) => r.slice(7)).join(' or ')}), ${codex && told === null ? 'Codex takes none, so the step is refused before anything is sent' : codex ? 'it is an openai.image-edit call instead, which needs a usable OpenAI key' : 'it is an openai.image-edit call instead'}` : '';
-    const why = told === 'codex' ? 'no OpenAI key is usable here and no provider is named, so Codex\'s built-in images paint: ' : '';
+    const why = told === 'codex' ? `${unnamed === 'codex-unpaid' ? 'the owner\'s words do not let the OpenAI key pay' : 'no OpenAI key is usable here'} and no provider is named, so Codex's built-in images paint: ` : '';
+    if (codex && codexKey && !edit) return { ...step, provider: shown, capability, calls: p.pictures, unpriced: `Codex is signed in with an API key, which pays for each picture${ifRef}` };
     if (codex) return { ...step, provider: shown, capability, unit: 'codex run' as const, calls: p.pictures, ...(told === 'codex' ? { untilKey: true as const } : {}), unpriced:edit ? 'Codex takes no reference image, so this step is refused before anything is sent' : `${why}Codex runs on your Codex plan and spends no money${ifRef}` };
     const c = cardsNow();
     if (!c) return { ...step, provider: shown, capability, unpriced: `the provider cards could not be read` };
@@ -436,7 +472,26 @@ export function spendLines(paid: readonly PaidStep[]): string[] {
  * starts no paid step for it, and each call the tool makes is priced where it is made. A tool in words, or one that
  * spends nothing, gives none.
  */
-export function toolSteps(root: string, recipe: Recipe, { variants, inputs, runs = () => true, env, cardsRead }: { variants: Readonly<Record<string, string>>; inputs: Readonly<Record<string, unknown>>; runs?: (step: RecipeStep) => boolean; env: Readonly<Record<string, string | undefined>>; cardsRead?: () => ReturnType<typeof loadCards> }): PaidStep[] {
+export function toolSteps(root: string, recipe: Recipe, options: AgentOptions): PaidStep[] {
+  return agentEstimate(root, recipe, options).paid;
+}
+
+type AgentOptions = { variants: Readonly<Record<string, string>>; inputs: Readonly<Record<string, unknown>>; runs?: (step: RecipeStep) => boolean; env: Readonly<Record<string, string | undefined>>; cardsRead?: () => ReturnType<typeof loadCards> };
+
+/**
+ * Whether a call of a capability can spend by its card's cost tier. A subscription spends per call where a key pays for
+ * it (Meshy's and ElevenLabs' plan credits), not where the plan is flat and keyless (a desktop app, Codex on the
+ * person's plan).
+ */
+function canSpend({ provider, capability }: ReturnType<typeof resolveSource>): boolean {
+  const tier = capability.cost?.tier;
+  return tier === 'paid' || tier === 'free-tier' || (tier === 'subscription' && field(provider.auth, 'kind') === 'api-key');
+}
+
+/** Only a resolved, non-metered card can establish a free estimate. Unpriced names do not affect the spend gate. */
+function agentEstimate(root: string, recipe: Recipe, { variants, inputs, runs = () => true, env, cardsRead }: AgentOptions) {
+  const unpriced: string[] = [];
+  let free = false;
   const out: PaidStep[] = [];
   // the provider cards, read when a step names a tool (once for a caller that reads them for several recipes)
   let cards: ReturnType<typeof loadCards> | undefined;
@@ -444,19 +499,19 @@ export function toolSteps(root: string, recipe: Recipe, { variants, inputs, runs
     const tool = runs(s) ? agentToolOf(recipe, inputs, variants, s.id) : null;
     if (tool === null) continue;
     cards ??= cardsRead ? cardsRead() : loadCards({ home: pixelriverHome({ ...env }), projectRoot: root });
-    const found = toolSource(root, tool, env, cards);
-    const hit = found ? findCapability(cards, found.capability) : null;
-    const cap = hit?.capability;
-    const tier = cap?.cost?.tier;
-    // a subscription spends per call where a key pays for it (Meshy's and ElevenLabs' plan credits), not where the plan
-    // is flat and keyless (a desktop app, Codex on the person's plan)
-    const metered = tier === 'subscription' && field(hit?.provider.auth, 'kind') === 'api-key';
-    if (!found || (tier !== 'paid' && tier !== 'free-tier' && !metered)) continue;
+    // Resolve the card only. A price does not need the account plan or its licence.
+    let hit: ReturnType<typeof resolveSource>;
+    try { hit = resolveSource(cards, tool); }
+    catch { unpriced.push(s.id); continue; }
+    const cap = hit.capability;
+    if (cap.cost?.tier === 'free' && hit.provider.layer === 'seed' && hit.provider.review === 'approved' &&
+      hit.provider.status !== 'dead' && cap.status !== 'dead') { free = true; continue; }
+    if (!canSpend(hit)) { unpriced.push(s.id); continue; }
     const provides = Array.isArray(cap?.provides) ? cap.provides : [];
     const mesh = cap?.kind === '3d-gen' || provides.includes('3d-model');
-    out.push({ step: s.id, stepType: 'agent', command: 'agent work', takes: 1, tries: 1, calls: 0, pictures: 0, unit: 'call', provider: found.provider, capability: found.capability, price: null, total: null, unpriced: 'each call is priced where it is made', tool, ...(mesh ? { mesh: true as const } : {}) });
+    out.push({ step: s.id, stepType: 'agent', command: 'agent work', takes: 1, tries: 1, calls: 0, pictures: 0, unit: 'call', provider: hit.provider.id, capability: cap.id, price: null, total: null, unpriced: 'each call is priced where it is made', tool, ...(mesh ? { mesh: true as const } : {}) });
   }
-  return out;
+  return { paid: out, unpriced, free };
 }
 
 const refuse = (message: string, code: string, fix: string) => new CliError(message, 1, { error: { code, fix } });
@@ -606,9 +661,10 @@ export function recipesCalling(root: string, capability: string, env: Readonly<R
  * make what it makes (recipesCalling): refused (`recipe-fits`), naming those recipes, unless the run says why none of
  * them fits (its `why` input, which the run's record keeps for the owner to read). So a paid model or picture is made
  * through the recipe that carries its checks (the concept the owner picks, the fit, the views; the clean, the size), or
- * the owner is told why not.
+ * the owner is told why not. `handed`: the work is made and paid for already, so the way on is to say why, never to make
+ * it again.
  */
-export function standInRefusal(root: string, spec: Pick<RecipeRunSpec, 'recipe' | 'inputs'>, tools: readonly PaidStep[], env: Readonly<Record<string, string | undefined>>): CliError | null {
+export function standInRefusal(root: string, spec: Pick<RecipeRunSpec, 'recipe' | 'inputs'>, tools: readonly PaidStep[], env: Readonly<Record<string, string | undefined>>, handed: boolean = false): CliError | null {
   if (spec.recipe.id !== 'custom' || spec.recipe.source !== 'shipped') return null;
   const why = spec.inputs?.[WHY_INPUT];
   if (typeof why === 'string' && why.trim()) return null;
@@ -623,13 +679,29 @@ export function standInRefusal(root: string, spec: Pick<RecipeRunSpec, 'recipe' 
     const capability = t.capability;
     const via = [...new Set(fits.flatMap((f) => f.via))];
     const how = via.includes(capability) ? 'with it' : `the same kind of thing with ${via.join(' or ')}`;
+    const why = `--input ${WHY_INPUT}="<the recipe you read and what it lacks>" (the owner reads it in the run)`;
+    const instead = `${fits.map((f) => f.id).join(' or ')} instead (pixelriver recipe show <id>)`;
     return refuse(
       `a custom run with tool ${capability} is refused: ${fits.length === 1 ? 'recipe' : 'recipes'} ${names} ${fits.length === 1 ? 'makes' : 'make'} ${how} and ${fits.length === 1 ? 'carries' : 'carry'} the checks its work needs`,
       'recipe-fits',
-      `run ${fits.map((f) => f.id).join(' or ')} instead (pixelriver recipe show <id>); when none fits what you make, tell the owner why before it spends, and say it in the run: --input ${WHY_INPUT}="<the recipe you read and what it lacks>" (the owner reads it in the run)`,
+      handed ? `these files are made, so do not pay for them again: run the same command with --trial or --production, and ${why}. For the next one, run ${instead} where it fits`
+        : `run ${instead}; when none fits what you make, tell the owner why before it spends, and say it in the run: ${why}`,
     );
   }
   return null;
+}
+
+/**
+ * The flags `pixelriver recipe run custom --file …` needs beside its own for work this capability made, each with a space
+ * before it, so the command a direct command prints is one the spend door takes: where the capability can spend, the
+ * aspect the owner's words may be for and what the run is; where another recipe calls it, why that one was not run
+ * (standInRefusal). None for a capability that spends nothing, or for none.
+ */
+export function handInNeeds(root: string, capability: string | null, env: Readonly<Record<string, string | undefined>>): string {
+  const cards = capability === null ? null : cardsOf(root, pixelriverHome({ ...env }))();
+  const hit = cards && capability !== null ? findCapability(cards, capability) : null;
+  if (!hit || capability === null || !canSpend(hit)) return '';
+  return ` --aspect <aspect> --trial|--production${recipesCalling(root, capability, env, cards).length ? ` --input ${WHY_INPUT}="<the recipe you read and what it lacks>"` : ''}`;
 }
 
 /** The cards a run's prices are read from, or null when they do not load (the words then say so). */
@@ -675,7 +747,7 @@ export function runCost(paid: readonly PaidStep[]): RunCost {
   return { cost: calls ? 'can-spend' : paid.length ? 'own-tool' : 'free', paid: paid.some(stepCanSpend), services };
 }
 
-const PROVIDERS: Readonly<Record<string, string>> = Object.freeze({ openai: 'OpenAI', codex: 'Codex', elevenlabs: 'ElevenLabs', meshy: 'Meshy', replicate: 'Replicate', fal: 'fal', gemini: 'Gemini', google: 'Google' });
+const PROVIDERS: Readonly<Record<string, string>> = Object.freeze({ openai: 'OpenAI', codex: 'Codex', 'codex-native-image': 'Codex', elevenlabs: 'ElevenLabs', meshy: 'Meshy', replicate: 'Replicate', fal: 'fal', gemini: 'Gemini', google: 'Google' });
 /** A provider's name as a person reads it: `OpenAI` for openai. */
 export const providerName = (id: string) => (Object.hasOwn(PROVIDERS, id) ? PROVIDERS[id] : id.charAt(0).toUpperCase() + id.slice(1));
 
@@ -710,26 +782,26 @@ export function planCostOf(paid: readonly PaidStep[]): PlanCost {
  * The steps of a run model that can spend or paint with the agent's own tool, priced as the spend door prices them: the
  * paid steps of the steps it runs (`runs`: by default every step its state does not skip: before its entry, after its
  * stop, skipped by the owner or the agent, a `when` that does not hold), then agent work whose tool can spend.
- * `unnamed`: where a painting that names no provider goes; `cards` the provider cards a figure is read from (none: no
- * figure is read). `env` null leaves agent work out (no provider card is read for its tool).
+ * `unnamed`, `codexKey`: where a painting that names no provider goes and whether Codex is paid (Painting); `cards` the
+ * provider cards a figure is read from (none: no figure is read). `env` null leaves agent work out (no provider card is read for its tool).
  */
-export function modelPaid(root: string, model: RunModel, { unnamed, env, cards = () => null, runs = (s) => model.steps.get(s.id)?.state !== 'skipped', cardsRead }: { unnamed: UnnamedImage; env: Readonly<Record<string, string | undefined>> | null; cards?: () => Cards | null; runs?: (step: RecipeStep) => boolean; cardsRead?: () => ReturnType<typeof loadCards> }): PaidStep[] {
+export function modelPaid(root: string, model: RunModel, { unnamed, codexKey, env, cards = () => null, runs = (s) => model.steps.get(s.id)?.state !== 'skipped', cardsRead }: { env: Readonly<Record<string, string | undefined>> | null; cards?: () => Cards | null; runs?: (step: RecipeStep) => boolean; cardsRead?: () => ReturnType<typeof loadCards> } & Painting): PaidStep[] {
   const variants = model.header.variants;
   const options = model.header.options;
   const contracts = { header: model.header };
-  const priced = priceSteps(root, paidSteps(model.recipe, { variants, options, runs, contracts, takes: model.header.takes ?? undefined }), model.recipe, { variants, options, cards, refs: (step) => refResolves(model, step, 'ref'), unnamed, contracts, inputs: model.header.inputs });
+  const priced = priceSteps(root, paidSteps(model.recipe, { variants, options, runs, contracts, takes: model.header.takes ?? undefined }), model.recipe, { variants, options, cards, refs: (step) => refResolves(model, step, 'ref'), unnamed, codexKey, contracts, inputs: model.header.inputs });
   return env === null ? priced : [...priced, ...toolSteps(root, model.recipe, { variants, inputs: model.header.inputs, runs, env, ...(cardsRead ? { cardsRead } : {}) })];
 }
 
-/**
- * What a run made of `spec` can spend, as `recipe check --dry-run` with the same words reckons it (the same priced steps
- * as spendDoor, no refusal, no balance): the one cost a plan has, wherever it is shown.
- */
-export function planCost(root: string, spec: RecipeRunSpec, { home, env, unnamed, operations, reused = [], reuse, cardsRead }: { home: string; env: Readonly<Record<string, string | undefined>>; unnamed: UnnamedImage; operations: OperationLookup; reused?: readonly string[]; reuse?: ReadonlyArray<ReuseEvent>; cardsRead?: () => ReturnType<typeof loadCards> }): PlanCost | null {
-  const { paid, model } = spendOf(root, spec, { home, reused, reuse, unnamed, operations });
+type PlanOptions = { home: string; env: Readonly<Record<string, string | undefined>>; operations: OperationLookup; reused?: readonly string[]; reuse?: ReadonlyArray<ReuseEvent>; cardsRead?: () => ReturnType<typeof loadCards> } & Painting;
+
+/** Page estimates and dry runs must agree on effective steps, including reuse and work handed to the agent. */
+export function planEstimate(root: string, spec: RecipeRunSpec, { home, env, unnamed, codexKey, operations, reused = [], reuse, cardsRead }: PlanOptions) {
+  const { paid, model } = spendOf(root, spec, { home, reused, reuse, unnamed, codexKey, operations });
   if (!model) return null;
   const runs = (s: RecipeStep) => !reused.includes(s.id) && model.steps.get(s.id)?.state !== 'skipped';
-  return planCostOf([...paid, ...toolSteps(root, model.recipe, { variants: spec.variants ?? {}, inputs: spec.inputs ?? {}, runs, env, ...(cardsRead ? { cardsRead } : {}) })]);
+  const tools = agentEstimate(root, model.recipe, { variants: spec.variants ?? {}, inputs: spec.inputs ?? {}, runs, env, cardsRead });
+  return { ...tools, paid: [...paid, ...tools.paid] };
 }
 
 /**
@@ -798,29 +870,60 @@ export function refResolves(model: RunModel, step: string, port: string): boolea
 }
 
 /**
+ * The owner's words, asked before a run or one more attempt of it is made (`paid`: what it can spend, priceSteps and
+ * toolSteps), for the aspect it is of: a painting whose provider is theirs to choose waits for that choice; one, a
+ * service step or agent work with a paid tool that may not be paid is refused (services/paid-words.mts), whatever the
+ * purpose. Every call is held to the same rule again right before it is sent. Null where it may go.
+ */
+export function paidRefusal(root: string, paid: readonly PaidStep[], { env, home, aspect }: { env: Record<string, string | undefined>; home: string; aspect: string | null }): CliError | null {
+  const account = { env, home };
+  const open = paid.find((p) => p.choose === true);
+  if (open) return imageChoiceError(open.codexKey === true);
+  const byCodex = (p: PaidStep) => p.capability?.startsWith(`${CODEX}.`) === true;
+  const picture = paid.find((p) => p.stepType === 'image' && p.unit === 'call' && (p.unpaid === true || (p.blocked === undefined && (p.provider === 'openai' || byCodex(p)) && paidPicture(root, account, { codex: byCodex(p), aspect }).words === 'no')));
+  if (picture) return paidPictureError(root, account, { codexKey: byCodex(picture), aspect });
+  const calls = paid.filter((p) => p.stepType !== 'image' && p.unit === 'call' && p.provider !== null);
+  if (!calls.length) return null;
+  const cards = loadCards({ home, projectRoot: root });
+  const creds = readCredentials(home);
+  for (const p of calls) {
+    const card = cards.providers.get(p.provider ?? '');
+    if (!card) continue; // the call itself is refused where no card names its provider
+    const capability = card.capabilities.find((c) => c.id === p.capability) ?? null;
+    const plan = creds[credentialForProvider(root, card.id)]?.plan;
+    if (!canBill(card, capability, { plan: typeof plan === 'string' ? plan : null, seeds: cards.seeds })) continue;
+    const said = paidWordsFor(root, card.id, account, { kind: capability?.kind ?? null, aspect });
+    if (said.words !== 'no') continue;
+    return paidCallError(card, said, {
+      subject: `step ${p.step} (${p.capability ?? card.id}) would be paid from the owner's account`, root, done: 'nothing was started',
+      instead: 'take a way that costs nothing: another variant of the step, another recipe, free sources or code',
+    });
+  }
+  return null;
+}
+
+/**
  * The door every maker of a recipe run passes before the run is made (`recipe run`, and a fork): the paid steps the
  * run can run, from its first state (a step it skips, by its `when`, an input not given, the entry or --stop-at, cannot
- * spend; a `when` on a check's outcome is not known yet and is counted), each priced; then the refusal of a run with a
- * paid step and no purpose, and of a production run while the core-loop gate is not open (or, of a recipe that makes a
- * mesh, with no aspect or one whose art trial is not accepted). Agent work whose tool can spend (toolSteps) counts for
- * those refusals as a paid step does (a tool that makes 3D models as a mesh), and a custom run whose paid tool another
- * recipe calls says why none fits (standInRefusal, first). Returns the paid steps, then those agent steps; throws
- * the refusal. The stepper refuses on its own to start a paid step of a run whose header has no purpose. A fork names
- * the steps it reuses from its parent (`reused`): they run nothing, so they count for nothing. `unnamed`: the provider a
- * generation that names none would use now (unnamedImage, looked up by the command before it). A service step's
+ * spend; a `when` on a check's outcome is not known yet and is counted), each priced; then the refusal of one the
+ * owner's words do not let be paid (paidRefusal); then of a run with a paid step and no purpose, and of a production run
+ * while the core-loop gate is not open (or, of a recipe that makes a mesh, with no aspect or one whose art trial is not
+ * accepted). Agent work whose tool can spend (toolSteps) counts for those refusals as a paid step does (a tool that makes
+ * 3D models as a mesh), and a custom run whose paid tool another recipe calls says why none fits (standInRefusal). Returns
+ * the paid steps, then those agent steps; throws the refusal. The stepper refuses on its own to start a paid step of a run
+ * whose header has no purpose. A fork names the steps it reuses from its parent (`reused`): they run nothing, so they count
+ * for nothing. `unnamed`, `codexKey`: what the command looked up about painting before it (paintLookup). A service step's
  * operation comes from `operations` (by default the provider cards of the home and the game, as the run will pin them).
+ * `handed`: the files of its agent work are given as it starts (`--file`), which only changes a refusal's way on.
  */
-export function spendDoor(root: string, spec: RecipeRunSpec, { env, home, reused = [], reuse, unnamed, operations = cardOperations({ home, projectRoot: root, env }) }: { env: Record<string, string | undefined>; home: string; reused?: readonly string[]; reuse?: ReadonlyArray<ReuseEvent>; unnamed?: UnnamedImage; operations?: OperationLookup }): PaidStep[] {
-  const { paid, model } = spendOf(root, spec, { home, reused, reuse, unnamed, operations });
+export function spendDoor(root: string, spec: RecipeRunSpec, { env, home, reused = [], reuse, unnamed, codexKey, handed = false, operations = cardOperations({ home, projectRoot: root, env }) }: { env: Record<string, string | undefined>; home: string; reused?: readonly string[]; reuse?: ReadonlyArray<ReuseEvent>; handed?: boolean; operations?: OperationLookup } & Painting): PaidStep[] {
+  const { paid, model } = spendOf(root, spec, { home, reused, reuse, unnamed, codexKey, operations });
   if (!model) return [];
   // agent work whose tool can spend: said after the paid steps; the run starts no call for it, but it spends through the
   // run all the same, so it is held to the same refusals
   const runs = (s: RecipeStep) => !reused.includes(s.id) && model.steps.get(s.id)?.state !== 'skipped';
   const tools = toolSteps(root, model.recipe, { variants: spec.variants ?? {}, inputs: spec.inputs ?? {}, runs, env });
-  // a painting the run runs whose provider is the user's to choose: the run waits for that choice, whatever its purpose
-  // (a step it reuses or skips paints nothing, so it waits for none)
-  if (paid.some((p) => p.choose === true)) throw imageChoiceError();
-  const refused = standInRefusal(root, spec, tools, env) ?? spendRefusal(root, model.recipe.id, [...paid, ...tools], spec.purpose ?? null, env, { makes: model.recipe.makes, model, aspect: spec.aspect ?? null });
+  const refused = paidRefusal(root, [...paid, ...tools], { env, home, aspect: spec.aspect ?? null }) ?? standInRefusal(root, spec, tools, env, handed) ?? spendRefusal(root, model.recipe.id, [...paid, ...tools], spec.purpose ?? null, env, { makes: model.recipe.makes, model, aspect: spec.aspect ?? null });
   if (refused) throw refused;
   return [...paid, ...tools];
 }
@@ -832,7 +935,7 @@ export function spendDoor(root: string, spec: RecipeRunSpec, { env, home, reused
  * and the steps the fork runs after it are counted (never skipped for an input or a brought file only the parent had).
  * A run request uses it too, on the page, where nothing is looked up.
  */
-export function spendOf(root: string, spec: RecipeRunSpec, { home, reused = [], reuse, unnamed, operations }: { home: string; reused?: readonly string[]; reuse?: ReadonlyArray<ReuseEvent>; unnamed?: UnnamedImage; operations: OperationLookup }): { paid: PaidStep[]; model: RunModel | null } {
+export function spendOf(root: string, spec: RecipeRunSpec, { home, reused = [], reuse, unnamed, codexKey, operations }: { home: string; reused?: readonly string[]; reuse?: ReadonlyArray<ReuseEvent>; operations: OperationLookup } & Painting): { paid: PaidStep[]; model: RunModel | null } {
   const model = startModel(spec, { reuse, operations });
   if (!model) return { paid: [], model };
   const variants = spec.variants ?? {};
@@ -840,7 +943,7 @@ export function spendOf(root: string, spec: RecipeRunSpec, { home, reused = [], 
   const runs = (s: RecipeStep) => !reused.includes(s.id) && model.steps.get(s.id)?.state !== 'skipped';
   const contracts = { header: model.header };
   const cards = cardsOf(root, home);
-  const priced = priceSteps(root, paidSteps(model.recipe, { variants, options, runs, contracts, takes: spec.takes }), model.recipe, { variants, options, cards, refs: (step) => refResolves(model, step, 'ref'), unnamed, contracts, inputs: spec.inputs ?? {} });
+  const priced = priceSteps(root, paidSteps(model.recipe, { variants, options, runs, contracts, takes: spec.takes }), model.recipe, { variants, options, cards, refs: (step) => refResolves(model, step, 'ref'), unnamed, codexKey, contracts, inputs: spec.inputs ?? {} });
   return { paid: priced, model };
 }
 

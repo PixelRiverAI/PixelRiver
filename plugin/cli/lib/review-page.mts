@@ -207,9 +207,9 @@ button.nfile:hover{background:var(--hover);color:var(--text)}
 .rv-pills:empty{display:none}
 .rv-where{display:none}
 .rv-where-n{display:inline;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--bar-text);font-size:var(--fs-ui)}
-.rv-tools{overflow-x:auto;scrollbar-width:none}
-.rv-tools::-webkit-scrollbar{display:none}
-.rv-tools>*{flex:none}
+.rv-tools{gap:6px;padding-inline:8px}.rv-tools .rv-with{flex:1 1 auto}.rv-tools .rv-sel{max-width:100%;flex:1 1 auto}
+.rv-tools .seg-btn{padding-inline:7px}.rv-tools>.grow{display:none}
+@media (max-width:459px){.rv-tools .seg-btn>span{display:none}.rv-tools .seg-btn{min-width:38px;min-height:34px}}
 .rstrip{display:flex;align-items:center;gap:12px;overflow-x:auto;overflow-y:hidden;border-right:0;border-top:1px solid var(--line);padding:8px 10px}
 .rgroup{flex:none;flex-direction:row;align-items:center;gap:6px}
 .rround{position:static;height:auto;writing-mode:vertical-rl;transform:rotate(180deg);margin:0;padding:0 1px;background:none;box-shadow:none}

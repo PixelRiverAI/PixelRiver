@@ -33,6 +33,7 @@ import { brokerHttp as realBrokerHttp, pathGuard } from './http.mts';
 import { BAKEOFF_GENERATED_BY, whoDecided, writeAssetPage } from './asset-page.mts';
 import { ensureScratch, writeJsonAtomic } from './ledger.mts';
 import { pageFileType } from './pages.mts';
+import { OWNER_DECIDED, goesUnasked, recordAspectPick } from './paid-words.mts';
 import { licenseNote } from './suggest.mts';
 import { audioKindOf } from '../aspect-names.mts';
 import { unattendedReason } from '../unattended.mts';
@@ -281,11 +282,11 @@ function criteriaList(criteria: unknown) {
 }
 
 /**
- * Aspects judged against the title frame: the title screen, the logo, menus, HUD and other UI art. `splash` and
+ * Aspects judged against the title frame: the title screen, the logo, menus and menu controls. HUD and UI icons belong to play. `splash` and
  * `cover` count only as the whole aspect or as `splash-screen` / `cover-art` (a `water-splash` or `ground-cover` is
  * gameplay art).
  */
-const TITLE_ASPECT_RE = /(?:^|-)(?:title|logo|logos|ui|hud|menu|menus|icon|icons|button|buttons|font|fonts|wordmark|banner|splash-screens?|cover-art)(?:-|$)|^(?:splash|cover)$/;
+const TITLE_ASPECT_RE = /(?:^|-)(?:title|logo|logos|menu|menus|button|buttons|font|fonts|wordmark|banner|splash-screens?|cover-art)(?:-|$)|^(?:splash|cover)$/;
 /** Frames that show a title, logo or menu screen (by the stem, any case, `-` or `_`): never a gameplay aspect's target. */
 const TITLE_FRAME_RE = /^(?:title|logo|logos|wordmark|menu|menus|main-menu|start-menu|title-menu|splash|splash-screen|cover|cover-art)(?:[.-]|$)/;
 
@@ -311,7 +312,14 @@ export function wikiTarget(root: string, aspect: string = '') {
   const norm = (n: string) => n.toLowerCase().replace(/_/g, '-');
   const family = (stem: string) => names.find((n) => norm(n).startsWith(`${stem}.`)) ?? names.find((n) => norm(n).startsWith(`${stem}-`));
   const isTitleFrame = (n: string) => TITLE_FRAME_RE.test(norm(n));
-  const title = TITLE_ASPECT_RE.test(String(aspect));
+  const key = norm(aspect);
+  // A HUD button still lives in play. A menu icon belongs to its own screen.
+  const hud = /(?:^|-)(?:hud|reticle|crosshair|minimap|health-bar|ammo|cooldown|gameplay)(?:-|$)/.test(key);
+  const title = !hud && TITLE_ASPECT_RE.test(key);
+  const screen = /(?:^|-)(pause|settings|inventory|shop|victory|gameover|game-over|upgrade|menu)(?:-|$)/.exec(key)?.[1];
+  const matched = hud || (!title && /(?:^|-)ui(?:-|$)/.test(key) && !screen) ? 'hud' : screen;
+  const exact = matched && family(matched);
+  if (exact) return { file: path.join(dir, exact), why: 'the matching ' + matched + ' screen' };
   if (title && !family('title')) {
     const like = names.find(isTitleFrame);
     if (like) return { file: path.join(dir, like), why: 'a title, logo or UI aspect: no title frame in art/targets/, so the title-like frame (a logo, menu or splash screen)' };
@@ -323,7 +331,7 @@ export function wikiTarget(root: string, aspect: string = '') {
     const why = i === 0 ? `${title ? 'a title, logo or UI aspect' : 'a gameplay aspect'}: the ${stem} frame` : `no ${order.slice(0, i).join(' or ')} frame in art/targets/, so the ${stem} frame`;
     return { file: path.join(dir, found), why };
   }
-  const rest = title ? names[0] : names.find((n) => !isTitleFrame(n));
+  const rest = title ? names[0] : names.find((n) => !isTitleFrame(n) && !/^(?:hud|pause|settings|inventory|shop|victory|game-?over|upgrade)(?:[.-]|$)/.test(norm(n)));
   if (!rest) return null;
   return { file: path.join(dir, rest), why: `no ${order.join(' or ')} frame in art/targets/, so ${title ? 'the first frame there' : 'the first frame there that is not a title frame'}` };
 }
@@ -1016,7 +1024,9 @@ export async function reviewBakeoff(opts: {
           : unattended
             ? `decide instead: pixelriver bakeoff pick ${aspect} <label> --by agent --why "<reason>", or fix what failed (see failures) for an audio-understanding judge`
             : `fix what failed (see failures) for an audio-understanding judge (pixelriver services suggest --need audio-understanding), or decide by rule: pixelriver bakeoff pick ${aspect} <label> --by agent --why "<reason>"`;
-        throw fail('no agent judge could review this bake-off (the working agent never judges)', 'bakeoff-no-judge', (blocked?.fix as string | undefined) ?? nextStep, 1, { failures: verdict.failures ?? [] }); // as string: a failure's fix is set only to a string (failureOf, bakeoff-judges.mts:696; the codex sandbox failure, :887)
+        // a judge that is paid, and nobody's words let it be (paid-words.mts): its way on, then the free ones
+        const unpaid = (verdict.failures ?? []).find((f) => f.code === 'paid-call-unapproved');
+        throw fail(`no agent judge could review this bake-off (the working agent never judges)${unpaid ? `; ${unpaid.judge}: ${unpaid.error}` : ''}`, 'bakeoff-no-judge', (blocked?.fix as string | undefined) ?? (unpaid?.fix ? `for ${unpaid.judge}: ${unpaid.fix}. Or ${nextStep}` : nextStep), 1, { failures: verdict.failures ?? [] }); // as string: a failure's fix is set only to a string (failureOf, bakeoff-judges.mts:696; the codex sandbox failure, :887)
       }
       if (out.decision) return { aspect, bakeoff: b.rel, reviewer: who, agent: agentSummary(verdict, labels), decision: out.decision };
       agent = verdict;
@@ -1186,7 +1196,7 @@ function decisionBody({ title, b, review, label, decidedBy, via, settled = null,
   if (!listed) L.push('', ...candidates.lines);
   // the winner first, then who chose it; the user's reason is quoted here and nowhere else on the page (their notes on
   // single pictures follow it)
-  const byUser = USER_DECIDERS.includes(decidedBy);
+  const byUser = OWNER_DECIDED.includes(decidedBy);
   const said = byUser && human?.reason ? `: ${quotedReason(human.reason)}` : '.';
   // cand!: recordDecision, the only caller (through writeDecisionPage), throws when no candidate has this label
   L.push('', '## Decision', '', `**${md(cand!.label, 40)}** won (made by ${md(cand!.source, 120)}), ${byUser ? 'picked' : 'decided'} by ${explain(decidedBy)}${said}`, '', `Decided on ${date}. ${recordedSentence(via, decidedBy)}`);
@@ -1235,7 +1245,7 @@ function decisionBody({ title, b, review, label, decidedBy, via, settled = null,
     // a choice that could not be written is no choice made: what failed, and the command that writes it
     for (const f of runs.failed ?? []) L.push('', `The pick's ${f.kind === 'approve' ? `approval of result ${md(f.result, 40)}` : 'cancel'} of run \`${md(f.run, 40)}\` could not be written (${md(f.why, 200)}): ${md(f.fix, 300)} writes it.`);
   }
-  if (assetRel) L.push('', `The shipped files, prompt, license and integration are on the asset page: [${assetRel}](/${assetRel}).`);
+  if (assetRel) L.push('', `See [${assetRel}](/${assetRel}) for the chosen asset’s files, prompt, license and integration status.`);
   if (decidedBy === 'both:overridden') L.push('', 'The user overrode the agent judge in the review; this is kept as evidence of how well agent judges match the user.');
   L.push('', '## Open questions', '', 'None.', '');
   return L.join('\n');
@@ -1286,8 +1296,11 @@ function writeDecisionPage({ root, project, b, review, label, decidedBy, via, se
  * the runs: the winner's approvals (the person's for a pick by the person; otherwise as the game's approval rule says,
  * and none where it sends the result to the person) and a cancel of each losing run. A run winner's `aspects.<aspect>`
  * names, as its `source`, the capability that made the winning result, and beside it the recipe it ran (`recipe`).
+ *
+ * `theirs`: the owner made this pick, so it is kept on this machine too, where it lets the winning service be paid for
+ * that kind of thing (paid-words.mts recordAspectPick).
  */
-export function recordDecision({ root, home, b, review, view = review, label, decidedBy, via, tie = false, settled = null, mode = 'bakeoff', env = process.env, now = new Date() }: { root: string; home: string | null | undefined; b: Live; review: ReviewRecord | null | undefined; view?: Partial<ReviewRecord> | null; label: string; decidedBy: string; via: string; tie?: boolean; settled?: Settled; mode?: string; env?: Env; now?: Date }) {
+export function recordDecision({ root, home, b, review, view = review, label, decidedBy, via, theirs = false, tie = false, settled = null, mode = 'bakeoff', env = process.env, now = new Date() }: { root: string; home: string | null | undefined; b: Live; review: ReviewRecord | null | undefined; view?: Partial<ReviewRecord> | null; label: string; decidedBy: string; via: string; theirs?: boolean; tie?: boolean; settled?: Settled; mode?: string; env?: Env; now?: Date }) {
   const cand = b.data.candidates.find((c) => c.label === label);
   if (!cand) throw fail(`no candidate "${clean(label, 40)}"`, 'bakeoff-unknown-label', `pixelriver bakeoff show ${b.data.aspect} lists them`);
   const aspect = b.data.aspect;
@@ -1311,15 +1324,22 @@ export function recordDecision({ root, home, b, review, view = review, label, de
   const reason = view?.human?.reason ?? view?.decide?.reason ?? review?.human?.reason ?? null;
   const picked = pickRuns({ projectRoot: root, data: b.data, label, decidedBy, via, reason, env });
   // under the project lock, on the file as it is then: a `pixelriver project set` at the same time keeps its keys
+  const won = picked?.winner ?? null; // the winner's link as pickRuns checked it
+  const made = won ? { source: winnerSource({ kind: cand.kind, run: won }), recipe: aspectRecipe(won) } : { source: cand.source };
   const project = updateProject(root, (p) => {
     p.aspects = isRecord(p.aspects) ? p.aspects : {};
-    const won = picked?.winner ?? null; // the winner's link as pickRuns checked it
-    const made = won ? { source: winnerSource({ kind: cand.kind, run: won }), recipe: aspectRecipe(won) } : { source: cand.source };
     p.aspects[aspect] = { ...made, mode, decidedBy, via, bakeoff: b.rel, ...(tie ? { tie: true } : {}) };
   });
   let page = null;
   let asset = null;
   const warnings = [];
+  if (theirs && cand.kind) {
+    try {
+      recordAspectPick(root, aspect, { source: String(made.source), provider: cand.provider, kind: cand.kind }, { env, ...(home ? { home } : {}), now });
+    } catch (err) {
+      warnings.push(`the user's pick was not kept on this machine (${clean(errorMessage(err), 160)}), so by itself it lets no paid call go`);
+    }
+  }
   const wikiRoot = wikiRootFor(root, project);
   const rel = nextDecisionRel(wikiRoot, localDate(now), b.data.aspect);
   // the asset page first (it links the decision page, which then links it back), so neither is an orphan
@@ -1376,8 +1396,6 @@ export function recordDecision({ root, home, b, review, view = review, label, de
 
 /** The reviewers under which the user picks in the Home page (`sourcing.reviewer`). */
 const USER_REVIEWERS: readonly unknown[] = Object.freeze(['human', 'both']);
-/** The `decidedBy` of a decision the user made: in the Home page, or relayed with `pick --by human`. */
-const USER_DECIDERS: readonly unknown[] = Object.freeze(['human', 'both:agreed', 'both:overridden']);
 /** A span of `--why` in straight or curly double quotes holding at least two words. */
 const QUOTE_RE = /["\u201C]([^"\u201C\u201D]*?\S\s+\S[^"\u201C\u201D]*?)["\u201D]/g;
 /** The text before a quote attributes it to the user ("the user said", "user:", "the owner wrote"). */
@@ -1420,8 +1438,8 @@ export function agentPickGate({ project, aspect, why, env = process.env, decided
   const quote = `pixelriver bakeoff pick ${aspect} <label> --by agent --why 'the user said "<their words>"' with their real words`;
   const relay = `pixelriver bakeoff pick ${aspect} <label> --by human --why "<their reason>"`;
   // the user's own pick stands under every reviewer setting (one the agent itself could change)
-  if (USER_DECIDERS.includes(decidedBy)) {
-    // decidedBy!: one of USER_DECIDERS' strings (the test above)
+  if (OWNER_DECIDED.includes(decidedBy)) {
+    // decidedBy!: one of OWNER_DECIDED's strings (the test above)
     if (words) return { allowedBy: 'user-words', userWords: words };
     throw fail(
       `the user already picked "${aspect}" (decided by ${explain(decidedBy!)}), so the agent does not replace their pick (--by agent) unless the user hands it over`,
@@ -1531,7 +1549,7 @@ export function pickInHome({ projectRoot, aspect, review: id, pick, reason, note
     const decidedBy = review.agent?.pick ? (review.agent.pick === pick ? 'both:agreed' : 'both:overridden') : 'human';
     let decision;
     try {
-      decision = recordDecision({ root, home: homeDir, b, review, label: review.blind!.labels[pick], decidedBy, via: 'page', env, now });
+      decision = recordDecision({ root, home: homeDir, b, review, label: review.blind!.labels[pick], decidedBy, via: 'page', theirs: true, env, now });
     } catch (err) {
       // a candidate's run changed since it was added: nothing was recorded (the checks come first). The pick is closed
       // as a new candidate closes it, so the agent's wait ends and the next review asks again; the owner is told
@@ -1607,7 +1625,11 @@ export function pickBakeoff({ projectRoot, aspect, label, why, by: asked, home, 
     review[field] = entry;
     const decidedBy = by === 'agent' ? 'agent:decide' : 'human';
     const view = { ...(last ?? {}), human: undefined, decide: undefined, [field]: entry };
-    const decision = recordDecision({ root, home: homeDir, b, review, view, label: chosen, decidedBy, via: 'cli', mode: by === 'agent' ? 'decide' : 'bakeoff', env, now });
+    // a relayed pick lets a service be paid only as theirs: said by them in a build they answer in, or quoted with
+    // --by human and --why in one that goes on without asking; in an unattended run nobody picked
+    const unasked = goesUnasked(readProjectStrict(root), env);
+    const theirs = by === 'human' && (unasked === null || (unasked !== 'unattended' && asked === 'human' && clean(why) !== ''));
+    const decision = recordDecision({ root, home: homeDir, b, review, view, label: chosen, decidedBy, via: 'cli', theirs, mode: by === 'agent' ? 'decide' : 'bakeoff', env, now });
     return { aspect, bakeoff: b.rel, decision };
   });
 }

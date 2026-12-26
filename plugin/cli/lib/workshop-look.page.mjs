@@ -159,15 +159,26 @@ export const workshopLook = function workshopLook(X, AV, CK) {
     const box = h('div', { class: 'ws-look-text' }, head, loading);
     fill(body, box);
     const a = await X.ask('workshop-text', { n: String(it.text) });
-    if (!dialog || items[at] !== it) return;
+    if (!box.isConnected || !dialog?.open || items[at] !== it) return;
     const f = a && a.text ? a.text : null;
     if (!f) {
       fill(box, h('p', { class: 'ws-look-say ws-plain', 'data-fk': 'look-gone', text: 'Not there now' }));
       return;
     }
     const copy = h('button', { class: 'btn btn-sm', type: 'button', 'data-fk': 'look-copy', title: f.path, on: { click: () => {
-      const done = () => X.say('Path copied', true);
-      const failed = () => X.say('Could not copy: ' + f.path, true);
+      const done = () => { if (copy.isConnected) X.say('Path copied', true); };
+      const failed = () => {
+        if (!copy.isConnected || !dialog?.open) return;
+        let path = head.querySelector('input');
+        if (!path) {
+          path = h('input', { readonly: true, class: 'ws-look-path', value: f.path, 'aria-label': 'Copy path manually' });
+          head.append(h('span', { class: 'ws-plain', role: 'status', text: 'Copy manually' }), path);
+        }
+        if (document.activeElement === copy || document.activeElement === document.body) {
+          path.focus();
+          path.select();
+        }
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(f.path).then(done, failed);
       else failed();
     } } }, ic('copy', 12), 'Copy path');

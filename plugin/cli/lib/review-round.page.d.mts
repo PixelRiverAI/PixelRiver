@@ -33,15 +33,17 @@ export interface RoundData {
   /** No round yet: how many pictures the agent has made so far. */
   readonly making: { readonly have: number } | null;
   readonly session: string | null;
+  readonly identity: string | null;
   readonly scope: string | null;
   readonly rounds: readonly RoundEntry[];
   readonly images: readonly RoundItem[];
   readonly looks: Readonly<Record<string, RoundLook>>;
   /** The sends' numbers, oldest first. */
   readonly sends: readonly number[];
+  readonly legacy: { readonly count: number; readonly overalls: number; readonly through: number } | null;
   readonly sentAt: string | null;
   /** What the last send sent: each note's revision and each look's key. */
-  readonly lastSend: { readonly at: string; readonly notes: Readonly<Record<string, number>> | null; readonly looks: Readonly<Record<string, string>> | null } | null;
+  readonly lastSend: { readonly at: string; readonly round?: number; readonly request?: string; readonly notes: Readonly<Record<string, number>> | null; readonly looks: Readonly<Record<string, string>> | null } | null;
   readonly summaries: readonly RoundSummary[];
   readonly notes: readonly NoteView[];
   readonly locked: string | null;
@@ -54,4 +56,11 @@ export interface RoundData {
  * agent's summary on top of the panel, Send round and its sheet. Browser code, sent as source text; `X` is the
  * shell's parts (./review-page.mts).
  */
-export declare const roundView: (X: ReviewShellParts<RoundData>) => ReviewKindView<RoundData>;
+export declare const roundView: (X: ReviewShellParts<RoundData>, uses: { stamp: typeof roundStamp }) => ReviewKindView<RoundData>;
+
+export declare const roundStamp: (
+  session: string | null, round: unknown, lastSend: number | undefined,
+  looks: Readonly<Record<string, { readonly at: unknown; readonly mark: unknown; readonly keep: unknown }>>,
+  notes: readonly { readonly n: unknown; readonly rev?: unknown }[],
+  identity: string | null,
+) => string;

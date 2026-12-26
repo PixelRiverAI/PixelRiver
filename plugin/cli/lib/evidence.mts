@@ -27,7 +27,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import path from 'node:path';
 import { isoDateTime, localDate } from './dates.mts';
 import { assetWarnings } from './page-watch.mts';
-import { toPosix } from './paths.mts';
+import { QUICK_DIRS, toPosix } from './paths.mts';
 import { eolNormalized } from './scenario-runs.mts';
 // verdicts.mts imports wiki.mts, which imports this module: its functions are only called at run time, never at load
 import { areaState, handsOffReason, readVerdicts, verdictsPageRel } from './verdicts.mts';
@@ -43,9 +43,10 @@ export const SCENARIO_RUNS_DIR = path.join(SCRATCH, 'scenarios');
 export const LATEST_DIR = 'latest';
 /**
  * `.pixelriver/` folders that hold no captures (build output, caches, drafts, records, bake-off copies, target-review
- * thumbnails and answers, raw 3D downloads, critic and review packets, feel and device records, feedback bundles).
+ * thumbnails and answers, raw 3D downloads, critic and review packets, feel and device records, feedback bundles, and
+ * the quick pictures of `pixelriver look` and `pixelriver playtest step`, which prove nothing about a clean run).
  */
-const NOT_CAPTURES = new Set(['preview-build', 'cache', 'drafts', 'assets-meta', 'images-meta', 'tasks', 'pagestage', 'bakeoffs', 'targets', 'models', 'node_modules', 'tmp', 'retired', 'keys', 'critic', 'review', 'feel', 'device', 'feedback']);
+const NOT_CAPTURES = new Set(['preview-build', 'cache', 'drafts', 'assets-meta', 'images-meta', 'tasks', 'pagestage', 'bakeoffs', 'targets', 'models', 'node_modules', 'tmp', 'retired', 'keys', 'critic', 'review', 'feel', 'device', 'feedback', ...QUICK_DIRS]);
 const MAX_CAPTURE_ENTRIES = 40_000;
 const MAX_CAPTURE_DEPTH = 6;
 const MAX_RUNS = 400;
@@ -165,6 +166,12 @@ export function outcomeIn(run: ReturnType<typeof scenarioRuns>[number], name: st
   return mine[0].status;
 }
 
+/** One capture entry; its time is read from disk only when it is asked for (a listing holds thousands, a reference asks about one). */
+function captureEntry(abs: string, rel: string, base: string, dir: boolean) {
+  let at: number | null = null;
+  return { rel, base, stem: dir ? base : base.replace(/\.[A-Za-z0-9]{1,8}$/, ''), dir, get at(): number { return (at ??= mtimeOf(abs) ?? 0); } };
+}
+
 /**
  * Files and folders under .pixelriver/ that can be captures: `{ rel (from the project root, posix), base, stem, dir, at }`.
  * Build output, caches, drafts, records and bake-off copies are left out; links are not followed.
@@ -172,7 +179,7 @@ export function outcomeIn(run: ReturnType<typeof scenarioRuns>[number], name: st
 export function captureEntries(projectRoot: string) {
   const root = path.join(projectRoot, SCRATCH);
   if (isLink(root)) return [];
-  const out: Array<{ rel: string; base: string; stem: string; dir: boolean; at: number }> = [];
+  const out: Array<ReturnType<typeof captureEntry>> = [];
   const walk = (abs: string, rel: string, depth: number) => {
     let list;
     try {
@@ -187,10 +194,10 @@ export function captureEntries(projectRoot: string) {
       const childAbs = path.join(abs, d.name);
       const childRel = rel ? `${rel}/${d.name}` : d.name;
       if (d.isDirectory()) {
-        out.push({ rel: `${SCRATCH}/${childRel}`, base: d.name, stem: d.name, dir: true, at: mtimeOf(childAbs) ?? 0 });
+        out.push(captureEntry(childAbs, `${SCRATCH}/${childRel}`, d.name, true));
         if (depth < MAX_CAPTURE_DEPTH) walk(childAbs, childRel, depth + 1);
       } else if (d.isFile() && depth > 0) {
-        out.push({ rel: `${SCRATCH}/${childRel}`, base: d.name, stem: d.name.replace(/\.[A-Za-z0-9]{1,8}$/, ''), dir: false, at: mtimeOf(childAbs) ?? 0 });
+        out.push(captureEntry(childAbs, `${SCRATCH}/${childRel}`, d.name, false));
       }
     }
   };
@@ -802,7 +809,7 @@ export function updateLatestAlias(projectRoot: string, report: { outDir: string;
         name,
         ...(last.file ? { file: last.file } : {}),
         ...(last.proves ? { proves: last.proves } : {}),
-        status: list.every((x) => x.status === 'pass') ? 'pass' : 'fail',
+        status: list.every((x: { status?: unknown }) => x.status === 'pass') ? 'pass' : 'fail',
         ...(last.reason ? { reason: String(last.reason).slice(0, 300) } : {}),
         run,
         at: isoDateTime(now),
@@ -847,6 +854,33 @@ export function artInTime(projectRoot: string, records: Array<Record<string, any
   }
   return first;
 }
+
+/** A task about how the game looks: its own words, or a Game Target it cites from a look category. */
+const LOOK_TASK_RE = /\b(?:looks?|art|visuals?|graphics|palette|lighting|colou?rs?|art style|scenery|backgrounds?|(?:target|locked) (?:frames?|pictures?|images?|leads?)|match(?:es|ing)? the (?:target|lead|picture))\b|\bGT-(?:style|art|palette|light|comp|env|terrain|arch|veg|props|mat|sky|vfx|mood)[a-z]*(?:-[a-z0-9]+)*-\d{2,3}\b/i;
+/** One number `pixelriver compare` prints: "brightness -0.02", "palette distance 0.086", "density +88%". */
+const COMPARE_NUMBER_RE = /\b(?:brightness|contrast|saturation|palette(?: distance)?|density|dither|speckle)\s*(?:gap|distance)?\s*[:=]?\s*[-+−]?\d+(?:\.\d+)?\s*%?/gi;
+/** A picture `pixelriver compare` made, by its reference or its usual names. */
+const COMPARE_SHEET_RE = /\S*(?:\bcompare\b|[-_]vs[-_])\S*/gi;
+/** Words of the numbers themselves and of where they came from: they say nothing about what the picture shows. */
+const NUMBER_WORDS_RE = /\b(?:capture|target|lead|against|versus|vs|and|the|of|at|with|within|limits?|gaps?|axis|axes|sheet|compared?|comparison|matches|match|close|same|pixelriver|play|title)\b/gi;
+
+/**
+ * Is a look task's evidence nothing but `pixelriver compare`'s numbers (its sheet or not)? They measure colour averages: a
+ * bare room and a rich one can share them, so they never show that a look matches. A picture of the game that is no
+ * compare sheet, a scorer's or an owner's verdict, or words for what was seen are evidence.
+ * @param evidence the evidence as written: the references and values, with the note
+ */
+export function onlyCompareNumbers(claim: string, evidence: string): boolean {
+  if (!LOOK_TASK_RE.test(claim)) return false;
+  const said = evidence.replace(STAMP_RE, ' ').replace(/^\s*evidence\s*:/i, ' ');
+  if (said.search(COMPARE_NUMBER_RE) < 0 && said.search(COMPARE_SHEET_RE) < 0) return false;
+  const rest = said.replace(COMPARE_SHEET_RE, ' ').replace(COMPARE_NUMBER_RE, ' ');
+  if (refsIn(rest).length || /\.(?:png|jpe?g|webp|gif)\b|\.pixelriver\/(?:targets|critic)\//i.test(rest)) return false;
+  return (rest.replace(NUMBER_WORDS_RE, ' ').match(/\p{L}{3,}/gu) ?? []).length < 4;
+}
+
+/** What to do instead of ticking a look task on compare's numbers, for the tick's refusal and the lint warning. */
+export const COMPARE_ONLY_FIX = 'pixelriver compare\'s numbers measure colour, not quality. Open the capture and the target at full size, name the most visible things the target has and the game lacks and fix those; then cite a capture with what it shows (--evidence capture:<name> --note "<what you see>") or a fresh scorer\'s check (pixelriver targets packet, then pixelriver targets score)';
 
 /** "2026-10-18 13:24" in local time. */
 export function shortTime(ms: number) {

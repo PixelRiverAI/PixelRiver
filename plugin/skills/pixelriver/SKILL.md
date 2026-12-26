@@ -1,129 +1,84 @@
 ---
 name: pixelriver
-description: Start or resume PixelRiver, the game-development system for AI agents. Use for "let's build a game", "use PixelRiver", "PixelRiver init", "set up my services", /pixelriver, $pixelriver or $pixelriver:pixelriver, or in a folder with pixelriver/project.json. Use it first even for a complete pitch or "just build it" so the interview starts with what the user already said.
+description: Start or resume PixelRiver, the game-development system for AI agents. Use for "let's build a game", "use PixelRiver", "PixelRiver init", "set up my services", /pixelriver, $pixelriver or $pixelriver:pixelriver, or in a folder with pixelriver/project.json. Use it first even for a complete pitch or "just build it" (a clear order starts the build, a vague idea the interview).
 license: PixelRiver License 1.1 (LICENSE at the plugin root)
 ---
 
 # PixelRiver
 
-**Detect → init → route** in the first turn. Keep the game wiki current, build toward the user's
-chosen look and verify the result.
+Find out what this folder is, set it up, then load the skill that does the work. An explicit request for a handheld
+player game, a `.river` file or a creator feed: `pixelriver guide handheld` (editing or publishing a release alone
+needs no init).
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
-on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
-launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
-`node "<this skill's folder>/../../cli/pixelriver.mjs"`).
-Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
-Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
-name it, never a plugin path.
+Run `pixelriver <command>` in the shell; on Windows use the Bash tool, PowerShell may not have it. Not found: use the
+path on the session-start `PixelRiver CLI:` line, else `node "<this skill's folder>/../../cli/pixelriver.mjs"`.
+`pixelriver guide <name> --section "<heading>"` prints part of a reference page, `--all` a long one whole. Load another
+PixelRiver skill with your host's skill tool; a host with none reads `<this skill's folder>/../<name>/SKILL.md`. In prompts
+for helpers and in committed scripts write bare `pixelriver`, never a versioned plugin path.
 
-## After a compaction
+## Route, before your first reply
 
-Reload the current skill with your host's skill tool (Codex: open its SKILL.md, listed as
-pixelriver:<name>) and run `pixelriver status --json`.
+1. **Detect.** `pixelriver detect --json` gives `kind`, its `reason` and `signals`. The user's words beat detection.
+   When unsure, say what you assume and take the likelier path.
+2. **Init at once,** unless `kind` is `pixelriver-project`: `pixelriver init --mode new --title "<working title>"` for
+   `blank` and `context-only`, `pixelriver init --mode existing --title "<the game's name>"` for `existing-project`.
+   `pixelriver project set title="…"` changes the title later. `--force` only overrides a mode that disagrees with
+   `detect`. Tell the user the three `license:` lines it prints, once.
+3. **Load the next skill.**
 
-## Route (first turn, before you write any reply)
-
-1. **Detect.** `pixelriver detect --json` → `kind` (`blank` | `context-only` | `existing-project` |
-   `pixelriver-project`), a `reason` and `signals` (engines, code files, context files, git, AGENTS.md).
-2. **Initialize right away** unless `kind` is `pixelriver-project`:
-   - `blank` or `context-only` → `pixelriver init --mode new --title "<working title>"`
-   - `existing-project` → `pixelriver init --mode existing --title "<the game's name>"`
-
-   A working title is fine (the pitch, context files, README or package.json, else the folder
-   name); `pixelriver project set title=…` changes it. Init is idempotent. Tell the user the three `license:` lines it prints once.
-3. **Route** (load the child skill as above):
-
-   | `kind` | Go to |
+   | `kind` | Skill |
    |---|---|
-   | `blank`, `context-only` | `pixelriver-new-game` with the pitch. It opens Studio by default. |
-   | `existing-project` | `pixelriver-onboard` (survey → wiki from evidence → what next) |
-   | `pixelriver-project` | **Resume** (below) |
+   | `blank`, `context-only` | `pixelriver-new-game`, with their pitch word for word: it builds on a clear order, else interviews in Studio. |
+   | `existing-project` | `pixelriver-onboard` |
+   | `pixelriver-project` | Resume, below |
 
-**Typed starter.** On Claude Code a typed `/pixelriver:pixelriver <pitch>` starts a game and is the user's
-workflows opt-in (as is "use workflows" or "ultracode" in their words): record it, with the effort
-line and cost notice, as `pixelriver-new-game` references/starter.md says.
-
-When unsure, state your judgement and take the likelier path. The user's words beat detection.
-Use `--force` only to override a mode that disagrees with `detect`. Read `signals.contextFiles` first.
-
-## Services at session start
-
-In a PixelRiver project, know what you can use before planning: the session-start hook's brief, else
-`pixelriver services status`. Under Codex, call the PixelRiver gateway tool `services_status` first (pass
-`project`, the game folder's absolute path, if it finds none). Use only `ready`, `free` and
-`unverified` rows and ask the user before anything else. Keys, calls, licenses, sources and
-bake-offs: `pixelriver-services`.
-
-**"Set up my services" / "what services can you use?"** Run the setup conversation in
-`pixelriver-services` (Setting up services): `pixelriver services setup` first (under Codex `services_status`
-with `setup: true`), say what is usable, ask ONE checklist question (default "none for now: free
-sources and code"), suggest a few, connect each yes one at a time (you never see, ask for or type
-a key), and record it.
+A typed `/pixelriver:pixelriver <pitch>` on Claude Code, "use workflows" or "ultracode" is the user's yes to multi-agent
+workflows. Record it in their words: `pixelriver guide starter --section "2. Workflows"`.
 
 ## Resume a PixelRiver project
 
-1. `pixelriver status --json`. When `start.state` is `before`, resume `pixelriver-new-game` from
-   `interview`, `gameBrief` and the wiki before any build work. Handle unrelated requests separately.
-   Mirror `pixelriver status --tasklist --json` into your host's task list if it has one
-   (pixelriver-build references/orchestration.md).
-2. Read `pixelriver/wiki/game.md` and `plan.md` (current milestone), then `pixelriver wiki brief <its
+1. `pixelriver status`. While its `start:` line says the build has not started, load `pixelriver-new-game`: it picks the
+   interview, the look or the design review up where it stopped. Handle an unrelated request on its own.
+2. Otherwise read `pixelriver/wiki/game.md` and `plan.md` (the current milestone), then `pixelriver wiki brief <its
    area>`, never `learnings.md` whole.
-3. If the user already said what to do, do it: query the wiki first (`pixelriver-wiki`), then plan work
-   with `pixelriver-build`. Otherwise reply in at most 8 lines: what the game is, what is playable, the
-   `pixelriver status --line` line, the open questions that block work, and the next step you
-   propose (usually its `next:` task). Ask what to work on, offering that default; end your turn.
+3. They said what to do: do it, with `pixelriver-build`. They did not: answer in at most 8 lines (what the game is, what
+   is playable, the `pixelriver status --line` line, the questions that block work, the next step you propose), ask,
+   offering that step, and end your turn.
 
-## State folders (the contract)
+After a compaction run `pixelriver status` first, then reload the skill of that stage.
 
-What `pixelriver/`, the wiki, provenance, `.pixelriver/` and the AGENTS.md block hold, which
-are committed, and what the shipped game may contain: [references/state-folders.md](references/state-folders.md)
-(`pixelriver guide state-folders`). Read it before you write, stage or clean anything there.
+## Services
 
-## The PixelRiver skills
+The session-start brief lists what is usable here. Under Codex call the gateway tool `services_status` (pass `project`,
+the game folder's absolute path, if it finds none). Use only its `ready`, `free` and `unverified` rows; anything else
+needs the user first. "Set up my services" or "what can you use?" is the setup conversation in `pixelriver-services`.
 
-| Skill | Use it when |
-|---|---|
-| `pixelriver-new-game` | Blank or ideas-only folder; "start a new game with PixelRiver"; an interrupted interview |
-| `pixelriver-onboard` | Existing game code joins PixelRiver |
-| `pixelriver-build` | Executing or continuing `pixelriver/wiki/plan.md`; building features in a PixelRiver project |
-| `pixelriver-wiki` | Planning, design, implementation or verification in a PixelRiver project (query before, ingest after) |
-| `pixelriver-target-art` | Target frames, reference images, generated or code-drawn game art |
-| `pixelriver-services` | Keys, providers, generated assets, local apps and models, spending, licenses, bake-offs, new services |
-| `pixelriver-polish` | One-shots, vertical slices, "make it polished/juicy", a polish milestone; the gameplay checklist when planning a new game |
-| `pixelriver-verify` | A standalone "test, check or verify this" request; inside a build, pixelriver-build references/verify.md |
+## In every PixelRiver flow
 
-## Ground rules for every PixelRiver flow
-
-- **Ask in small batches.** Use Studio for the guided interview and design review. For chat questions,
-  ask at most 3 at a time, each with a proposed default ("…or I'll go with X").
-  Use your host's question tool if listed (Claude Code: AskUserQuestion; Codex:
-  `request_user_input`; Copilot: `ask_user`), else ask in plain text and end your turn to wait.
-  **An acknowledgement is not the owner's answer:** no final reply while any is owed
-  (references/question-handoff.md). Never answer your own question and carry on.
-- **Do the work yourself.** Never ask the user to run, test or install anything, except what a command's `owner:`
-  line hands them; run `pixelriver playtest` and look at the screenshots.
-- **Assets:** each file the game loads is a recipe run's (`pixelriver guide asset-recipes`).
-- **Never ask for the same authorization twice.** "Build it" covers the whole agreed plan.
-- **The owner's turn.** Use `pixelriver home --wait-for <round>` for a Studio interview and
-  `pixelriver turn` for other reviews. End the message with the link line alone
-  (references/talking-to-the-owner.md).
-- **Fan out where it pays.** Critics, the done audit, review lenses and skeptics, target judges and
-  asset families run on the strongest fan-out your tools offer, under PixelRiver's caps:
-  `pixelriver capabilities --host --tools <your tools>` picks it (pixelriver-build references/orchestration.md).
-- **Under Ultracode, Codex Ultra, Copilot `/fleet` or autopilot** (a reminder or the user says so):
-  the caps still hold (1 auditor, at most 4 reviews, `criticsPerRound`, `agentMinutes`), workflows
-  run only those jobs, bake-offs and sweeps, and the interview, design pages, wiki writing and the
-  M1 core loop stay with you. Tell the user once it uses more usage.
-- **You never handle keys.** Never ask for an API key in chat, read key files, or put a key in a
-  command, a file, game code or a build. Never print, echo or log a key or the env var that holds
-  it (no `echo $OPENAI_API_KEY`, `env`, `printenv`): `pixelriver services status` or `pixelriver keys list`
-  tells whether one is usable. To connect a service, run `pixelriver keys add <name>`: it opens a local
-  page where the user pastes the key (under Codex the `keys_add` tool; relay the absolute command it
-  gives, never a bare `pixelriver`). Keys are used only through `pixelriver http` / `pixelriver run` (`pixelriver-services`).
-- **Evidence before claims** (pixelriver-build references/verify.md): below rung 5 (seen) or 4 (wiring, sound), say unproven.
+- **Questions.** At most 3 at a time, each with the default you propose, through your host's question tool where it is
+  listed (Claude Code: AskUserQuestion; Codex: `request_user_input`; Copilot: `ask_user`), else in plain text, and end
+  your turn to wait. **An acknowledgement is not the owner's answer**: never answer your own question and carry on, and
+  send no final reply while an answer is owed (`pixelriver guide question-handoff`).
+- **Do the work yourself.** Never ask the user to run, test or install anything, except what a command's `owner:` line
+  hands them. Run the game and look at the pictures.
+- **A yes covers what it was given for.** "Build it" covers the whole agreed plan, so do not ask for that twice.
+  Spending keeps its own approval.
+- **Links.** When something waits for them in the browser, your message ends with the link line the command printed,
+  alone on the last line (`pixelriver guide talking-to-the-owner`).
+- **Pause.** When they ask to pause or stop a running build, run `pixelriver hold "<their words>"`: until then a hook keeps
+  a hands-off build going at every turn end. `pixelriver hold --end` when they want it to go on.
+- **Assets.** Every file the game loads comes from a recipe run (`pixelriver guide asset-recipes`).
+- **Helpers.** The interview, the design and the plan stay with you. Later work may go to helpers: one level only (a
+  helper starts none), separate files, one browser-heavy run at a time (`pixelriver guide orchestration`).
+- **You never handle keys.** Never ask for an API key in chat, read key files, or put a key in a command, a file, game
+  code or a build. Never print, echo or log a key or the env var that holds it (no `echo $OPENAI_API_KEY`, `env`,
+  `printenv`): `pixelriver services status` or `pixelriver keys list` tells whether one is usable. To connect a service
+  run `pixelriver keys add <name>`: it opens a local page where the user pastes the key (under Codex the `keys_add` tool;
+  relay the absolute command it gives, never a bare `pixelriver`). Keys are used only through `pixelriver http` and
+  `pixelriver run`.
+- **Evidence before claims.** Say something works only after you saw it in the running game; report the rest as
+  unproven (`pixelriver guide verify`).
+- **PixelRiver's folders.** Before you stage, move or clean anything in `pixelriver/` or `.pixelriver/`:
+  `pixelriver guide state-folders`.

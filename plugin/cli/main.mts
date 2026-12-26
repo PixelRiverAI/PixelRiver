@@ -11,14 +11,14 @@ import { newerCli, refreshLauncher } from './lib/cli-start.mts';
 import { COMMANDS, COMMAND_ABOUT, COMMAND_AREAS, OWN_VALUE_REFUSAL, findCommand, formsFor, subcommandForms } from './lib/commands/index.mts';
 
 /** The --help line of the global options, in both indexes. */
-const HELP_OPTION = '  --help, -h    show the command index (--help --all: every form; pixelriver <command> --help: one command in full; pixelriver <command> <subcommand> --help: that subcommand\'s forms)';
+const HELP_OPTION = '  --help, -h    show the command index (--help --all: every form; pixelriver <command> --help: one command\'s forms; pixelriver <command> <subcommand> --help: one in full; pixelriver <command> --help --all: every one in full)';
 
 /**
  * `pixelriver --help`: the command index, one line per command under its area (its name, then what it does and its main
  * forms from commands/index.mts COMMAND_ABOUT, at most help.mts INDEX_LINE characters), so a new form never makes it
  * longer. `all` (`pixelriver --help --all`) gives the form index instead: every command form on a line of its own (its
- * usage without the CLI name, then the first sentence of what it does). `pixelriver <command> --help` prints the full
- * text of one command. With `tty` (a person at a terminal) the same lines are laid out for reading: the descriptions
+ * usage without the CLI name, then the first sentence of what it does). `pixelriver <command> --help` prints
+ * every form of one command. With `tty` (a person at a terminal) the same lines are laid out for reading: the descriptions
  * aligned to one column, every sentence around the index wrapped to the same columns (help.mts indexColumns), and
  * `heading` styles each area's heading; without it the bytes are the ones a pipe and an agent get.
  */
@@ -35,14 +35,17 @@ export function helpText({ tty = false, width, heading, all = false }: { tty?: b
     `pixelriver ${getVersion()} — PixelRiver game-development helper`,
     '',
     'Usage: pixelriver <command> [options]',
+    sentence(all
+      ? 'For every option behind […], run pixelriver <command> <subcommand> --help. Example · pixelriver wiki log --help.'
+      : 'Start with pixelriver status in a game folder. Search the commands below or run pixelriver <command> --help.'),
     '',
     sentence(all
       ? 'Commands, each run as pixelriver <form> (the form\'s usage, then the first sentence of what it does; a usage ending in […] is cut here):'
-      : 'Commands, one line each (what it does and its main forms; pixelriver <command> --help prints every form of one in full):'),
+      : 'Commands, one line each (what it does and its main forms; pixelriver <command> --help prints every form of one):'),
     ...(tty ? alignedIndex(areas, { width, heading }) : plainIndex(areas)),
     '',
     sentence(all
-      ? 'pixelriver <command> --help for the full text: every form of that command, its options and what each does.'
+      ? 'pixelriver <command> <subcommand> --help for one form in full, pixelriver <command> --help --all for every form of that command.'
       : 'pixelriver --help --all lists every form of every command, one line each.'),
     '',
     'Global options:',
@@ -57,10 +60,10 @@ export function helpText({ tty = false, width, heading, all = false }: { tty?: b
 }
 
 /**
- * `pixelriver <command> --help`: every form of one command in full, its summary and details.
- * @param [opts] `width`: wrap to a terminal of that many columns
+ * `pixelriver <command> --help`: every form of one command, its summary in short (help.mts commandHelp).
+ * @param [opts] `width`: wrap to a terminal of that many columns; `full` (`--help --all`): every summary and detail whole
  */
-export function commandHelpText(name: string, opts: { width?: number } = {}) {
+export function commandHelpText(name: string, opts: { width?: number; full?: boolean } = {}) {
   return commandHelp(COMMANDS, name, opts);
 }
 
@@ -73,7 +76,7 @@ export function commandHelpText(name: string, opts: { width?: number } = {}) {
 export function subcommandHelpText(name: string, sub: string | undefined, opts: { width?: number } = {}) {
   const forms = subcommandForms(name, sub);
   if (!forms.length) return null;
-  return `${commandHelp(forms, name, opts)}\npixelriver ${name} --help prints every form of ${name}.\n`;
+  return `${commandHelp(forms, name, { ...opts, full: true })}\npixelriver ${name} --help prints every form of ${name}.\n`;
 }
 
 /** Flags every command takes. */
@@ -231,9 +234,10 @@ export async function main(argv: string[], io: { stdout?: { write(s: string): an
       throw new CliError(`unknown command "${name}"`, 2, { error: { code: 'unknown-command', fix: `${near ? `did you mean "${near}"? ` : ''}run pixelriver --help for the command list` } });
     }
     if (flags.help === true) {
-      // `pixelriver wiki verdict --help`: the subcommand's own forms first, not the whole command's
+      // `pixelriver wiki verdict --help`: the subcommand's own forms in full, not the whole command's; `wiki --help --all`:
+      // every form of the command in full
       const sub = subcommandForms(name, _[1]).length ? _[1] : undefined;
-      const text = (opts: { width?: number }) => subcommandHelpText(name, sub, opts) ?? commandHelpText(name, opts);
+      const text = (opts: { width?: number }) => subcommandHelpText(name, sub, opts) ?? commandHelpText(name, { ...opts, full: all });
       setFinalExitCode(0);
       if (json) emit({ command: name, ...(sub !== undefined ? { subcommand: sub } : {}), help: text({}) }, { json: true, stream: stdout });
       else stdout.write(text(stdout.isTTY && Number.isInteger(stdout.columns) ? { width: stdout.columns } : {}));
@@ -241,7 +245,8 @@ export async function main(argv: string[], io: { stdout?: { write(s: string): an
     }
     checkFormFlags(name, _.slice(1), flags);
     const cwd = path.resolve(io.cwd ?? process.cwd(), typeof flags.cwd === 'string' ? flags.cwd : '.');
-    const mod = await spec.load();
+    // the form the words select brings its own module (`hold check`, and `hold "<words>"`, the owner's pause)
+    const mod = await (formsFor(name, _.slice(1))[0] ?? spec).load();
     const result = await mod.run({ argv: _.slice(1), rawArgv: argv, flags, cwd, json, stdout, stderr, ...(io.env ? { env: io.env } : {}) });
     // `silent`: the command chose to print nothing at all (e.g. the session-start hook outside a project);
     // `textOnly`: it prints its text even under --json (the hook's output has a fixed size budget).

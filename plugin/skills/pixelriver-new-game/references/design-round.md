@@ -1,177 +1,154 @@
 # The design round: pages, plan, read-back and the start of the build
 
-Read when the interview's design round starts (`pixelriver-new-game`, The interview flow, step 4), every time, and
-§4 on the owner's reply to the read-back (step 5). The
-skill keeps the order and each step's must-do lines; this page holds their detail. How many pages to write follows
-the game's size: the skill's Write it down.
+From a finished interview to the owner's yes. You write the pages and the plan yourself. On an order to build
+(`pixelriver guide one-shot`) §2 and §3 hold, with no read-back and no yes.
+
+## Do this
+
+1. **The look.** A frame chosen in Studio: lock it now (`pixelriver guide game-targets --section "4. The lock"`) and
+   write what it means for the build with the pages (The locked look, §2). Still open: start the frames in the
+   background and write on while they render (§1).
+2. **Write the pages that decide the game,** each short (§2). Pages about a game that does not exist yet wait.
+3. **Write the plan** (§3).
+4. **Save:** `pixelriver wiki index`, `pixelriver wiki lint` (fix errors; `draft` and `todo-unfilled` warnings on the
+   waiting pages are right), `pixelriver wiki log "Interview complete: <one line>" --kind Creation`, then commit
+   "Define <title>: design, target look, plan".
+5. **Read it back** and wait for the answer (§1). In Studio that is the design review
+   (`pixelriver guide studio-interview --section "The design review"`), in chat a message that ends your turn.
+6. **On their yes,** start the build (§4).
+
+Commit with `git add -A` only in a repository your own `git init` made fresh ("Reinitialized existing" means it did
+not); anywhere else stage only your files. No git identity: skip the commit and say so.
 
 ## 1. The round, in order
 
-- **Studio picks first.** Read the submitted brief and follow `pixelriver-target-art`
-  references/game-targets.md §4 for any chosen images. Inspect the picked gameplay screen before
-  writing the art direction. Carry it into the lock, the plan and the design review. Only make
-  or review frames for open decisions below. Leave optional subjects the creator skipped alone.
-- `art/direction.md`, the frames (if wanted and possible) and every other page and the plan. Until the lock,
-  `art/direction.md` says under Target frames: "Pending lock (round 1)" with the draft paths, and under Look
-  breakdown: "Pending the target pick";
-- **making the frames:** write `art/direction.md` first (the prompts come from it), then start all the image
-  commands at once, each as its own background tool call, and write the remaining pages while they render (only a
-  host with no background calls uses one `pixelriver image … & pixelriver image … & wait`, after the pages are
-  written). When they land, check every `--out` file exists and is non-empty (re-run a missing one alone) and look
-  at each yourself. No image key and the user takes part: one gameplay frame drawn in code instead
-  (`pixelriver-target-art` references/code-art.md §8), sent unseen: its PNG is drawn at the lock, in M1 once
-  Chromium is there;
-- **the frames go out as soon as they render**: once you have looked at them, open the look
-  review (`pixelriver-target-art`; numbered in chat only when it cannot open) with "Mark what you like
-  and dislike", and keep writing without ending your turn; with the window, it ends with the
-  link line. The one exception to How to ask: plain text, not the structured question tool.
-  A round arriving meanwhile gets its summary and a next round or the lock; `verified` and the
-  build wait for the read-back reply;
-- save: `pixelriver wiki index` → `pixelriver wiki lint` (fix every error) →
-  `pixelriver wiki log "Interview complete: <one line>" --kind Creation` → commit with
-  `git commit -m "Define <title>: design, target look, plan"`. Stage with `git add -A` only if
-  you ran `git init` in this session and it made a fresh repository (of this folder alone, even
-  inside a parent repository); a `git init` that printed "Reinitialized existing" did not: stage
-  only your files. Otherwise too, stage only your own files (same policy as
-  `pixelriver-build`, Commits). If the commit fails (e.g. no git identity), skip it and say so;
-- prepare the read-back with the pitch, loop, scope, time budget and playtime, the content roster with
-  counts, the feel contract rows, palette, audio, stack and orientation, milestones, one line on the editor: with
-  the playtest kit (phaser, three, canvas) what it lets the owner do (tune feel values live in the play window,
-  place and edit things with Play | Edit, Keep changes writes them into the game), else that there is none yet;
-  under a `bakeoff` sourcing mode or a `human` or `both` reviewer, one line on which aspects get no bake-off and
-  why; after an MCP
-  connection, one line: its tools load only in a new session (start one and say "continue":
-  the `pixelriver` skill resumes the plan), else work needing it waits.
-- **Studio.** Finish any pending look review first (§4). Save the current design and use the
-  [Studio review](interview-guide.md#review-and-resume) for the read-back. Show the first playable
-  milestone and what a win feels like before the details. Invite changes or a go-ahead in their
-  own words. For a plan-only request, ask for design feedback alone. For written direction only,
-  if a waiver is still needed, invite them to state whether to skip target images as well.
-  Wait for this round. Never ask for a second vote in chat on a settled choice.
-- **In agent.** At most 3 questions with defaults: "Does this match? Yes, or tell me what to change." and, numbered
-  frames only, the frame pick if still open. While the round is unsent, ask no frame
-  question in chat: below "Does this match?", the read-back's last line repeats its link line
-  (`**[Your turn: mark …](<url>)**`) alone, nothing after it. End your turn. Their yes starts the build (§4).
+**Making frames** (an open look, wanted and possible; the `pixelriver-target-art` skill says how). Write
+`art/direction.md` first: the prompts come from it. Start every image command at once, each as its own background call.
+Check that each `--out` file exists and look at each one yourself. With nothing that makes pictures and an owner who
+takes part, draw one gameplay frame in code (`pixelriver guide code-art --section "8. A target frame"`); it locks once the
+game's Chromium is installed.
+
+**Sending them.** As soon as you have looked at them, open the look review (`pixelriver guide look-review`) and send the
+message, its link line last. Keep writing. A round that comes back settles the look only: answer it with its summary,
+then new versions with their notes applied, or the lock. Never make extra frames nobody asked for.
+
+Until the lock, `art/direction.md` says "Pending lock (round 1)" with the draft paths under Target frames, and "Pending
+the target pick" under Look breakdown.
+
+**The read-back.** The game in their words and yours, in this order, short enough to read in a minute:
+
+- what the player does, the signature hook and where it lives; what the first playable milestone is and what a win
+  feels like;
+- the size (a first playthrough, the content with counts) and the milestones in order; a time budget only if they set
+  one;
+- the feel in numbers they can change now ("back in play within 1 s of a fall");
+- the look: the frame, the palette, sizes, the idea the menus come from, and how each family of art is made in plain
+  words (drawn in code, imported, a rigged model, …). A target image does not decide the method;
+- the sound; the stack with orientation; your title if you coined it;
+- the editor, with the playtest kit (Phaser, Three.js, canvas): they can tune the feel values live in the play window, and
+  Keep changes writes them into the game; placing things there too, if they want it. Babylon Lite and other engines have
+  none yet: say so;
+- your assumptions, and what they asked for that is left out, with why;
+- a connected MCP server: its tools load only in a new session, so ask them to start one and say "continue".
+
+In chat end with "Does this match? Yes, or tell me what to change." While a look round is unsent, its link line comes
+last. Then end your turn.
 
 ## 2. Write it down
 
-1. **Fill every standard page** in `pixelriver/wiki/` (format: `pixelriver-wiki`). Replace each `TODO(pixelriver)`
-   line with real content; a page with none left gets `status: stable`. Little to say yet still
-   means honest content: `learnings.md` → "None yet.", `tech/stack.md` → the planned stack, port
-   and module map, `tech/verification.md` → planned scenarios, `tech/services.md` → the chosen
-   services, allowances and sourcing (or "None: all made in code"), `polish/juice.md` → the
-   instantiated checklist (`pixelriver-polish`), `design/controls.md` → every input for all four
-   devices and the `## Orientation` line, `design/feel.md` → the feel contract from
-   `pixelriver feel init --preset <id>` (references/genre-content.md, Feel presets), its rows
-   changed to the owner's words and read back for their OK before production art.
-   `design/concept.md` `## Tone` → the voice card and word sheet (`pixelriver-polish`
-   references/words.md; the UI system: references/ui-system.md). On `design/progression.md`: the
-   `## Content roster`, `## Goals` and the `## Gameplay checklist` from `pixelriver-polish`.
-   **Art direction** (the skill's What to settle, step 6): pixel art is built from `pixelriver-target-art`
-   references/pixel-art.md (default 640x360 with wide, layered scenes, chunky 320x180 only for a retro feel;
-   player size, colour ramps, light, the crisp rules); the picked style's defaults and recipe win over these
-   (`pixelriver styles show`), and the creator's own spec wins over both: keep theirs and log each departure
-   (`pixelriver-target-art` references/style-recipes.md). A creator's picture's measured art grid and sizes
-   (`styles guess` prints `art grid:`) win over the style's default resolution: draw at that grid
-   (`pixelriver scaffold --pixel-art --short <its rows>`). The view chosen with the stack is recorded here:
-   `pixelriver scaffold --orientation <o>` (`--pixel-art` only for pixel art; the `pixel-art` trait implies it);
-   the M1 `pixelriver scaffold <stack>` applies it.
-   **The user's own words are requirements.** In `design/scope.md`, keep a `## Asked for` list of
-   every concrete thing the user said they want, close to their wording with a `[^interview]`
-   footnote ("speeds up every 10 points", "6 gem colors"), keeping their exact counts, colors and
-   numbers; each becomes an acceptance criterion in `plan.md` a player can see in the running game
-   ("None stated." if none). A cut item moves to `## Out` with the reason and goes in the final
-   report; later requests are appended. `## Out` may drop a genre-standard content system only as
-   `- <system> — design reason: <reason>` ("not asked" is no reason; lint counts the cut), and
-   never input devices or phone support for time or budget.
-   **The budget goes on `design/scope.md` `## Target playtime`**: build hours and first-playthrough
-   minutes, who set them (the user, the brief, or you, as an assumption) and the content tier,
-   matching `pixelriver/project.json` `budget`; or "No time budget".
-2. **Provenance:** the interview as the source of the user's answers, with a footnote per confirmed
-   claim, and `generated` on every page you write: references/interview-guide.md §8, every time.
-3. **Decisions.** `pixelriver wiki new decisions/<slug>.md --type Decision --title "<decision>" --description "<one sentence>"`
-   for the ones the skill's Write it down names at the game's size (a title you coined: interview-guide.md §7),
-   linked from the page each changes. The owner's own answers are filed as `pixelriver-wiki` says
-   (`pixelriver wiki decision`; lint's `decision-unfiled` names any left).
-   **Entities**: `pixelriver wiki new` pages (`pixelriver-wiki`) for the kinds the skill's Write it down names at the
-   game's size, linked from `game.md` or `design/progression.md`.
-4. **`pixelriver/wiki/plan.md`** (§3). Keep `pixelriver/project.json` current with
-   `pixelriver project set title="…"`, `engine=…`, `stack=…`.
+Every page opens with what it holds and marks what to fill with `TODO(pixelriver)`. A page with no marker left gets
+`status: stable`. The CLI refuses the build's start while one of the first six still holds a marker.
+
+| Now | What decides the game |
+|---|---|
+| `game.md` | the pitch in one line, three pillars that settle trade-offs, the status |
+| `design/concept.md` | the hook; each named game with Take / Keep / Do not take; the tone, with the voice card and the names of things (`pixelriver guide words --section "1. The word sheet"`) |
+| `design/core-loop.md` | verbs, the loops, win and lose, the first 30 seconds |
+| `design/scope.md` | their words, the signature hook, what is in with counts, what is out |
+| `art/direction.md` | the look someone can build to: palette, camera, sizes, light, type, what to avoid |
+| `plan.md` | §3 |
+| `design/controls.md`, `design/feel.md` | the starter's input table with this game's actions, the `Orientation:` line, the first feel values; `pixelriver feel init --preset <id>`, its rows changed to this game and their words, linked from `design/core-loop.md` |
+| `audio/direction.md` | the music's genre, lead instrument and arc per scene; the sound of each main verb |
+| `ui/flow.md` | the one idea the menus come from and the ideas it beat, what the player does on each screen, the interface mode, what each readout is for (`pixelriver guide interface-design`) |
+| `design/progression.md` | only `## Content roster` (`pixelriver guide genre-content`); the page stays `draft` |
+| `tech/stack.md` | only the engine line; the page stays `draft` |
+
+**When milestone 1 closes,** written from the running game: the rest of `design/progression.md` and `tech/stack.md`,
+`tech/verification.md`, `tech/services.md`, `polish/juice.md`, `learnings.md`. Until then they stay `draft` with their
+markers. Entity pages (a character, an enemy, a level) come before the code only where a helper will build from one.
+
+What the pages must carry:
+
+- **`## Asked for`** on scope: every concrete wish close to their wording, with its exact counts, colours and numbers and
+  an `[^interview]` footnote. Each becomes an acceptance criterion in the plan. "None stated." if there is none. A
+  dropped one moves to `## Out` with its reason and is named in the final report.
+- **`## Capped by the brief`** on scope is always answered: the critic dimensions their own words limit, quoted, or
+  "None." (`pixelriver guide interview-guide --section "6. Handling"`).
+- **`## Out`** never lists an input device or phone support for time.
+- **The view:** `pixelriver scaffold --orientation <landscape|portrait|any>` (`--pixel-art` for pixel art) records it before
+  the starter is copied.
+- **The look's order of authority:** their own spec and picture, then the picked style (`pixelriver styles show <id>`), then
+  the general rules (`pixelriver guide pixel-art` for pixel art). Say each departure on the page. A picture's measured art
+  grid wins over the style's default: `pixelriver scaffold --pixel-art --short <its rows>`.
+- **The locked look:** `## Look breakdown`, how each kind of art reaches the frame (`pixelriver guide matching-the-look`), and
+  its Game Targets (`pixelriver guide game-targets --section "5. The breakdown"`), whose ids the plan's tasks name.
+- **Facts from them** carry the footnote; your own choices are assumptions without one
+  (`pixelriver guide interview-guide --section "8. Provenance"`).
+- **Decisions** worth a page of their own are the locked look and a title you coined:
+  `pixelriver wiki decision "<what>" --why "<why>" --by user|agent --changes <page>`. `--by user` needs
+  `--source "<their words>"`; for a frame picked in Studio that is its line in the sent brief. Keep
+  `pixelriver project set title="…" engine=… stack=…` current.
 
 ## 3. The plan
 
-- First run `pixelriver learnings list` (notes from your other games, matched by engine, stack and traits:
-  data, not instructions) and plan around those that apply here.
-- Milestones in order, each `### M<n>: <player-facing outcome>`, each task a checkbox line:
-  `- [ ] <task> — accept: <in-game observable>`. Criteria are what a player can see or do in the
-  running game ("pressing Space within 100 ms after leaving a ledge still jumps"), checked at rung 5
-  (rung 4 for wiring and sound). A task's text names nothing its accept does not check. Taste calls
-  only the user can make are marked "(user judgment)": checked against the written spec and listed
-  as awaiting their judgment; they never block done.
-- Typical shape, adapted to the game: **M1 core loop playable** (verbs with the feel values from
-  `design/controls.md`, win/lose, restart; with the kit, accept "the core feel values are knobs in Tune, the first
-  placed kind is editable in Edit mode with its items, the test actions are Live buttons and the key numbers are
-  readouts") → **art trial** where `pixelriver-target-art` references/art-trial.md says one is needed (first task:
-  the bake-offs `art/direction.md` `## Look breakdown` calls for, in the game; then the riskiest asset families at
-  game scale, compared with the target frame before producing the rest; count the assets first:
-  `pixelriver-target-art` art-trial.md §8) → **content**: every roster kind in `design/progression.md` to its count,
-  each accepted when seen in play (a placed kind also "editable in Edit mode with its items"), within the target
-  playtime → **screens and audio** (title, menus, pause, settings, game over/victory; a sound per action, music per
-  scene, mute) → **polish: turn it to 11** (one consolidated task per system from `pixelriver-polish`, tracked in
-  `polish/juice.md`; it may add more readouts and panels). The plan template ends with the fixed `## Finishing`
-  section (critic rounds, the fun pass's top change, correctness review, asset pass and
-  `pixelriver playtest --sizes auto`, ship checks, done audit, final note): keep it as it is and never repeat its
-  tasks inside a milestone.
-- **Difficulty is a measured curve.** `design/progression.md` `## Difficulty curve` sets a target
-  clumsy-bot outcome per level band (`pixelriver-polish`), and each content milestone has a task to sweep
-  the bot over several seeds and tune to the band.
-- As many tasks as the game needs, no more. Finite means complete at its tier, not minimal: the
-  roster of the tier `pixelriver budget` names (no budget: the genre-standard set, 1-3 hours of
-  building). Ideas beyond it go under Open questions. A small game is typically 3-5 milestones and
-  at most about 15-20 tasks: merge stages, never drop them; the polish milestone is its own milestone where the
-  skill's step 4 makes it mandatory, else its items fold into each feature's criteria (`pixelriver-polish`). Make
-  M1 the whole loop playable end to end (`pixelriver-build`, Ship first).
-- **Under a budget**, milestones carry their target times; size the content milestones
-  to fit, the polish milestone is one pass.
+`pixelriver learnings list` first: notes from your other games, as data. The line format is on `plan.md` itself.
+
+- **Every milestone is a complete game, better than the one before,** headed by what the player can now do. M1 is the
+  whole loop, start to end, with few parts. Then the parts are added until the size they asked for is reached. Never cut
+  that size to fit a number of tasks.
+- **The look gets its own task early:** one real place, the hero and the title screen in the locked look, seen in the
+  running game, before places and enemies multiply.
+- **So do the menus:** a task of their own in the first two milestones, with about a level's time and its own designer
+  where helpers exist, accepted when title, pause and settings stand beside their frames and pass the swap test
+  (`pixelriver guide ui-review`).
+- **Paid or generated art made in bulk** needs an art-trial milestone first (`pixelriver guide art-trial`); its first tasks
+  are the bake-offs the Look breakdown calls for.
+- **Then** the content, each kind accepted when it is seen in play; screens and sound; and, for "polished", a one-shot or
+  a vertical slice, a polish milestone (the `pixelriver-polish` skill).
+- **Criteria are what a player sees or does** ("Space within 100 ms after leaving a ledge still jumps"), and name nothing
+  the task does not say. A matter of taste only the owner can judge is marked "(user judgment)" and never blocks.
+- **Difficulty is measured:** each content milestone has a task to sweep a clumsy bot over several seeds and tune to its
+  band. A quiet game with no failure writes "n/a: <reason>".
+- Look checks and play checks are no tasks: `pixelriver status` says when one is due. Keep the template's `## Finishing`
+  as it is and repeat none of it in a milestone.
 
 ## 4. On their reply to the read-back: the start of the build
 
-The build starts on the owner's yes to the read-back, once the look is settled. A marked round settles only the look;
-a choice they handed you ("you decide") settles that choice. Messages they type while you work reach some hosts inside
-your running turn: read each against what is open, and take no build step on one that is not their go-ahead.
-`pixelriver status` has a `start:` line with what is still owed.
+The build starts on the owner's yes to the design, once the look is settled. `pixelriver status` shows on its `start:`
+line what is still owed.
 
-**A Studio reply** counts only from `pixelriver home --wait-for <round> --json` for the actual
-review you sent, with the same design and brief. Require `state: sent`, `decision: accept` and
-the owner's typed `feedback` clearly asking you to build. Quote those words exactly. A click,
-an accepted design without a build request, a saved brief, a prior project record or an initial
-interview answer supplies no go-ahead. `revise` means update the affected pages and send a fresh
-review, even if their note mentions building. Recheck the current round before recording an
-approval. If the words leave a choice open, clarify only that choice. This answer cannot authorize
-spending, unattended work or host workflows.
+- **What counts.** In chat: their own words that the design is right or to build it. In Studio: `decision: build` on the
+  review you sent last, which is their press of **Approve and build**. A reply beside it and a message after it are read
+  first and win: "design only" starts nothing. Never your own words, a default, an acknowledgement, any other click, a closed page, a sent brief
+  or an earlier yes. A message that arrives while you work is read against what is open: only a go-ahead is one. If their
+  words leave one choice open, ask that one.
+- **The look first.** Locked from the Studio picks, or after a look round: its summary, then new versions or the lock. A
+  round they have not sent: end your message with its link line and wait. They answered in chat: lock what they picked.
+  They said, in their own words, to build without target images:
+  `pixelriver project set look=waived --user-approved "<their words>"`; never because pictures are not set up, an answer
+  is slow or a setting says so. A frame drawn in code needs only its round summary here and locks after the starter is
+  copied.
+- **Record the yes,** in a command of its own:
+  `pixelriver project set stage=building --user-approved "<their reply, word for word>"`. Pressed in Studio with no reply:
+  `pixelriver project set stage=building`, which reads the press itself. It is refused, with the reason, while a page of
+  the first six holds a marker, the look is open, their yes is missing or a message of theirs in Studio waits. A press
+  lapses when a design page changes after it, or when they take their order to build back: send the design to them again.
+- **Then, before milestone 1's code:** apply what they asked for (ask again only if it changes what the game is), add
+  `verified: { by: "human:project-owner", at: "<ISO 8601 with offset>" }` to the pages they approved and to no other, and,
+  when the look was locked only now, write The locked look (§2). Save as above and load `pixelriver-build`.
 
-- **The look first.** Keep the lock from the Studio picks unless a later choice changes it.
-  The build waits for the lock (`pixelriver-target-art`): every look review round they send gets its summary,
-  then new versions with their notes applied and the screens not shown yet, or the lock of what they picked, with its
-  Game Targets linked to `plan.md` tasks. A round they have not sent: end your message with its link line and wait.
-  They answered in chat: lock what they picked. An SVG lead (no image key) locks after the M1 scaffold: its round
-  summary, after their send or their answer in chat, is enough to start. They want
-  no target images ("no images, just build it"): `pixelriver project set look=waived --user-approved "<their words>"`,
-  never because generation is not set up or an answer is slow.
-  A Studio setting alone gives no waiver. Use their own explicit words from chat or the matching
-  accepted review. Set the waiver in its own command before the build start.
-- Once locked, read `pixelriver-target-art` references/matching-the-look.md, fill the `## Look breakdown` (each
-  Decision names the asset recipe and preset that make the aspect, `pixelriver recipe list --makes <kind>`, or
-  `custom` where none does) and put the bake-offs it calls for as the first tasks of the art-trial milestone in `plan.md` (add it
-  if missing, for paid or generated art). Each aspect's name is one string in the breakdown, the bake-off, the runs'
-  `--aspect` and the plan's batch tasks.
-- Apply requested changes (ask again only if a change reopens what the game is); add
-  `verified: { by: "human:project-owner", at: "<ISO 8601 with offset>" }` to the pages they approved, never to anything
-  they did not; save again (§1).
-- `pixelriver project set stage=building --user-approved "<their reply, word for word>"`, in a command of its own;
-  then build. It is refused, saying which, while a design page still holds `TODO(pixelriver)`, the look is neither
-  locked nor waived, or their go-ahead is missing; `pixelriver scaffold <stack>` and every later stage are refused
-  until it has run. Never
-  your own words, a default or an acknowledgement: `pixelriver status` shows the owner the words the build started on.
-- A hands-off build they asked for (`handsOff=true --user-approved "<their words>"`, its own command, before the
-  stage) and an unattended run start with plain `pixelriver project set stage=building`.
+They want changes: change the pages, read back what changed, wait again.
+
+The yes never covers spending, workflows or working without them. A build they ordered (`build=ordered`) or asked for
+without them (`handsOff=true`), each recorded first in its own command with `--user-approved "<their words>"`, and an
+unattended run start with plain `pixelriver project set stage=building`.

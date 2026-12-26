@@ -31,7 +31,7 @@ import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { field, isFiniteNumber, isInt, isRecord } from '../guards.mts';
 import { foldCase, linkOnTheWay } from '../paths.mts';
-import { blindAspectOf, fileHashNow, groundOf, meshSrc, pictureFile, pictureSrc, providerName, RunMemo, scanRuns, takeKey } from '../recipe-home.mts';
+import { blindAspectOf, fileHashNow, groundOf, pictureFile, pictureSrc, providerName, RunMemo, scanRuns, takeKey, togetherWith } from '../recipe-home.mts';
 import { readFrameData } from '../sprite-frames.mts';
 import type { FrameData } from '../sprite-frames.mts';
 import type { ClipData } from '../review-result.page.mjs';
@@ -47,7 +47,8 @@ import { pathHolds } from './shipping.mts';
 import type { RunNow } from './choices.mts';
 import { committedRunDir } from './committed.mts';
 import { factKindOf } from './facts.mts';
-import { receiptLinkOf } from './library.mts';
+import { outsideWork, receiptLinkOf } from './library.mts';
+import type { OutsideWork } from './outside-work.mts';
 import { MOVES_FILE, readMoves } from './moves.mts';
 import type { MoveEntry } from './moves.mts';
 import { listCommittedOnly, listRuns, readRun, RUNS_DIR } from './receipts.mts';
@@ -61,7 +62,7 @@ import type { RunRequestAsk } from './requests.mts';
 import type { RunState } from './receipts.mts';
 import { isRefusalMeasure } from './run-events.mts';
 import type { RefusalMeasure, RunEvent } from './run-events.mts';
-import { bodyOf, own } from './run-header.mts';
+import { bodyOf, groupResultOf, own } from './run-header.mts';
 import type { RecipeRunHeader } from './run-header.mts';
 import { lockState } from './run-lock.mts';
 import type { NotChecked, RunStatus, RunView, SkipReason, StepStateName, WaitsOn } from './run-state.mts';
@@ -77,9 +78,9 @@ import { cardOperations, isServiceContract, opOptionOf } from './contracts.mts';
 import { sizeInputMost } from './input-values.mts';
 import { loadCards } from '../services/cards.mts';
 import type { OperationLookup } from './contracts.mts';
-import { imageRef, modelPaid, optionsInForce, paidSteps, planCostOf, priceSteps, toolSteps, unnamedOf } from './spend.mts';
+import { imageRef, modelPaid, optionsInForce, paidSteps, paintKept, planCostOf, priceSteps, toolSteps } from './spend.mts';
 import type { CostState, PaidStep, PlanCost, UnnamedImage } from './spend.mts';
-import { projectImageProvider } from '../image.mts';
+import { gameImageProvider } from '../image.mts';
 import { artOf } from './take-art.mts';
 import type { TakeArt } from './take-art.mts';
 import { withPreviewHashes } from './take-files.mts';
@@ -164,7 +165,11 @@ export type FailedMeasure = { measure: string; limit: string | number | null; fr
  */
 export type Failed = { check: string | null; code: string | null; measures: string[]; limit?: string | number; frames?: Record<string, number[]> };
 export type ResultDigest = {
-  name: string; step: string | null; take: string | null;
+  /**
+   * `group`: the result of the recipe as written that it is one item of (a part of one piece of work), else null. `take`:
+   * its take's key, and `of` the step and output that take is of (`clean.sprite`): for a pick's, the step picked from.
+   */
+  name: string; group: string | null; step: string | null; take: string | null; of: string | null;
   approved: { by: string; rule: string | null; via: string; at: string } | null;
   setAside: { by: string; why: string | null; via: string; at: string } | null;
   failedChecks: string[]; out: string | null;
@@ -178,7 +183,9 @@ export type ResultDigest = {
 /** A file a run's `shipped` line put into the game (a result or a part of it), with the size of the take it was. */
 export type ShippedLite = { result: string; part: string | null; path: string; hash: string; bytes: number | null; at: string };
 /** A file a one-step receipt wrote into the game. */
-export type HandOutput = { path: string; hash: string; bytes: number; at: string };
+export type HandOutput = { path: string; hash: string; bytes: number; at: string; made: MadeWords };
+/** What made a file no recipe run made, for a card (one or two words) and in full: as its receipt or record says, never more. */
+export type MadeWords = { word: string; long: string };
 /**
  * One run as the Workshop keeps it between reads: what its header says, its state, its steps, takes and results, the
  * files it shipped, and why it does not read (`damaged`). `kind` is `step` for a one-step receipt (its files are made by
@@ -343,9 +350,18 @@ function handOutputs(r: RunState): HandOutput[] {
   if (pinned === true || (pinned === undefined && stepType(h.step.type)?.evidence === true)) return [];
   return r.steps.flatMap((s) => s.attempts.flatMap((a) => {
     const done = a.finished;
+    const made = madeWords(outsideWork(h.step.type, a.started?.who, done?.details), h.step.type, field(done?.provider, 'id'));
     const outs = done && Array.isArray(done.outputs) ? done.outputs : [];
-    return outs.flatMap((o): HandOutput[] => (isRecord(o) && typeof o.path === 'string' && o.path && typeof o.hash === 'string' && isInt(o.bytes) ? [{ path: o.path.replace(/\\/g, '/'), hash: o.hash, bytes: o.bytes, at: str(done?.finishedAt) ?? done?.at ?? '' }] : []));
+    return outs.flatMap((o): HandOutput[] => (isRecord(o) && typeof o.path === 'string' && o.path && typeof o.hash === 'string' && isInt(o.bytes) ? [{ path: o.path.replace(/\\/g, '/'), hash: o.hash, bytes: o.bytes, at: str(done?.finishedAt) ?? done?.at ?? '', made }] : []));
   }));
+}
+
+/** The words of a file no run made: from its `pixelriver made` receipt, else the command that wrote it, else its record's provider alone. */
+function madeWords(work: OutsideWork | null, type: string | null, provider: unknown): MadeWords {
+  if (work?.brought || (type === null && provider === 'brought')) return { word: 'Brought in', long: 'In the game before it was tracked' };
+  if (work) return { word: work.script !== null ? 'By script' : work.by === 'person' ? 'By hand' : 'By tool', long: [work.script, work.tool].filter(Boolean).join(' · ') };
+  if (type !== null) return { word: 'By command', long: `pixelriver ${type.replace(/\./g, ' ')}` };
+  return provider === 'agent' ? { word: 'In code', long: 'Made in code by your agent' } : provider === 'person' ? { word: 'By hand', long: 'Made by a person' } : typeof provider === 'string' ? { word: 'By tool', long: provider } : { word: 'No receipt', long: 'How it was made is not known' };
 }
 
 /** A run's summary, read from its files; a run that does not read is said so. */
@@ -623,7 +639,7 @@ function stepsPart(root: string, id: string, model: RunModel, view: RunView, r: 
     shippedFiles.set(`${e.result}\u0000${part ?? ''}`, { result: e.result, part, path: e.path, hash: e.hash, bytes: bytesOf(e.hash), at: e.at });
   }
   const results: ResultDigest[] = view.results.map((x) => ({
-    name: x.name, step: x.step, take: x.take ? takeKey({ attempt: x.take.attempt, ...(x.take.index !== undefined ? { index: x.take.index } : {}), run: x.take.run ?? null }) : null,
+    name: x.name, group: groupResultOf(h, x.name), step: x.step, take: x.take ? takeKey({ attempt: x.take.attempt, ...(x.take.index !== undefined ? { index: x.take.index } : {}), run: x.take.run ?? null }) : null, of: x.take ? `${x.take.step}.${x.take.output}` : null,
     approved: x.approved ? { by: x.approved.by, rule: x.approved.rule, via: x.approved.via, at: x.approved.at } : null,
     setAside: x.setAside ? { by: x.setAside.by, why: x.setAside.why, via: x.setAside.via, at: x.setAside.at } : null,
     failedChecks: x.failedChecks, notChecked: notCheckedOf(h, x), out: x.out, shipped: x.shipped, parts: x.parts.map((p) => ({ name: p.name, shipped: p.shipped })),
@@ -668,6 +684,8 @@ export type HandFile = {
   receipts: string[]; record: boolean;
   /** The newest receipt's output (its hash and size), so its picture can be served. */
   output: HandOutput | null;
+  /** What made it: the newest receipt's words, else its record's. */
+  made: MadeWords;
 };
 /** The runs and the files of one thing. */
 export type ThingGroup = { id: string; runs: string[]; files: string[] };
@@ -783,6 +801,8 @@ export type WaitItem = {
   pictures: string[];
   /** A wait about meshes (a pick among mesh takes, a mesh result): how many takes it is about; null for any other. */
   mesh: { takes: number } | null;
+  /** How many results wait here for one answer together (the parts of one piece of work: recipe-home.mts togetherWith), more than one; else null. */
+  parts: number | null;
 };
 /** What the game loads at a path: the run whose result is there (its record names it), the result and part, and whether the file is there. */
 export type Loaded = {
@@ -999,15 +1019,16 @@ function recordsAndHand(root: string, runs: ReadonlyMap<string, RunDigest>): { r
     records.set(pathKey(asset), { run: link?.run ?? null, asset });
     const named = link ? runs.get(link.run) : undefined;
     if (named?.kind === 'recipe') continue;
-    hand.set(pathKey(asset), { path: asset, run: link?.run ?? null, receipts: [], record: true, output: null });
+    hand.set(pathKey(asset), { path: asset, run: link?.run ?? null, receipts: [], record: true, output: null, made: madeWords(null, null, rec.provider) });
   }
   for (const r of [...runs.values()].filter((x) => x.kind === 'step').sort((a, b) => (a.id < b.id ? -1 : 1))) {
     for (const o of r.outputs) {
       if (o.path.split('/')[0].toLowerCase() === '.pixelriver') continue;
       const k = pathKey(o.path);
-      const f = hand.get(k) ?? { path: o.path, run: null, receipts: [], record: false, output: null };
+      const f = hand.get(k) ?? { path: o.path, run: null, receipts: [], record: false, output: null, made: o.made };
       f.receipts.push(r.id);
       f.output = o;
+      f.made = o.made;
       hand.set(k, f);
     }
   }
@@ -1125,7 +1146,7 @@ function failedOfStep(s: StepDigest | undefined): Failed | null {
 /** What waits in one run, and on whom (the Home waits on the owner decide the picks and approvals that are theirs). */
 function waitsOfRun(m: Model, r: RunDigest): WaitItem[] {
   const w = (who: WaitWho, what: string, extra: Partial<WaitItem> = {}): WaitItem => {
-    const item: WaitItem = { who, what, run: r.id, step: null, stepTitle: null, result: null, request: null, since: r.last ?? r.createdAt, review: null, failed: null, notChecked: null, pictures: [], mesh: null, ...extra };
+    const item: WaitItem = { who, what, run: r.id, step: null, stepTitle: null, result: null, request: null, since: r.last ?? r.createdAt, review: null, failed: null, notChecked: null, pictures: [], mesh: null, parts: null, ...extra };
     const s = item.step === null ? undefined : r.steps.find((x) => x.id === item.step);
     return { ...item, stepTitle: s ? pageLogic().titleHead(s.title, s.id) : null };
   };
@@ -1162,19 +1183,30 @@ function waitsOfRun(m: Model, r: RunDigest): WaitItem[] {
   if (r.unfolded.cancel) return [w('agent', 'advance')];
   const out: WaitItem[] = owedAsides(m, r).map((l) => w('agent', 'aside', { result: l.result, since: l.at }));
   const home = m.homeWaits.filter((x) => x.run === r.id);
+  // the parts of one piece of work that wait for the same answer (or gave it) are one item, its pictures the first three
+  const asOne = (them: readonly (string | null)[]) => (them.length > 1 ? { parts: them.length, pictures: them.slice(0, 3).flatMap(resultPictures) } : {});
+  const groupOf = (name: string | null) => r.results.find((x) => x.name === name && !x.failedChecks.length && x.notChecked === null)?.group ?? null;
+  const beside = <T,>(all: readonly T[], x: T, nameOf: (y: T) => string | null) => {
+    const g = groupOf(nameOf(x));
+    return g === null ? [x] : all.filter((y) => groupOf(nameOf(y)) === g);
+  };
   for (const hw of home) {
+    const same = hw.kind === 'result' ? beside(home.filter((x) => x.kind === 'result' && x.state === hw.state), hw, (x) => (x.kind === 'result' ? x.result : null)) : [hw];
+    if (same[0] !== hw) continue;
     const where = hw.kind === 'take' ? { step: hw.step, pictures: srcs(pickTakes(hw.step)), mesh: pickMesh(hw.step) } : { result: hw.result, pictures: resultPictures(hw.result), failed: failedCheck(hw.result), notChecked: notCheckedOfResult(hw.result), mesh: resultMesh(hw.result) };
-    if (hw.state === 'wait') out.push(w('owner', hw.kind === 'take' ? 'pick' : 'approval', { ...where, since: hw.since, review: hw.review }));
+    if (hw.state === 'wait') out.push(w('owner', hw.kind === 'take' ? 'pick' : 'approval', { ...where, ...asOne(same.map((x) => (x.kind === 'result' ? x.result : null))), since: hw.since, review: hw.review }));
     else if (hw.state === 'sent') out.push(w('agent', 'answered', { ...where, since: hw.choice?.choice?.at ?? hw.since, review: hw.review }));
   }
   // every result whose own chain is settled and that has no verdict waits for approval, whatever the run's other steps
   // are doing: the owner's when Home has its review, else the agent's; none in a trial run of an aspect whose bake-off
   // is undecided (its pick decides)
   if (r.stopAt === null && blindAspectOf(r, m.undecided) === null) {
-    for (const res of r.results) {
-      if (!res.ready || !res.take || res.approved || res.setAside || home.some((x) => x.kind === 'result' && x.result === res.name)) continue;
+    const open = r.results.filter((res) => res.ready && res.take && !res.approved && !res.setAside && !home.some((x) => x.kind === 'result' && x.result === res.name));
+    for (const res of open) {
+      const same = beside(open.filter((x) => r.unfolded.answered.includes(x.name) === r.unfolded.answered.includes(res.name)), res, (x) => x.name);
+      if (same[0] !== res) continue;
       // an approval or set-aside written and not folded yet answers it: the agent's advance folds it
-      out.push(w('agent', r.unfolded.answered.includes(res.name) ? 'answered' : 'approval', { result: res.name, pictures: resultPictures(res.name), failed: failedCheck(res.name), notChecked: notCheckedOfResult(res.name), mesh: resultMesh(res.name) }));
+      out.push(w('agent', r.unfolded.answered.includes(res.name) ? 'answered' : 'approval', { result: res.name, pictures: resultPictures(res.name), failed: failedCheck(res.name), notChecked: notCheckedOfResult(res.name), mesh: resultMesh(res.name), ...asOne(same.map((x) => x.name)) }));
     }
   }
   // a worker at it; else work that no worker is at waits for the agent's advance
@@ -1198,7 +1230,7 @@ function requestsOf(m: Model, g: ThingGroup): WorkshopRequest[] {
   return m.requests.filter((q) => (q.run != null && g.runs.includes(q.run)) || (q.started != null && g.runs.includes(q.started)) || (q.run == null && q.started == null && newest?.recipe != null && newest.subject !== null && q.recipe === newest.recipe.id && typeof q.name === 'string' && nameKey(q.name) === nameKey(newest.subject)));
 }
 
-const requestWaits = (qs: readonly WorkshopRequest[]): WaitItem[] => qs.filter((q) => OPEN_REQUEST.has(q.state) && !(q.state === 'running' && q.started)).map((q) => ({ who: q.state === 'running' ? 'running' : q.state === 'asked' ? 'owner' : 'agent', what: 'request', run: q.run ?? null, step: q.step ?? null, stepTitle: null, result: null, request: q.n, since: q.at ?? null, review: null, failed: null, notChecked: null, pictures: [], mesh: null }));
+const requestWaits = (qs: readonly WorkshopRequest[]): WaitItem[] => qs.filter((q) => OPEN_REQUEST.has(q.state) && !(q.state === 'running' && q.started)).map((q) => ({ who: q.state === 'running' ? 'running' : q.state === 'asked' ? 'owner' : 'agent', what: 'request', run: q.run ?? null, step: q.step ?? null, stepTitle: null, result: null, request: q.n, since: q.at ?? null, review: null, failed: null, notChecked: null, pictures: [], mesh: null, parts: null }));
 
 // ------------------------------------------------------------------------------------------------- a run's standing
 
@@ -1279,6 +1311,8 @@ export type TakeCell = {
   scale: number | null;
   /** The picture that stands for a mesh take: its run's shot (shotOf), for the take the run goes on with; else null. */
   shot: string | null;
+  /** A sound take's address (played on the stage), else null. */
+  sound: string | null;
   /** A take that is no picture and no mesh: the number its text is asked by (`api/workshop-text?n=`), else null. */
   text: number | null;
   /** A sheet whose step wrote its frame data beside it: the clip it plays, else null. */
@@ -1386,7 +1420,16 @@ export type Lane = {
    * aside or neither yet (`open`); null for a run that stops at a step, or whose results name no step of it.
    */
   result: { name: string; step: string; stage: string; state: 'approved' | 'set aside' | 'open' } | null;
+  /** Every result the run works on, in the recipe's order (LaneResult): what its Result shows and is answered by. */
+  results: LaneResult[];
 };
+/**
+ * A result of a run as the bench shows it: its name, and `item`, its part's, where it is one of several parts of one
+ * piece of work; the step it names; how it was answered (saidOf); the review that asks the owner for it while it waits on
+ * them (`review`: one for the parts that wait together); and its very take, whatever made it (its own step, a pick, the
+ * run a fork kept it from), by its key in the run that made it: null before there is one.
+ */
+export type LaneResult = { name: string; item: string | null; step: string | null; state: 'open' | 'approved' | 'set aside'; review: string | null; take: TakeCell | null };
 /**
  * A file a run was entered with: its port; for a take, the take it was (`from`, the run and its number in its thing `n`,
  * `take` its key in that run's cells) and no path; for a file, its project path (null from outside the game) and, when a
@@ -1427,7 +1470,10 @@ export type ThingHead = {
   /** The brief (briefOf) of the run whose result the game loads, else the oldest run's: a newer run never changes it. */
   brief: string | null;
   paths: string[]; loads: Loaded[];
+  /** No recipe run made it. */
   byHand: boolean;
+  /** What made it, where no recipe run did; else null. */
+  made: MadeWords | null;
 };
 export type ThingHistory = ThingHead & {
   stages: Array<{ word: string; steps: string[] }>;
@@ -1440,7 +1486,7 @@ export type ThingHistory = ThingHead & {
   briefDock: { briefs: Array<{ brief: string; runs: string[] }>; paths: string[]; role: string | null };
   requests: WorkshopRequest[];
   /** A thing with no runs: its files, with the receipts that wrote each and its picture. */
-  files: Array<{ path: string; receipts: string[]; record: boolean; src: string | null }>;
+  files: Array<{ path: string; receipts: string[]; record: boolean; made: MadeWords; src: string | null }>;
   version: string;
 };
 
@@ -1611,13 +1657,11 @@ function presetTitleOf(m: Model, r: Pick<RunDigest, 'recipe' | 'preset'>): strin
 }
 
 /**
- * A result's take: of the step it comes from, the take with the key its result names (a key names an attempt and an
- * index, the same in every step and every output of it), the picture before a file written beside it.
+ * A result's take: the one with the key its result names, of the step and output it names (a key names an attempt and an
+ * index, the same in every step and every output of it).
  */
-export function takeOfResult(r: { readonly steps: ReadonlyArray<Pick<StepDigest, 'id' | 'takes'>> }, res: Pick<ResultDigest, 'step' | 'take'> | undefined): TakeLite | undefined {
-  if (!res?.take) return undefined;
-  const mine = r.steps.filter((s) => res.step === null || s.id === res.step).flatMap((s) => s.takes).filter((t) => t.key === res.take);
-  return mine.find((t) => !/\.json$/i.test(t.take)) ?? mine[0];
+export function takeOfResult(r: { readonly steps: ReadonlyArray<Pick<StepDigest, 'takes'>> }, res: Pick<ResultDigest, 'take' | 'of'> | undefined): TakeLite | undefined {
+  return res?.take ? r.steps.flatMap((s) => s.takes).find((t) => t.key === res.take && `${t.step}.${t.output}` === res.of) : undefined;
 }
 
 /** A take's picture: its kept copy in the run that keeps it, or the file the game has with its hash. */
@@ -1630,16 +1674,18 @@ function takeSrc(root: string, t: TakeLite, shippedByHash: ReadonlyMap<string, S
 
 // ------------------------------------------------------------------------------------------------- a mesh's pictures
 
-/** A take that is a mesh: by what it measured, else by its name. */
-const isMeshTake = (t: TakeLite): boolean => (t.facts?.kind ?? factKindOf(t.take)) === 'mesh';
+/** What kind of file a take is: by what it measured, else by its name. */
+const takeKindOf = (t: TakeLite): string => t.facts?.kind ?? factKindOf(t.take);
+/** A take that is a mesh. */
+const isMeshTake = (t: TakeLite): boolean => takeKindOf(t) === 'mesh';
 
-/** A mesh take's address for the model viewer: its kept copy, or the file the game has with its hash; a .glb only (recipe-home serves no other mesh). */
-function takeModel(root: string, t: TakeLite, shippedByHash: ReadonlyMap<string, ShippedLite>): string | null {
-  if (!isMeshTake(t)) return null;
-  const kept = meshSrc(root, { kind: 'take', run: t.holder, take: t.take, hash: t.hash, bytes: t.bytes });
+/** The address of a take that is no picture (a mesh for the model viewer, a sound): its kept copy, or the file the game has with its hash; null for a type recipe-home does not serve. */
+function takeServed(root: string, t: TakeLite, shippedByHash: ReadonlyMap<string, ShippedLite>, as: 'mesh' | 'sound'): string | null {
+  if (takeKindOf(t) !== (as === 'mesh' ? 'mesh' : 'audio')) return null;
+  const kept = pictureSrc(root, { kind: 'take', run: t.holder, take: t.take, hash: t.hash, bytes: t.bytes }, as);
   if (kept) return kept;
   const s = shippedByHash.get(t.hash);
-  return s ? meshSrc(root, { kind: 'shipped', path: s.path, hash: s.hash, bytes: t.bytes }) : null;
+  return s ? pictureSrc(root, { kind: 'shipped', path: s.path, hash: s.hash, bytes: t.bytes }, as) : null;
 }
 
 /**
@@ -1657,6 +1703,20 @@ function shotOf(root: string, r: RunDigest): string | null {
   return null;
 }
 
+/** The take that stands for a run in a list: the take of its first result that has one, else the newest take of the last step that made one. */
+function listTake(r: RunDigest): TakeLite | undefined {
+  const last = [...r.steps].reverse().find((s) => s.madeIn === null && s.takes.length && !(s.stepType !== null && stepType(s.stepType)?.evidence === true));
+  return takeOfResult(r, r.results.find((x) => x.take)) ?? last?.takes.at(-1);
+}
+
+/** What kind of file a run makes: its recipe's word, or for a recipe that makes any kind what the take in its list row is; null before one is made. */
+function kindOfRun(r: RunDigest): string | null {
+  const makes = r.recipe?.makes ?? null;
+  if (makes !== 'any') return makes;
+  const take = listTake(r);
+  return take ? takeKindOf(take) : null;
+}
+
 /** The picture that stands for a take of a run: its own, or for a mesh its run's shot. */
 const pictureOfTake = (root: string, r: RunDigest, t: TakeLite): string | null => (isMeshTake(t) ? shotOf(root, r) : takeSrc(root, t, new Map()));
 
@@ -1664,17 +1724,17 @@ const pictureOfTake = (root: string, r: RunDigest, t: TakeLite): string | null =
 const takeCell = (root: string, s: StepDigest, t: TakeLite, shippedByHash: ReadonlyMap<string, ShippedLite>, shot: string | null): TakeCell => {
   const mesh = isMeshTake(t);
   const src = takeSrc(root, t, shippedByHash);
-  return { key: t.key, step: s.id, attempt: t.attempt, index: t.index, holder: t.holder, src, measured: t.facts, current: t.key === s.current, output: t.output, item: s.item, stream: false, mesh, model: takeModel(root, t, shippedByHash), shot: mesh && t.key === s.current ? shot : null, scale: t.scale, text: mesh || src ? null : takeText(root, t), clip: src && !mesh ? takeClip(root, s, t) : null, inset: t.output === 'placed' ? takeInset(root, s, t, shippedByHash) : null, art: t.art, label: t.label, resampled: t.resampled, ...(t.clean ? { clean: t.clean } : {}), beside: null };
+  return { key: t.key, step: s.id, attempt: t.attempt, index: t.index, holder: t.holder, src, measured: t.facts, current: t.key === s.current, output: t.output, item: s.item, stream: false, mesh, model: takeServed(root, t, shippedByHash, 'mesh'), sound: takeServed(root, t, shippedByHash, 'sound'), shot: mesh && t.key === s.current ? shot : null, scale: t.scale, text: mesh || src ? null : takeText(root, t), clip: src && !mesh ? takeClip(root, s, t) : null, inset: t.output === 'placed' ? takeInset(root, s, t, shippedByHash) : null, art: t.art, label: t.label, resampled: t.resampled, ...(t.clean ? { clean: t.clean } : {}), beside: null };
 };
 
 /**
- * A step's takes as a stage counts them: a file that is no picture and no mesh, written beside a picture or a mesh of the
+ * A step's takes as a stage counts them: a file that is no picture, mesh or sound, written beside one of these of the
  * same attempt (a drawn picture's script, a sheet's frame data), is that take's file, never a take of its own: it names
  * the output it was written beside (`beside`) and is never the current take; it stays in the list, so its text can be
  * opened.
  */
 export function besideFiles(cells: TakeCell[]): TakeCell[] {
-  const shown = (c: TakeCell) => c.src !== null || c.mesh;
+  const shown = (c: TakeCell) => c.src !== null || c.mesh || c.sound !== null;
   return cells.map((c) => {
     const o = shown(c) ? undefined : cells.find((x) => shown(x) && x.holder === c.holder && x.attempt === c.attempt);
     return o ? { ...c, beside: o.output, current: false } : { ...c, beside: null };
@@ -1817,14 +1877,15 @@ function headNow(m: Model, g: ThingGroup): ThingHead {
   const paths = [...new Set([...runs.flatMap((r) => r.paths), ...g.files])];
   const base = (p: string | undefined) => (p ? (p.split('/').at(-1) ?? p).replace(/\.[^.]*$/, '') : null);
   const name = named?.subject ?? base(loads[0]?.path ?? paths[0]) ?? newest?.recipe?.title ?? newest?.id ?? g.id;
-  const kind = newest?.recipe?.makes ?? (g.files[0] ? factKindOf(g.files[0]) : null);
+  // a recipe that makes any kind of file (custom) says none: then the kind of what its newest run with a take made
+  const kind = [...runs].reverse().map(kindOfRun).find((k) => k !== null) ?? (g.files[0] ? factKindOf(g.files[0]) : null);
   const aspect = [...runs].reverse().find((r) => r.aspect !== null)?.aspect ?? null;
   // the brief of the run the game loads, else the oldest run's that has one (a new run never changes it)
   const inGame = loads.find((l) => l.part === null && l.file === 'there' && l.run !== null && g.runs.includes(l.run));
   const shown = inGame?.run ? m.runs.get(inGame.run) : undefined;
   const brief = (shown ? briefOf(m, shown) : null) ?? runs.map((r) => briefOf(m, r)).find((b) => b !== null) ?? null;
   const recipe = newest?.recipe ? { id: newest.recipe.id, title: newest.recipe.title } : null;
-  return { id: g.id, name, kind, kindWord: recipe ? lowerHead(recipe.title) : null, group: aspect ?? recipe?.title ?? null, aspect, recipe, brief, paths, loads, byHand: !g.runs.length };
+  return { id: g.id, name, kind, kindWord: recipe ? lowerHead(recipe.title) : null, group: aspect ?? recipe?.title ?? null, aspect, recipe, brief, paths, loads, byHand: !g.runs.length, made: g.runs.length || !g.files[0] ? null : (m.hand.get(pathKey(g.files[0]))?.made ?? null) };
 }
 
 /** The picture of a file of the game as it is now (the bytes there: a file changed by hand shows what it holds), or null. */
@@ -1929,6 +1990,28 @@ function laneResult(r: RunDigest): Lane['result'] {
   return null;
 }
 
+/** Each result of a run with its very take (LaneResult); a model kept from another run is shown by that run's shot where this one took none. */
+function resultsOf(m: Model, r: RunDigest, shippedByHash: ReadonlyMap<string, ShippedLite>): LaneResult[] {
+  return r.results.map((x) => {
+    const t = takeOfResult(r, x);
+    const by = t ? r.steps.find((s) => s.id === t.step) : undefined;
+    const maker = t ? m.runs.get(t.holder) : undefined;
+    const cell = t && by ? takeCell(m.root, by, t, shippedByHash, shotOf(m.root, r) ?? (maker ? shotOf(m.root, maker) : null)) : null;
+    const asks = m.homeWaits.find((w) => w.kind === 'result' && w.run === r.id && w.result === x.name && w.state === 'wait');
+    return {
+      name: x.name, item: x.group === null ? null : x.name.slice(x.group.length + 1), step: x.step, state: saidOf(m, r, x),
+      review: asks?.kind === 'result' ? togetherWith(asks, m.homeWaits)[0].review : null,
+      take: cell ? { ...cell, key: takeKeyOf(cell) } : null,
+    };
+  });
+}
+
+/** How a result was answered: by its verdict, by an answer written in Home and not folded yet, or by the owner's word after it shipped (until another run's file replaces it). */
+function saidOf(m: Model, r: RunDigest, x: ResultDigest): 'open' | 'approved' | 'set aside' {
+  if (x.setAside || r.unfolded.aside.includes(x.name) || r.setAsideLater.some((l) => l.result === x.name && !replacedAt(m, r, l.result))) return 'set aside';
+  return x.approved || r.unfolded.answered.includes(x.name) ? 'approved' : 'open';
+}
+
 /** A thing's history: its stages, its lanes and their cells, the lines between them, and what each fork changed. */
 function historyOf(m: Model, g: ThingGroup): ThingHistory {
   const root = m.root;
@@ -1955,7 +2038,7 @@ function historyOf(m: Model, g: ThingGroup): ThingHistory {
       changes: parent && parent.kind === 'recipe' ? worded(m, r, changesOf(r, parent)) : [],
       requests: requests.filter((q) => q.run === r.id || q.started === r.id).map((q) => q.n),
       remake: remakeOf(m, r.id),
-      result: laneResult(r),
+      result: laneResult(r), results: resultsOf(m, r, shippedByHash),
     };
   });
   const lines: Array<Omit<Line, 'stream'>> = [];
@@ -2035,7 +2118,7 @@ function historyOf(m: Model, g: ThingGroup): ThingHistory {
   }
   const files = g.files.flatMap((p) => {
     const f = m.hand.get(pathKey(p));
-    return f ? [{ path: f.path, receipts: f.receipts, record: f.record, src: filePicture(m, p) }] : [];
+    return f ? [{ path: f.path, receipts: f.receipts, record: f.record, made: f.made, src: filePicture(m, p) }] : [];
   });
   // the head's runs: what the game loads first, then what waits on the owner, then what waits on the agent, runs or is stuck
   const matters = lanes.filter((l) => ['in the game', 'waiting', 'running', 'stuck'].includes(l.standing.state) || (l.standing.state === 'set aside' && l.standing.inGame));
@@ -2171,7 +2254,8 @@ function cardOf(m: Model, g: ThingGroup): ThingCard {
     }),
   };
   const newestSettled = [...standings].reverse().find((s) => s.state === 'in the game' || s.state === 'replaced' || s.state === 'approved' || s.state === 'set aside');
-  const inGame = head.loads.some((l) => l.file === 'there' && (l.run === null || g.runs.includes(l.run)));
+  // a file no recipe run made is the game's as it stands: the receipt its record names is no run of this thing
+  const inGame = head.loads.some((l) => l.file === 'there' && (!g.runs.length || l.run === null || g.runs.includes(l.run)));
   return {
     ...head, runs: g.runs, inGame, waiting: waits.some((w) => w.who === 'owner'), setAside: (!inGame && newestSettled?.state === 'set aside') || standings.some((st) => st.state === 'set aside' && st.inGame),
     standing: standings.at(-1) ?? null, waits, mini,
@@ -2961,6 +3045,8 @@ export type ShelfStage = { stage: string; steps: ShelfStep[] };
 /** A preset: its name, where it was read, its summary, the ways it names, whether a run of it can spend, its stages and services. */
 /** A preset on the shelf: its stages and services, and what a run of it asks of the person (its takes, its picks, the paid services it can use). */
 export type ShelfPreset = {
+  /** Options of other variants that the preset explicitly rules out, even if the chosen one is not ready. */
+  excludedOptions?: string[];
   name: string; source: string; summary: string | null; variants: Record<string, string>; paid: boolean; crosses: ShelfCross[]; stages: ShelfStage[]; uses: ShelfService[];
   /**
    * Whether a run of it can start here by the readiness facts kept: every step has a way that is ready (false: a step's
@@ -3018,7 +3104,8 @@ export function codexPaints(step: Readonly<Record<string, unknown>>, inputs: unk
   for (const [port, refs] of Object.entries(isRecord(step.needs) ? step.needs : {})) if (Array.isArray(refs)) needs[port] = refs.filter((r) => typeof r === 'string');
   const given = Array.isArray(inputs) ? inputs.filter(isRecord).flatMap((i) => (typeof i.name === 'string' ? [{ name: i.name, optional: i.optional === true }] : [])) : [];
   if (imageRef(needs, { inputs: given }).kind === 'edit') return false;
-  return (typeof value === 'string' ? value : (project ?? unnamed)) === 'codex';
+  const to = typeof value === 'string' ? value : (project ?? unnamed);
+  return to === 'codex' || to === 'codex-unpaid';
 }
 
 /**
@@ -3091,7 +3178,7 @@ export async function workshopShelf(projectRoot: string, { env = process.env, re
   // person's recipes are read from their home (none in a test run that names no home), so a change there shows too
   const personal = personalRecipesDir(env);
   // the requests handed in too: a request for a new run of a recipe shows on its card
-  const key = [m.key, treeStamp(path.join(root, 'pixelriver', 'recipes')), readyStamp(root),
+  const key = [m.key, treeStamp(path.join(root, 'pixelriver', 'recipes')), readyStamp(root, env),
     personal === null ? 'personal:none' : `personal:${treeStamp(personal)}`, JSON.stringify(m.requests)].join('\n');
   if (shelf && shelf.key === key) return shelf.view;
   const { run, sourceTakes } = await import('../commands/recipe.mts');
@@ -3101,12 +3188,13 @@ export async function workshopShelf(projectRoot: string, { env = process.env, re
   const facts = readReadyFacts(root);
   let project: UnnamedImage;
   try {
-    const named = projectImageProvider(root);
+    const named = gameImageProvider(root, { env: { ...env } });
     project = named === 'openai' || named === 'codex' ? named : undefined;
   } catch {
     project = undefined;
   }
-  const unnamed = facts.at === null ? undefined : unnamedOf(facts.image);
+  const { unnamed, codexKey } = paintKept(root, facts, env);
+  if (unnamed === 'account') project ??= 'codex';
   /** Where a painting goes by the facts kept (codexPaints), and whether that service is ready (null: not looked up). */
   const painting = (step: Readonly<Record<string, unknown>>, inputs: unknown): ShelfPainting => {
     const codex = codexPaints({ ...step, type: 'image' }, inputs, project, unnamed);
@@ -3174,7 +3262,19 @@ export async function workshopShelf(projectRoot: string, { env = process.env, re
       // what it can spend: the dry run's reckoning; a recipe that does not check (it cannot run) by its strip's step types
       const cost = costWith(preset, withIt);
       const ps = stagesCosted(psRaw, cost);
+      // A missing service can leave the visible rail empty. Use the checked recipe, including nested steps.
+      // Only a fixed variant can rule out a sibling's option. Keep shared options and automatic choices.
+      const excluded = new Set<string>();
+      if (priced && preset) for (const step of priced.steps) {
+        const fixed = step.variants?.find(v => v.id === own(preset.variants, step.id));
+        if (!fixed) continue;
+        const kept = new Set([...fixed.rail.basic, ...fixed.rail.advanced]);
+        for (const v of step.variants ?? []) for (const option of [...v.rail.basic, ...v.rail.advanced]) {
+          if (!kept.has(option)) excluded.add(step.id + '.' + option);
+        }
+      }
       presets.push({
+        ...(excluded.size ? { excludedOptions: [...excluded] } : {}),
         name, source: str(p.source) ?? 'shipped', title: str(said?.title) ?? null, summary: str(said?.summary) ?? null, variants, paid: cost ? cost.cost === 'can-spend' : stagesPay(ps), cost, ready: readyOf(withIt), crosses: crossesShown(withIt), stages: ps, uses: shelfUses(ps),
         takes: asks ? asks.takes : null, picks: asks ? asks.picks : null, services: cost ? cost.names : isRecord(withIt) ? paidServices(byFacts(withIt.stages, withIt.inputs)) : [],
       });
@@ -3217,16 +3317,9 @@ function shelfTitle(title: unknown, captured: boolean): { title?: string; origin
  * or read beyond the provider cards.
  */
 export function recipeCost(root: string, recipe: Recipe, preset: Preset | null, variants: Readonly<Record<string, string>>, { facts, env, operations, cardsRead }: { facts: ReadyFacts; env: Env; operations: OperationLookup; cardsRead?: () => ReturnType<typeof loadCards> }): ShelfCost {
-  let named = false;
-  try {
-    named = projectImageProvider(root) !== undefined;
-  } catch {
-    // a services.imageProvider pixelriver image does not support: the image step refuses it itself
-  }
-  const unnamed = named || facts.at === null ? undefined : unnamedOf(facts.image);
   const contracts = { operations };
   const { options } = optionsInForce(recipe, preset, variants);
-  const priced = priceSteps(root, paidSteps(recipe, { variants, options, contracts }), recipe, { variants, options, cards: () => null, unnamed, contracts });
+  const priced = priceSteps(root, paidSteps(recipe, { variants, options, contracts }), recipe, { variants, options, cards: () => null, ...paintKept(root, facts, env), contracts });
   return planCostOf([...priced, ...toolSteps(root, recipe, { variants, inputs: {}, env, ...(cardsRead ? { cardsRead } : {}) })]);
 }
 
@@ -3413,6 +3506,8 @@ export type RunRow = {
   paid: boolean; known: boolean; accounts: string[];
   at: string | null;
   picture: string | null; mesh: boolean;
+  /** What kind of file it makes (kindOfRun): the mark a row without a picture shows. */
+  kind: string | null;
   /** A sheet's picture: its first frame's size (from its left top), so its thumbnail shows one pose; null for any other. */
   frame: { w: number; h: number } | null;
 };
@@ -3442,10 +3537,9 @@ const runLists = new WeakMap<Model, { ready: string; view: RunListView }>();
  * call, as it may go to OpenAI (`known`: false). The one way the Workshop decides what a run's steps can spend.
  */
 export function spendingSteps(root: string, cur: RunNow, facts: ReadyFacts, { env }: { env?: Env } = {}): { steps: Set<string>; own: Set<string>; known: boolean; paid: PaidStep[] } {
-  const unnamed = facts.at === null ? undefined : unnamedOf(facts.image);
   const runs = (s: RecipeStep) => cur.model.steps.get(s.id)?.state !== 'skipped';
   // only where each step goes is asked here, never a figure: no provider card is read for a price
-  const paid = modelPaid(root, cur.model, { unnamed, env: env ?? null, runs });
+  const paid = modelPaid(root, cur.model, { ...paintKept(root, facts, env), env: env ?? null, runs });
   return { steps: new Set(paid.filter((p) => p.unit === 'call').map((p) => p.step)), own: new Set(paid.filter((p) => p.unit !== 'call').map((p) => p.step)), known: facts.at !== null, paid };
 }
 
@@ -3487,11 +3581,7 @@ function runRowOf(m: Model, r: RunDigest, facts: ReadyFacts): RunRow {
     return { word, state: top.state, reused: !own.length, failed: own.some((s) => s.check?.outcome === 'fail') };
   });
   const at = standing.state === 'running' ? r.steps.find((s) => s.state === 'started' || s.state === 'calling') : undefined;
-  // its picture: the take of its first result that has one, else the newest take of the last step that made one
-  const res = r.results.find((x) => x.take);
-  const resTake = takeOfResult(r, res);
-  const last = [...r.steps].reverse().find((s) => s.madeIn === null && s.takes.length && !(s.stepType !== null && stepType(s.stepType)?.evidence === true));
-  const take = resTake ?? last?.takes.at(-1);
+  const take = listTake(r);
   return {
     run: r.id, thing, name: g ? headOf(m, g).name : (r.subject ?? r.id), n: g ? g.runs.indexOf(r.id) + 1 : 0,
     recipe: r.recipe ? { id: r.recipe.id, title: r.recipe.title } : null, preset: r.preset, presetTitle: presetTitleOf(m, r),
@@ -3501,7 +3591,7 @@ function runRowOf(m: Model, r: RunDigest, facts: ReadyFacts): RunRow {
     running: at ? { step: at.id, stage: at.stage, since: at.attempts.at(-1)?.startedAt ?? null } : null,
     ...runSpend(m, r, facts),
     at: r.createdAt,
-    picture: take ? pictureOfTake(m.root, r, take) : null, mesh: take ? isMeshTake(take) : false,
+    picture: take ? pictureOfTake(m.root, r, take) : null, mesh: take ? isMeshTake(take) : false, kind: kindOfRun(r),
     frame: take ? frameOf(m.root, r, take) : null,
   };
 }
@@ -3524,7 +3614,7 @@ function frameOf(root: string, r: RunDigest, t: TakeLite, animated = false): Thu
 export function workshopRunList(root: string, { env = process.env, requests = [] }: WorkshopOpts = {}): RunListView {
   const m = readModel(root, env, requests);
   // what can spend is read by the readiness facts kept, so the list is read again when they change
-  const ready = readyStamp(root);
+  const ready = readyStamp(root, env);
   const had = runLists.get(m);
   if (had && had.ready === ready) return had.view;
   const facts = readReadyFacts(root);

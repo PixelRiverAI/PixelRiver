@@ -1,217 +1,153 @@
 ---
 name: pixelriver-build
-description: Build or continue a PixelRiver game from pixelriver/wiki/plan.md. Use after interview or onboarding handoff and when asked to build, continue, finish or add features to a PixelRiver game.
+description: Build, continue or finish a PixelRiver game after interview or onboarding. Also use for handheld player games, .river editing and creator feed publishing.
 license: PixelRiver License 1.1 (LICENSE at the plugin root)
 ---
 
-# PixelRiver build loop
+# Build a PixelRiver game
 
-The game is **not done** until every task in `pixelriver/wiki/plan.md` is checked with evidence at its
-rung ([references/verify.md](references/verify.md): rung 5, seen in the running game, for anything
-visible or interactive, rung 4 for wiring and sound; "(user judgment)" tasks never block done), the
-polish milestone is complete when the plan has one, and the Finishing checklist below passes.
+Make a game people want to show a friend: fun from the first minute, good to look at everywhere, nothing broken. Get it
+playable early, then better pass by pass. Look at it and have it played far more often than seems necessary. Go further
+than these rules ask wherever that makes the game better.
 
-**A milestone is not a stopping point. End your turn only when Finishing is done or that is
-how a work-blocking question waits (`pixelriver guide question-handoff`).** A hands-off user expects no check-ins
-(what waits on them: `pixelriver turn`). Nor is a side request: answer, say "back to
-<next task>", go on.
+Handheld player game, `.river` file or creator feed, asked for by name: read [handheld.md](references/handheld.md) first.
 
-**Every file the game loads comes from a recipe run** (`pixelriver guide asset-recipes`): `pixelriver recipe list`;
-none fits: `recipe run custom`; made outside a run: `pixelriver made`.
+**Keep building until Finishing is done.** A closed milestone or an answered side question is not the end. End your turn
+only when a question blocks all work (`pixelriver guide question-handoff`), when only background work is left (your last
+line says what runs; [orchestration.md](references/orchestration.md) §6), or when the owner asks you to pause or stop:
+`pixelriver hold "<their words>"`, and `pixelriver hold --end` to go on.
 
-**Waiting on your own background work is not a stopping point either**: build the next item meanwhile; no sleep-poll
-loops, at most one check of a notes file per real work item. When only background results remain, end the turn only
-where a completion notice wakes you (Claude Code), else wait once within the box (orchestration.md §6). A turn that
-ends while a gate, playtest or scenario run goes on says in its last line (just above a waiting link line, which stays
-last) what runs and that you carry on by yourself when it finishes. Each helper
-gets the `agentMinutes` box and a notes file and is in the ledger (`pixelriver agent`); at box end check once,
-relaunch only what died, use what it wrote. Fan-out, caps and waiting per host:
-[references/orchestration.md](references/orchestration.md).
-
-**Time budget.** With `budget.hours` set, `pixelriver status` shows the clock, phase, floor, late milestones and
-caps; follow [references/budget-mode.md](references/budget-mode.md): its caps and "Finishing under a budget" replace
-the open-ended rules below. `stage=finishing` from `pixelriver budget`'s floor (70% unless `budget.floorAt` moves it),
-earlier only with every dimension 8+, every round spent with Could not raise rows, an accepted critic waiver or
-`--reason "user: <their words>"`; from Finishing time (87.5%; under 2 h 15 min before the end, not before 70%) only Finishing 5-8;
-past the budget, finish now. Lowering `lastRoundAt` or `floorAt` takes `--user-approved "<their words>"`.
-
-## After a compaction
-
-Reload this skill (as the CLI block below says), run `pixelriver status`, read
-`pixelriver/wiki/plan.md`, rebuild your task list from `pixelriver status --tasklist --json`, and reread pages other
-agents wrote; before your next commit, `pixelriver guide commits`; when finishing, re-read
-[references/finishing.md](references/finishing.md) (`pixelriver guide finishing`). Claude Code's tool names: [references/host-claude-code.md](references/host-claude-code.md).
+**After a compaction:** `pixelriver status`, `pixelriver/wiki/plan.md`, rebuild your task list from
+`pixelriver status --tasklist --json`, and reread only pages others changed. Host names and limits:
+[Claude Code](references/host-claude-code.md), [Codex](references/host-codex.md).
 
 ## Calling the PixelRiver CLI
 
-Run `pixelriver <command>` unpiped (no tail, head, grep, cut, sed: it fits one view; `--json` to parse;
-on Windows the Bash tool has it on PATH where PowerShell may not). Else run the stable
-launcher: in bash `node "${PIXELRIVER_HOME:-$HOME/.pixelriver}/bin/pixelriver.mjs" <command>`; in PowerShell, which
-reads that `${...}` as empty, the path the session-start hook's `PixelRiver CLI:` line prints (else
-`node "<this skill's folder>/../../cli/pixelriver.mjs"`).
-Subagent prompts and committed scripts use bare `pixelriver` or the launcher, never a versioned plugin path.
-Load skills with your host's skill tool (Claude Code: the Skill tool; Codex: open its SKILL.md, listed as pixelriver:<name>;
-Copilot or VS Code: its skill tool or /pixelriver:<name>); only a host with none reads `<this skill's folder>/../<name>/SKILL.md`.
-`pixelriver guide <name>` prints a reference (long ones by `--section "<heading>"`; no name lists them); prompts
-name it, never a plugin path.
+Run `pixelriver <command>` in the shell; on Windows use the Bash tool, PowerShell may not have it. Not found: use the
+path on the session-start `PixelRiver CLI:` line, else `node "<this skill's folder>/../../cli/pixelriver.mjs"`.
+`pixelriver guide <name> --section "<heading>"` prints part of a reference page, `--all` a long one whole. Load another
+PixelRiver skill with your host's skill tool; a host with none reads `<this skill's folder>/../<name>/SKILL.md`. In prompts
+for helpers and in committed scripts write bare `pixelriver`, never a versioned plugin path.
 
-## Ship first, then deepen
+## Playable first
 
-The session can end at any moment (time, budget, the user), so **every commit must be the best
-playable version of the game so far.**
-
-1. **Playable end to end first.** Before content, extra screens or polish, get the whole loop
-   working: a start state (a bare title is fine) → play (the core verbs at the feel values from
-   `design/controls.md`, win and lose, with a forgiving opening that is never empty: the first
-   minute survivable with sloppy play, the core fantasy on screen by about 10 s; `pixelriver-polish`
-   item 6) → game over → restart. "Rough" means little content and no polish yet, never wrong feel.
-   Not playable within about 15 minutes (`date`) for a small game: cut scope. **This first playable commit already has the
-   playtest kit** (the scaffold wires it; otherwise `pixelriver kit add`) where the kit can own the loop; a game it
-   cannot own writes `playtest kit: n/a: <reason>` in `tech/verification.md`, and the gate and its "0 skipped" rule do
-   not apply: which games, and what the kit runs, in first-milestone.md §3. Commit it.
-2. **Then deepen milestone by milestone in plan order** (the art trial comes before bulk content).
-   Commit whenever the game is playable and better, ticking the `plan.md` tasks each completes. Fold polish and audio (the
-   `pixelriver-polish` items) into each feature as you build it.
-3. **Never leave the game broken:** revert a change still not working when you must move on.
-
-**Keep overhead proportional to the game.** Wiki pages at the milestone's end (step 7; decisions and learnings at
-once, ticks per commit); `pixelriver playtest .` once per milestone (under 2 h none before Finishing 3) plus targeted
-re-runs. Reach deep states with setup scenarios (`inject`) and `pixelriver playtest script`, never a harness per feature. Hand large, self-contained implementation
-chunks to helpers that own disjoint files (orchestration.md), and edit files with your host's
-file-edit tool or a script file, never heredoc or `sed` patches. Read only the references you need.
-
-## Before the first milestone
-
-0. **The request is in the plan.** If what the user asked for is not in `plan.md`, add it first
-   (a milestone, or tasks with in-game acceptance criteria), then run the loop. Paste the first request word for word
-   into `pixelriver/sources/brief.md` (the done audit reads it). A request made mid-build, before any
-   work on it: `pixelriver wiki request "<their words>" --task "<task> — accept: <observable>" [--milestone M<n>]`
-   (brief.md, a "(later request)" Asked-for line and the plan task in one step; a look request's
-   accept is a `pixelriver compare` axis with numbers; else `--na "<why>"`), mirror the task into the
-   task list, acknowledge it to the owner in one line, then build.
-1. **Read and set up** by [references/first-milestone.md](references/first-milestone.md) (`pixelriver guide
-   first-milestone`): the design pages, `pixelriver capabilities --host --tools <your tool names>` once per session,
-   a new web game's scaffold (before you scaffold) and the kit. No Chromium: tell the owner in one line that it
-   downloads a browser of several hundred MB, once, then `pixelriver playtest install-browser` in the game folder
-   (never a bare `npx` install; in the background).
+- **The owner's words are the plan.** The first request goes word for word into `pixelriver/sources/brief.md` and all of
+  it into `plan.md`. A later one gets a line back to them and `pixelriver wiki request "<their words>" --task "<task> —
+  accept: <what can be seen>"`: after the work when this turn finishes it, else first. If it changes the look, change the
+  target frame it touches first.
+- **Set up** by [first-milestone.md](references/first-milestone.md): what to read, the scaffold, the playtest kit.
+- **The whole loop before content:** start, play at the feel values of `design/controls.md`, win, lose, restart. The first
+  minute survives sloppy play and shows the core idea within 10 seconds. A small game gets there in about 15 minutes,
+  under an owner's time limit by a quarter of it; if not, get the loop running with fewer parts, then add the rest back.
+  Little content is fine here, wrong feel is not, and the real look starts right after it.
+- From then on **every commit is the best playable version so far.** Revert a change that still fails when you move on.
 
 ## The milestone loop
 
-For the current milestone in `plan.md`:
+In plan order, the art trial before bulk content:
 
-1. **Query** (`pixelriver-wiki`): at milestone start, the area's learnings and decisions
-   (`pixelriver wiki brief <area>` prints them with the owning sections). Reread a page only when another
-   agent or session wrote it, after a compaction, or before changing a fact it owns.
-   Check pinned art. Plan [game objects and live variants](references/game-objects.md).
-2. **Implement** the tasks to the wiki's numbers: feel values from `design/controls.md`, palette
-   and on-screen sizes from `art/direction.md`, sounds from `audio/direction.md`, screens from
-   `ui/flow.md`. Every helper that edits code or makes assets gets `pixelriver wiki brief <area|file…> --out .pixelriver/briefs/<name>.md`
-   in its prompt (orchestration.md §5).
-   **Declare as you build** ([references/playtest-kit.md](references/playtest-kit.md), pixelriver-editor.md §1;
-   editor lint from M1's close):
-   - log tools, inputs, results and dependencies in `pixelriver/objects.json`.
-   - each `## Asked for` item that can be stated in state or event terms (the boss has 3 phases,
-     6 gem colors spawn) gets an objective or `emit()`ed event
-     and a committed scenario `pixelriver/scenarios/<name>.json` whose `proves` names the item and that
-     reaches it through play (`keys`, `pad` steps, input-like actions, the bot, `watch`), never by
-     setting it;
-   - each reachable stage, level, boss and ending gets a setup scenario (`inject`: its starting
-     point) to reach, verify and polish it at rung 5 without playing up to it;
-   - each feel row (`design/feel.md` `## Tuning`, `design/controls.md`) names a knob in `defineKnobs`, read where
-     used, never copied at startup (`feel-not-knob`; "not a knob: <why>" on a row that must stay a constant);
-   - each placed kind (enemies, crates, pickups) is an entity type (`view`, `entities`) with its `items` in one edit
-     (`items: []`: none; `editor-no-types`, `editor-items-missing`; nothing placed: "entity types: n/a: <why>" on
-     `tech/verification.md`);
-   - test actions (setup, spawn, win, lose) get `label` and `group`; watched numbers are readouts; a committed
-     scenario with `editor` steps proves the surface acts on play.
-   The starter's surface becomes the game's, never deleted; `pixelriver editor` shows it; plain constants:
-   `pixelriver editor knobs <file> --write`.
-3. **Run it** ([references/verify.md](references/verify.md)):
-   - `pixelriver scenario run <name> <name>`: the milestone's new scenarios, by name in one call. The close's
-     `--all --commit` is the one full gate: **where the kit applies it must pass at milestone close and Finishing**,
-     `--quick` before the commits between (Commits); a skipped scenario is not a pass (commits.md: environment skips). The n/a paths have no `pixelriver playtest script` either.
-   - `pixelriver playtest script <steps.json>` for exact checks (steps files under `scripts/`).
-   - `pixelriver playtest . --keys "<keys that start and play>"` builds and serves the **production**
-     build: the shipping check (no console errors, non-blank, input response, sounds; `kit: absent`
-     is correct there).
+1. `pixelriver wiki brief <area>`: what is known and decided. 3D: `pixelriver guide 3d-models --section "Plan the models"`.
+2. Build to the wiki's numbers, and with the code:
+   - a scenario for each asked-for item that is an event or a state (the boss has 3 phases): `proves` names it, and play
+     reaches it, never a setter;
+   - a setup scenario (`inject`) for each stage, level, boss and ending: only through it do judges and players see late
+     content;
+   - feel values as knobs (`defineKnobs`), read where used: M1 cannot close without any.
 
-   Stop dev servers you start. Read the reports; **look at every screenshot**.
-4. **Compare with the target frame** on the gradeable axes, scale included (pixelriver-target-art
-   "Grading the game against the target"): each gap names its axis and game change. Target images
-   and no Game Targets: write them first, budget too. Each milestone ends with a target check (game-targets.md).
-5. **Fix and re-run** until each acceptance criterion is met at its rung. If a failure returns,
-   change the approach (`learnings.md`, simplify, isolate).
-   Every tool workaround gets `pixelriver wiki learn "<area>: <title>" --symptom "…" --cause "…" --fix "…"`
-   naming the exact command or location ("use `pixelriver zoom`").
-   **After 3 distinct failed approaches**, leave the task unchecked as "- [ ] <task> — left open:
-   <what you tried>", add a learning, move on, and list it in the final report.
-6. **Check off** each task in `plan.md` only with evidence at its rung, by reference:
-   `pixelriver wiki tick plan.md "Boss telegraph" --evidence scenario:boss-telegraph/windup "game.boss.phase = 2"`
-   writes `- [x] Boss telegraph — evidence: …` and refuses evidence that does not exist;
-   then mark that task done in your host's task list (rebuild it from `pixelriver status --tasklist --json` only at a
-   milestone close and after a compaction). Below its rung, leave it
-   unchecked and note what is missing. A milestone that adds content is accepted only when each
-   `## Content roster` kind it adds is on screen in a rung-5 capture (a setup scenario reaches late
-   content), and when the clumsy-player bot's outcomes per level band (`pixelriver sweep`, several seeds)
-   are in `## Difficulty curve`, tuned until each band hits its target.
-7. **Ingest** (`pixelriver-wiki`): refresh every page `pixelriver wiki owners --since <last M commit>` lists
-   (entity pages under `world/` and `design/mechanics/` included: lint `entity-stale`), turn each
-   `pixelriver wiki inbox` line into a learning or a page edit, run `pixelriver wiki sync`, fill what it cannot know on each new
-   `assets/<family>.md` (Integration, why the method fits), add decisions and learnings for
-   anything that took more than one attempt. A wiki catch-up helper gets the entity pages in scope. Never generate a
-   record's content by script; record commands that need no reading in between (several ticks, several learnings) go
-   in one shell call joined with `&&` (PowerShell 5.1 has none: the Bash tool).
-8. **Close the milestone:** a web game runs `pixelriver playtest .` on the production build and opens its
-   screenshots (required; under 2 h none: Finishing 3 runs it; a non-web engine: first-milestone.md §4).
-   Then `pixelriver milestone close M<n> --playable "<what the player can do now>"`: it refuses open tasks, a stale playtest or an M1 that declares
-   nothing to the editor (`--skip-editor "<why>"`), rewrites Current milestone and Current status, logs, indexes and lints. Fix every lint error,
-   commit with the gate command it prints, and relay its "tell the owner:" line (and its capture
-   sheet, if any, where your host can send files). At M1 close also: `pixelriver guide first-milestone --section "At M1
-   close"` (verify.md, the "M1 playable" push, the owner checkpoint; none in a hands-off build).
+   Optional, for an owner who will use them: item menus and readouts
+   ([pixelriver-editor.md](references/pixelriver-editor.md)), [objects.json](references/game-objects.md), a wiki page per
+   character or level.
+3. `pixelriver scenario run <names>`, look at the result, fix until the acceptance holds. After three different failed
+   approaches write "- [ ] <task> — left open: <what you tried>" and go on; the final report names it.
+4. Tick what is proven, at once: `pixelriver wiki tick plan.md "<task>" --evidence scenario:<name>[/<shot>]`.
+5. Close: new content seen on screen, the clumsy bot (`pixelriver sweep`) inside `## Difficulty curve`, `pixelriver
+   playtest .` on the production build with its screenshots opened, then `pixelriver milestone close M<n> --playable
+   "<what the player can do now>"`, which names what is still missing and moves the owner's later requests that are still
+   open to the next milestone. M1 also: first-milestone.md §5.
 
-**Commits.** **Never commit over a FAIL.** Mid-milestone: `pixelriver scenario run --quick --commit -m "<msg>"`; at
-milestone close and Finishing: `pixelriver scenario run --all --commit -m "<msg>"`; in the background where the host can, one at a time.
-Before a session's first commit, when a run is owed and when the owner asks for a change:
-[references/commits.md](references/commits.md) (`pixelriver guide commits --section "<heading>"`).
+**Helpers** take whatever splits into separate files: asset families, places, enemies, menus, look gaps grouped by the
+files they touch. Keep the hero, the camera and the shared files yourself. Ordinary helpers need nobody's consent; briefs,
+limits and workflows: [orchestration.md](references/orchestration.md).
+
+**Assets:** every file the game loads comes from a recipe run the owner can follow (`pixelriver recipe list`). Your own
+work goes to drafts and is handed in, a folder at once: `pixelriver recipe run custom --file …`. Read
+[art-and-audio.md](references/art-and-audio.md) before the first asset, `pixelriver guide asset-recipes --section "In
+short"` before the first run. Paid calls need the owner's yes.
+
+## See it and play it
+
+- **Look** after every visible change: `pixelriver look [<scene or setup>...] [--beside <picture>]`, the running game on
+  the real graphics card in one sheet (a quick look, never gate evidence). Open every picture you make.
+- **Play** it yourself: `pixelriver playtest step <session> new [--from <setup scenario>]`, then `"<moves>"` as often
+  as you like, then `end`. Each call returns the end picture, a strip and the events heard.
+- **Look check**, when the first real art is on screen and after each content batch or batch of look requests:
+  `pixelriver targets packet`, then fresh scorers. The verdict on the look is theirs, not yours and not `compare`'s numbers.
+- **Play check**, at the first complete loop and after each content batch: 2 or 3 fresh players (`pixelriver:player` on
+  Claude Code, else new isolated helpers registered with `--role player`), each on a stretch likely to confuse. They get
+  the controls, a start scenario and pictures; no source, wiki or solution. They report where they were stuck, what they
+  thought the place wanted, what was dull, unfair or good. New players each time. Timing needs `pixelriver feel check`
+  and the owner instead.
+
+  It costs about 0.2 million tokens a player. A small game needs one or two for minutes. Say so to the owner before the
+  first round.
+
+`pixelriver status` names the check that is due. What a player sees or does counts as done when you saw it happen in the
+running game; anything less is reported as unproven ([verify.md](references/verify.md)).
+
+## Quality
+
+A plain result that passes every check is not finished. From the first real art on, make the best-looking and
+best-feeling version you can, and say so in the brief of every helper that draws, models or builds a place.
+
+- **Places** each have their own shapes, light and movement, near, middle and far.
+- **Light and surfaces:** shadows, contact shadows where things meet the ground, darker corners, materials with wear and
+  variation. A simple style gets its richness from gloss, layered light and clutter.
+- **Life:** plants, cloth and water move; what the player hits or brushes reacts; every core action answers at once with
+  motion, sound and effect.
+- **Characters:** a clean skeleton, weight, wind-up and recovery. Check them moving and close up (`pixelriver rig check`,
+  `hold check`).
+- **Title, menus and HUD:** one idea only this game has.
+- **Plain means:** ball-on-stick trees, plain boxes, capsule limbs, one-colour ground, empty sky, evenly spaced props, one
+  area recoloured as another, a card over a dimmed game.
+
+Load pixelriver-ui before the first screen and pixelriver-polish before you polish.
+
+**Raise the bar from your own picture** (first-milestone.md §6). With the first real art in, and again with the content,
+capture the opening and the busiest moment, make a much richer picture of each from the same camera, and rebuild towards
+it. Such pictures never ship.
+
+**Keep going while it gets better,** when the content is in or the owner wants more polish:
+
+1. Commit, and capture the opening, the busiest view, each place and the core action with one script you can run again.
+2. Players, a look check and a helper who tries to break it, side by side. Fix what they found, worst first.
+3. Run the script again. A fresh judge picks blind from shuffled pairs (`pixelriver critic pick --old <folder> --new
+   <folder>`); where the old one wins, take the change back or redo it once.
+
+Two or three passes, more only while the new build wins, without limit only on the owner's word. Their time, spending limit
+or word ends it.
+
+## Commits
+
+Commit whenever the game is playable and better. **Never commit over a FAIL.** Between closes: `pixelriver scenario run
+--quick --commit -m "<msg>"`; at a close and at Finishing: `--all --commit`, in the background, one at a time. Time-outs on
+a busy PC stay owed. The owner's words ("a smoke test is fine") can reduce the gate to `--quick`; your report then says
+what was not run. Owed runs, changes the owner asks for: [commits.md](references/commits.md).
 
 ## Finishing
 
-Read [references/finishing.md](references/finishing.md) whole (`pixelriver guide finishing`) when the build reaches
-Finishing and after a compaction while finishing. Start with `pixelriver project set stage=finishing`; under a time
-budget, budget-mode.md "Finishing under a budget" times each step.
-
-1. Every plan task checked with evidence at its rung, or left open under the 3-approach rule.
-2. Every item in `design/scope.md` → `## Asked for` visible in the running game with rung-5 evidence;
-   `pixelriver scenario run --all`: 0 failed, 0 skipped.
-3. Asset pass done: `pixelriver ship-check` template-defaults clean, no `words-residue` or `words-zero` error; the
-   production playtest at every size, audio coverage and the target match.
-4. **Critic pass, then deepen**: critic rounds to the bar ([references/critic-round.md](references/critic-round.md)),
-   the fun pass, the correctness review.
-5. Ship checks: `pixelriver ship-check --finishing`, `pixelriver scan` and `pixelriver services licenses`.
-6. `pixelriver wiki lint`: 0 errors at stage finishing.
-7. **Done audit:** a fresh-context agent runs [references/done-audit.md](references/done-audit.md); then
-   `pixelriver project set stage=done`.
-8. Final report: `pixelriver wiki note final`, edited; start the game for the owner as it says, and give the URL.
+`pixelriver project set stage=finishing`, then follow [finishing.md](references/finishing.md), read whole and again after a
+compaction: the plan, every asked-for item seen, the asset pass, critics and fresh players, the
+[correctness review](references/correctness-review.md) (also earlier, whenever a lot of code changed), ship checks, lint,
+the done audit by a fresh agent, the final report. A request after done is a new milestone (`stage=building`).
 
 ## Rules
 
-- Never embed API keys or secrets in game code, and never call paid APIs from the game at runtime
-  (in-game AI goes through a server proxy with a non-AI fallback; keys: `pixelriver-services`). No CDN: `pixelriver play` blocks other origins.
-- Never ask the user to test (`pixelriver playtest` does); they play on request or at the checkpoint
-  (`pixelriver play`; verdicts, the two-rejection reset, never particles for "not fun": play-window.md).
-- Never weaken an acceptance criterion to pass it. Change the plan only with the user (or as a
-  logged agent decision when they delegated).
-- Keep scope finite: your own ideas go under Open questions on `plan.md`. Tell the owner about a
-  scope cut or a late milestone (what, why, "say if you want it back"), and post a line at the start and end of any phase over about 10 min
-  without a message (orchestration.md §7).
-- **A request after done** becomes M<n+1> (`pixelriver project set stage=building`):
-  `pixelriver guide finishing --section "A request after done"`.
-- Follow the existing code's conventions in onboarded projects.
-- **Windows:** run pixelriver in the Bash tool; no quoted heredocs or `node -e` (Keep overhead, above); assume no
-  Python imaging library (pixelriver's image commands or ffmpeg instead); strip CR characters from generated path lists; start dev servers only through pixelriver commands or your host's preview tool,
-  or stop them by their own handle.
-
-## Art, assets and audio
-
-Before you source, make, place or check art, an asset or sound, and at the asset pass:
-[references/art-and-audio.md](references/art-and-audio.md), [references/asset-recipes.md](references/asset-recipes.md).
+- No keys in game code and no paid API at runtime: AI in a game goes through a server proxy with a fallback
+  (`pixelriver-services`). No CDN: `pixelriver play` blocks other origins.
+- Every game takes keyboard, pointer, touch and gamepad.
+- Do not ask the owner to test for you; they play when they like or at the checkpoint
+  ([play-window.md](references/play-window.md)). Answer "not fun" by changing the loop, not with particles.
+- Never weaken an acceptance criterion to pass it. The plan changes with the owner, or as a logged decision they left to
+  you. Tell them at once about a cut or a late milestone.
+- Never set a time limit the owner did not name; when they did: [budget-mode.md](references/budget-mode.md).
+- Delete only paths named in full. Stop only what you started. In an existing project follow its conventions.

@@ -1,22 +1,19 @@
 // Wiki lint rules for the PixelRiver Editor (a lint module: wiki.mts loads it and calls lintRules). A game with the
-// playtest kit is built with the editor from its first playable commit: what the owner tunes is a knob, what is placed
-// is an entity type with its menu items, so the playtest window's Tweaks tab and Play | Edit work from M1
-// (pixelriver-build references/pixelriver-editor.md). What the game declares is read from src/ (editor-surface.mts).
+// playtest kit is built with the editor from its first playable commit: what the owner tunes is a knob, so the playtest
+// window's Tweaks tab works from M1 (pixelriver-build references/pixelriver-editor.md). Entity types, their items and
+// readouts are optional: no rule asks for them (`pixelriver editor` lists what is not declared). What the game declares is
+// read from src/ (editor-surface.mts).
 //   - editor-empty: src/ declares nothing to the editor (no knobs, entity types, readouts or labelled actions): the
 //     window's Tweaks tab has nothing in it and Play | Edit does not show;
 //   - feel-not-knob: a feel row (design/feel.md, design/controls.md: NAME | value) names a constant src/ defines
 //     outside every defineKnobs schema (a JSON schema, a value a file sink kept and a module an unreadable schema
-//     comes from count as knobs), so the owner cannot tune it live; a row that says "not a knob: <why>" is answered;
-//   - editor-no-types: the content roster lists kinds of things but src/ declares no entity type, so nothing can be
-//     picked, moved or added in Edit mode; `entity types: n/a: <why>` on tech/verification.md answers it;
-//   - editor-items-missing: an entity type declared with no `items` (what the owner can do to one of them);
-//     `items: []` is the answer "nothing".
-// From the first milestone on, warnings while building; errors at Finishing (an onboarded game: warnings). A game
-// without the kit (Babylon Lite, a non-Vite game: "playtest kit: n/a") has no editor, so none of these apply.
+//     comes from count as knobs), so the owner cannot tune it live; a row that says "not a knob: <why>" is answered.
+// From the first milestone on. Records about the build: pixelriver wiki lint keeps them warnings at every stage (wiki.mts
+// RECORD_RULES). A game without the kit (Babylon Lite, a non-Vite game: "playtest kit: n/a") has no editor, so none of these apply.
 import { addSetPaths, codeConstants, feelRows, keyCandidates, rowNames } from './lint-drift.mts';
 import { editorSurface, inKnobSchema } from './editor-surface.mts';
 import type { EditorSurface } from './editor-surface.mts';
-import { contentRoster, projectHasCode } from './wiki.mts';
+import { projectHasCode } from './wiki.mts';
 import { planOutline } from './progress.mts';
 import { count } from './output.mts';
 import type { LintContext } from './wiki.mts';
@@ -27,8 +24,6 @@ type Finding = { path: string; line?: number; rule: string; severity: 'error' | 
 export const FEEL_PAGES = Object.freeze(['design/feel.md', 'design/controls.md']);
 /** A feel row that is deliberately no knob: "not a knob: <why>" anywhere on its line. */
 const NOT_A_KNOB_RE = /\bnot a knob\s*:\s*\S/i;
-/** The answer for a game with nothing placed: "entity types: n/a: <why>" on tech/verification.md. */
-const TYPES_NA_RE = /\bentity types\s*:\s*n\/a\s*:\s*\S/i;
 export const EDITOR_GUIDE = 'pixelriver guide pixelriver-editor';
 
 /** Has the build started: M1 closed, or work done on a later milestone (lint-feel's test)? */
@@ -122,31 +117,9 @@ export function lintRules(ctx: LintContext): Finding[] {
       path: 'tech/verification.md',
       rule: 'editor-empty',
       severity,
-      message: `the game declares nothing to the PixelRiver Editor (src/ declares no knobs, entity types, readouts or labelled actions in defineKnobs, defineEditor or definePlaytest): the playtest window's Tweaks tab has nothing to tune, watch or press and Play | Edit does not show, so the owner can neither tune nor place anything. Declare the feel values as knobs, each placed kind of thing as an entity type with its items, readouts and labelled test actions (${EDITOR_GUIDE}, §1)${atFinishing}`,
+      message: `the game declares nothing to the PixelRiver Editor (src/ declares no knobs, entity types, readouts or labelled actions in defineKnobs, defineEditor or definePlaytest): the playtest window's Tweaks tab has nothing to tune, watch or press and Play | Edit does not show, so the owner can tune nothing. Declare the feel values as knobs (${EDITOR_GUIDE}, §1)${atFinishing}`,
     });
   }
   out.push(...feelNotKnob(ctx, s, severity));
-  const progression = ctx.readPage('design/progression.md');
-  const roster = progression && !progression.error ? contentRoster(String(progression.body ?? '')) : null;
-  const verification = ctx.readPage('tech/verification.md');
-  const typesNa = TYPES_NA_RE.test(String(verification?.body ?? ''));
-  if (!s.empty && roster?.length && !s.types.length && !s.entities && !typesNa) {
-    out.push({
-      path: 'design/progression.md',
-      rule: 'editor-no-types',
-      severity,
-      message: `the content roster lists ${count(roster.length, 'kind')} (${roster.slice(0, 4).map((r) => r.kind).join(', ')}) but src/ declares no entity type: nothing can be picked, moved, added or given a menu in Edit mode. Declare each placed kind (enemies, crates, pickups, platforms) in defineEditor({ view, types, entities }) with its items (${EDITOR_GUIDE}, §5 and §8); a game with nothing placed: "entity types: n/a: <why>" on tech/verification.md${atFinishing}`,
-    });
-  }
-  const bare = s.types.filter((ty) => !ty.hasItems && ty.name !== '…');
-  if (bare.length) {
-    const list = bare.slice(0, 6).map((ty) => `${ty.name} (${ty.file}:${ty.line})`).join(', ') + (bare.length > 6 ? `, … ${bare.length - 6} more` : '');
-    out.push({
-      path: 'tech/verification.md',
-      rule: 'editor-items-missing',
-      severity,
-      message: `${count(bare.length, 'entity type')} ${bare.length === 1 ? 'has' : 'have'} no items: ${list}: give each the verbs the owner would use on one of them (at most six: "Collect", "Wake", "Open"), declared in the edit that adds the type; a type the owner would do nothing to says so with items: [] (${EDITOR_GUIDE}, §8)${atFinishing}`,
-    });
-  }
   return out;
 }

@@ -1,10 +1,14 @@
+import { openTasks } from '../generation-core.mts';
 // `pixelriver milestone close M<n> --playable "<what the player can do now>" [--skip-playtest "<why>"] [--skip-target-check "<why>"] [--skip-hitch "<why>"] [--skip-editor "<why>"]`
 // A milestone close is a command, not prose: it refuses a --playable that says nothing the owner can play ("see plan"),
-// and while M<n> has open tasks, Game Targets are owed (target images with no list; outside a budget, M<n>'s targets
-// unscored: milestoneTargetsOwed) or no production playtest is newer than the last game change (none is owed under a
-// 2-hour budget: Finishing 3 runs the first), or (a WebGL game) no green `pixelriver perf hitch` report is, or (M1 of a game with the
-// playtest kit) the game declares nothing to the PixelRiver Editor or holds a feel row's value as a plain constant (M1's
-// floor: the core feel values are knobs); then it rewrites plan.md's Current milestone, game.md's Current status, logs
+// and while M<n> has open tasks of its own (the owner's later requests move to the next milestone: moveRequests), Game
+// Targets are owed (target images with no list; M<n>'s targets unscored, unless the time budget is under 4 hours:
+// milestoneTargetsOwed) or no production playtest is newer than the last game change (none
+// is owed under a 2-hour budget: Finishing 3 runs the first; the uncommitted files of helpers still out on other tracks do
+// not count as a change: othersChanges), or (a WebGL game) no green `pixelriver perf hitch` report is, or (M1 of a game with
+// the playtest kit) the game declares nothing to the PixelRiver Editor or holds a feel row's value as a plain constant
+// (M1's floor: the core feel values are knobs). Everything that is owed is named in one refusal, with one command line
+// for the runs among it (owedRefusal). Then it rewrites plan.md's Current milestone, game.md's Current status, logs
 // "M<n> done", rebuilds the indexes, lints (with the rule modules, as pixelriver wiki lint), and prints what the game
 // declares to the editor (with lint's editor findings as warnings), a warning while pixelriver/project.json's stage is
 // still before the build (none, or interviewing: set stage=building and load pixelriver-build), the gate-commit command
@@ -14,9 +18,10 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import path from 'node:path';
 import { normalizeText } from '../frontmatter.mts';
 import { styled, textStyle } from '../eol.mts';
-import { AGENT_OUTPUT_BUDGET, count, fail, usage } from '../output.mts';
+import { AGENT_OUTPUT_BUDGET, CliError, count, fail, usage } from '../output.mts';
 import { toPosix } from '../paths.mts';
-import { isRecord } from '../guards.mts';
+import { errorMessage, isRecord } from '../guards.mts';
+import { checkLine, checksNow } from '../checks-due.mts';
 import { findProjectRoot, readProject } from '../project.mts';
 import { SCENARIOS_DIR } from '../kit.mts';
 import { HEADING_RE, appendLog, buildIndexes, fenceBlanked, lintContext, lintWiki, projectHasCode, readWikiPage, wikiRootFor } from '../wiki.mts';
@@ -25,7 +30,7 @@ import type { EditorSurface } from '../editor-surface.mts';
 import { EDITOR_GUIDE, plainFeelRows } from '../lint-editor.mts';
 import type { PlainFeelRow } from '../lint-editor.mts';
 import { FINISHING_ID, clip, computeProgress, loggedClosed, planOutline } from '../progress.mts';
-import { requestStamp } from '../wiki-request.mts';
+import { movableRequests, moveRequests, requestStamp } from '../wiki-request.mts';
 import { usageText } from '../wiki-records.mts';
 import { budgetOf, isShortBudget } from '../budget.mts';
 import { START_BUILD, stageBeforeBuild } from '../scaffold.mts';
@@ -34,6 +39,10 @@ import { assetPipeline, pipelineText } from '../asset-pipeline.mts';
 import { milestoneSceneWarnings } from '../scene-pass.mts';
 import { OUTPUT_DIRS } from '../playtest.mts';
 import { hitchName, latestHitch, MAX_GAME_ENTRIES, newestGameChange, scenarioList } from '../hitch.mts';
+import { findGit, GIT_GUARD } from '../git-exec.mts';
+import { runProcess } from '../proc.mts';
+import { currentHelpers, othersWork } from '../tracks.mts';
+import { inferTrack, LEAD_TRACK } from '../agent-ledger.mts';
 import type { CommandContext } from './index.mts';
 import type { Issue } from '../wiki.mts';
 
@@ -132,7 +141,7 @@ export function partialChangeNote(change: ReturnType<typeof newestGameChange>) {
 /** What an empty editor surface costs the owner (the close's refusal and warning say it). */
 export const EDITOR_EMPTY_TEXT = 'the game declares nothing to the PixelRiver Editor (src/ has no defineKnobs or defineEditor, and no test action has a label), so the play window shows the owner an empty Tweaks tab and no Play | Edit';
 /** What to declare, and the command that turns a tuning file of plain constants into live knobs. */
-export const EDITOR_TODO_TEXT = `declare the feel values (design/feel.md ## Tuning, design/controls.md) as knobs in defineKnobs, each kind of thing the game places as an entity type with its items in defineEditor, the numbers worth watching as readouts and a label on the test actions (${EDITOR_GUIDE}); a tuning file of plain "export const" values: pixelriver editor knobs <file> --write turns it into live knobs`;
+export const EDITOR_TODO_TEXT = `declare the feel values (design/feel.md ## Tuning, design/controls.md) as knobs in defineKnobs (${EDITOR_GUIDE}, §1; entity types, readouts and labelled actions are optional); a tuning file of plain "export const" values: pixelriver editor knobs <file> --write turns it into live knobs`;
 /**
  * What a game with the kit gets when src/ holds none of its own code (only the kit copy: the code is elsewhere). The
  * static read sees src/ only, so it cannot tell what the game declares: no refusal and no blocker.
@@ -223,8 +232,8 @@ export function lintErrorLines(errors: Issue[], room: number): string[] {
 
 /**
  * The owner line's sentence of what the play window holds for them, from the surface: "In the play window, Tweaks
- * tunes 24 values and Play | Edit (F8) moves the player and places pickups." A type the owner never adds (`create:
- * false`, the player) is moved; the others are placed. Null when nothing is declared that the owner would use.
+ * tunes 24 values and Play | Edit (F8) moves the player and places pickups." Mention only declared operations.
+ * Null when nothing is declared that the owner would use.
  */
 export function tweaksSentence(s: EditorSurface) {
   if (s.empty) return null;
@@ -233,10 +242,10 @@ export function tweaksSentence(s: EditorSurface) {
   const shown = (list: string[]) => (list.length > 3 ? [...list.slice(0, 3), count(list.length - 3, 'more kind')] : list);
   const tweaks = s.knobs ? `Tweaks tunes ${count(s.knobs, 'value')}` : live.length ? `Tweaks has ${listed(live)}` : '';
   const named = s.types.filter((t) => t.name !== '…');
-  const moved = named.filter((t) => !t.create).map((t) => `the ${kindWords(t.name)}`);
+  const moved = named.filter((t) => !t.create && t.move).map((t) => `the ${kindWords(t.name)}`);
   const placed = named.filter((t) => t.create).map((t) => kindsWord(t.name));
   const verbs = [moved.length ? `moves ${listed(shown(moved))}` : '', placed.length ? `places ${listed(shown(placed))}` : ''].filter(Boolean);
-  const edit = !s.entities ? '' : verbs.length ? `Play | Edit (F8) ${verbs.join(' and ')}` : 'Play | Edit (F8) moves what is on the stage';
+  const edit = s.entities && verbs.length ? `Play | Edit (F8) ${verbs.join(' and ')}` : '';
   const parts = [tweaks, edit].filter(Boolean);
   return parts.length ? `In the play window, ${parts.join(' and ')}.` : null;
 }
@@ -385,6 +394,59 @@ function statusAfterClose(game: ReturnType<typeof readWikiPage>, { n, playable, 
   return [stageLine, '', `M${n} done: ${playable.replace(/[.\s]+$/, '')}.${next}`, ...sec.filter((l) => KEEP_STATUS_RE.test(l) && !STAGE_RE.test(l))];
 }
 
+/** One thing a close still owes: what it is, with what to do about it (its skip flag among that), and the command that runs it when one does. */
+type OwedItem = { code: string; what: string; run?: string };
+
+/**
+ * The refusal of a close: everything it still owes at once, so the agent meets one list and not one refusal after
+ * another, and as its fix one command line: the runs among it, then the close again. What a run cannot settle (open
+ * tasks, target scores, the editor, the asset pipeline) is done first. A skip flag stays with its own item and is never
+ * part of the command line: each needs its own reason.
+ */
+export function owedRefusal(n: number, owed: readonly OwedItem[], playable: string): CliError {
+  const runs = owed.flatMap((x) => (x.run ? [x.run] : []));
+  const byHand = owed.flatMap((x, i) => (x.run ? [] : [`(${i + 1})`]));
+  const words = /^[^"$`\\]+$/.test(playable) ? playable : '<the same words>';
+  const line = [...runs, `pixelriver milestone close M${n} --playable "${words}"`].join(' && ');
+  const message = owed.length === 1
+    ? `M${n} not closed${/^while\b/.test(owed[0].what) ? ' ' : ': '}${owed[0].what}`
+    : `M${n} not closed, ${owed.length} things are owed: ${owed.map((x, i) => `(${i + 1}) ${x.what}`).join('; ')}`;
+  const first = byHand.length ? `${owed.length === 1 ? 'that first' : `${byHand.join(', ')} first`}, then in one line: ` : '';
+  return new CliError(message, 1, { error: { code: 'milestone-owed', fix: `${first}${line}` }, owed: owed.map(({ code, what, run: command }) => ({ code, what, ...(command ? { run: command } : {}) })) });
+}
+
+/**
+ * The uncommitted game files of helpers still out on other tracks than the milestone's (the lead's track, and the one its title
+ * names: "M4: Sound and music" is the audio track's too): a report older than one of them is no older for the work
+ * being closed. Asks git only while such a helper is on the ledger; without git, none.
+ */
+async function othersChanges(root: string, title: string, env: Record<string, string | undefined> = process.env): Promise<ReturnType<typeof othersWork>> {
+  const own = [...new Set([LEAD_TRACK, inferTrack(title.replace(/\s+/g, '-'))])];
+  if (!currentHelpers(root).some((h) => !own.includes(h.track))) return [];
+  const bin = findGit(root, env);
+  if (!bin) return [];
+  const list = async (args: string[]) => {
+    const r = await runProcess({ cmd: bin, args: [...GIT_GUARD, ...args, '-z', '--', 'index.html', 'src', 'public'], cwd: root, env, timeoutMs: 30_000 });
+    return r.code === 0 ? r.stdout.split('\0').filter(Boolean) : null;
+  };
+  const edited = await list(['ls-files', '-m', '-o', '--exclude-standard']);
+  const staged = await list(['diff', '--cached', '--name-only', '--no-renames', '--relative']);
+  if (!edited || !staged) return [];
+  return othersWork(root, [...new Set([...edited, ...staged])], { own });
+}
+
+/** The line a close prints for the files that did not count as a change, when one of them is newer than what did. */
+function othersNote(others: ReturnType<typeof othersWork>) {
+  const who = [...new Set(others.map((x) => `${x.name} (${x.track} track)`))];
+  return `not counted as a change: ${count(others.length, 'uncommitted file')} of ${who.slice(0, 3).join(', ')}${who.length > 3 ? ` and ${who.length - 3} more` : ''}: ${others.slice(0, 3).map((x) => x.path).join(', ')}${others.length > 3 ? ', …' : ''}`;
+}
+
+/** Who still works on a file that made a report stale, with the way out: work on something later goes on its own track. */
+function stillEditing(root: string, file: string) {
+  const [who] = othersWork(root, [file], { own: [] });
+  return who ? ` (${who.name}, on the ${who.track} track, works on it: a helper on later work gets its own track, pixelriver agent start <name> --track <word>, and its uncommitted files do not count here)` : '';
+}
+
 const str = (flags: Record<string, unknown>, k: string) => (flags[k] === undefined || flags[k] === false ? undefined : flags[k] === true ? usage(`--${k} needs a value`) : String(flags[k]).trim());
 
 /**
@@ -420,16 +482,20 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   const outline = planOutline(plan);
   const m = outline.milestones.find((x) => x.n === n);
   if (!m) fail(`plan.md has no milestone M${n} with tasks (it has: ${outline.milestones.map((x) => x.id).join(', ') || 'none'})`, 1);
-  const open = m.items.filter((x) => !x.closed);
+  // everything the close owes, named at once (owedRefusal)
+  const problems: OwedItem[] = [];
+  // what the owner asked for since then never holds it: those tasks move to the next milestone
+  const later = movableRequests(m);
+  const open = openTasks(m.items).filter((x) => !later.includes(x));
   if (open.length) {
     const list = open.slice(0, 3).map((x) => `"${clip(x.claim, 70)}" (plan.md:${x.line})`).join(', ');
-    fail(`M${n} has ${count(open.length, 'open task')}: ${list}${open.length > 3 ? ', …' : ''}: tick each with its evidence (pixelriver wiki tick plan.md "<task>" --evidence <ref…>) or record it as left open (--gap "<reason>"), then close again`, 1);
+    problems.push({ code: 'tasks-open', what: `M${n} has ${count(open.length, 'open task')}: ${list}${open.length > 3 ? ', …' : ''}: tick each with its evidence (pixelriver wiki tick plan.md "<task>" --evidence <ref…>) or record it as left open (--gap "<reason>")` });
   }
-  const owed = milestoneTargetsOwed(root, n, { budget: Boolean(budgetOf(project)) });
-  if (owed && skipTargets === undefined) fail(`M${n} not closed: ${owed.message}; to close it anyway: --skip-target-check "<why>" (logged)`, 1);
+  const owed = milestoneTargetsOwed(root, n, { hours: budgetOf(project)?.hours ?? null, without: later.map((x) => x.text) });
+  if (owed && skipTargets === undefined) problems.push({ code: owed.code, what: `${owed.message}; to close it anyway: --skip-target-check "<why>" (logged)` });
   // the asset pipeline starts before content is built on stand-ins (asset-pipeline.mts)
   const pipeline = assetPipeline(root, project, { wikiRoot });
-  if (pipeline.missing.length && !pipeline.later) fail(pipelineText(pipeline, `M${n} not closed`), 1);
+  if (pipeline.missing.length && !pipeline.later) problems.push({ code: 'asset-pipeline', what: pipelineText(pipeline, '').trim() });
   // a game with the playtest kit is built with the editor from its first playable commit (pixelriver-build
   // references/pixelriver-editor.md): M1 is refused while it declares nothing or a feel row's value is a plain constant
   // (M1's floor: the core feel values are knobs), later closes warn. An onboarded game is warned only (lint-editor.mts
@@ -443,9 +509,14 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   const convert = plainFeel.length ? knobsCommands(root, plainFeel) : [];
   if (editorOwed && skipEditor === undefined) {
     const why = editorEmpty ? `${EDITOR_EMPTY_TEXT}: ${EDITOR_TODO_TEXT}` : `M1's floor is the core feel values as knobs, and ${feelNotKnobText(plainFeel, convert)}`;
-    fail(`M1 not closed: ${why}; then close again; to close it anyway: --skip-editor "<why>" (logged)`, 1);
+    problems.push({ code: editorEmpty ? 'editor-empty' : 'feel-not-knob', what: `${why}; to close it anyway: --skip-editor "<why>" (logged)` });
   }
-  const change = (deps?.newestGameChange ?? newestGameChange)(root);
+  // what other tracks' helpers have not committed does not make a report of this work stale
+  const walk = deps?.newestGameChange ?? newestGameChange;
+  const others = await othersChanges(root, m.title);
+  const newest = walk(root);
+  const change = others.length ? walk(root, { ignore: new Set(others.map((x) => x.path)) }) : newest;
+  const othersLine = others.length && newest && newest.file !== change?.file ? othersNote(others) : null;
   const partialChange = partialChangeNote(change);
   const played = newestProductionPlaytest(root);
   const playWhy = staleRunWhy(played, change, { what: 'the newest production playtest', none: 'no production playtest has run here' });
@@ -453,30 +524,30 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   // Finishing 3's (pixelriver audit ready lists it as a blocker until a current one exists)
   const playtestOwed = closeNeedsPlaytest(project);
   if (skip === undefined && playtestOwed && playWhy) {
-    fail(`M${n} not closed: ${playWhy}: run pixelriver playtest . (it builds and plays the production build), then close again; for a game pixelriver playtest cannot run: --skip-playtest "<why>"`, 1);
+    problems.push({ code: played ? 'playtest-stale' : 'playtest-missing', run: 'pixelriver playtest .', what: `${playWhy}${played && change ? stillEditing(root, change.file) : ''}: run pixelriver playtest . (it builds and plays the production build); for a game pixelriver playtest cannot run: --skip-playtest "<why>"` });
   }
   // a WebGL game's loading and hitches are measured, never read from code (a 3D game: Play froze 7.4-12 s on a GPU while
   // every gate was green): a fresh green pixelriver perf hitch report
   const hitch = isWebglGame(project) ? hitchRefusal(root, change) : null;
   if (hitch && skipHitch === undefined) {
-    fail(`M${n} not closed: ${hitch.why}: run pixelriver perf hitch (a cold GPU run: boot to title, the start input to playable, each scenario with a "hitch" field first use and repeat), fix what it names, then close again; on a machine with no GPU, or for another reason in words: --skip-hitch "<why>" (logged)`, 1);
+    problems.push({ code: hitch.code, run: 'pixelriver perf hitch', what: `${hitch.why}${hitch.code === 'hitch-stale' && change ? stillEditing(root, change.file) : ''}: run pixelriver perf hitch (a cold GPU run: boot to title, the start input to playable, each scenario with a "hitch" field first use and repeat) and fix what it names; on a machine with no GPU, or for another reason in words: --skip-hitch "<why>" (logged)` });
   }
+  if (problems.length) throw owedRefusal(n, problems, playable);
   const now = new Date();
   const stamp = requestStamp(now);
+  const moved = later.length ? moveRequests(root, wikiRoot, n) : null;
+  const after = moved ? planOutline(readWikiPage(wikiRoot, 'plan.md')) : outline;
   const wasLogged = loggedClosed(readText(path.join(wikiRoot, 'log.md'))).has(n);
-  const planWritten = rewritePage(wikiRoot, 'plan.md', /^current milestone\b/i, [currentAfterClose(outline, n, stamp)]);
+  const planWritten = rewritePage(wikiRoot, 'plan.md', /^current milestone\b/i, [currentAfterClose(after, n, stamp)]);
   const game = readWikiPage(wikiRoot, 'game.md');
-  const gameWritten = rewritePage(wikiRoot, 'game.md', /^current status\b/i, statusAfterClose(game, { n, playable, outline, stage: project.stage }));
-  const skipped = [skip !== undefined ? `closed without a production playtest: ${skip}` : '', owed ? `closed without its Game Targets (${owed.code}): ${skipTargets}` : '', hitch ? `closed without a green hitch report (${hitch.code}): ${skipHitch}` : '', editorOwed ? `closed ${editorEmpty ? 'without an editor surface' : 'with feel values as plain constants, not knobs'}: ${skipEditor}` : ''].filter(Boolean).join('; ');
+  const gameWritten = rewritePage(wikiRoot, 'game.md', /^current status\b/i, statusAfterClose(game, { n, playable, outline: after, stage: project.stage }));
+  const skipped = [moved ? `${count(moved.tasks.length, 'later request')} moved to ${moved.milestone}` : '', skip !== undefined ? `closed without a production playtest: ${skip}` : '', owed ? `closed without its Game Targets (${owed.code}): ${skipTargets}` : '', hitch ? `closed without a green hitch report (${hitch.code}): ${skipHitch}` : '', editorOwed ? `closed ${editorEmpty ? 'without an editor surface' : 'with feel values as plain constants, not knobs'}: ${skipEditor}` : ''].filter(Boolean).join('; ');
   const logged = wasLogged ? null : appendLog(wikiRoot, `M${n} done: ${playable.replace(/[.\s]+$/, '')}${skipped ? ` (${skipped})` : ''}`, { kind: 'Update' });
   buildIndexes(wikiRoot);
   let lintSummary = null;
   // lint's errors, each printed in full (an ERROR line, as pixelriver wiki lint prints it) so the agent fixes them
   // without a second lint call; the warnings stay a count
   let lintErrors: Issue[] = [];
-  // lint's editor findings the close does not say itself (it says editor-empty and feel-not-knob): a type with no items,
-  // a content roster with no entity type; "warning:" lines at every close (an ERROR line at Finishing), never a refusal
-  let editorLint: Issue[] = [];
   try {
     // lintWiki, as pixelriver wiki lint runs it: with the rule modules (plan, drift, budget, inputs, assets, editor)
     const r = await lintWiki(wikiRoot);
@@ -484,7 +555,6 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
     const owedNow = (f: Issue) => f.rule === 'milestone-uncommitted' && f.message.startsWith(`M${n} `);
     lintErrors = r.errors;
     lintSummary = { errors: r.errors.length, warnings: r.warnings.filter((f: Issue) => !owedNow(f)).length, errorList: r.errors.map((f: Issue) => ({ rule: f.rule, path: f.path, line: f.line ?? null, message: f.message })) };
-    editorLint = [...r.errors, ...r.warnings].filter((f: Issue) => f.rule === 'editor-no-types' || f.rule === 'editor-items-missing');
   } catch {
     lintSummary = null;
   }
@@ -505,7 +575,7 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
     usageNow = null;
   }
   // the owner hears the wiki's health at each close and, where the status line recorded readings, the Claude
-  // usage so far; a forced stage's text in p.line ends with "say keep going to use the time"
+  // usage so far
   // and what the play window holds for them (the editor surface), in one sentence
   const tweaks = editorKnown ? tweaksSentence(editorKnown) : null;
   const owner = `M${n}${m.title ? ` ${m.title}` : ''} is done: ${playable.replace(/[.\s]+$/, '')}.${tweaks ? ` ${tweaks}` : ''}${p ? ` Now: ${p.line}.` : ''}${p?.wiki?.line ? ` ${capitalize(p.wiki.line)}.` : ''}${usageNow ? ` Claude usage: ${usageNow}.` : ''}${played?.shot && (playtestOwed || !playWhy) ? ` Screenshot: ${played.shot}` : ''}`;
@@ -521,9 +591,17 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
   // warning carries M1's --skip-editor reason
   const linted = (rule: string) => !editorOwed && lintErrors.some((f) => f.rule === rule);
   const stageLine = stageNotBuildingLine(project.stage);
+  // a milestone is a content batch: the look or play check it brings due
+  let dueLines: string[];
+  try {
+    dueLines = checksNow(root, project, { now }).due.map(checkLine);
+  } catch (err) {
+    dueLines = [`warning: which check is due could not be read (${errorMessage(err)})`];
+  }
   const head = [
-    `M${n} closed: every task is closed${skip !== undefined ? ` (no production playtest: ${skip})` : played && !playWhy ? `; production playtest ${played.file}` : `; ${PLAYTEST_AT_FINISHING}`}`,
-    planWritten ? `${rel}/plan.md: Current milestone rewritten: ${currentAfterClose(outline, n, stamp)}` : `${rel}/plan.md has no ## Current milestone section: add one`,
+    `M${n} closed: every task${moved ? ' of its own' : ''} is closed${skip !== undefined ? ` (no production playtest: ${skip})` : played && !playWhy ? `; production playtest ${played.file}` : `; ${PLAYTEST_AT_FINISHING}`}`,
+    ...(moved ? [`still open, moved to ${moved.milestone}${moved.created ? ' (new)' : ''} with their stamps: ${count(moved.tasks.length, 'task')} the owner asked for later: ${moved.tasks.map((t) => `"${clip(t, 70)}"`).join(', ')}`] : []),
+    planWritten ? `${rel}/plan.md: Current milestone rewritten: ${currentAfterClose(after, n, stamp)}` : `${rel}/plan.md has no ## Current milestone section: add one`,
     gameWritten ? `${rel}/game.md: Current status rewritten from --playable` : `${rel}/game.md has no ## Current status section: add one`,
     logged ? `${rel}/log.md: ${logged.entry}` : `${rel}/log.md already says M${n} done: nothing logged again`,
     lintSummary ? `lint: ${count(lintSummary.errors, 'error')}, ${count(lintSummary.warnings, 'warning')}${lintSummary.warnings ? ' (pixelriver wiki lint lists the warnings)' : ''}` : 'lint: could not run (pixelriver wiki lint)',
@@ -532,18 +610,19 @@ export async function run({ argv, flags, cwd, deps }: CommandContext & { deps?: 
     ...(editorKnown ? [`editor: ${surfaceText(editorKnown)}`] : editor ? [`note: ${EDITOR_UNREAD_TEXT}`] : []),
     ...(editorEmpty && !linted('editor-empty') ? [`warning: ${EDITOR_EMPTY_TEXT}${editorOwed ? ` (M1 closed with --skip-editor: ${skipEditor})` : ''}: ${EDITOR_TODO_TEXT}`] : []),
     ...(plainFeel.length && !linted('feel-not-knob') ? [`warning: ${feelNotKnobText(plainFeel, convert)}${editorOwed ? ` (M1 closed with --skip-editor: ${skipEditor})` : ''}`] : []),
-    ...editorLint.filter((f) => !lintErrors.includes(f)).map((f) => `warning: ${f.path}${f.line ? `:${f.line}` : ''}: ${f.message}`),
     // after lint's ERROR lines and near the end, where a piped tail still shows it
+    ...dueLines,
     ...(stageLine ? [stageLine] : []),
     ...sceneWarnings.map((w) => `warning: ${w}`),
     ...(partialChange ? [`warning: ${partialChange}`] : []),
+    ...(othersLine ? [`note: ${othersLine}`] : []),
     `commit it: ${gate}`,
     `tell the owner: ${owner}`,
   ];
   // the ERROR lines get what the budget leaves after the close's other lines (and the "… more" line, ~100 characters)
   const lines = [...head, ...lintErrorLines(lintErrors, AGENT_OUTPUT_BUDGET - [...head, ...tail].join('\n').length - 100), ...tail];
   return {
-    data: { milestone: `M${n}`, title: m.title, closed: true, playtest: played, skipPlaytest: skip ?? null, targetsOwed: owed ?? null, skipTargetCheck: owed ? skipTargets : null, hitch: hitch ? { owed: hitch.code, skipped: skipHitch } : isWebglGame(project) ? { green: latestHitch(root)?.file ?? null } : null, planWritten, gameWritten, logged: logged?.entry ?? null, lint: lintSummary, editor: editor ? editorData(editor, { known: editorKnown !== null, skipped: editorOwed ? skipEditor ?? null : null, plainFeel, lint: editorLint.map((f) => ({ rule: f.rule, path: f.path, line: f.line ?? null, message: f.message })), owner: tweaks }) : null, gate, owner, progress: p, wiki: p?.wiki?.line ?? null, usage: usageNow, sceneWarnings, gameChange: change ? { file: change.file, partial: change.partial === true } : null, stageWarning: stageLine },
+    data: { milestone: `M${n}`, title: m.title, closed: true, moved, playtest: played, skipPlaytest: skip ?? null, targetsOwed: owed ?? null, skipTargetCheck: owed ? skipTargets : null, hitch: hitch ? { owed: hitch.code, skipped: skipHitch } : isWebglGame(project) ? { green: latestHitch(root)?.file ?? null } : null, planWritten, gameWritten, logged: logged?.entry ?? null, lint: lintSummary, editor: editor ? editorData(editor, { known: editorKnown !== null, skipped: editorOwed ? skipEditor ?? null : null, plainFeel, owner: tweaks }) : null, gate, owner, progress: p, wiki: p?.wiki?.line ?? null, usage: usageNow, sceneWarnings, gameChange: change ? { file: change.file, partial: change.partial === true } : null, notCounted: othersLine ? others.map((x) => ({ file: x.path, helper: x.name, track: x.track })) : [], stageWarning: stageLine },
     text: lines.join('\n'),
   };
 }

@@ -1,0 +1,10 @@
+{
+  "name": "parts",
+  "title": "Interface parts",
+  "summary": "The things of this game's interface, a row for each and a cell for each state the brief names. What stays put lines up from cell to cell. A state shows in what the thing does, not in its colour alone.",
+  "variants": {
+    "design": "drawn",
+    "finish": "parts"
+  },
+  "set": {}
+}

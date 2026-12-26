@@ -623,5 +623,13 @@ export function renderLicenses(report: ReturnType<typeof licenseReport>, { credi
   }
   if (!report.blockers.length && report.assets.length && !outside.length) lines.push('', report.commercial ? 'No shipped asset is blocked for commercial use.' : 'Nothing blocks shipping.');
   lines.push('', TERMS_NOTE);
+  // what holds the game back, first: the lists below are long
+  const held = [
+    report.blockers.length ? `BLOCKED: ${report.blockers.length} shipped, not cleared for commercial use` : null,
+    unrecorded.length ? `${unrecorded.length} shipped with no record` : null,
+    report.warnings.length ? `${report.warnings.length} to check before shipping` : null,
+    outside.length ? `${outside.length} not cleared, outside the shipped folders` : null,
+  ].filter((x) => x !== null);
+  if (held.length) lines.unshift(`licenses: ${held.join(' · ')}`);
   return lines.join('\n');
 }

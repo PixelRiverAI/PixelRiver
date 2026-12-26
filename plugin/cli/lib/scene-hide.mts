@@ -32,7 +32,7 @@ import { errorMessage, field } from './guards.mts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { editingHelpers, helpersEditing } from './editing-helpers.mts';
-import { checkKitTarget, resolveKitTarget, runScript, runStep, servesFiles } from './kit-driver.mts';
+import { checkKitTarget, resolveKitTarget, runScript, runStep, servesFiles, startLimit } from './kit-driver.mts';
 import { CliError, count as countOf } from './output.mts';
 import { toPosix } from './paths.mts';
 import { probeRenderer } from './page-watch.mts';
@@ -859,7 +859,7 @@ function browserDrive({ root, cwd, target: t, gpu, env, resolvePw, command, say,
       // on the machine's GPU with --gpu, else as PIXELRIVER_PLAYTEST_GPU asks
       browser = await launchWebgl(pw.chromium, gpu ? { gpu: true } : {}, { pw, dir: t.dir ? path.resolve(cwd, t.dir) : root });
       run = await runScript(browser, kitTarget.url, { steps }, {
-        outDir, seed, staticBuild: servesFiles(kitTarget), audio: false,
+        outDir, seed, staticBuild: servesFiles(kitTarget), audio: false, readyMs: startLimit(root, gpu),
         // runScript calls onShot on a screenshot step that succeeded, with the path it wrote (kit-driver.mts runScript)
         at: { shot, onShot: (at) => onShot({ live: liveOf(at), file: at.file as string, steps: at.steps }) },
       });

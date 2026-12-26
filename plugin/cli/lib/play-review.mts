@@ -6,18 +6,22 @@
 // items of any kind: image, animation, model, audio, video, font, text, palette). The player marks each item with a check
 // or an X (looks.json, written by the page server only), writes notes on the items (the session's notes,
 // `subject: { file: 'images/<n>.<ext>', kind, at? }`, `at` the frame, time, range, view or lines the note is about) and
-// sends the round (sends/<k>/send.json); `pixelriver targets wait` hands the agent the whole round at once, grouped by item.
+// sends the round (sends/<k>/approval.json and round.json); `pixelriver targets wait` hands the agent one group of sent feedback at a time, by item.
 // The agent's round summaries (summaries/<r>.json, written by the CLI only) show in the review. A new round adds its
 // items to the same session, so earlier rounds stay in the review with their notes and the agent's answers.
-import { closeSync, copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { processState } from './serve.mts';
+import { closeSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readTargets } from './game-targets.mts';
 import { errorCode, errorMessage, field, isFiniteNumber, isInt, isRecord } from './guards.mts';
 import { CliError, count as countOf } from './output.mts';
 import { toPosix } from './paths.mts';
-import { createSession, listNotes, markDelivered, projectPageName, readSession, sessionDir, sessionIds, undeliveredNotes, updateSession, writeJsonAtomic as writeAtomic } from './play.mts';
+import { anchorFrom, createSession, isMarkedFrame, listNotes, markDelivered, PLAY_DIR, projectPageName, readSession, sessionDir, sessionIds, undeliveredNotes, updateSession, writeJsonAtomic as writeAtomic } from './play.mts';
 import type { PlayNote, PlaySession } from './play.mts';
-import { cleanText, KEEP_ASPECTS, markWhere, MAX_FRAMES, stateTitle } from './targets.mts';
+import { renameWithRetry, withFileLock, writeFileAtomic } from './services/fsutil.mts';
+import { decodePng } from './png.mts';
+import { cleanText, drawMarks, KEEP_ASPECTS, markFrom, markWhere, MAX_FRAMES, stateTitle } from './targets.mts';
 
 export { KEEP_ASPECTS };
 /** Review item n is served by the page at f/<REVIEW_FILE_BASE + n - 1> (the page's own pictures and the notes' frames sit below it). */
@@ -81,13 +85,6 @@ function writeJsonAtomic(file: string, value: unknown) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeAtomic(file, value);
 }
-const numbered = (dir: string) => {
-  try {
-    return readdirSync(dir).filter((n) => /^\d{1,4}$/.test(n)).map(Number).sort((a, b) => a - b);
-  } catch {
-    return [];
-  }
-};
 /** The first `n` bytes of a file. */
 function head(file: string, n: number) {
   let fd;
@@ -103,9 +100,9 @@ function head(file: string, n: number) {
 }
 
 /** A round of a look review as openReview writes it into the session's `review.rounds`. */
-export type ReviewRound = { r: number; at: string; scope: string; images: number[] };
+export type ReviewRound = { r: number; at: string; scope: string; images: number[]; media?: string };
 /** A session's look review as openReview writes it: the review's scope and its rounds, oldest first. */
-export type PlayReview = { scope: string; rounds: ReviewRound[] };
+export type PlayReview = { scope: string; rounds: ReviewRound[]; appending?: string };
 
 /**
  * A look-review session as isReviewSession proves it (newestReview gives it): a playtest session whose `review` is an
@@ -131,11 +128,24 @@ export function newestReview(root: string, { open = false } = {}) {
  */
 export type ReviewImage = Omit<ReviewItem, 'kind'> & { kind?: string; [key: string]: unknown };
 
+// session.json commits a round. A newer images.json can be waiting for its matching session write.
+function committedItems(session: ReviewSession) {
+  if (!Array.isArray(session.review.rounds)) return -1;
+  let count = 0;
+  for (const [index, round] of session.review.rounds.entries()) {
+    if (!round || round.r !== index + 1 || !Array.isArray(round.images) || !round.images.length) return -1;
+    for (const n of round.images) if (n !== ++count || count > MAX_REVIEW_IMAGES) return -1;
+  }
+  return count;
+}
+
 /** The items of a review session, in order: `{ n, round, kind, state, title, source, file, w, h, bytes, … }`. */
 export function reviewImages(root: string, id: string): ReviewImage[] {
+  const session = readSession(root, id);
+  const count = isReviewSession(session) ? committedItems(session) : -1;
   const list = readJson(path.join(sessionDir(root, id), 'images.json'));
   // the filter proves each item an object; its fields are as openReview wrote them, not checked
-  return Array.isArray(list) ? (list.filter(isRecord) as ReviewImage[]) : [];
+  return count >= 0 && Array.isArray(list) ? (list.slice(0, count).filter(isRecord) as ReviewImage[]) : [];
 }
 
 // ------------------------------------------------------------------------------------------------- file facts
@@ -572,15 +582,16 @@ function inspectFile(root: string, f: ReviewFile): Inspected {
  * @returns `warnings`:
  *   what was left out (a frame sequence's unreadable files)
  */
-export function openReview(root: string, { files, scope = null, now = new Date() }: { files: ReviewFile[]; scope?: string | null; now?: Date }): { session: ReturnType<typeof updateSession>; round: number; images: ReviewItem[]; warnings: string[] } {
+export function openReview(root: string, { files, scope = null, now = new Date() }: { files: ReviewFile[]; scope?: string | null; now?: Date }): { session: ReviewSession; round: number; images: ReviewItem[]; warnings: string[] } {
   if (!Array.isArray(files) || files.length === 0) throw fail('a review round needs at least one item', 'targets-no-frames', 'pixelriver targets review <file|state=file>…');
   if (files.length > MAX_FRAMES) throw fail(`a round shows at most ${MAX_FRAMES} items (got ${files.length})`, 'targets-too-many', 'split them into rounds, or show the strongest');
-  let session: ReviewSession | null = newestReview(root, { open: true });
+  const session = newestReview(root, { open: true });
   // an unreadable item list would number the new items from 1 again, over the files of the earlier rounds
-  if (session?.review.rounds?.length && !Array.isArray(readJson(path.join(sessionDir(root, session.id), 'images.json')))) {
-    throw fail(`the open look review ${session.id} has an unreadable images.json, so its items are unknown`, 'targets-review-unreadable', `end that review (pixelriver play stop --session ${session.id}) and start a new one`);
-  }
   const before = session ? reviewImages(root, session.id) : [];
+  if (session && (committedItems(session) !== before.length ||
+    session.review.rounds.some(round => round.images.some(n => before[n - 1].n !== n || before[n - 1].round !== round.r)))) {
+    throw fail(`the open look review ${session.id} has an unreadable images.json, so its items are unknown`, 'targets-review-unreadable', `Keep the files and try restoring the review from a trusted backup. Ending may expose unsent feedback. Only at the owner’s request, end that review (pixelriver play stop --session ${session.id}) and start a new one.`);
+  }
   if (before.length + files.length > MAX_REVIEW_IMAGES) throw fail(`a look review holds at most ${MAX_REVIEW_IMAGES} items`, 'targets-too-many', 'lock what is settled, then start a new review');
   const sources = files.map((f) => ({ ...f, ...inspect(root, f) }));
   let base = Math.max(REVIEW_FRAME_BASE, ...before.map((im) => (field(im.anim, 'type') === 'frames' && Number.isSafeInteger(field(im.anim, 'base')) ? (field(im.anim, 'base') as number) + (field(im.anim, 'frames') as number) : 0))); // base: checked a safe integer; frames: as openReview wrote it (the frame count), not checked
@@ -588,47 +599,116 @@ export function openReview(root: string, { files, scope = null, now = new Date()
   if (base + frameTotal > REVIEW_FRAME_BASE + MAX_REVIEW_FRAMES) throw fail(`a look review shows at most ${MAX_REVIEW_FRAMES} frames of frame sequences`, 'targets-too-many', 'lock what is settled, then start a new review');
   const prevScope = field(session?.review, 'scope') ?? null;
   const roundScope = cleanText(scope ?? prevScope ?? "The game's look", MAX_SCOPE).trim() || "The game's look";
-  if (!session) {
-    const created = createSession(root, { title: roundScope, now });
-    session = updateSession(root, created.id, { review: { scope: roundScope, rounds: [] } });
-  }
-  const dir = sessionDir(root, session.id);
-  mkdirSync(path.join(dir, 'images'), { recursive: true });
-  const r = (session.review.rounds?.length ?? 0) + 1;
-  const added = sources.map((f, i) => {
-    const n = before.length + i + 1;
-    const rel = toPosix(path.relative(root, f.abs));
-    const state = f.state ? String(f.state) : null;
-    const item: ReviewItem = { n, round: r, kind: f.kind, state, title: cleanText(f.title ?? (state ? stateTitle(state) : ''), MAX_TITLE) || null, source: rel.startsWith('..') ? toPosix(f.abs) : rel, file: null, w: f.size?.w ?? null, h: f.size?.h ?? null, bytes: 0 };
-    if (f.anim?.type === 'frames') {
-      mkdirSync(path.join(dir, 'images', String(n)), { recursive: true });
-      // inspectFile gives an anim of type 'frames' only with its frames' names (inspectFile, the frame-folder return)
-      const list = f.names!.map((name, k) => {
-        const to = `images/${n}/${String(k + 1).padStart(3, '0')}${path.extname(name).toLowerCase()}`;
-        copyFileSync(path.join(f.abs, name), path.join(dir, to));
-        item.bytes += statSync(path.join(dir, to)).size;
-        return to;
+  const r = (session?.review.rounds?.length ?? 0) + 1;
+  const parent = reviewParent(root);
+  const dir = mkdtempSync(path.join(parent, '.round-'));
+  const media = createHash('sha256');
+  const copies: { name: string; hash: string }[] = [];
+  const stage = (source: string, name: string) => {
+    const file = path.join(dir, name);
+    copyFileSync(source, file, constants.COPYFILE_EXCL);
+    const copy = bytes(root, file, 50 * MB);
+    const hash = digest(copy);
+    media.update(hash);
+    copies.push({ name, hash });
+    return copy.length;
+  };
+  try {
+    mkdirSync(path.join(dir, 'images'));
+    const added = sources.map((f, i) => {
+      const n = before.length + i + 1;
+      const rel = toPosix(path.relative(root, f.abs));
+      const state = f.state ? String(f.state) : null;
+      const item: ReviewItem = { n, round: r, kind: f.kind, state, title: cleanText(f.title ?? (state ? stateTitle(state) : ''), MAX_TITLE) || null, source: rel.startsWith('..') ? toPosix(f.abs) : rel, file: null, w: f.size?.w ?? null, h: f.size?.h ?? null, bytes: 0 };
+      if (f.anim?.type === 'frames') {
+        mkdirSync(path.join(dir, 'images', String(n)), { recursive: true });
+        // inspectFile gives an anim of type 'frames' only with its frames' names (inspectFile, the frame-folder return)
+        const list = f.names!.map((name, k) => {
+          const to = `images/${n}/${String(k + 1).padStart(3, '0')}${path.extname(name).toLowerCase()}`;
+          item.bytes += stage(path.join(f.abs, name), to);
+          return to;
+        });
+        item.file = `images/${n}`;
+        item.anim = { ...f.anim, files: list, base };
+        base += list.length;
+      } else {
+        item.file = `images/${n}${f.ext}`;
+        item.bytes = stage(f.abs, item.file);
+        if (f.anim) item.anim = f.anim;
+      }
+      // the same key on both sides: each of the four is typed alike in inspect's result and in ReviewItem (TypeScript does
+      // not tie the two reads of a key union together)
+      for (const k of ['duration', 'lines', 'palette', 'skipped'] as const) if (f[k] !== undefined && f[k] !== null) (item as Record<typeof k, unknown>)[k] = f[k];
+      return item;
+    });
+    const warnings = added.filter((im) => im.skipped?.length).map((im) => `${im.source}: ${countOf(im.skipped!.length, 'frame file')} could not be read and ${im.skipped!.length === 1 ? 'was' : 'were'} left out (${im.skipped!.join(', ')})`);
+    const index = [...before, ...added];
+    const round = { r, at: isoMs(now), scope: roundScope, images: added.map(x => x.n), media: media.digest('hex') };
+    const review = { scope: roundScope, rounds: [...(session?.review.rounds ?? []), round] };
+    if (!session) {
+      // Publish the first review as one complete directory. Never expose a half-built Play session.
+      const { id } = createSession(dir, { title: roundScope, now });
+      const staged = sessionDir(dir, id);
+      renameWithRetry(path.join(dir, 'images'), path.join(staged, 'images'));
+      writeJsonAtomic(path.join(staged, 'images.json'), index);
+      const saved = updateSession(dir, id, { review });
+      return withReviewWriter(root, () => {
+        const target = sessionDir(root, id);
+        if (newestReview(root, { open: true }) || present(target)) throw staleReview();
+        renameWithRetry(staged, target);
+        return { session: saved, round: r, images: added, warnings };
       });
-      item.file = `images/${n}`;
-      item.anim = { ...f.anim, files: list, base };
-      base += list.length;
-    } else {
-      item.file = `images/${n}${f.ext}`;
-      copyFileSync(f.abs, path.join(dir, item.file));
-      item.bytes = statSync(path.join(dir, item.file)).size;
-      if (f.anim) item.anim = f.anim;
     }
-    // the same key on both sides: each of the four is typed alike in inspect's result and in ReviewItem (TypeScript does
-    // not tie the two reads of a key union together)
-    for (const k of ['duration', 'lines', 'palette', 'skipped'] as const) if (f[k] !== undefined && f[k] !== null) (item as Record<typeof k, unknown>)[k] = f[k];
-    return item;
-  });
-  writeJsonAtomic(path.join(dir, 'images.json'), [...before, ...added]);
-  const rounds = [...(session.review.rounds ?? []), { r, at: isoMs(now), scope: roundScope, images: added.map((x) => x.n) }];
-  session = updateSession(root, session.id, { title: roundScope, review: { scope: roundScope, rounds } });
-  // im.skipped: a non-empty list on every item the filter keeps
-  const warnings = added.filter((im) => im.skipped?.length).map((im) => `${im.source}: ${countOf(im.skipped!.length, 'frame file')} could not be read and ${im.skipped!.length === 1 ? 'was' : 'were'} left out (${im.skipped!.join(', ')})`);
-  return { session, round: r, images: added, warnings };
+    const { id } = session;
+    const destination = directory(root, sessionDir(root, id));
+    const pictures = directory(root, path.join(destination, 'images'));
+    const file = path.join(destination, 'images.json');
+    const intent = jsonHash([id, session.review.rounds, roundScope, index, round.media]);
+    const conflict = () => fail('This review has an unfinished or conflicting round.', 'targets-review-conflict',
+      'Keep the review files. Retry the same ordered items and scope. If the files differ, restore the review from a trusted backup.');
+    const predecessor = () => {
+      const current = newestReview(root, { open: true });
+      if (!current || current.id !== id || jsonHash(current.review.rounds) !== jsonHash(session.review.rounds)) throw staleReview();
+      regular(file);
+      const stored = readJson(file);
+      if (!Array.isArray(stored)) throw conflict();
+      const prepared = jsonHash(stored) === jsonHash(index);
+      if (!prepared && jsonHash(stored) !== jsonHash(before)) throw conflict();
+      if (current.review.appending !== undefined && current.review.appending !== intent) throw conflict();
+      return { current, prepared };
+    };
+    const resume = withReviewWriter(root, () => {
+      const { current, prepared } = predecessor();
+      // An older writer could leave the exact next index but no intent. Do not claim it until every byte agrees.
+      if (prepared) return 'indexed';
+      if (current.review.appending === intent) return 'partial';
+      if (added.some(item => !item.file || present(path.join(destination, item.file)))) throw conflict();
+      updateSession(root, id, { review: { ...current.review, appending: intent } });
+      return 'new';
+    });
+    // Never replace an existing file. Check each retained copy against the input, including every frame.
+    for (const { name, hash } of copies) {
+      const target = path.join(destination, name);
+      const folder = path.dirname(target);
+      if (resume === 'indexed' && !present(target)) throw conflict();
+      if (folder !== pictures && !present(folder)) mkdirSync(folder);
+      directory(root, folder);
+      if (resume !== 'new' && present(target)) {
+        if (digest(bytes(root, target, 50 * MB)) !== hash) throw conflict();
+      } else {
+        copyFileSync(path.join(dir, name), target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      }
+    }
+    return withReviewWriter(root, () => {
+      const { current, prepared } = predecessor();
+      if (resume === 'indexed' ? !prepared : current.review.appending !== intent) throw staleReview();
+      if (!prepared) writeJsonAtomic(file, index);
+      const saved = updateSession(root, id, { title: roundScope, review });
+      return { session: saved, round: r, images: added, warnings };
+    });
+  } finally {
+    if (path.dirname(dir) === parent && present(dir) && directory(root, dir)) rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** The player's look on an item as writeLook records it. */
@@ -658,42 +738,523 @@ const sendsDir = (root: string, id: string) => path.join(sessionDir(root, id), '
 // keep: a list of strings as writeLook wrote it (its one caller, writeSend, passes readLooks' looks), not checked
 export const lookKey = (l: unknown) => (field(l, 'mark') === 'x' ? `x:${[...((field(l, 'keep') as ReviewLook['keep'] | undefined) ?? [])].sort().join(',')}` : field(l, 'mark') === 'check' ? 'check' : '');
 
-/**
- * A send as readSends gives it: `at` as writeSend wrote it (an ISO time, not checked), `delivered` (delivered.json's
- * `at`, or true) as the file holds it, `note` and `seen` read with their defaults.
- */
-export type ReviewSend = { k: number; at: string; note: string; delivered: unknown; seen: Record<string, unknown> | null };
+// Home edits, publication and delivery share the same synchronous writer. Never hold it between polls.
+// A checked request calling writeSend again already holds this session's lock on the same stack.
+const held = new Set<string>();
+const staleReview = () => fail('The review changed before this action finished.', 'targets-send-stale', 'Check the latest round in Studio.');
+const damaged = () => fail('The approved round is incomplete or no longer matches its files.', 'targets-send-incomplete',
+  'Keep the review files. Restore the complete review from a trusted backup before trying again.');
+function checked(condition: unknown): asserts condition {
+  if (!condition) throw damaged();
+}
+function directory(root: string, dir: string) {
+  const rel = path.relative(root, dir);
+  checked(rel && !path.isAbsolute(rel) && !rel.startsWith('..') && realpathSync(dir) === path.join(realpathSync(root), rel) && lstatSync(dir).isDirectory());
+  return dir;
+}
+function reviewParent(root: string) {
+  const dir = path.join(root, PLAY_DIR);
+  try {
+    for (const part of [path.dirname(dir), dir]) {
+      mkdirSync(part, { recursive: true });
+      directory(root, part);
+    }
+    return dir;
+  } catch { throw unavailable(); }
+}
+const unavailable = () => fail('The review folder is unavailable.', 'targets-review-unavailable',
+  'Keep the review files. Check folder permissions and available storage before retrying.');
 
-/** The player's sends, oldest first: `{ k, at, note, delivered, seen }` (`seen`: the notes' revisions and the looks it sent). */
-export function readSends(root: string, id: string) {
-  return numbered(sendsDir(root, id)).map((k): ReviewSend | null => {
-    const s = readJson(path.join(sendsDir(root, id), String(k), 'send.json'));
-    if (!isRecord(s)) return null;
-    const d = readJson(path.join(sendsDir(root, id), String(k), 'delivered.json'));
-    // at: as writeSend wrote it, not checked
-    return { k, at: s.at as string, note: typeof s.note === 'string' ? s.note : '', delivered: isRecord(d) ? d.at ?? true : null, seen: isRecord(s.seen) ? s.seen : null };
-  }).filter(Boolean) as ReviewSend[]; // filter(Boolean) drops exactly the nulls: every other entry is a ReviewSend object
+// A sleeping desktop can leave a live process holding an old lock. Only reclaim a
+// recorded holder when its process identity is gone. The normal path never queries the OS.
+const STALE_REVIEW_MS = 120_000;
+function reviewLockAge(file: string) {
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > 1024) return null;
+    const age = Math.abs(Date.now() - st.mtimeMs);
+    if (age <= STALE_REVIEW_MS) return age;
+    const value: unknown = readJson(file);
+    if (isRecord(value) && positive(value.pid) && isFiniteNumber(value.start) &&
+        processState(value.pid, value.start) !== 'gone') return null;
+    return age;
+  } catch { return null; }
+}
+
+/** One writer per project, including the gap before the first review has a session ID. */
+export function withReviewWriter<T>(root: string, fn: () => T): T {
+  const lock = path.join(reviewParent(root), 'review.lock');
+  if (held.has(lock)) return fn();
+  return withFileLock(lock, () => {
+    held.add(lock);
+    try { return fn(); }
+    finally { held.delete(lock); }
+  }, {
+    // Never fall through to an unlocked write. An absent owner leaves a stale file on a hard exit.
+    waitMs: 500, staleMs: STALE_REVIEW_MS, age: reviewLockAge,
+    content: JSON.stringify({ pid: process.pid, start: performance.timeOrigin, token: randomUUID() }),
+    unlocked(why) {
+      if (why !== 'timeout') throw unavailable();
+      throw fail('The review is busy.', 'targets-review-busy', 'Keep the draft. Check Studio and retry in a moment.');
+    },
+  });
+}
+
+export function withReviewLock<T>(root: string, id: string, fn: () => T): T {
+  return withReviewWriter(root, () => readReview(root, id, fn));
+}
+
+function readReview<T>(root: string, id: string, fn: () => T): T {
+  try {
+    directory(root, sessionDir(root, id));
+    return fn();
+  } catch (e) {
+    if (e instanceof CliError) throw e;
+    if (errorCode(e) && errorCode(e) !== 'ENOENT') throw unavailable();
+    throw damaged();
+  }
+}
+
+const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
+const jsonHash = (data: object) => digest(JSON.stringify(data));
+const hashValue = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+const positive = (v: unknown): v is number => isInt(v) && v > 0 && Number.isSafeInteger(v);
+const instant = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v));
+const sendPath = (root: string, id: string, k: number) => path.join(sendsDir(root, id), String(k));
+const picking = (root: string, id: string) => path.join(sendsDir(root, id), 'picking.json');
+function present(file: string) {
+  try { lstatSync(file); return true; }
+  catch (err) { if (errorCode(err) === 'ENOENT') return false; throw damaged(); }
+}
+function regular(file: string, max = 72 * MB) {
+  const info = lstatSync(file);
+  checked(info.isFile() && info.nlink === 1 && info.size <= max);
+  return info;
+}
+function bytes(root: string, file: string, max?: number) {
+  directory(root, path.dirname(file));
+  regular(file, max);
+  return readFileSync(file);
+}
+function record(data: Buffer) {
+  const v: unknown = JSON.parse(data.toString('utf8'));
+  checked(isRecord(v));
+  return v;
+}
+
+/** The review lock must cover this check and the action that relies on a per-note delivery marker. */
+export function reviewPickupPending(root: string, id: string) {
+  return present(picking(root, id));
+}
+
+export function assertReviewClaimed(root: string, id: string) {
+  if (reviewPickupPending(root, id)) throw fail('A review handover was interrupted.', 'targets-review-busy',
+    `Run pixelriver play wait --session ${id} to finish this handover before replying.`);
+}
+
+type Seen = { notes: Record<string, number>; looks: Record<string, string> };
+export type ReviewSend = { k: number; at: string; note: string; delivered: unknown; seen: Record<string, unknown> | null; request?: string; round?: number; replaces?: number };
+type Receipt = ReviewSend & { proof?: string };
+type Replaced = { count: number; overalls: number; through: number };
+const replacement = (rows: ReviewSend[]): Replaced => ({ count: rows.length, overalls: rows.filter(s => s.note).length, through: rows[rows.length - 1].k });
+
+/** Only the first explicit new approval may supersede outstanding pre-upgrade sends. */
+export function legacyPending(sends: ReviewSend[]): Replaced | null {
+  const old = sends.filter(s => !s.delivered && s.round === undefined);
+  if (!old.length) return null;
+  const replaced = replacement(old);
+  return sends.some(s => s.k === replaced.through + 1 && s.replaces === replaced.through) ? null : replaced;
+}
+function legacyError(ended: boolean) {
+  return fail('An earlier send has no saved review version.', 'targets-send-legacy', ended
+    ? 'Keep the old files. Ask the owner to approve the intended feedback separately on a new review.'
+    : 'Ask the owner to review the current feedback in Studio and explicitly replace the old sends. If locked, keep the files and ask again on a new review.');
+}
+
+// Bind the entire contiguous group to one final marker. A pickup interrupted after a per-note write
+// must resume the very same group, even if another send for that round has arrived since.
+const signature = (s: Receipt) => {
+  const { delivered, ...sent } = s;
+  return sent;
+};
+function groupClaim(id: string, rows: Receipt[], at: string) {
+  const group = { id, from: rows[0].k, through: rows[rows.length - 1].k, at };
+  return { ...group, digest: jsonHash([group, rows.map(signature)]) };
+}
+function validateGroup(id: string, rows: Receipt[], d: Record<string, unknown>) {
+  checked(rows.length && instant(d.at));
+  const expected = groupClaim(id, rows, d.at);
+  checked(d.from === expected.from && d.through === expected.through && d.id === id && d.digest === expected.digest);
+}
+
+// Old waiters treat every object in send.json as permission to read the live notes.
+const mixed = () => fail('Different Studio versions wrote to this review.', 'targets-send-incomplete',
+  'Stop older Studio and wait processes. Keep both versions and ask the owner to confirm the intended feedback separately.');
+const legacyGuard = (id: string, s: Receipt) => jsonHash([id, signature(s)]);
+
+/** The public page needs only small receipt headers, including the original per-slot delivery times. */
+function receipts(root: string, id: string): Receipt[] {
+  const dir = sendsDir(root, id);
+  if (!present(dir)) return [];
+  const names = readdirSync(directory(root, dir)).filter(n => /^\d+$/.test(n)).sort((a, b) => Number(a) - Number(b));
+  checked(names.length <= 9999);
+  const result: Receipt[] = [];
+  let through = 0;
+  let lastRound = 0;
+  let reserved = 0;
+  for (const [i, name] of names.entries()) {
+    const k = i + 1;
+    checked(name === String(k));
+    const slot = directory(root, sendPath(root, id, k));
+    const approval = path.join(slot, 'approval.json');
+    const current = present(approval);
+    const legacy = path.join(slot, 'send.json');
+    if (present(legacy) && (current || lastRound)) throw mixed();
+    const s = record(bytes(root, current ? approval : legacy, 2 * MB));
+    checked(s.k === k && instant(s.at) && typeof s.note === 'string' && (s.request === undefined || typeof s.request === 'string'));
+    const send: Receipt = { k, at: s.at, note: s.note, delivered: null, seen: isRecord(s.seen) ? s.seen : null,
+      ...(typeof s.request === 'string' ? { request: s.request } : {}) };
+    if (current) {
+      checked(s.version === 1 && s.id === id && positive(s.round) && s.round >= lastRound && hashValue(s.proof) && send.seen);
+      if (positive(s.replaces)) checked(!lastRound && s.replaces === k - 1 && reserved > 0 && reserved === k - 1 - through);
+      else checked(s.replaces === undefined);
+      checked(lastRound || through === k - 1 || s.replaces === k - 1);
+      lastRound = send.round = s.round;
+      if (positive(s.replaces)) send.replaces = s.replaces;
+      send.proof = s.proof;
+      regular(path.join(slot, 'round.json'));
+    } else {
+      // A damaged versioned receipt must never silently become an old send, even on session end.
+      checked(!lastRound && Object.keys(s).every(key => ['k', 'at', 'note', 'seen', 'request'].includes(key)));
+      checked(!present(path.join(slot, 'round.json')) && (s.seen == null || isRecord(s.seen)));
+    }
+    result.push(send);
+    const marker = path.join(slot, 'delivered.json');
+    if (!present(marker)) continue;
+    const d = record(bytes(root, marker, 4096));
+    // Old waiters skip this slot. Only a validated group marker commits its pickup here.
+    if (!send.round && d.reserved !== undefined) {
+      checked(Object.keys(d).length === 1 && d.reserved === legacyGuard(id, send));
+      reserved++;
+      continue;
+    }
+    checked(instant(d.at));
+    if (send.round) {
+      const group = result.slice(through);
+      validateGroup(id, group, d);
+      checked(group.every(row => !row.round || row.round === send.round));
+      for (const row of group) row.delivered = d.at;
+    } else {
+      checked(through === i && !('digest' in d));
+      send.delivered = d.at;
+    }
+    through = k;
+  }
+  // A restored approval header can refer to a different round file. Verify the one
+  // the owner sees as sent, without rereading all the attached media on every poll.
+  const last = result.at(-1);
+  if (last?.round && !last.delivered) manifest(root, id, last);
+  return result;
+}
+
+/** Preserve the Home and CLI shape. Approval bodies and internal checksums never leave this store. */
+export function readSends(root: string, id: string): ReviewSend[] {
+  try { return receipts(root, id).map(({ proof, ...s }) => s); }
+  catch (e) { if (e instanceof CliError) throw e; throw damaged(); }
+}
+
+type Ref = { n: number; rev: number; slot: number; hash: string };
+type Picture = { images: ReviewImage[]; hash: string; scope: string };
+type Frozen = { round: number; scope: string; pictures: string; looks: Record<string, ReviewLook>; refs: Ref[] };
+const markPath = (id: string, slot: number, n: number) => `.pixelriver/play/${id}/sends/${slot}/note-${n}.png`;
+const noteFile = (root: string, id: string, n: number) => path.join(sessionDir(root, id), 'notes', String(n));
+const noteSlot = (root: string, id: string, ref: Ref) => path.join(sendPath(root, id, ref.slot), `note-${ref.n}.json`);
+
+/** Check both the exact membership of each round and its private copies. Same-size edits also matter. */
+function pictures(root: string, session: ReviewSession, round: number, verify = true): Picture {
+  const { id, review } = session;
+  checked(positive(round) && Array.isArray(review.rounds) && round <= review.rounds.length);
+  const dir = sessionDir(root, id);
+  regular(path.join(dir, 'images.json'));
+  const all = reviewImages(root, id);
+  const images: ReviewImage[] = [];
+  const hash = createHash('sha256');
+  for (const [index, r] of review.rounds.slice(0, round).entries()) {
+    checked(r.r === index + 1 && typeof r.scope === 'string' && Array.isArray(r.images) && r.images.length);
+    // New imports already established identity. Always verify the bytes before pickup.
+    const expected = r.media;
+    if (expected !== undefined) checked(hashValue(expected));
+    const actual = expected === undefined ? hash : verify ? createHash('sha256') : null;
+    for (const n of r.images) {
+      const im = all[images.length];
+      checked(im && n === images.length + 1 && n <= MAX_REVIEW_IMAGES && im.n === n && im.round === r.r &&
+        typeof im.file === 'string' && typeof im.source === 'string' && (im.kind === undefined || typeof im.kind === 'string'));
+      const files: string[] = [];
+      if (im.anim?.type === 'frames') {
+        checked(im.file === 'images/' + n && Array.isArray(im.anim.files) && im.anim.files.length === im.anim.frames &&
+          im.anim.files.length > 0 && im.anim.files.length <= MAX_SEQUENCE_FRAMES);
+        for (const [i, file] of im.anim.files.entries()) {
+          checked(typeof file === 'string' && SEQUENCE_EXTS.some(ext => file === im.file + '/' + String(i + 1).padStart(3, '0') + ext));
+          files.push(file);
+        }
+      } else {
+        checked(Object.values(REVIEW_KINDS).some(exts => exts.some(ext => im.file === 'images/' + n + ext)));
+        files.push(im.file);
+      }
+      let total = 0;
+      for (const file of files) {
+        const filename = path.join(dir, file);
+        if (actual) {
+          const data = bytes(root, filename, 50 * MB);
+          total += data.length;
+          actual.update(digest(data));
+        } else {
+          directory(root, path.dirname(filename));
+          total += regular(filename, 50 * MB).size;
+        }
+      }
+      checked(im.bytes === total);
+      images.push(im);
+    }
+    if (expected !== undefined) {
+      if (actual) checked(actual.digest('hex') === expected);
+      hash.update(expected);
+    }
+  }
+  const scope = review.rounds[round - 1].scope;
+  return { images, scope, hash: hash.update(JSON.stringify(images)).digest('hex') };
+}
+
+function checkedLooks(raw: unknown, itemCount: number) {
+  checked(isRecord(raw));
+  const looks: Record<string, ReviewLook> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const n = Number(key);
+    checked(positive(n) && n <= itemCount && String(n) === key && isRecord(value) && instant(value.at));
+    const { mark, keep, at } = value;
+    checked((mark === null || mark === 'check' || mark === 'x') && Array.isArray(keep) && (mark === 'x' || !keep.length));
+    const ids = keep.filter((v: unknown): v is string => typeof v === 'string' && keepIds.has(v));
+    checked(ids.length === keep.length && new Set(ids).size === keep.length);
+    looks[key] = { mark, keep: ids, at };
+  }
+  return looks;
+}
+function seenState(notes: { n: number; rev: number }[], looks: Record<string, ReviewLook>): Seen {
+  return {
+    notes: Object.fromEntries(notes.map(n => [n.n, n.rev])),
+    looks: Object.fromEntries(Object.entries(looks).map(([n, l]) => [n, lookKey(l)]).filter(([, value]) => value)),
+  };
+}
+function liveState(root: string, session: ReviewSession, verify = true) {
+  const { id } = session;
+  const round = session.review.rounds.at(-1)?.r;
+  checked(positive(round));
+  const picture = pictures(root, session, round, verify);
+  const dir = sessionDir(root, id);
+  const folder = directory(root, path.join(dir, 'notes'));
+  const names = readdirSync(folder).filter(n => /^\d+$/.test(n));
+  for (const key of names) {
+    const n = Number(key);
+    checked(positive(n) && n <= 999 && String(n) === key);
+    const slot = directory(root, noteFile(root, id, n));
+    for (const name of ['thread.json', 'delivered.json']) if (present(path.join(slot, name))) regular(path.join(slot, name));
+    const raw = record(bytes(root, path.join(slot, 'note.json')));
+    checked(raw.session === id && raw.n === n && positive(raw.rev) && typeof raw.name === 'string' && Array.isArray(raw.items));
+  }
+  const notes = listNotes(root, id, { deleted: true });
+  checked(names.length === notes.length && notes.every((n, i) => n.n === i + 1));
+  const file = path.join(dir, 'looks.json');
+  const looks = checkedLooks(present(file) ? record(bytes(root, file)) : {}, picture.images.length);
+  return { round, ...picture, notes, looks };
+}
+
+function pointFrom(value: unknown): PlayNote['items'][number] {
+  checked(isRecord(value) && typeof value.text === 'string' && Array.isArray(value.tags));
+  const tags = value.tags.filter((v: unknown): v is string => typeof v === 'string');
+  checked(tags.length === value.tags.length);
+  const point = { tags, text: value.text, ...(typeof value.at === 'string' ? { at: value.at } : {}) };
+  if (!value.mark) return point;
+  const m = value.mark;
+  checked(isRecord(m) && Array.isArray(m.box));
+  const parsed = markFrom({ ...m, n: 1, at: m.box.slice(0, 2) }, new Set([1]));
+  checked(parsed && parsed.shape === m.shape && parsed.kind === m.kind && JSON.stringify(parsed.box) === JSON.stringify(m.box));
+  const { n, note, ...mark } = parsed;
+  return { ...point, mark };
+}
+function subjectFor(images: ReviewImage[], file: unknown, at: unknown) {
+  if (file == null) { checked(at == null); return null; }
+  const im = images.find(item => item.file === file);
+  checked(im && typeof file === 'string');
+  const anchor = anchorFrom(im.kind ?? 'image', at);
+  checked(at == null || anchor);
+  return { file, at: anchor };
+}
+
+// The mutable annotated PNG may have been overwritten immediately before an interrupted note.json commit.
+// Compare the actual pixels with this version's drawing before keeping a new attachment.
+function verifyDrawing(root: string, id: string, note: PlayNote, items: PlayNote['items'], png: Buffer) {
+  const file = path.join(noteFile(root, id, note.n), 'frame.png');
+  checked(note.frame === toPosix(path.relative(root, file)));
+  const marks: Parameters<typeof drawMarks>[1] = [];
+  for (const [i, { mark }] of items.entries()) {
+    if (!mark) continue;
+    const { kind, shape, box, points } = mark;
+    checked(typeof kind === 'string');
+    if (shape === 'pen') {
+      checked(points);
+      marks.push({ kind, shape, box, points, label: i + 1 });
+    } else {
+      checked(shape === 'box' || shape === 'pin');
+      marks.push({ kind, shape, box, label: i + 1 });
+    }
+  }
+  checked(marks.length);
+  const frame = bytes(root, file, 10 * MB);
+  for (const data of [frame, png]) checked(data.length > 32 && data.readUInt32BE(16) <= 4096 && data.readUInt32BE(20) <= 4096);
+  try {
+    const marked = decodePng(png);
+    const drawn = drawMarks(decodePng(frame), marks);
+    checked(drawn.width === marked.width && drawn.height === marked.height && Buffer.from(drawn.data).equals(marked.data));
+  } catch { throw damaged(); }
+}
+
+/** Only the accepted projection and marked bytes leave the editable tree. Reuse a verified unchanged version. */
+function freezeNote(root: string, id: string, images: ReviewImage[], stage: string, slot: number, note: PlayNote, old?: Ref): Ref {
+  const { n, rev, name } = note;
+  const items = note.items.map(pointFrom);
+  const subject = subjectFor(images, field(note.subject, 'file'), field(note.subject, 'at'));
+  checked(!note.marked || isMarkedFrame(root, id, n, rev, note.marked));
+  const png = note.marked ? bytes(root, path.join(root, note.marked)) : null;
+  const data = JSON.stringify({ id, n, rev, name, items, subject, mark: png && digest(png) });
+  const hash = digest(data);
+  if (old && old.rev === rev && old.hash === hash) {
+    openNote(root, id, old, images);
+    return old;
+  }
+  if (png) {
+    verifyDrawing(root, id, note, items, png);
+    writeFileSync(path.join(stage, `note-${n}.png`), png, { flag: 'wx' });
+  }
+  writeFileSync(path.join(stage, `note-${n}.json`), data, { flag: 'wx' });
+  return { n, rev, slot, hash };
+}
+function openNote(root: string, id: string, ref: Ref, images: ReviewImage[]): PlayNote {
+  const raw = bytes(root, noteSlot(root, id, ref));
+  checked(digest(raw) === ref.hash);
+  const v = record(raw);
+  checked(v.id === id && v.n === ref.n && v.rev === ref.rev && typeof v.name === 'string' && Array.isArray(v.items));
+  const subject = subjectFor(images, field(v.subject, 'file'), field(v.subject, 'at'));
+  const marked = v.mark === null ? null : markPath(id, ref.slot, ref.n);
+  if (marked) checked(digest(bytes(root, path.join(root, marked))) === v.mark);
+  return { n: ref.n, rev: ref.rev, name: v.name, items: v.items.map(pointFrom), marked, subject,
+    status: 'sent', delivered: null, thread: [] };
+}
+
+const header = (id: string, s: Omit<ReviewSend, 'delivered'>) =>
+  jsonHash([id, s.k, s.at, s.note, s.seen, s.request, s.round, s.replaces]);
+function manifest(root: string, id: string, send: Receipt, replacing?: Receipt[]): Frozen {
+  const raw = bytes(root, path.join(sendPath(root, id, send.k), 'round.json'));
+  checked(send.proof && digest(raw) === send.proof && positive(send.round));
+  const data = record(raw);
+  checked(data.version === 1 && data.header === header(id, send) && typeof data.scope === 'string' &&
+    hashValue(data.pictures) && Array.isArray(data.refs) && data.refs.length <= 999);
+  if (replacing) checked(data.replaces === jsonHash(replacing.map(signature)));
+  const refs: Ref[] = [];
+  let last = 0;
+  for (const v of data.refs) {
+    checked(isRecord(v) && positive(v.n) && last < v.n && v.n <= 999 && positive(v.rev) &&
+      positive(v.slot) && v.slot <= send.k && hashValue(v.hash));
+    refs.push({ n: v.n, rev: v.rev, slot: v.slot, hash: v.hash });
+    last = v.n;
+  }
+  const looks = checkedLooks(data.looks, MAX_REVIEW_IMAGES);
+  checked(JSON.stringify(seenState(refs, looks)) === JSON.stringify(send.seen));
+  return { round: send.round, scope: data.scope, pictures: data.pictures, looks, refs };
+}
+
+/** The numbered directory appears only after all its accepted bytes have been written. */
+export function writeSend(root: string, id: string, { note = '', now = new Date(), request = '', replaceLegacy = 0, expectedRound = 0 } = {}) {
+  return withReviewLock(root, id, () => {
+    const session = readSession(root, id);
+    if (!isReviewSession(session) || session.ended) throw staleReview();
+    const approved = expectedRound || session.review.rounds.at(-1)?.r;
+    if (!approved || session.review.rounds.at(-1)?.r !== approved) throw staleReview();
+    const dir = sendsDir(root, id);
+    if (!present(dir)) mkdirSync(dir);
+    directory(root, dir);
+    const previous = receipts(root, id);
+    const old = legacyPending(previous);
+    if ((old?.through ?? 0) !== replaceLegacy) throw legacyError(false);
+    checked(!request || !previous.some(s => s.request === request));
+    const k = previous.length + 1;
+    checked(k <= 9999);
+    const { round, scope, images, notes, looks, hash } = liveState(root, session, false);
+    const prior = previous.at(-1);
+    const refsBefore = prior?.round ? manifest(root, id, prior).refs : [];
+    const stage = mkdtempSync(path.join(dir, '.preparing-'));
+    try {
+      const refs = notes.filter(n => !n.deleted).map(n => freezeNote(root, id, images, stage, k, n, refsBefore.find(ref => ref.n === n.n)));
+      const send = { k, at: isoMs(now), note: cleanText(note, MAX_SEND_NOTE).trim(), seen: seenState(refs, looks), round,
+        ...(request ? { request } : {}), ...(old ? { replaces: old.through } : {}) };
+      const roundFile = JSON.stringify({ version: 1, header: header(id, send), scope, pictures: hash, looks, refs,
+        ...(old ? { replaces: jsonHash(previous.slice(-old.count).map(signature)) } : {}) });
+      writeFileSync(path.join(stage, 'round.json'), roundFile, { flag: 'wx' });
+      writeFileSync(path.join(stage, 'approval.json'), JSON.stringify({ ...send, version: 1, id, proof: digest(roundFile) }) + '\n', { flag: 'wx' });
+      const latest = readSession(root, id);
+      if (!isReviewSession(latest) || latest.ended || latest.review.rounds.at(-1)?.r !== approved || round !== approved) throw staleReview();
+      if (expectedRound) {
+        const since = Math.floor(Date.parse(latest.review.rounds[round - 1].at) / 1000) * 1000;
+        const targets = readTargets(root);
+        if (!targets.ok || targets.data?.locks?.some(l => Date.parse(l.at) >= since)) throw staleReview();
+      }
+      if (old) {
+        // Reserve only pending slots explicitly replaced by the owner. After an interruption
+        // the new reader still requires confirmation. Keep original headers at their paths.
+        for (const row of previous.slice(-old.count)) {
+          const marker = path.join(sendPath(root, id, row.k), 'delivered.json');
+          if (!present(marker)) writeJsonAtomic(marker, { reserved: legacyGuard(id, row) });
+        }
+        if (jsonHash(receipts(root, id)) !== jsonHash(previous)) throw mixed();
+      }
+      renameWithRetry(stage, sendPath(root, id, k));
+      return send;
+    } catch (err) {
+      if (path.dirname(stage) === dir && present(stage) && directory(root, stage)) rmSync(stage, { recursive: true, force: true });
+      throw err;
+    }
+  });
 }
 
 /**
- * The player sends the round (with an overall note, maybe): `wait` hands everything over. The send records what it
- * sent (each note's revision, each look), so the page counts exactly what changed since.
+ * Keep a retry from appending a second wiki section if Studio went away between the two writes.
+ * A subsequent independent edit to the page must never be replaced by a retry.
  */
-export function writeSend(root: string, id: string, { note = '', now = new Date() } = {}) {
-  const k = (numbered(sendsDir(root, id)).at(-1) ?? 0) + 1;
-  const looks = readLooks(root, id);
-  const seen = {
-    notes: Object.fromEntries(listNotes(root, id).map((n) => [String(n.n), n.rev ?? 1])),
-    looks: Object.fromEntries(Object.entries(looks).map(([n, l]) => [n, lookKey(l)]).filter(([, v]) => v)),
+export function summaryCommit(root: string, id: string, replyTo: string, text: string) {
+  const k = Number(replyTo.split('/')[1]);
+  checked(positive(k) && replyTo === id + '/' + k);
+  const marker = path.join(directory(root, sendPath(root, id, k)), 'summary.json');
+  return (file: string, before: string | null, after: string) => {
+    const target = toPosix(path.relative(root, file));
+    const current = before === null ? null : digest(before);
+    const words = digest(text);
+    if (present(marker)) {
+      const last = record(bytes(root, marker));
+      if (last.target !== target || last.words !== words || !hashValue(last.next)) {
+        throw fail('A different answer is already attached to this review.', 'targets-summary-conflict',
+          'Check the wiki and Studio before changing the answer.');
+      }
+      if (current === last.next) return;
+      if (current !== last.before) throw fail('The wiki changed while Studio was recording the answer.', 'targets-summary-conflict',
+        'Keep your summary file. Check both versions in the wiki before continuing.');
+    }
+    writeJsonAtomic(marker, { target, words, before: current, next: digest(after) });
+    writeFileAtomic(file, after);
   };
-  const send = { k, at: isoMs(now), note: cleanText(note, MAX_SEND_NOTE).trim(), seen };
-  writeJsonAtomic(path.join(sendsDir(root, id), String(k), 'send.json'), send);
-  return send;
 }
 
 /** The agent's round summary, shown in the review (the CLI is the only writer). */
-export function postSummary(root: string, id: string, { r, text, now = new Date() }: { r: number; text: string; now?: Date }) {
-  const summary = { r, at: isoMs(now), text: cleanText(text, MAX_SUMMARY).trim() };
+export function postSummary(root: string, id: string, { r, text, now = new Date(), replyTo }: { r: number; text: string; now?: Date; replyTo?: string }) {
+  const summary = { r, at: isoMs(now), text: cleanText(text, MAX_SUMMARY).trim(), ...(replyTo ? { replyTo, textHash: digest(text) } : {}) };
   writeJsonAtomic(path.join(sessionDir(root, id), 'summaries', `${r}.json`), summary);
   return summary;
 }
@@ -729,45 +1290,181 @@ function itemFacts(im: ReviewImage) {
   };
 }
 
-/**
- * What the player sent and the agent has not had: null when nothing was sent (and the review has not ended). The whole
- * newest round comes grouped by item (its check or X, keep-chips and notes, each note with the frame, time, range, view
- * or lines it is about), plus earlier items with a new note or a look changed since the last hand-over, and the notes
- * on no item. Marks the sends and notes as handed over.
- * @param [opts] `ended`: the review ended, so whatever is there is handed over
- */
-export function reviewHandOver(root: string, id: string, { ended = false, now = new Date() }: { ended?: boolean; now?: Date } = {}) {
-  const session = readSession(root, id);
-  if (!isReviewSession(session)) return null;
-  const pending = readSends(root, id).filter((s) => !s.delivered);
-  const notes = undeliveredNotes(root, id);
-  if (!pending.length && !ended) return null;
-  const images = reviewImages(root, id);
-  const looks = readLooks(root, id);
-  const rounds = session.review.rounds ?? [];
-  const latest = rounds.at(-1) ?? null;
-  // the filter keeps only sends whose delivered is a string
-  const lastDelivered = (readSends(root, id).filter((s) => typeof s.delivered === 'string').at(-1)?.delivered as string | undefined) ?? null;
-  const live = notes.filter((n) => !n.deleted);
-  const shown = images.filter((im) => im.round === latest?.r || live.some((n) => imageOf(n, images)?.n === im.n) || (looks[im.n] && (!lastDelivered || Date.parse(looks[im.n].at) > Date.parse(lastDelivered))));
-  const noteOut = (n: PlayNote) => ({ n: n.n, name: n.name, items: n.items, marked: n.marked ?? null, status: n.status, edited: Boolean(n.delivered) && (n.rev ?? 1) > 1, at: isRecord(field(n.subject, 'at')) ? (field(n.subject, 'at') as NoteAnchor) : null }); // subject.at: an object as anchorFrom made it (play.mts), its fields not checked
-  const data = {
-    session: id,
-    state: pending.length ? 'sent' : 'ended',
-    scope: session.review.scope,
-    round: latest?.r ?? 0,
-    overall: pending.map((s) => s.note).filter(Boolean),
-    images: shown.map((im) => ({ n: im.n, round: im.round, state: im.state, title: im.title, source: im.source, file: `.pixelriver/play/${id}/${im.file}`, ...itemFacts(im), mark: looks[im.n]?.mark ?? null, keep: looks[im.n]?.keep ?? [], notes: live.filter((n) => imageOf(n, images)?.n === im.n).map(noteOut) })),
-    other: live.filter((n) => !imageOf(n, images)).map(noteOut),
-    deleted: notes.filter((n) => n.deleted).map((n) => n.n),
-  };
-  for (const s of pending) writeJsonAtomic(path.join(sendsDir(root, id), String(s.k), 'delivered.json'), { at: isoMs(now) });
-  // the round's summary answers them: no reply is owed per note
-  for (const n of notes) markDelivered(root, id, n, now, { noReply: true });
-  return data;
+type Batch = {
+  round: number; scope: string; images: ReviewImage[]; looks: Record<string, ReviewLook>; notes: PlayNote[];
+  edited: Set<number>; overall: string[]; more?: true; replacedLegacy?: Replaced;
+};
+
+function collect(root: string, session: ReviewSession, previous: Receipt | undefined, rows: Receipt[], more: boolean): Batch {
+  const { id } = session;
+  const old = rows.filter(s => !s.round);
+  const current = rows.slice(old.length);
+  const round = current[0]?.round;
+  checked(positive(round));
+  if (old.length) checked(current[0].replaces === old.at(-1)?.k);
+  const { images, scope, hash } = pictures(root, session, round);
+  const validated = new Map<string, PlayNote>();
+  let approved: PlayNote[] = [];
+  let looks: Record<string, ReviewLook> = {};
+  // Check each accepted snapshot. Only the last one in the group supplies the points and verdicts.
+  for (const send of current) {
+    const snapshot = manifest(root, id, send, send.replaces ? old : undefined);
+    checked(snapshot.round === round && snapshot.scope === scope && snapshot.pictures === hash &&
+      Object.keys(snapshot.looks).every(key => Number(key) <= images.length));
+    looks = snapshot.looks;
+    approved = snapshot.refs.map(ref => {
+      const key = jsonHash(ref);
+      const note = validated.get(key) ?? openNote(root, id, ref, images);
+      validated.set(key, note);
+      return note;
+    });
+  }
+  const seen = previous?.seen?.notes;
+  const prior = isRecord(seen) ? seen : {};
+  const edited = new Set<number>();
+  const notes = approved.filter(n => {
+    const rev = prior[n.n];
+    if (rev === undefined) return true;
+    checked(positive(rev) && rev <= n.rev);
+    if (rev === n.rev) return false;
+    edited.add(n.n);
+    return true;
+  });
+  // A removal belongs to this approval only if a previous pickup actually included that note.
+  for (const [key, rev] of Object.entries(prior)) {
+    const n = Number(key);
+    checked(positive(n) && n <= 999 && String(n) === key && positive(rev));
+    if (!approved.some(note => note.n === n)) notes.push({ n, rev, deleted: true, name: '', status: 'deleted', thread: [], items: [], delivered: null });
+  }
+  return { round, scope, images, looks, notes, edited, overall: current.map(s => s.note).filter(Boolean),
+    ...(more ? { more: true } : {}), ...(old.length ? { replacedLegacy: replacement(old) } : {}) };
 }
 
-const markWords = (m: unknown) => (m === 'check' ? '✓ almost perfect' : m === 'x' ? '✗ nothing wanted' : '— between');
+// Only a real session end may flush local drafts. Preserve the selected note numbers and edits during
+// a partial acknowledgement so a retry cannot omit a note already stamped by this same attempt.
+function remaining(root: string, session: ReviewSession, interrupted: Record<string, unknown> | null, now: Date) {
+  const { id } = session;
+  checked(isRecord(session.ended) && instant(session.ended.at) && typeof session.ended.by === 'string');
+  const { round, scope, images, hash, looks, notes: all } = liveState(root, session);
+  const wanted = interrupted?.wanted ?? undeliveredNotes(root, id).map(n => ({ n: n.n, edited: Boolean(n.delivered) && n.rev > 1 }));
+  checked(Array.isArray(wanted) && wanted.length <= all.length);
+  const edited = new Set<number>();
+  const notes = wanted.map((v: unknown) => {
+    checked(isRecord(v) && positive(v.n) && typeof v.edited === 'boolean');
+    const note = all[v.n - 1];
+    checked(note && note.n === v.n);
+    if (v.edited) edited.add(note.n);
+    if (note.marked) {
+      checked(isMarkedFrame(root, id, note.n, note.rev, note.marked));
+      verifyDrawing(root, id, note, note.items, bytes(root, path.join(root, note.marked)));
+    }
+    return note;
+  });
+  const at = interrupted ? interrupted.at : isoMs(now);
+  checked(instant(at));
+  const claim = { id, at, ended: true, wanted, digest: jsonHash([id, at, wanted, round, scope, hash, looks,
+    notes.map(n => [n.n, n.rev, n.name, n.items, n.subject, n.deleted])]) };
+  if (interrupted) checked(interrupted.ended === true && interrupted.id === id && interrupted.digest === claim.digest);
+  return { batch: { round, scope, images, looks, notes, edited, overall: [] } satisfies Batch, claim };
+}
+
+function resultFor(id: string, batch: Batch, previous: Receipt | undefined, through: number | null, closed = false, superseded = false) {
+  const { round, scope, images, looks, notes, edited, overall, more, replacedLegacy } = batch;
+  const oldLooks = previous?.seen?.looks;
+  const live = notes.filter(n => !n.deleted);
+  const shown = images.filter(im => im.round === round || live.some(n => imageOf(n, images)?.n === im.n) ||
+    lookKey(looks[im.n]) !== (field(oldLooks, im.n) ?? ''));
+  const noteOut = (n: PlayNote) => ({
+    n: n.n, name: n.name, items: n.items, marked: n.marked ?? null, status: through ? n.status : 'unsent',
+    edited: edited.has(n.n), at: subjectFor(images, field(n.subject, 'file'), field(n.subject, 'at'))?.at ?? null,
+  });
+  return {
+    session: id, state: through ? 'sent' : 'ended', scope, round, overall,
+    ...(closed ? { closed: true } : {}),
+    ...(superseded ? { superseded: true } : {}),
+    ...(through && !closed && !superseded ? { replyTo: id + '/' + through } : {}),
+    ...(more ? { more } : {}), ...(replacedLegacy ? { replacedLegacy } : {}),
+    images: shown.map(im => ({ n: im.n, round: im.round, state: im.state, title: im.title, source: im.source,
+      file: `.pixelriver/play/${id}/${im.file}`, ...itemFacts(im), mark: looks[im.n]?.mark ?? null, keep: looks[im.n]?.keep ?? [],
+      notes: live.filter(n => imageOf(n, images)?.n === im.n).map(noteOut) })),
+    other: live.filter(n => !imageOf(n, images)).map(noteOut),
+    deleted: notes.filter(n => n.deleted).map(n => n.n),
+  };
+}
+
+/** Acknowledge the exact revisions in one validated batch. Only the final rename commits the group. */
+function publishPickup(root: string, id: string, batch: Batch, claim: { at: string }, destination: string, interrupted: boolean) {
+  for (const n of batch.notes) {
+    const dir = directory(root, noteFile(root, id, n.n));
+    regular(path.join(dir, 'note.json'));
+    const file = path.join(dir, 'delivered.json');
+    if (present(file)) {
+      const before = record(bytes(root, file));
+      checked((before.rev === undefined || positive(before.rev) && before.rev <= n.rev) && (!before.deleted || n.deleted));
+    }
+  }
+  checked(!present(destination));
+  const file = picking(root, id);
+  if (!interrupted) writeJsonAtomic(file, claim);
+  for (const n of batch.notes) markDelivered(root, id, n, new Date(claim.at), { noReply: true });
+  renameWithRetry(file, destination);
+}
+
+/** The oldest contiguous approved round wins. A later call can collect the next group or explicitly flush an end. */
+export function reviewHandOver(root: string, id: string, { ended = false, now = new Date() }: { ended?: boolean; now?: Date } = {}) {
+  if (!isReviewSession(readSession(root, id))) return null;
+  if (!ended && !present(sendsDir(root, id))) return null;
+  return readReview(root, id, () => {
+    const session = readSession(root, id);
+    if (!isReviewSession(session)) return null;
+    const sends = receipts(root, id);
+    const pending = sends.filter(s => !s.delivered);
+    const previous = sends[sends.length - pending.length - 1];
+    const file = picking(root, id);
+    const recovery = () => present(file) ? record(bytes(root, file)) : null;
+    if (!pending.length) {
+      if (!ended || !session.ended) return null;
+      return withReviewWriter(root, () => {
+        const interrupted = recovery();
+        if (interrupted) checked(interrupted.ended === true);
+        const { batch, claim } = remaining(root, session, interrupted, now);
+        const data = resultFor(id, batch, previous, null);
+        if (batch.notes.length || interrupted) publishPickup(root, id, batch, claim, path.join(sendsDir(root, id), 'ended.json'), Boolean(interrupted));
+        return data;
+      });
+    }
+    const interrupted = withReviewWriter(root, recovery);
+    if (legacyPending(sends)) throw legacyError(Boolean(session.ended));
+    const first = pending.find(s => s.round);
+    checked(first);
+    const rows: Receipt[] = [];
+    if (interrupted) checked(positive(interrupted.through));
+    for (const s of pending) {
+      if (s.round && s.round !== first.round) break;
+      rows.push(s);
+      if (s.k === interrupted?.through) break;
+    }
+    if (interrupted) validateGroup(id, rows, interrupted);
+    const claim = groupClaim(id, rows, interrupted && instant(interrupted.at) ? interrupted.at : isoMs(now));
+    const batch = collect(root, session, previous, rows, pending.length > rows.length);
+    const data = resultFor(id, batch, previous, claim.through, Boolean(session.ended), pending[rows.length]?.round === first.round);
+    // Verification reads the immutable media without holding up edits in Studio.
+    // While it ran, another waiter could have picked up a larger group, or a newer
+    // send could have replaced the answer. Publish only against the same history.
+    return withReviewWriter(root, () => {
+      const latest = readSession(root, id);
+      if (!isReviewSession(latest)) throw staleReview();
+      const history = receipts(root, id);
+      if (history[claim.through - 1]?.delivered) return null;
+      if (jsonHash([session.review, session.ended, sends, interrupted]) !==
+          jsonHash([latest.review, latest.ended, history, recovery()])) throw staleReview();
+      publishPickup(root, id, batch, claim, path.join(sendPath(root, id, claim.through), 'delivered.json'), Boolean(interrupted));
+      return data;
+    });
+  });
+}
+
+const markWords = (m: unknown) => (m === 'check' ? '✓ almost perfect' : m === 'x' ? '✗ not this' : '— between');
 const TAG_LABELS = Object.fromEntries(REVIEW_TAGS);
 /** 4.25 s reads "0:04.3"; 75 s "1:15.0". */
 function clockText(s: unknown) {
@@ -808,10 +1505,11 @@ export function anchorWords(at: NoteAnchor | null, im: Pick<LabelledItem, 'frame
 
 /** The hand-over as text: per item its kind, check or X and every point of its notes (with where), then what to do next. */
 export function handOverText(data: NonNullable<ReturnType<typeof reviewHandOver>>) {
-  const lines = [`Look review (${data.scope}), round ${data.round}: ${data.state === 'sent' ? 'the player sent it' : 'the review ended before a send; this is what was there'}.`];
+  const lines = [`Look review (${data.scope}), round ${data.round}: ${data.state === 'sent' ? 'the player sent it' : 'the review ended, including remaining work without another send'}. Session ${data.session}.`];
+  if (data.replacedLegacy) lines.push(`The owner replaced ${countOf(data.replacedLegacy.count, 'older send')} including ${countOf(data.replacedLegacy.overalls, 'overall comment')}. Only the fresh approval is included.`);
   for (const o of data.overall) lines.push(`Overall: "${o}"`);
   for (const im of data.images) {
-    lines.push(`${itemLabel(im)} (round ${im.round}, ${im.title ?? im.state ?? path.posix.basename(im.source)}): ${markWords(im.mark)}${im.keep.length ? `; keep: ${im.keep.join(', ')}` : ''}  [${im.source}]`);
+    lines.push(`${itemLabel(im)} (round ${im.round}, ${im.title ?? im.state ?? path.posix.basename(im.source)}): ${markWords(im.mark)}${im.keep.length ? ` · keep: ${im.keep.join(', ')}` : ''}  [${im.file}]`);
     if (im.skipped?.length) lines.push(`  (frames left out, they could not be read: ${im.skipped.join(', ')})`);
     for (const n of im.notes) {
       const where = anchorWords(n.at, im);
@@ -826,21 +1524,42 @@ export function handOverText(data: NonNullable<ReturnType<typeof reviewHandOver>
   }
   for (const n of data.other) for (const it of n.items ?? []) lines.push(`Note ${n.n} (no item): ${it.text}`);
   if (data.deleted.length) lines.push(`Deleted by the player: note ${data.deleted.join(', ')}.`);
-  lines.push('Next: write the round summary (pixelriver targets summary), then another round (pixelriver targets review) or the lock (pixelriver targets lock).');
+  if (data.state === 'ended') lines.push('Confirm unsent changes with the owner in chat before using them.');
+  else if (data.closed) lines.push('This review has ended. Confirm the sent decision with the owner before using it.');
+  else {
+    if (data.superseded) lines.push('The owner sent this round again. Collect the newer decision before replying.');
+    else lines.push(`Answer this round with\npixelriver targets summary <file.md> --reply-to ${data.replyTo}`);
+    lines.push(data.more ? `More feedback is waiting. Run pixelriver play wait --session ${data.session} before deciding.` :
+      'Check pixelriver targets show for later sends and pixelriver turn for outstanding work before locking a choice.');
+  }
   return lines.join('\n');
 }
 
-/**
- * Is the newest round of the open look review still waiting for the player: no send since it opened and no lock
- * since? (It is then a row of the owner's turn: ./turns.mts.)
- */
-export function roundUnsent(root: string, session: PlaySession | null | undefined) {
-  if (!isReviewSession(session) || session.ended) return false;
+/** The next decision in Studio. Once sent, a change to a mark or note needs another Send. */
+export function waitingReview(root: string, session: PlaySession | null | undefined): 'mark' | 'changed' | 'replace' | null {
+  if (!isReviewSession(session) || session.ended) return null;
   const latest = session.review.rounds?.at(-1);
-  if (!latest) return false;
+  if (!latest) return null;
   const since = Date.parse(latest.at);
-  if (readSends(root, session.id).some((s) => Date.parse(s.at) >= since)) return false;
-  // a lock's time has whole seconds: one in the round's second counts as after it
+  // A lock's time has whole seconds. One in the round's second counts as after it.
   const t = readTargets(root);
-  return !(t.ok && t.data?.locks?.some((l) => Date.parse(l.at) >= Math.floor(since / 1000) * 1000));
+  if (t.ok && t.data?.locks?.some((l) => Date.parse(l.at) >= Math.floor(since / 1000) * 1000)) return null;
+  const sends = readSends(root, session.id);
+  if (legacyPending(sends)) return 'replace';
+  const last = sends.at(-1);
+  if (!last || (last.round === undefined ? Date.parse(last.at) < since : last.round !== latest.r)) return 'mark';
+  const versions = last.seen?.notes;
+  const approved = last.seen?.looks;
+  if (!isRecord(versions) || !isRecord(approved)) return null;
+  const notes = listNotes(root, session.id);
+  if (notes.length !== Object.keys(versions).length || notes.some((note) => versions[String(note.n)] !== (note.rev ?? 1))) return 'changed';
+  const looks = readLooks(root, session.id);
+  for (const n of new Set([...Object.keys(approved), ...Object.keys(looks)])) {
+    if (lookKey(looks[n]) !== (approved[n] ?? '')) return 'changed';
+  }
+  return null;
+}
+
+export function roundUnsent(root: string, session: PlaySession | null | undefined) {
+  return waitingReview(root, session) !== null;
 }

@@ -1,7 +1,9 @@
 // The help, in three levels so each fits an agent's tool view: `pixelriver --help` is one line per command (what it does
 // and its main forms, written once in commands/index.mts COMMAND_ABOUT, so a new form costs it nothing);
 // `pixelriver --help --all` is one line per command form, its usage and then the first sentence of its summary; and
-// `pixelriver <command> --help` prints every form of one command in full, its summary and details.
+// `pixelriver <command> --help` prints every form of one command, its usage whole and the opening sentences of its summary
+// (HELP_SUMMARY). One form in full, with its details, is `pixelriver <command> <subcommand> --help`; every form of a
+// command in full is `pixelriver <command> --help --all`.
 
 /**
  * An index line's length cap in characters (in both indexes), and the longest usage the form index (`--help --all`)
@@ -83,6 +85,26 @@ export function indexSentence(summary: string, budget: number) {
   let cut = s.slice(0, budget - 1);
   if (s[budget - 1] !== ' ') cut = cut.replace(/\s+\S*$/, '') || cut;
   return `${cut.replace(/[\s,;:(\[—-]+$/, '')}…`;
+}
+
+/** How much of each form's summary a command's help shows, in characters: a few sentences, so `pixelriver wiki --help` fits one view. */
+export const HELP_SUMMARY = 480;
+/** Details longer than this are left to the full text, in characters. */
+const HELP_DETAILS = 700;
+
+/** A summary's opening sentences, as many as fit `max` characters; a first sentence that does not fit is cut as an index line is. */
+export function openingSentences(summary: string, max: number = HELP_SUMMARY): string {
+  const s = String(summary).replace(/\s+/g, ' ').trim();
+  if (s.length <= max) return s;
+  let end = 0;
+  for (;;) {
+    const rest = s.slice(end);
+    const lead = rest.length - rest.trimStart().length;
+    const next = end + lead + firstSentence(rest).length + 1;
+    if (next > max || next <= end) break;
+    end = next;
+  }
+  return end ? s.slice(0, end) : indexSentence(s, max);
 }
 
 /** A usage of at most `max` characters: whole when it fits, else cut after its last whole option that fits, ending in " […]". */
@@ -240,19 +262,45 @@ export function wrapLine(line: string, width: number, hang: number = 0) {
 }
 
 /**
- * The full help of one command: every form's usage and summary, then its details. With `width` (a terminal's columns)
- * every line is wrapped to it, at most HELP_MAX_WIDTH columns, with a blank line between forms; without it each
- * summary and detail stays one line, as agents and pipes read it.
+ * The help of one command: every form's usage and the opening sentences of its summary (openingSentences), then its
+ * details when they are short, and where the rest is; `full` gives every summary and detail whole. With `width` (a
+ * terminal's columns) every line is wrapped to it, at most HELP_MAX_WIDTH columns, with a blank line between forms;
+ * without it each summary and detail stays one line, as agents and pipes read it.
  */
-export function commandHelp(commands: readonly { name: string; usage: string; summary: string; details?: readonly string[] }[], name: string, { width }: { width?: number } = {}) {
-  const specs = commands.filter((c) => c.name === name);
-  const details = [...new Set(specs.flatMap((c) => c.details ?? []))];
+export function commandHelp(commands: readonly { name: string; usage: string; summary: string; details?: readonly string[] }[], name: string, { width, full = false }: { width?: number; full?: boolean } = {}) {
+  const whole = commands.filter((c) => c.name === name);
+  const specs = full ? whole : whole.map((c) => ({ ...c, summary: openingSentences(c.summary) }));
+  const all = [...new Set(whole.flatMap((c) => c.details ?? []))];
+  const details = full || all.join('\n').length <= HELP_DETAILS ? [...all] : [];
+  if (!full && (details.length < all.length || specs.some((c, i) => c.summary !== whole[i].summary))) {
+    const sub = whole.some((c) => /^[a-z][a-z-]*$/.test(c.usage.split(' ')[1] ?? ''));
+    details.push(`${details.length ? '\n' : ''}In full: ${sub ? `pixelriver ${name} <subcommand> --help, or every form with ` : ''}pixelriver ${name} --help --all`);
+  }
+  // A short route to one form of the long references. Scoped help still starts with its exact syntax.
+  const tips: Record<string, string[]> = {
+    turn: ['pixelriver turn lists unanswered requests. Run pixelriver turn wait in the background to collect a reply.',
+      'Use --only to choose a kind. A timeout leaves the request pending. See pixelriver turn wait --help.'],
+    wiki: ['Find a page with pixelriver wiki search <query>. Check issues with pixelriver wiki lint, whose --help lists every rule.',
+      'Use pixelriver wiki <subcommand> --help for one operation, such as pixelriver wiki verdict --help.'],
+    pixel: ['Use pixel stats to inspect a picture, pixel sample for colors and pixel subject to locate the subject.',
+      'See pixelriver pixel sample --help for coordinates and output formats.'],
+    playtest: ['The step shapes of scripts and scenarios are in pixelriver playtest script --help.'],
+    keys: ['Use an account alias such as openai-work. Enter the key only in a protected form. Never put keys in chat or arguments.',
+      'See pixelriver keys add --help for the page and separate script input options.'],
+  };
+  const intro = specs.length > 1 && new Set(specs.map((s) => s.usage.split(' ')[1])).size > 1 ? tips[name] ?? [] : [];
+  const header = (cols?: number) => ['Usage:', ...intro.map((line) => cols ? wrapLine(line, cols) : line), ...(intro.length ? [''] : [])].join('\n') + '\n';
   if (width === undefined || !(Number.isInteger(width) && width >= 40)) {
     const lines = specs.map((c) => `  pixelriver ${c.usage}\n      ${c.summary}`);
-    return `Usage:\n${lines.join('\n')}\n${details.length ? `\n${details.join('\n')}\n` : ''}`;
+    return `${header()}${lines.join('\n')}\n${details.length ? `\n${details.join('\n')}\n` : ''}`;
   }
   const cols = Math.min(width, HELP_MAX_WIDTH);
-  const forms = specs.map((c) => `${wrapLine(`  pixelriver ${c.usage}`, cols, 4)}\n${wrapLine(`      ${c.summary}`, cols, 0)}`);
+  const forms = specs.map((c) => {
+    const lead = c.summary.length > cols * 5 ? firstSentence(c.summary) : '';
+    const split = lead && c.summary.startsWith(lead + '. ') ? lead.length + 1 : 0;
+    const paragraphs = split ? [c.summary.slice(0, split), c.summary.slice(split + 1)] : [c.summary];
+    return [wrapLine(`  pixelriver ${c.usage}`, cols, 4), ...paragraphs.map((words) => wrapLine('      ' + words, cols))].join('\n');
+  });
   const more = details.map((d) => wrapLine(d, cols, 2));
-  return `Usage:\n${forms.join('\n\n')}\n${more.length ? `\n${more.join('\n')}\n` : ''}`;
+  return `${header(cols)}${forms.join('\n\n')}\n${more.length ? `\n${more.join('\n')}\n` : ''}`;
 }

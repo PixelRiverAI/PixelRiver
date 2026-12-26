@@ -11,8 +11,8 @@
     { "env": "AI_AGENT", "match": "^claude-code", "weak": true }
   ],
   "version": [{ "env": "AI_AGENT", "match": "^claude-code_(\\d+)-(\\d+)-(\\d+)" }],
-  "checked": "2.1.308",
-  "checkedAt": "2026-10-24",
+  "checked": "2.1.355",
+  "checkedAt": "2026-12-24",
   "effort": {
     "env": ["CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL"],
     "config": "claude-settings",
@@ -32,13 +32,15 @@
   "maxParallelBySize": { "small": 4, "medium": 9, "large": 20, "unrestricted": 20 },
   "optIn": "The Workflow tool runs only after opt-in: the user typed \"ultracode\", Ultracode is on, the user asked for a workflow in their own words, the user typed a skill or slash command (such as /pixelriver:pixelriver) whose instructions call Workflow, or the user asked for a named or saved workflow. A skill the agent loads on its own does not count: describe the workflow and its cost, then ask. In -p the ultracode keyword does not trigger: Workflow(pixelriver:*) allow rules do.",
   "notes": [
-    "Background Agent subagents need no opt-in: up to 20 at once, 3 levels deep.",
-    "TaskCreate and TaskUpdate are off by default on Opus 5.5; CLAUDE_CODE_ENABLE_TODO_TOOLS=1 turns them on. Without them, plan.md plus a one-line progress update is the task list.",
-    "Effort is readable as $CLAUDE_EFFORT in the Bash tool and in hooks. Ultracode shows only as the \"Ultracode is on\" reminder or an ultracode key in a settings file.",
+    "Background Agent subagents need no opt-in: up to 64 at once (32 on a machine with 4 GB of memory or less; no limit while Ultracode is on), 3 levels deep.",
+    "TaskCreate and TaskUpdate are off by default on every model newer than Opus 4.7, Sonnet 4.6 and Haiku 4.5; CLAUDE_CODE_ENABLE_TODO_TOOLS=1 turns them on. Without them, plan.md plus a one-line progress update is the task list.",
+    "Effort is readable as $CLAUDE_EFFORT in the Bash tool and in hooks (not in the PowerShell tool). Ultracode is a toggle at any effort level and shows only as the \"Ultracode is on\" reminder or an ultracode key in a settings file.",
     "workflowSizeGuideline in settings: small is fewer than 5 agents, medium fewer than 10, large fewer than 50. Unset means medium, or small on Pro plans. maxParallelAgents is that host limit; PixelRiver keeps the lower of it and pixelriver budget's maxParallelAgents."
   ],
   "sources": [
     "https://code.claude.com/docs/en/hooks",
-    "https://code.claude.com/docs/en/tools-reference"
+    "https://code.claude.com/docs/en/tools-reference",
+    "https://code.claude.com/docs/en/sub-agents",
+    "https://code.claude.com/docs/en/workflows"
   ]
 }
